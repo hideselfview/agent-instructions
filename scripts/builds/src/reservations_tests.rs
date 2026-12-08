@@ -504,6 +504,135 @@ fn a_host_without_the_memory_holds_a_job_until_a_reservation_ends() {
     drop(waiter.join().unwrap());
 }
 
+/// A job that a host's memory keeps out says so in its record: it waits
+/// there for memory, would add its 10 GB, and finds 9 GB left to book.
+#[test]
+fn a_job_kept_out_by_memory_records_memory_with_its_figures() {
+    let scratch = Scratch::new("memory-look");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 14)];
+    let holder = take(&places, &ask(Job::Xcodebuild, &hosts, None));
+    let (got, received) = channel();
+    let waiter = start_waiter_with(
+        &places,
+        &hosts,
+        (Job::Gradle, Priority::Normal, 10 * GB),
+        "gradle",
+        &got,
+    );
+    assert_eq!(
+        read(&places).unwrap().waiting[0].looks,
+        [Look {
+            host: "mac".to_string(),
+            reason: WaitReason::Memory,
+            adds: 10 * GB,
+            left: 9 * GB,
+        }]
+    );
+    drop(holder);
+    assert_eq!(received.recv(), Ok("gradle"));
+    drop(waiter.join().unwrap());
+}
+
+/// A job that a host's cores keep out says so in its record.
+#[test]
+fn a_job_kept_out_by_cores_records_cores() {
+    let scratch = Scratch::new("cores-look");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 8)];
+    let first = take(&places, &ask(Job::Cargo, &hosts, None));
+    let _second = take(&places, &ask(Job::Cargo, &hosts, None));
+    let (got, received) = channel();
+    let waiter = start_waiter(
+        &places,
+        &hosts,
+        (Job::Cargo, Priority::Normal),
+        "third",
+        &got,
+    );
+    assert_eq!(
+        read(&places).unwrap().waiting[0].looks,
+        [Look {
+            host: "mac".to_string(),
+            reason: WaitReason::Cores,
+            adds: GB,
+            left: 8 * GB,
+        }]
+    );
+    drop(first);
+    assert_eq!(received.recv(), Ok("third"));
+    drop(waiter.join().unwrap());
+}
+
+/// A look at a host finds cores while its reservations hold them, and
+/// memory once one ends and the cores it frees cannot take the job's memory.
+#[test]
+fn a_look_finds_memory_in_place_of_cores_once_a_job_frees_its_cores() {
+    let host = capacity("mac", 8);
+    let need = needing(4, 9, Things::default());
+    let full = Ledger {
+        reserved: vec![held(4, 1, &[], false), held(4, 1, &[], false)],
+        waiting: Vec::new(),
+    };
+    let freed = Ledger {
+        reserved: vec![held(4, 1, &[], false)],
+        waiting: Vec::new(),
+    };
+    let looks: Vec<Look> = [&full, &freed]
+        .into_iter()
+        .map(|ledger| {
+            let now = now_of(&host, ledger, 9, &[]);
+            now.look(need, now.why_waits(need, false, false))
+        })
+        .collect();
+    assert_eq!(
+        looks,
+        [
+            Look {
+                host: "mac".to_string(),
+                reason: WaitReason::Cores,
+                adds: 9 * GB,
+                left: 7 * GB,
+            },
+            Look {
+                host: "mac".to_string(),
+                reason: WaitReason::Memory,
+                adds: 9 * GB,
+                left: 8 * GB,
+            },
+        ]
+    );
+}
+
+/// A waiting job's record lists the looks it is given, rewritten in place so
+/// that no entry of the ledger's folder changes, and a look that changes
+/// nothing writes nothing: the record, made read-only, takes it.
+#[test]
+fn a_waiting_record_is_rewritten_in_place_only_when_its_looks_change() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let scratch = Scratch::new("waiting-rewrite");
+    let dir = dir_of(&scratch.places());
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("waiting.1.1.0");
+    let mut waiting = Waiting::write(path.clone(), "head\t".to_string()).unwrap();
+    let inode = std::fs::metadata(&path).unwrap().ino();
+    let looks = vec![Look {
+        host: "m1".to_string(),
+        reason: WaitReason::Memory,
+        adds: 6 * GB,
+        left: GB,
+    }];
+    waiting.rewrite(looks.clone()).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        format!("head\tm1:memory:{}:{GB}\n", 6 * GB)
+    );
+    assert_eq!(std::fs::metadata(&path).unwrap().ino(), inode);
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
+    waiting.rewrite(looks).unwrap();
+    assert!(waiting.rewrite(Vec::new()).is_err());
+}
+
 /// A person's job starts whatever the host's memory.
 #[test]
 fn a_person_job_runs_on_a_host_without_the_memory() {
@@ -867,6 +996,7 @@ fn a_later_job_passes_a_window_waiter_only_while_the_waiter_keeps_its_room() {
             ..Things::default()
         },
         hosts: vec!["mac".to_string()],
+        looks: Vec::new(),
     };
     let later = |memory: u64| Need {
         cores: JOB_CORES,
@@ -1768,6 +1898,7 @@ fn waiting_here(joined: u128, cores: u32, memory: u64, simulator: bool) -> Waite
             ..Things::default()
         },
         hosts: vec![crate::host::LOCAL.to_string()],
+        looks: Vec::new(),
     }
 }
 

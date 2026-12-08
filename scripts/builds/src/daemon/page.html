@@ -781,10 +781,37 @@ function builderWords(builder, none) {
   const item = builder.item;
   return [item ? item.title : null, builder.worktree, item ? item.branch : null].filter(Boolean).join(" · ");
 }
-// Where a job stands in the core ledger.
+// What a waiting job waits for on one host, as its latest look found it
+// (reservations.rs `WaitReason`).
+const waitPhrases = {
+  Paused: () => "until builds resumes",
+  Cores: step => "for " + step.cores + " cores",
+  Memory: (step, look) => "for " + bytes(look.adds) + " of memory",
+  Windows: () => "for the windows",
+  Gradle: () => "for the Gradle lock",
+  Device: () => "for a simulator device",
+  Line: () => "behind a job ahead of it",
+  Lock: () => "for a lock outside builds",
+};
+function waitPhrase(step, look) { return waitPhrases[look.reason](step, look); }
+function leftWords(look) { return bytes(look.left) + " left to book"; }
+// Where a job stands in the core ledger: for a waiting job, what it waits
+// for, in one phrase for all its hosts when the phrase is the same on each,
+// else host by host, with the memory left to book on a host it waits on for
+// memory.
 function stepWords(step) {
   if (step.state === "running") return "runs on " + step.cores + " cores of " + step.host;
-  return "waits " + step.minutes + "m for " + step.cores + " cores on " + step.hosts.join(" or ");
+  const waits = "waits " + step.minutes + "m";
+  const looks = step.looks;
+  if (!looks.length) return waits + " for its first look at " + step.hosts.join(" or ");
+  const phrases = looks.map(look => waitPhrase(step, look));
+  if (phrases.some(phrase => phrase !== phrases[0])) {
+    return waits + ": " + looks.map((look, at) => look.host + " " + phrases[at] + (look.reason === "Memory" ? " (" + leftWords(look) + ")" : "")).join(", ");
+  }
+  const reason = looks[0].reason;
+  if (reason === "Paused") return waits + " " + phrases[0];
+  const left = reason !== "Memory" ? "" : looks.length === 1 ? " (" + leftWords(looks[0]) + ")" : " (" + looks.map(look => leftWords(look) + " on " + look.host).join(", ") + ")";
+  return waits + " " + phrases[0] + " on " + looks.map(look => look.host).join(" or ") + left;
 }
 // Every job of the core ledger, those that wait first.
 function coresView() {

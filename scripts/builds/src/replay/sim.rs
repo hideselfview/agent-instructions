@@ -479,6 +479,8 @@ impl Sim<'_> {
                     memory: job.memory,
                     things: job.things,
                     hosts: job.hosts.clone(),
+                    // The replay's line counts its waits itself (`WaitClock`).
+                    looks: Vec::new(),
                 }
             })
             .collect();

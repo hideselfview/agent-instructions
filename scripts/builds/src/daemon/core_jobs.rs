@@ -1,6 +1,7 @@
 //! The jobs of the core ledger (reservations.rs) as the page shows them:
-//! each with the item's title, worktree and branch it is for, and whether it runs
-//! or waits for cores. The ledger is the one that `builds host list` reads.
+//! each with the item's title, worktree and branch it is for, and whether it
+//! runs or waits, and for a waiting job what its latest look found on each
+//! host. The ledger is the one that `builds host list` reads.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -9,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::fail;
 use crate::fail::Result;
-use crate::reservations::Ledger;
+use crate::reservations::{Ledger, Look};
 
 type Snapshot = std::result::Result<Vec<crate::lists::store::Loaded>, String>;
 
@@ -58,6 +59,9 @@ pub enum Step {
         hosts: Vec<String>,
         cores: u32,
         minutes: i64,
+        /// What its latest look found on each of its hosts, which the page
+        /// names; empty before its first look.
+        looks: Vec<Look>,
     },
 }
 
@@ -88,6 +92,7 @@ pub fn jobs(ledger: &Ledger, running: &Running, now: u128) -> Vec<CoreJob> {
             hosts: waiter.hosts.clone(),
             cores: waiter.cores,
             minutes: (now.saturating_sub(waiter.joined) / 60_000_000_000) as i64,
+            looks: waiter.looks.clone(),
         },
     });
     let running = ledger.reserved.iter().map(|held| CoreJob {

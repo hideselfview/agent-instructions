@@ -1,9 +1,11 @@
 use super::*;
+use crate::reservations::WaitReason;
 use crate::testing::Scratch;
 
 /// A job that waits and a job that runs, both for one worktree, come out
-/// with their builder, the waiting one first with how long it waited and
-/// what it asks, the running one with its host and cores.
+/// with their builder, the waiting one first with how long it waited, what
+/// it asks and what its latest look found on each host, the running one with
+/// its host and cores.
 #[test]
 fn a_waiting_job_and_a_running_job_name_their_builder_and_their_step() {
     let scratch = Scratch::new("core-jobs");
@@ -15,7 +17,7 @@ fn a_waiting_job_and_a_running_job_name_their_builder_and_their_step() {
     let joined = now - 3 * 60_000_000_000;
     std::fs::write(
         dir.join(format!("waiting.{joined:040}.{pid}.0")),
-        "normal\txcodebuild\t4\t2097152000\t0\t0\t\tbae's mac-1, step test\t/d/side-25\tm1,m2\n",
+        "normal\txcodebuild\t4\t2097152000\t0\t0\t\tbae's mac-1, step test\t/d/side-25\tm1,m2\tm1:memory:6442450944:1395864371,m2:cores:2097152000:9000000000\n",
     )
     .unwrap();
     let held = crate::reservations::Held {
@@ -53,7 +55,21 @@ fn a_waiting_job_and_a_running_job_name_their_builder_and_their_step() {
             Step::Waiting {
                 hosts: vec!["m1".into(), "m2".into()],
                 cores: 4,
-                minutes: 3
+                minutes: 3,
+                looks: vec![
+                    Look {
+                        host: "m1".into(),
+                        reason: WaitReason::Memory,
+                        adds: 6_442_450_944,
+                        left: 1_395_864_371,
+                    },
+                    Look {
+                        host: "m2".into(),
+                        reason: WaitReason::Cores,
+                        adds: 2_097_152_000,
+                        left: 9_000_000_000,
+                    },
+                ],
             },
             Step::Running {
                 host: "m1".into(),

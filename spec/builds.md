@@ -903,10 +903,20 @@ The spec uses these words:
 - The dashboard, at http://127.0.0.1:7787/, shows the hosts' load and disk, each
   repo's lanes and worktrees, and the lists. A lane card names the title of the
   item, worktree and branch of the build that holds a checkout and says whether
-  its step runs or waits for cores, and a list names every job of the core
-  ledger, those that wait for cores first, with the same fields, the cores it
-  asks for or holds, and for a waiting job the hosts that can take it and how
-  long it has waited. Its buttons that change state work only from this Mac.
+  its step runs or waits, and a list names every job of the core ledger, those
+  that wait first, with the same fields, the cores it holds, and for a waiting
+  job how long it has waited and what it waits for on each host that can take
+  it. A waiting job's record in the core ledger carries, for each of its hosts,
+  the reason its latest look found (as for the wait records above), the memory
+  it would add there and the memory the host had left to book; the job rewrites
+  the record when one of these changes, and leaves it as it is after a look that
+  changes none. The dashboard names each host's reason with its figures: "waits
+  4m for 2 cores on m1", "waits 4m for 6.0G of memory on m1 (1.3G left to
+  book)", and for the other reasons "for the windows", "for the Gradle lock",
+  "for a simulator device", "behind a job ahead of it", "for a lock outside
+  builds" and "until builds resumes". When the reasons differ by host, it names
+  each host's: "waits 4m: m1 for 6.0G of memory (1.3G left to book), local for 2
+  cores". Its buttons that change state work only from this Mac.
 
 ## Disk
 

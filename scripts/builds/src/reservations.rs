@@ -789,16 +789,28 @@ fn added(waits: Vec<Waited>, more: Vec<Waited>) -> Vec<Waited> {
 /// The waits that a record's field <text> lists, each `host:reason:ms`,
 /// comma-separated (`Held::record`); None for text that is not such a list.
 fn waits_in(text: &str) -> Option<Vec<Waited>> {
+    entries_in(text, |parts| {
+        Some(Waited {
+            host: parts.next()?.to_string(),
+            reason: WaitReason::parse(parts.next()?)?,
+            ms: parts.next()?.parse().ok()?,
+        })
+    })
+}
+
+/// What <read> makes of each entry of a record's field <text>: its entries
+/// comma-separated, each one's parts colon-separated. None when <read> makes
+/// nothing of an entry or leaves a part of it unread.
+fn entries_in<T>(
+    text: &str,
+    read: impl Fn(&mut std::str::Split<'_, char>) -> Option<T>,
+) -> Option<Vec<T>> {
     text.split(',')
-        .filter(|wait| !wait.is_empty())
-        .map(|wait| {
-            let mut parts = wait.split(':');
-            let waited = Waited {
-                host: parts.next()?.to_string(),
-                reason: WaitReason::parse(parts.next()?)?,
-                ms: parts.next()?.parse().ok()?,
-            };
-            parts.next().is_none().then_some(waited)
+        .filter(|entry| !entry.is_empty())
+        .map(|entry| {
+            let mut parts = entry.split(':');
+            let found = read(&mut parts)?;
+            parts.next().is_none().then_some(found)
         })
         .collect()
 }
@@ -1011,7 +1023,7 @@ impl Reservation {
         }));
         std::fs::write(
             path,
-            format!("normal\txcodebuild\t1\t0\t0\t0\t{window}\ta window step\t\t{host}\n"),
+            format!("normal\txcodebuild\t1\t0\t0\t0\t{window}\ta window step\t\t{host}\t\n"),
         )
         .unwrap();
     }
@@ -1173,6 +1185,45 @@ impl Suspended {
 /// A job's record while it waits; dropping it deletes the file.
 struct Waiting {
     path: PathBuf,
+    /// The record's fields before its looks, each followed by its tab.
+    head: String,
+    /// The looks the record lists now.
+    looks: Vec<Look>,
+}
+
+impl Waiting {
+    /// Writes the record of a job that has not looked yet: <head>, then no
+    /// looks.
+    fn write(path: PathBuf, head: String) -> Result<Waiting> {
+        crate::whole_file::write(&path, format!("{head}\n"))?;
+        Ok(Waiting {
+            path,
+            head,
+            looks: Vec::new(),
+        })
+    }
+
+    /// Makes the record list <looks>, and leaves it as it is when it lists
+    /// them already. The caller holds the ledger's lock, under which every
+    /// reader reads the record, so the write rewrites the file in place: a
+    /// whole-file write renames a new file onto it, which changes the
+    /// ledger's folder and so wakes every waiting job (lock_wake.rs
+    /// `Change`), and each would look again, read its hosts' memory and
+    /// find figures that moved.
+    fn rewrite(&mut self, looks: Vec<Look>) -> Result<()> {
+        if looks == self.looks {
+            return Ok(());
+        }
+        let text = format!("{}{}\n", self.head, looks_text(&looks));
+        std::fs::OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(&self.path)
+            .and_then(|mut file| std::io::Write::write_all(&mut file, text.as_bytes()))
+            .context(|| format!("rewriting {}", self.path.display()))?;
+        self.looks = looks;
+        Ok(())
+    }
 }
 
 impl Drop for Waiting {
@@ -1418,6 +1469,49 @@ impl Held {
     }
 }
 
+/// What a waiting job's latest look found on one of its hosts: why it waits
+/// there (`HostNow::why_waits`), the memory it would add to what is booked
+/// there, its device's with its own, and the memory the host had left to
+/// book.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Look {
+    pub host: String,
+    pub reason: WaitReason,
+    pub adds: u64,
+    pub left: u64,
+}
+
+/// The text of <looks> in a waiting job's record: each `host:reason:adds:left`,
+/// comma-separated.
+fn looks_text(looks: &[Look]) -> String {
+    looks
+        .iter()
+        .map(|look| {
+            format!(
+                "{}:{}:{}:{}",
+                look.host,
+                look.reason.word(),
+                look.adds,
+                look.left
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// The looks that a record's field <text> lists (`looks_text`); None for
+/// text that is not such a list.
+fn looks_in(text: &str) -> Option<Vec<Look>> {
+    entries_in(text, |parts| {
+        Some(Look {
+            host: parts.next()?.to_string(),
+            reason: WaitReason::parse(parts.next()?)?,
+            adds: parts.next()?.parse().ok()?,
+            left: parts.next()?.parse().ok()?,
+        })
+    })
+}
+
 /// A job that waits in the ledger.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Waiter {
@@ -1438,6 +1532,9 @@ pub struct Waiter {
     pub things: Things,
     /// The hosts that can take it.
     pub hosts: Vec<String>,
+    /// What its latest look found on each of its hosts, in the order of
+    /// <hosts>; empty before its first look.
+    pub looks: Vec<Look>,
 }
 
 impl Waiter {
@@ -1860,14 +1957,16 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
                     what,
                     worktree,
                     hosts,
+                    looks,
                 ],
             ) => {
-                let (Some(job), Some(priority), Ok(cores), Ok(memory), Some(window)) = (
+                let (Some(job), Some(priority), Ok(cores), Ok(memory), Some(window), Some(looks)) = (
                     Job::parse(job),
                     Priority::parse(priority),
                     cores.parse(),
                     memory.parse(),
                     parse_window(window),
+                    looks_in(looks),
                 ) else {
                     fail!("{} is not a waiting job: {text:?}", path.display());
                 };
@@ -1887,6 +1986,7 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
                     what: what.to_string(),
                     worktree: (!worktree.is_empty()).then(|| worktree.to_string()),
                     hosts: hosts.split(',').map(str::to_string).collect(),
+                    looks,
                 });
             }
             _ => fail!("{} is no record of the ledger: {text:?}", path.display()),
@@ -2265,6 +2365,27 @@ impl<'a> HostNow<'a> {
             WaitReason::Line
         } else {
             WaitReason::Lock
+        }
+    }
+
+    /// What a look there finds for a job that asks for <need> and waits
+    /// there for <reason>: the memory it would add to what is booked there,
+    /// with the device it would take, and the memory left to book.
+    fn look(&self, need: Need, reason: WaitReason) -> Look {
+        let device = self.device_for(need);
+        let booked = self.booked(&[]);
+        let with = self.booked(&[Load {
+            memory: need.memory,
+            devices: device.as_slice(),
+            gradle: need.things.gradle,
+        }]);
+        Look {
+            host: self.name().to_owned(),
+            reason,
+            // A job that takes an idle device books the device's running
+            // size in place of what its processes use now, which may be more.
+            adds: with.saturating_sub(booked),
+            left: self.memory.measured.bookable().saturating_sub(booked),
         }
     }
 
@@ -3541,10 +3662,12 @@ fn reserve_stopping_within<C: Claim>(
         .map(|host| host.host.as_str())
         .collect();
     let flag = |on: bool| if on { "1" } else { "0" };
-    crate::whole_file::write(
-        &waiting,
+    // Deleted unless the job takes its reservation: a failure on the way
+    // leaves no file of a job that waits for nothing.
+    let mut pending = Waiting::write(
+        waiting,
         format!(
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t",
             request.standing.priority.word(),
             request.job.word(),
             request.cores(),
@@ -3557,9 +3680,6 @@ fn reserve_stopping_within<C: Claim>(
             hosts.join(",")
         ),
     )?;
-    // Deleted unless the job takes its reservation: a failure on the way
-    // leaves no file of a job that waits for nothing.
-    let pending = Waiting { path: waiting };
     let mut said: Option<i64> = None;
     // Whether the last line said that builds is paused.
     let mut said_paused = false;
@@ -3671,6 +3791,12 @@ fn reserve_stopping_within<C: Claim>(
                     reasons,
                     shut_down,
                 } => {
+                    pending.rewrite(
+                        now.iter()
+                            .zip(&reasons)
+                            .map(|(host, (_, reason))| host.look(request.need(), *reason))
+                            .collect(),
+                    )?;
                     clock.look(looked_ms, reasons);
                     shutting = hold_to_shut_down(places, &dir, ask, &shut_down, &mut noted_leases)?;
                     let now_seconds = crate::job_claim::now_nanos() as i64 / 1_000_000_000;

@@ -255,6 +255,7 @@ fn a_lane_with_a_running_build_says_whose_it_is_and_what_runs() {
                 hosts: vec!["m1".into()],
                 cores: 4,
                 minutes: 3,
+                looks: Vec::new(),
             },
         },
     ];
@@ -278,6 +279,7 @@ fn a_lane_with_a_running_build_says_whose_it_is_and_what_runs() {
                 hosts: vec!["m1".into()],
                 cores: 4,
                 minutes: 3,
+                looks: Vec::new(),
             })),
             branch: None,
             run: Some(RunTimes {
