@@ -72,6 +72,9 @@ pub enum FindingKind {
     Claim,
     /// A process with a lot of CPU time that looks stuck.
     Busy,
+    /// A host refused a session on a shared ssh connection
+    /// (ssh_sessions.rs).
+    Ssh,
     /// A build host that refuses work, lacks something builds sets up
     /// there, or shows a system alert in front of every app.
     Host,

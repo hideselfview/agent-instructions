@@ -248,6 +248,7 @@ mod sizes;
 mod sleeps;
 mod spotlight;
 mod sql_shape;
+mod ssh_sessions;
 mod status;
 mod step_failure;
 mod step_meter;

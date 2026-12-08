@@ -565,8 +565,8 @@ fn a_script_at_the_terminal_runs_on_the_host() {
     assert!(message.starts_with("sudo on host m1 failed"), "{message}");
 }
 
-/// Every ssh command, and the ssh that git runs, shares one master connection
-/// per host, whose socket is in a folder only the person can use.
+/// Every ssh command, and the ssh that git runs, shares the host's first master
+/// connection, whose socket is in a folder only the person can use.
 #[test]
 fn every_ssh_command_shares_the_hosts_master_connection() {
     let scratch = Scratch::new("host-master");
@@ -742,4 +742,24 @@ fn a_command_line_that_would_fill_the_masters_socket_runs_on_a_connection_of_its
     assert_eq!(control_path(&command), "none");
     let command = ssh.command("user@m1", "true", Terminal::None).unwrap();
     assert!(control_path(&command).ends_with("/%C"));
+}
+
+#[test]
+fn the_ninth_command_to_a_host_runs_on_a_second_master_connection() {
+    let scratch = Scratch::new("host-second-master");
+    // The real system, whose scripts are short enough for the shared master
+    // (`REQUEST_LIMIT`), which a stand-in's are not always.
+    let ssh = crate::system::System::Real.ssh(&scratch.dir);
+    let masters = scratch.dir.join(".builds-ssh");
+    std::fs::create_dir_all(&masters).unwrap();
+    crate::ssh_sessions::record_limit(&masters, "u@m1", 10).unwrap();
+    let commands: Vec<Command> = (0..9)
+        .map(|_| ssh.command("u@m1", "true", Terminal::None).unwrap())
+        .collect();
+    let on_first = commands
+        .iter()
+        .filter(|command| control_path(command).ends_with("/%C"))
+        .count();
+    assert_eq!(on_first, 8);
+    assert!(control_path(&commands[8]).ends_with("/%C-1"));
 }

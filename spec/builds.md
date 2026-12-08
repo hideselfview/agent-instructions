@@ -248,6 +248,17 @@ The spec uses these words:
   own, not through the host's shared connection, because the shared connection's
   socket cannot take a longer request together with the command's stdin, stdout
   and stderr.
+- builds keeps the sessions it opens on a host's shared ssh connections under
+  the host's limit (`MaxSessions` in its sshd, 10 when its configuration says
+  nothing), so the host refuses none and no command falls back to a connection
+  of its own. It counts the sessions of all its processes, and opens another
+  shared connection to the host (up to 4) once a connection has the limit minus
+  2 sessions open, which leaves 2 for git and rsync. A command that finds every
+  connection full waits for a session to end. A shared connection that has no
+  command on it for 10 minutes ends. builds reads the limit once from the host's
+  `sshd -T` and records it, and takes 10 where that command is not allowed.
+  `builds health` reports a refused session as an ssh finding of its own, not as
+  part of its busy-process line.
 - builds installs the Rust toolchain a checkout pins before cargo runs on any
   host.
 - Each step of an app build books the cores that 4 of every 5 of the last 20

@@ -338,6 +338,7 @@ fn a_host_that_was_not_read_gives_the_reason_and_no_process_findings() {
                     None,
                 ),
                 placement_diagnostic: None,
+                ssh_refused: None,
                 wedged: None,
             }),
         },
@@ -434,6 +435,7 @@ fn a_wedged_fseventsd_replaces_its_busy_finding() {
         read: HostRead::Activity(ProcessActivity {
             busy: judge("local", &rows, &HashMap::new(), &sampling(), None),
             placement_diagnostic: None,
+            ssh_refused: None,
             wedged: wedged("local", &rows, 0, &sampling()),
         }),
     }];
@@ -702,5 +704,30 @@ fn an_app_in_a_remote_hosts_builds_root_is_a_steps_process() {
             "builds step's process (bae/builds-mac-1)",
             "builds step's process (bae/ios-1)"
         ]
+    );
+}
+
+#[test]
+fn a_refused_ssh_session_is_an_ssh_finding_and_no_busy_line() {
+    let hosts = vec![HostBusy {
+        host: "m1".into(),
+        read: HostRead::Activity(ProcessActivity {
+            busy: Vec::new(),
+            placement_diagnostic: None,
+            ssh_refused: Some(
+                "mux_client_request_session: session request failed: Session open refused by peer"
+                    .into(),
+            ),
+            wedged: None,
+        }),
+    }];
+    let found = findings(&hosts);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].kind, FindingKind::Ssh);
+    assert!(
+        found[0]
+            .advice
+            .text
+            .starts_with("ssh to m1: the host refused a session")
     );
 }

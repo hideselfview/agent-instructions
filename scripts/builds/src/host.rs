@@ -95,9 +95,11 @@ impl Ssh {
     /// The options every connection takes: never ask for a password, give
     /// up on a host that does not answer, and share the host's master
     /// connection, which stays up `MASTER_IDLE_SECONDS` after the last
-    /// command. A master whose host stopped answering ends within a minute
+    /// command. <master> says which of the host's master connections
+    /// (ssh_sessions.rs), or None for a connection of the command's own.
+    /// A master whose host stopped answering ends within a minute
     /// (`ALIVE_SECONDS`), failing the commands waiting on it with status 255.
-    fn options(&self, shared: bool) -> Result<[String; 14]> {
+    fn options(&self, master: Option<usize>) -> Result<[String; 14]> {
         std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700)
             .create(&self.masters)
             .context(|| format!("making the folder {}", self.masters.display()))?;
@@ -117,10 +119,12 @@ impl Ssh {
             "-o".to_string(),
             // ssh takes the first value an option gets, so `none` here is
             // the one that counts.
-            if shared {
-                format!("ControlPath={}/%C", self.masters.display())
-            } else {
-                "ControlPath=none".to_string()
+            match master {
+                Some(master) => format!(
+                    "ControlPath={}",
+                    crate::ssh_sessions::control_path(&self.masters, master)
+                ),
+                None => "ControlPath=none".to_string(),
             },
         ])
     }
@@ -132,13 +136,65 @@ impl Ssh {
     /// its own, not through the host's master (`REQUEST_LIMIT` says why).
     pub fn command(&self, target: &str, script: &str, terminal: Terminal) -> Result<Command> {
         let line = format!("sh -c {}", sh_quote(&self.system.script(script)));
+        let slot = if line.len() <= REQUEST_LIMIT {
+            Some(self.claim_session(target)?)
+        } else {
+            None
+        };
         let mut command = self.system.command(Program::Ssh)?;
-        command.args(self.options(line.len() <= REQUEST_LIMIT)?);
+        command.args(self.options(slot.as_ref().map(|slot| slot.master))?);
         if terminal == Terminal::Person {
             command.arg("-t");
         }
         command.arg(target).arg(line);
+        if let Some(slot) = slot {
+            slot.keep_for(&mut command);
+        }
         Ok(command)
+    }
+
+    /// A session slot on the first master to <target> with room, which the
+    /// command that takes it holds until it ends (ssh_sessions.rs).
+    fn claim_session(&self, target: &str) -> Result<crate::ssh_sessions::Slot> {
+        // Makes the masters' folder, which the slot files are in.
+        self.options(None)?;
+        let limit = self.session_limit(target)?;
+        crate::ssh_sessions::claim(&self.masters, target, limit)
+    }
+
+    /// How many sessions the host at <target> allows on one connection: the
+    /// `MaxSessions` its `sshd -T` prints, read once and recorded, or the
+    /// default where that command is not allowed. A host that does not answer
+    /// has its default taken and nothing recorded, so the next process asks
+    /// again; this process asks once.
+    fn session_limit(&self, target: &str) -> Result<usize> {
+        use crate::ssh_sessions::{DEFAULT_LIMIT, parse_limit, record_limit, recorded_limit};
+        static UNREACHABLE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+        if let Some(limit) = recorded_limit(&self.masters, target) {
+            return Ok(limit);
+        }
+        let mut unreachable = UNREACHABLE.lock().expect("the list does not panic");
+        if unreachable.iter().any(|asked| asked == target) {
+            return Ok(DEFAULT_LIMIT);
+        }
+        let mut command = self.system.command(Program::Ssh)?;
+        command
+            .args(self.options(None)?)
+            .arg(target)
+            .arg(format!(
+                "sh -c {}",
+                sh_quote(&self.system.script("/usr/sbin/sshd -T 2>/dev/null"))
+            ))
+            .stdin(Stdio::null());
+        let output = command_output(command, &format!("reading the sessions {target} allows"))
+            .map_err(Fail::Message)?;
+        if output.status.code() == Some(255) {
+            unreachable.push(target.to_string());
+            return Ok(DEFAULT_LIMIT);
+        }
+        let limit = parse_limit(&String::from_utf8_lossy(&output.stdout)).unwrap_or(DEFAULT_LIMIT);
+        record_limit(&self.masters, target, limit)?;
+        Ok(limit)
     }
 
     /// What git runs for `ssh` when it pushes to `<target>:<path>`.
@@ -146,7 +202,7 @@ impl Ssh {
         Ok(format!(
             "{} {}",
             sh_quote(&self.system.path(Program::Ssh)?.to_string_lossy()),
-            self.options(true)?.join(" ")
+            self.options(Some(0))?.join(" ")
         ))
     }
 }

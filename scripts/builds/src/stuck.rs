@@ -467,6 +467,9 @@ pub struct ProcessActivity {
     pub busy: Vec<Busy>,
     /// A lookup diagnostic beside usable activity.
     pub placement_diagnostic: Option<String>,
+    /// The lines ssh printed when a host refused a session on a shared
+    /// connection (ssh_sessions.rs), which are no part of the diagnostic.
+    pub ssh_refused: Option<String>,
     /// Set on this Mac only, the one host whose fseventsd health can ask.
     pub wedged: Option<Wedged>,
 }
@@ -513,12 +516,16 @@ fn live_starts(ssh: &Ssh, host: &Host) -> Result<HashMap<i32, i64>, String> {
         .collect())
 }
 
+/// What lsof on a host found: the working folders, any diagnostic beside those
+/// rows, and the lines ssh printed when the host refused a session.
+struct Folders {
+    folders: HashMap<i32, String>,
+    diagnostic: Option<String>,
+    ssh_refused: Option<String>,
+}
+
 /// The working folders found by lsof and any diagnostic beside those rows.
-fn folders_on(
-    ssh: &Ssh,
-    host: &Host,
-    pids: &[i32],
-) -> Result<(HashMap<i32, String>, Option<String>), String> {
+fn folders_on(ssh: &Ssh, host: &Host, pids: &[i32]) -> Result<Folders, String> {
     let list: Vec<String> = pids.iter().map(|pid| pid.to_string()).collect();
     let what = format!("lsof on {}", crate::host::place(&host.name));
     let output = command_output(
@@ -534,16 +541,28 @@ fn folders_on(
     let folders = parse_lsof(&String::from_utf8_lossy(&output.stdout));
     let stderr = String::from_utf8_lossy(&output.stderr);
     let stderr = stderr.trim();
-    let diagnostic = (!stderr.is_empty()).then(|| format!("{what} wrote: {stderr}"));
+    let (refused, rest): (Vec<&str>, Vec<&str>) = stderr
+        .lines()
+        .partition(|line| line.contains(crate::ssh_sessions::REFUSED));
+    let rest = rest.join("\n");
+    let diagnostic = (!rest.trim().is_empty()).then(|| format!("{what} wrote: {}", rest.trim()));
     if output.status.success()
         || (output.status.code() == Some(1) && (diagnostic.is_none() || !folders.is_empty()))
     {
-        return Ok((folders, diagnostic));
+        return Ok(Folders {
+            folders,
+            diagnostic,
+            ssh_refused: (!refused.is_empty()).then(|| refused.join("; ")),
+        });
     }
     Err(format!(
         "{what} failed ({}){}",
         output.status,
-        diagnostic.map_or_else(String::new, |said| format!(". {said}"))
+        if stderr.is_empty() {
+            String::new()
+        } else {
+            format!(". {what} wrote: {stderr}")
+        }
     ))
 }
 
@@ -609,12 +628,18 @@ fn read_activity(
     let mut rows = Cow::Borrowed(scan.rows.as_slice());
     let pids = pids_to_place(&rows, scan.uid);
     let mut placement_diagnostic = None;
+    let mut ssh_refused = None;
     let cwds = if pids.is_empty() {
         HashMap::new()
     } else {
         match &host.target {
             Some(_) => {
-                let (cwds, diagnostic) = folders_on(ssh, host, &pids)?;
+                let Folders {
+                    folders: cwds,
+                    diagnostic,
+                    ssh_refused: refused,
+                } = folders_on(ssh, host, &pids)?;
+                ssh_refused = refused;
                 let unplaced: HashSet<_> = pids
                     .iter()
                     .copied()
@@ -689,6 +714,7 @@ fn read_activity(
     Ok(ProcessActivity {
         busy: judge(&host.name, &rows, &cwds, sampling, dashboard),
         placement_diagnostic,
+        ssh_refused,
         wedged,
     })
 }
@@ -700,6 +726,19 @@ pub fn findings(hosts: &[HostBusy]) -> Vec<Finding> {
     let same =
         |advice: Advice, identity: String| Finding::identified(FindingKind::Busy, advice, identity);
     for host in hosts {
+        if let Ok(ProcessActivity {
+            ssh_refused: Some(said),
+            ..
+        }) = host.activity()
+        {
+            out.push(Finding::new(
+                FindingKind::Ssh,
+                Advice::said(format!(
+                    "ssh to {}: the host refused a session on a shared connection, though builds keeps its sessions under the limit it read for that host. ssh said: {said}",
+                    host.host
+                )),
+            ));
+        }
         if let Some(error) = host.placement_diagnostic() {
             out.push(said(Advice::said(format!(
                 "busy processes on {}: {error}",
