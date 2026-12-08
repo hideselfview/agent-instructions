@@ -1184,6 +1184,42 @@ fn project_json(
     }
 }
 
+/// What tells whether the records `dashboard_json_at` reads changed: in each
+/// store, by project, the last row of each table whose runs it counts (the
+/// hook runs, the app builds' runs and the cargo runs; each run's other rows
+/// come in the same write). Those tables only ever take new rows. Err when
+/// the stores cannot be listed or a database cannot be read.
+pub type DashboardMark = std::result::Result<Vec<(String, [Option<i64>; 3])>, String>;
+
+/// The `DashboardMark` of the stores now.
+pub fn dashboard_mark(places: &crate::places::Places) -> DashboardMark {
+    let stores = crate::lists::store::stores(places).map_err(|error| error.text())?;
+    stores
+        .iter()
+        .map(|store| {
+            let path = store.database();
+            let last = match open_for_reading(&path).map_err(|error| error.text())? {
+                None => [None; 3],
+                Some(conn) => {
+                    let mut last = [None; 3];
+                    for (at, table) in ["hook_runs", "app_build_runs", "builds_cargo_runs"]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        last[at] = conn
+                            .query_row(&format!("SELECT MAX(rowid) FROM {table}"), [], |row| {
+                                row.get(0)
+                            })
+                            .map_err(|error| format!("reading {}: {error}", path.display()))?;
+                    }
+                    last
+                }
+            };
+            Ok((store.project.clone(), last))
+        })
+        .collect()
+}
+
 /// The dashboard's hooks for every project with a store, as JSON: `{"projects":
 /// [...]}`, or `{"error"}` when the stores' folder can't be listed, as of <now>
 /// (seconds since 1970): only runs that started in the 12 hours before it

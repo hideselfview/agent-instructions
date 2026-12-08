@@ -325,6 +325,36 @@ fn the_feeds_own_reads_change_no_database_and_a_write_does() {
     );
 }
 
+/// A write to a store that records no run leaves the mark of the hook runs'
+/// figures as it was, so the feed builds them again only for a new run.
+#[test]
+fn a_write_that_records_no_run_leaves_the_figures_mark() {
+    let scratch = Scratch::new("daemon-hooks-mark");
+    let places = scratch.places();
+    let store = make_store(&places, &["bae"]);
+    let before = crate::hook_stats::dashboard_mark(&places);
+    assert!(before.is_ok(), "{before:?}");
+    store.write(&stamp(NOON), "touch", |_| Ok(())).unwrap();
+    assert_eq!(crate::hook_stats::dashboard_mark(&places), before);
+    crate::hook_stats::record(
+        &store.dir.join(crate::hook_stats::DATABASE),
+        &crate::hook_stats::Run {
+            at: NOON,
+            repo: "demo".into(),
+            worktree: "/d/demo".into(),
+            branch: None,
+            base: None,
+            passed: true,
+            plan_ms: 1,
+            total_ms: 5,
+            files: vec![],
+            checks: vec![],
+        },
+    )
+    .unwrap();
+    assert_ne!(crate::hook_stats::dashboard_mark(&places), before);
+}
+
 #[test]
 fn a_recorded_hook_run_reaches_the_feeds_hooks_json_and_moves_no_version() {
     use crate::hook_stats::{CheckRecord, DATABASE, Outcome, Run, record};

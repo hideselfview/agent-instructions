@@ -86,6 +86,8 @@ pub struct Feed {
     /// The minute (seconds since 1970 over 60) the hook runs' JSON was built
     /// in.
     hooks_minute: AtomicI64,
+    /// What the records of the hook runs' JSON were when it was built.
+    hooks_mark: Mutex<crate::hook_stats::DashboardMark>,
     /// The time now, in seconds since 1970, at which the hook runs' 12-hour
     /// window ends and from which the integrity checks are paced; the wall
     /// clock, except in a test that sets it.
@@ -132,6 +134,9 @@ impl Feed {
         report_snapshot_fault(&snapshot);
         let progress = Progress::read(&places, &snapshot);
         let now = clock();
+        // Read before the figures, so a run recorded between the two moves
+        // the mark the next read compares with.
+        let hooks_mark = crate::hook_stats::dashboard_mark(&places);
         let feed = Arc::new(Feed {
             current: Mutex::new(Readings {
                 version: 1,
@@ -140,6 +145,7 @@ impl Feed {
             }),
             hooks: Mutex::new(Arc::new(crate::hook_stats::dashboard_json_at(&places, now))),
             hooks_minute: AtomicI64::new(now.div_euclid(60)),
+            hooks_mark: Mutex::new(hooks_mark),
             clock,
             watches: Mutex::new(watches),
             integrity: Mutex::new(BTreeMap::new()),
@@ -346,7 +352,16 @@ impl Feed {
                 current.progress = Arc::new(read);
             }
         }
-        if changed || moved || new_minute {
+        // The figures count runs of a window that ends now, from records
+        // that a commit of other rows leaves as they were.
+        let records_moved = moved && {
+            let mark = crate::hook_stats::dashboard_mark(&self.places);
+            let mut held = self.hooks_mark.lock().expect("no panic holding it");
+            let differs = *held != mark;
+            *held = mark;
+            differs
+        };
+        if changed || records_moved || new_minute {
             let hooks = crate::hook_stats::dashboard_json_at(&self.places, now);
             changed |= replace_if_changed(&self.hooks, hooks);
         }
