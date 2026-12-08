@@ -29,22 +29,12 @@ pub const VARIABLE: &str = "BUILDS_CARGO_PATCHES";
 /// The values of <args>' `--config` arguments, before any `--`, that set a
 /// key under `patch.`, in their order.
 pub fn of_args(args: &[String]) -> Vec<String> {
-    let mut patches = Vec::new();
-    let mut words = args.iter().take_while(|arg| *arg != "--");
-    while let Some(word) = words.next() {
-        let value = match word.strip_prefix("--config=") {
-            Some(value) => value,
-            None if word == "--config" => match words.next() {
-                Some(value) => value.as_str(),
-                None => break,
-            },
-            None => continue,
-        };
-        if value.trim_start().starts_with("patch.") {
-            patches.push(value.to_string());
-        }
-    }
-    patches
+    crate::cargo_run::flag_values(args, "--config")
+        .into_iter()
+        .flatten()
+        .filter(|value| value.trim_start().starts_with("patch."))
+        .map(str::to_string)
+        .collect()
 }
 
 /// The variable that gives the programs a run in the checkout at <top>

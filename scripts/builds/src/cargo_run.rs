@@ -993,23 +993,13 @@ impl MessageFormat {
     /// `short`) fails, since cargo would then report no unit for builds to
     /// record, and cargo refuses two kinds of format.
     fn of(args: &[String], flag: &str) -> Result<MessageFormat> {
-        let mut named = false;
-        let mut kinds = Vec::new();
-        let mut given = args.iter().take_while(|arg| *arg != "--");
-        while let Some(arg) = given.next() {
-            let value = if arg == flag {
-                given.next().map(String::as_str)
-            } else if let Some(value) = arg
-                .strip_prefix(flag)
-                .and_then(|rest| rest.strip_prefix('='))
-            {
-                Some(value)
-            } else {
-                continue;
-            };
-            named = true;
-            kinds.extend(value.into_iter().flat_map(|value| value.split(',')));
-        }
+        let values = flag_values(args, flag);
+        let named = !values.is_empty();
+        let kinds: Vec<&str> = values
+            .into_iter()
+            .flatten()
+            .flat_map(|value| value.split(','))
+            .collect();
         if let Some(kind) = kinds
             .iter()
             .find(|kind| !kind.trim().to_ascii_lowercase().starts_with("json"))
@@ -1032,6 +1022,25 @@ impl MessageFormat {
             MessageFormat::Callers => None,
         }
     }
+}
+
+/// The value of each use of cargo's option <flag> in <args> before any
+/// `--`, as `<flag> <value>` or `<flag>=<value>`, in their order: None for
+/// a <flag> that ends the arguments with no value.
+pub fn flag_values<'a>(args: &'a [String], flag: &str) -> Vec<Option<&'a str>> {
+    let mut values = Vec::new();
+    let mut given = args.iter().take_while(|arg| *arg != "--");
+    while let Some(arg) = given.next() {
+        if arg == flag {
+            values.push(given.next().map(String::as_str));
+        } else if let Some(value) = arg
+            .strip_prefix(flag)
+            .and_then(|rest| rest.strip_prefix('='))
+        {
+            values.push(Some(value));
+        }
+    }
+    values
 }
 
 /// Runs cargo here, with the recorder reading its output and <watch> each
