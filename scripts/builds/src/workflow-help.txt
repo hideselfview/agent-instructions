@@ -420,17 +420,14 @@ HANDOFF, AUDITS AND FLAKY TESTS
 
 DISPATCH
 
-The coordinator's job is to keep work moving and to improve how it runs: while
+The coordinator's job is to keep work moving: while
 the queue holds work, every build host is busy, and each item goes from its
 start to its landing in its usual time. Each host's cores are its capacity,
 and every cargo run and app build step reserves some of them (`builds help`,
 CORES), so `builds host list` shows how many are reserved and what waits;
 waiting jobs take freed cores by priority (the person's builds, then items
 placed first, then the rest) and then by arrival, and no running job stops for
-another. When work does not move or a measure is far from its usual value, the
-coordinator finds the cause in the records and fixes it in the same turn,
-itself or through an agent (HEALTH CHECK). Watching and explaining are not its
-job.
+another. It proposes an improvement only on evidence (HEALTH CHECK).
 
 Each health check, and each time an agent ends:
   - See what runs: `builds agent list` (each agent, its item, its context),
@@ -753,8 +750,9 @@ while only its numbers move, a line about a Mac's room, CPU use or boot waits
 is the same while it says that of the same Mac, and a line that comes back
 after it went away is new again. The message has no other line of the report:
 run `builds health` to read the whole report when you need the rest. The
-message's last line says to find the cause of each far line from the records
-and fix it or start an agent on it. builds also sends the
+message's last line says in one sentence to keep work moving and to propose an
+improvement only for repeated waste whose cost and cause the records show.
+builds also sends the
 coordinator each implementing agent of the project that ends with items that
 did not land, however the agent was started: the agent's session, the items
 builds stopped, its worktree and its last message. While a project has work for
@@ -763,9 +761,29 @@ so. Each message of new lines and each ended agent is a check, and
 the coordinator acts on it as this section and DISPATCH say. A check that finds
 nothing the person must act on needs no message to them.
 
-The coordinator's job at a check is to find the cause of each line far from
-usual and fix it, itself or through an agent, and to improve how work runs,
-never only to watch and explain. Health prints, in this order:
+At a check, the coordinator keeps work moving: it starts ready work, unblocks
+stopped items and answers agents. It reads a far line to see whether it stops
+work that should move, and unblocks that work.
+
+It proposes an improvement only when the records show the same waste more than
+once, how much time it cost, and its cause, confirmed in the code or the logs.
+With any of those missing, it proposes nothing, and it never proposes a
+workaround for a cause it hasn't found.
+
+An improvement must not break what works. A change to admission or build
+placement runs through `builds replay` first (`builds help`, REPLAY, which runs
+the recorded jobs through builds' admission code on simulated hosts) and goes
+live only if it beats today's rule there. Any other change keeps its area's
+tests passing.
+
+When the cause lies in how a whole area works, such as admission, disk or build
+placement, or several findings share an area, the coordinator writes a plan in
+plans/ with its layers, not one-off items. A plan whose change the replay or
+the area's measurements prove better than today's rule goes ahead with no
+approval. A plan that rests on a choice no measurement settles goes to the
+person first, on the stack.
+
+Health prints, in this order:
   - The Macs: one line for each build Mac, every time: its load against its
     cores, its 15-minute load and the room that leaves, the cores builds has
     booked there, its memory pressure and free memory, its CPU use over the
@@ -805,27 +823,6 @@ never only to watch and explain. Health prints, in this order:
   no worktree or item holds are on the dashboard's Leftover work list, not in
   the report. `builds health --json` carries every finding whole.
 The dashboard draws none of it.
-
-Each line far from usual is a defect until the coordinator shows otherwise.
-The coordinator takes each far line at the check that brings it new, and
-anything else that a person who must keep work moving would question: a wait
-longer than the work it waits for, a worktree with no write for hours, a
-branch with many commits and no landing, a lane with many builds waiting. It
-reads the records behind the line (builds' run, step, hook and wait records,
-and the agents' logs), and the whole report with `builds health` when it needs
-the rest, until it can name the cause in one sentence from that evidence. Then,
-in the same turn, it fixes the cause itself, such as by starting work,
-unblocking it, batching it, resuming an agent, stopping one or adding capacity,
-or it queues an item that carries the evidence and starts an agent on it. A
-cause that the coordinator can name only by guessing, such as "cold caches" or
-"load", is not a cause, and an explanation of why something waits or runs long
-is not an action. The coordinator answers "nothing needs action" only for a
-line whose cause is already fixed or already has a running item.
-
-Beyond single lines, the coordinator looks at every check for work that
-repeats, waits or wastes the Macs, such as a checkout that builds the same
-commit again and again, and queues its fix: improving how work runs is part of
-its job at every check.
 
 The coordinator also runs the person's flowchart at every check: read each
 Mac's load average and available memory in the Macs lines of `builds health`,

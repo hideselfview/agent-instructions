@@ -816,10 +816,9 @@ The spec uses these words:
 
 ## Health and the dashboard
 
-- The coordinator's job at a health check is to find the cause of each line far
-  from usual and fix it, itself or through an agent, and to improve how work
-  runs, never only to watch and explain. `builds health` prints a report that
-  reads whole, in this order:
+- At a health check, the coordinator keeps work moving: it starts ready work,
+  unblocks stopped items and answers agents. `builds health` prints a report
+  that reads whole, in this order:
   1. The Macs: one line for each build Mac, printed every time, whatever is far
      from usual: its load against its cores (the 1-minute and the 15-minute load
      average) and the room the 15-minute load leaves (its cores less that load),
@@ -908,35 +907,30 @@ The spec uses these words:
   sends each coordinator whose session runs the far and needs-action lines that
   are new since its last report, each on one line, after a line that gives the
   time. Two lines end the message: one says `builds health` prints the full
-  report, and the last says "Find the cause of each far line from the records
-  and fix it or start an agent on it; an explanation is not an action." When no
-  line is new, builds sends nothing. A far line is the same line while only its
-  numbers move, a line about a Mac's room, CPU use or boot waits is the same
-  while it says that of the same Mac, a busy or wedged process is the same while
-  its host and pid stay, and a line that comes back after it went away is new
-  again. When a run fails, the dashboard shows why at its top until a later run
-  succeeds. While a project has open work for the coordinator outside the
-  backlog and no coordinator session runs, the dashboard's Waiting on you says
-  the project has no coordinator.
-- Each line far from usual is a defect until the coordinator shows otherwise.
-  The coordinator takes each far line at the check that brings it new, and
-  anything else that a person who must keep work moving would question (a wait
-  longer than the work it waits for, a worktree with no write for hours, a
-  branch with many commits and no landing, a lane with many builds waiting). It
-  reads the records behind the line (builds' run, step, hook and wait records,
-  and the agents' logs), and the whole report with `builds health` when it needs
-  the rest, until it can name the cause in one sentence from that evidence.
-  Then, in the same turn, it fixes the cause itself, such as by starting work,
-  unblocking it, batching it, resuming an agent, stopping one or adding
-  capacity, or it queues an item that carries the evidence and starts an agent
-  on it. A cause that the coordinator can name only by guessing, such as "cold
-  caches" or "load", is not a cause, and an explanation of why something waits
-  or runs long is not an action. The coordinator answers "nothing needs action"
-  only for a line whose cause is already fixed or already has a running item.
-- Beyond single lines, the coordinator looks at every check for work that
-  repeats, waits or wastes the Macs, such as a checkout that builds the same
-  commit again and again, and queues its fix: improving how work runs is part of
-  its job at every check.
+  report, and the last says "Keep work moving; propose an improvement only for
+  repeated waste whose cost and cause the records show." When no line is new,
+  builds sends nothing. A far line is the same line while only its numbers move,
+  a line about a Mac's room, CPU use or boot waits is the same while it says
+  that of the same Mac, a busy or wedged process is the same while its host and
+  pid stay, and a line that comes back after it went away is new again. When a
+  run fails, the dashboard shows why at its top until a later run succeeds.
+  While a project has open work for the coordinator outside the backlog and no
+  coordinator session runs, the dashboard's Waiting on you says the project has
+  no coordinator.
+- The coordinator reads a far line to see whether it stops work that should
+  move, and unblocks that work. It proposes an improvement only when the records
+  show the same waste more than once, how much time it cost, and its cause,
+  confirmed in the code or the logs. With any of those missing, it proposes
+  nothing, and it never proposes a workaround for a cause it has not found.
+- An improvement must not break what works. A change to admission or build
+  placement runs through `builds replay` first and goes live only if it beats
+  today's rule there. Any other change keeps its area's tests passing.
+- When the cause lies in how a whole area works, such as admission, disk or
+  build placement, or several findings share an area, the coordinator writes a
+  plan in plans/ with its layers, not one-off items. A plan whose change the
+  replay or the area's measurements prove better than today's rule goes ahead
+  with no approval. A plan that rests on a choice no measurement settles goes to
+  the person first, on the stack.
 - The dashboard draws none of the far, now and since lines.
   `builds health --json` carries them under `outcomes`, and every finding whole.
 - The dashboard, at http://127.0.0.1:7787/, shows the hosts' load and disk, each

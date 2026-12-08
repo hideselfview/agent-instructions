@@ -2572,8 +2572,8 @@ fn message(new: &[&crate::health_actions::Line], now: i64) -> String {
         .collect();
     format!(
         "`builds health` at {}\n{}\nRun `builds health` to read the full report.\n\
-         Find the cause of each far line from the records and fix it or start an agent on it; \
-         an explanation is not an action.",
+         Keep work moving; propose an improvement only for repeated waste whose cost and cause \
+         the records show.",
         crate::text::local_clock(now),
         lines.join("\n")
     )
@@ -2794,8 +2794,8 @@ mod tests {
         let message = |line: &str| {
             format!(
                 "`builds health` at {at}\n{line}\nRun `builds health` to read the full report.\n\
-                 Find the cause of each far line from the records and fix it or start an agent \
-                 on it; an explanation is not an action."
+                 Keep work moving; propose an improvement only for repeated waste whose cost \
+                 and cause the records show."
             )
         };
         health.findings = vec![disk("disk: the volume is under its floor")];
