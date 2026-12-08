@@ -183,7 +183,7 @@ fn deleted_copies(count: usize, kib: u64, folder: &Path) -> String {
 /// (None for a folder with none yet, whose growth is not known), and says
 /// what it did, nothing when it deleted nothing. <counts> says whether this
 /// room-making starts a build the record counts: a build that makes room
-/// again (it checks out the merge base, or a takeover restarts it) does not.
+/// again under the same hold (it checks out the merge base) does not.
 /// Returns the record brought up to date. The caller's build holds the
 /// checkout's lock and its guard, so no other build and no deletion uses the
 /// folder meanwhile.

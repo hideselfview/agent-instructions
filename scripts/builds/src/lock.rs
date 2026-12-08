@@ -444,9 +444,11 @@ pub struct Held {
     /// held up once it ends. None while the checkout here has no build root;
     /// `make_room` takes it once a step of the build made the root.
     guard: std::sync::Mutex<Option<File>>,
-    /// Whether this build made room in the checkout already: a later
-    /// room-making of the same build (the merge base's checkout, a takeover's
-    /// restart) is not another build for the record (units/room.rs `Counts`).
+    /// Whether this hold made room in the checkout already: a later
+    /// room-making under the same hold (the merge base's checkout) is not
+    /// another build for the record (units/room.rs `Counts`). A takeover's
+    /// restart (`requeue`) takes a new hold, possibly of another checkout,
+    /// and counts as a build there.
     made_room: std::sync::atomic::AtomicBool,
     /// Declared before the ticket, so it drops first: a waiter that gets the
     /// ticket must find the checkout free.
