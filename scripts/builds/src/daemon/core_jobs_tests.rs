@@ -23,7 +23,6 @@ fn a_waiting_job_and_a_running_job_name_their_builder_and_their_step() {
         id: format!("{pid}.1"),
         host: "m1".into(),
         cores: 2,
-        tools: 2,
         uses: crate::reservations::Use::Run {
             memory: 4_404_019_200,
         },
