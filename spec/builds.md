@@ -74,6 +74,21 @@ The spec uses these words:
   a crate, the Xcode derived data, and `builds help` for where builds keeps a
   file.
 
+## Builds commands run as tasks, never detached
+
+- A hook on the Bash tool refuses a command that starts `builds app-build`,
+  `builds review`, `builds land`, `builds cargo` or scripts/cargo.sh detached
+  from its shell, so that no build outlives the agent's watch of it. Without the
+  refusal, an agent's `builds app-build ... > LOG 2>&1 &` leaves the build with
+  no task that tracks it, and the build keeps its place and its processes on a
+  stale commit when the agent commits again and starts a new build.
+- The hook refuses a lone `&` that ends the command or the list or pipeline it
+  belongs to (`a && builds app-build ... &`), `( ... &)` and `( ... ) &`,
+  `nohup`, `setsid`, and `disown` in a command that runs one of these. `&&`, and
+  the `&` of a redirection (`2>&1`, `&> LOG`), pass.
+- The refusal tells the agent to run the builds command alone as a background
+  task of its client and to read its output when the task ends.
+
 ## Worktrees and claims
 
 - builds hands an agent a side worktree with a fresh branch from origin/main,
