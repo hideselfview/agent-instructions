@@ -63,6 +63,9 @@ pub struct Recorded {
     pub priority: Priority,
     pub things: Things,
     pub hosts: Vec<String>,
+    /// Whether its repo's `.app-build` keeps the step on this Mac (a `here`
+    /// line), which keeps its build's checkout off the other hosts.
+    pub here: bool,
     pub warm: Option<String>,
     pub asked_ms: i64,
     /// How long it waited for its cores; None when the record cannot tell.
@@ -113,6 +116,9 @@ pub struct Record {
     /// The steps of the span whose meter printed no figures, which the
     /// replay leaves out.
     pub unmeasured_steps: usize,
+    /// Whether each host keeps simulator devices (host.rs
+    /// `keeps_simulators`).
+    pub keeps: HashMap<String, bool>,
 }
 
 /// The hosts a run of cargo's <subcommand> (`test`, `nextest run`) in
@@ -155,6 +161,7 @@ pub fn read(
         .iter()
         .map(|host| Ok((host.clone(), crate::host::keeps_simulators(places, host)?)))
         .collect::<Result<_>>()?;
+    record.keeps = keeps.clone();
     for (store, path) in stores.iter().enumerate() {
         let Some(db) = crate::db::open_reader(path)? else {
             continue;
@@ -328,6 +335,7 @@ fn read_cargo(
             },
             things: Things::default(),
             hosts: cargo_hosts(&subcommand, &checkout, hosts)?,
+            here: false,
             warm: Some(format!("{worktree} {subcommand}")),
             asked_ms,
             waited_ms,
@@ -349,7 +357,7 @@ fn read_cargo(
 /// the shots line that draws holds alone or shares as the lane's capture
 /// does; a shots run that reads its shots from the picture folder opens
 /// none.
-fn step_line(config: &Config, lane: Lane, work: &str) -> (Option<Booking>, Option<WindowUse>) {
+fn step_line(config: &Config, lane: Lane, work: &str) -> StepLine {
     use crate::host_lock::Access;
     if let Some(step) = config.steps.iter().find(|step| step.work == work) {
         return (
@@ -358,12 +366,13 @@ fn step_line(config: &Config, lane: Lane, work: &str) -> (Option<Booking>, Optio
                 access,
                 draws: Some(false),
             }),
+            step.place == crate::lock::Where::Here,
         );
     }
     let reads_pictures = work.ends_with(" check");
     let base = work.trim_end_matches(" check").trim_end_matches(" capture");
     let Some(picker) = config.pickers.iter().find(|picker| picker.work() == base) else {
-        return (None, None);
+        return (None, None, false);
     };
     let window = match picker.kind {
         _ if !picker.opens_windows || reads_pictures => None,
@@ -380,8 +389,12 @@ fn step_line(config: &Config, lane: Lane, work: &str) -> (Option<Booking>, Optio
             draws: Some(true),
         }),
     };
-    (Some(picker.booking.clone()), window)
+    (Some(picker.booking.clone()), window, false)
 }
+
+/// What a step's `.app-build` says of it: its `cores` line, its window use,
+/// and whether it keeps the step on this Mac.
+type StepLine = (Option<Booking>, Option<WindowUse>, bool);
 
 /// Reads the measured steps of the app builds that began in the span.
 fn read_steps(
@@ -466,9 +479,9 @@ fn read_steps(
                 ),
             },
         };
-        let (line, window) = match config {
+        let (line, window, here) = match config {
             Some(config) => step_line(config, lane, &work),
-            None => (None, None),
+            None => (None, None, false),
         };
         let simulator = device.is_some();
         let shots = work.starts_with("shots ");
@@ -513,6 +526,7 @@ fn read_steps(
             } else {
                 checkout_host
             }],
+            here,
             warm: None,
             asked_ms,
             waited_ms,
@@ -710,9 +724,67 @@ pub fn jobs(
             // cargo_place.rs `choose` asks which host shows windows alone for
             // a run that may go to more than one host.
             leaves_window_host: job.kind == Job::Cargo && job.hosts.len() > 1,
+            steps: Vec::new(),
+            follows: None,
         });
     }
+    if rule.placement.places_builds_by_memory() {
+        place_builds(record, cores, &mut jobs);
+    }
     Ok((jobs, unlisted))
+}
+
+/// Leaves the host of each app build to the rule: the build's first step may
+/// go to any host that can run all its steps (this Mac alone when a step is
+/// kept here, a host that keeps simulator devices when a step runs in one),
+/// another host before this Mac, with what each of the build's steps asks
+/// for, and each later step follows it. The build's steps are the jobs of
+/// its run, which the record lists in the order they asked.
+fn place_builds(record: &Record, cores: &HashMap<String, u32>, jobs: &mut [sim::Job]) {
+    let mut first: HashMap<&Agent, usize> = HashMap::new();
+    for (index, recorded) in record.jobs.iter().enumerate() {
+        if matches!(recorded.agent, Agent::Build { .. }) {
+            first.entry(&recorded.agent).or_insert(index);
+        }
+    }
+    let mut named: Vec<&String> = cores.keys().collect();
+    named.sort_by_key(|name| (name.as_str() == crate::host::LOCAL, name.as_str()));
+    for (index, recorded) in record.jobs.iter().enumerate() {
+        let Some(&at) = first.get(&recorded.agent) else {
+            continue;
+        };
+        let build: Vec<usize> = record
+            .jobs
+            .iter()
+            .enumerate()
+            .filter(|(_, other)| other.agent == recorded.agent)
+            .map(|(other, _)| other)
+            .collect();
+        if index != at {
+            jobs[index].follows = Some(at);
+            continue;
+        }
+        let here = build.iter().any(|&step| record.jobs[step].here);
+        let simulator = build.iter().any(|&step| record.jobs[step].things.simulator);
+        jobs[at].hosts = named
+            .iter()
+            .filter(|name| !here || name.as_str() == crate::host::LOCAL)
+            .filter(|name| !simulator || record.keeps.get(name.as_str()) != Some(&false))
+            .map(|name| name.to_string())
+            .collect();
+        jobs[at].steps = build
+            .iter()
+            .map(|&step| {
+                let job = &jobs[step];
+                crate::reservations::Need {
+                    cores: job.kind.asked_cores(false, job.booking.cores),
+                    takes_core_count: job.kind.takes_core_count(),
+                    memory: job.memory,
+                    things: job.things,
+                }
+            })
+            .collect();
+    }
 }
 
 /// When each of <jobs> asks: a recorded gap after the job of its agent

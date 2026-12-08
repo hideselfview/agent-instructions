@@ -78,6 +78,7 @@ fn window(
                     cores: 4,
                 }],
                 preferred: None,
+                steps: &[],
             },
             what,
             worktree: None,

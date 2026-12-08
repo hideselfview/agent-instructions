@@ -1710,7 +1710,13 @@ record.
       waits for, and no-line lets it take one; short starts a job whose
       tools take a core count on 2 or more free cores, up to its booking,
       and whole makes every job wait for all the cores it books; share sends a job to the host with the largest share of its cores
-      free; tracks-cpu sets a running job's reservation to the cores it
+      free; memfit sends a job to the host where, after it books, the
+      largest share of the host's bookable memory is left, and counts the
+      largest booking of any step of an app build for the build's first
+      step, whose host the build's later steps keep (a replay places the
+      build, where a live build runs on the Mac where its first step
+      starts); memfit-builds does that for app builds alone and sends a
+      cargo run as live does; tracks-cpu sets a running job's reservation to the cores it
       keeps busy, as its CPU changes. So p90+line+whole is builds' rule
       before 2026-12-07. Every rule replays on the same reading of the hosts, and a
       table of each rule's waits, longest wait, CPU use while work waited,

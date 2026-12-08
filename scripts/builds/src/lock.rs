@@ -768,6 +768,7 @@ impl Held {
                         cores: host.cores,
                     }],
                     preferred: None,
+                    steps: &[],
                 },
                 what: &what,
                 worktree: self.worktree.as_deref(),

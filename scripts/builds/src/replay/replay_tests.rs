@@ -99,3 +99,13 @@ fn a_replay_leaves_every_live_file_as_it_was() {
     .unwrap();
     assert_eq!(files_under(&scratch.dir), before);
 }
+
+#[test]
+fn memfit_joins_the_other_changes_with_a_plus() {
+    use crate::reservations::Placement;
+    let rule = rule_named("memfit+line").unwrap();
+    assert_eq!(rule.placement, Placement::MostMemoryLeft);
+    assert!(rule.line_keeps_hosts);
+    let rule = rule_named("memfit-builds").unwrap();
+    assert_eq!(rule.placement, Placement::BuildsMostMemoryLeft);
+}

@@ -922,6 +922,7 @@ pub fn reserve_among(
                 standing,
                 hosts: &capacities,
                 preferred,
+                steps: &[],
             },
             what,
             worktree,

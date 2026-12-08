@@ -351,7 +351,11 @@ The spec uses these words:
   job keeps off a host that a job ahead of it waits for, unless that job waits
   there only for a thing the later job does not use and keeps its room with the
   later job running; every job waits for all the cores it books; a job goes to
-  the host with the largest share of its cores free; or a running job's
+  the host with the largest share of its cores free; a job goes to the host
+  where, after it books, the largest share of the host's bookable memory is left
+  (`memfit`), where the first step of an app build counts the largest booking of
+  any of its steps and the build's later steps run on the host its first step
+  took, and `memfit-builds` does that for app builds alone; or a running job's
   reservation follows the cores its processes keep busy, interval by interval.
   The replay ends with a table of each rule's waits, the longest wait of one
   job, each host's CPU use while work waited for it, slowdown and last end. A

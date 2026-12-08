@@ -56,6 +56,7 @@ pub fn cmd_simulator(
                     cores: local.cores,
                 }],
                 preferred: None,
+                steps: &[],
             },
             what: &what,
             worktree: None,

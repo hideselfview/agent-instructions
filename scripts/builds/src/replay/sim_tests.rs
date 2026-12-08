@@ -52,6 +52,8 @@ fn job(cores: u32, arrival: Arrival, (rate, wall_ms): (f64, f64)) -> Job {
         }],
         tools_then: cores,
         leaves_window_host: false,
+        steps: Vec::new(),
+        follows: None,
     }
 }
 
@@ -234,6 +236,61 @@ fn a_job_goes_to_the_host_with_the_larger_free_share_under_share_placement() {
     // local has 12 of 14 free, more cores and a smaller share than m1's 10
     // of 10.
     assert_eq!(replay.jobs[1].host, "m1");
+}
+
+/// A 2 GB cargo run with both hosts free goes under memory-fit placement to
+/// the host where more of its bookable memory is left, though the other has
+/// more free cores.
+#[test]
+fn a_cargo_run_goes_where_memory_is_left_in_proportion_under_memfit() {
+    let hosts = [host("local", 10, 28 * GB), host("m1", 12, 12 * GB)];
+    let mut run_of = job(2, Arrival::At(0), (2.0, 10_000.0));
+    run_of.memory = 2 * GB;
+    run_of.hosts = vec!["m1".to_string(), "local".to_string()];
+    let memfit = Rule {
+        placement: reservations::Placement::MostMemoryLeft,
+        ..Rule::LIVE
+    };
+    // local leaves 26 of 28 GB, m1 10 of 12.
+    let replay = run(&hosts, std::slice::from_ref(&run_of), memfit).unwrap();
+    assert_eq!(replay.jobs[0].host, "local");
+    let replay = run(&hosts, &[run_of], Rule::LIVE).unwrap();
+    assert_eq!(replay.jobs[0].host, "m1");
+}
+
+/// An app build whose largest step does not fit on m1 goes under memory-fit
+/// placement to this Mac, though its first step fits on m1, and its later
+/// steps run in the same place.
+#[test]
+fn an_app_build_whose_largest_step_does_not_fit_on_m1_goes_to_this_mac() {
+    let hosts = [host("local", 10, 28 * GB), host("m1", 10, 12 * GB)];
+    let need = |memory| reservations::Need {
+        cores: 2,
+        takes_core_count: false,
+        memory,
+        things: Things::default(),
+    };
+    let mut first = job(2, Arrival::At(0), (2.0, 10_000.0));
+    first.memory = 2 * GB;
+    first.hosts = vec!["m1".to_string(), "local".to_string()];
+    first.steps = vec![need(2 * GB), need(14 * GB)];
+    let mut later = job(2, Arrival::After { job: 0, gap_ms: 0 }, (2.0, 10_000.0));
+    later.memory = 14 * GB;
+    later.hosts = vec!["m1".to_string()];
+    later.follows = Some(0);
+    let memfit = Rule {
+        placement: reservations::Placement::MostMemoryLeft,
+        ..Rule::LIVE
+    };
+    let replay = run(&hosts, &[first.clone(), later.clone()], memfit).unwrap();
+    assert_eq!(replay.jobs[0].host, "local");
+    assert_eq!(replay.jobs[1].host, "local");
+    // Judged by its first step alone, the build goes to m1, the first host.
+    first.steps = Vec::new();
+    later.hosts = vec!["local".to_string()];
+    later.follows = None;
+    let replay = run(&hosts, &[first, later], Rule::LIVE).unwrap();
+    assert_eq!(replay.jobs[0].host, "m1");
 }
 
 #[test]

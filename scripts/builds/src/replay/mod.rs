@@ -42,7 +42,11 @@ use sim::{Host, Replay};
 /// none does; `short`, a job whose tools take a core count starts on 2 or
 /// more of the free cores of a host, up to its booking, and `whole`, every
 /// job waits for all the cores it books; `share`, a job goes to the host with the largest
-/// share of its cores free; `tracks-cpu`, a running job's reservation follows
+/// share of its cores free; `memfit`, a job goes to the host where, after it
+/// books, the largest share of the host's bookable memory is left, the first
+/// step of an app build counting the largest booking of any of its steps and
+/// the build's later steps running where it ran, and `memfit-builds` does that
+/// for app builds alone; `tracks-cpu`, a running job's reservation follows
 /// the cores it keeps busy.
 fn rule_named(text: &str) -> Result<Rule> {
     if text == "live" {
@@ -56,13 +60,17 @@ fn rule_named(text: &str) -> Result<Rule> {
             "short" => rule.starts_short_from = Some(2),
             "whole" => rule.starts_short_from = None,
             "share" => rule.placement = crate::reservations::Placement::MostFreeShare,
+            "memfit-builds" => {
+                rule.placement = crate::reservations::Placement::BuildsMostMemoryLeft
+            }
+            "memfit" => rule.placement = crate::reservations::Placement::MostMemoryLeft,
             "tracks-cpu" => rule.tracks_cpu = true,
             _ => match word.strip_prefix('p').map(str::parse::<usize>) {
                 Some(Ok(percentile)) if (50..=90).contains(&percentile) => {
                     rule.booking_percentile = percentile;
                 }
                 _ => fail!(
-                    "--rule takes live, or changes to it joined with +: p50 to p90, line, no-line, short, whole, share, tracks-cpu; not {word:?}"
+                    "--rule takes live, or changes to it joined with +: p50 to p90, line, no-line, short, whole, share, memfit, memfit-builds, tracks-cpu; not {word:?}"
                 ),
             },
         }

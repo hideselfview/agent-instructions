@@ -509,6 +509,24 @@ pub enum Placement {
     MostFreeCores,
     /// The host with the largest share of its cores unreserved.
     MostFreeShare,
+    /// The host where, after the job books, the largest share of the host's
+    /// bookable memory is left (`HostNow::memory_left`); for the first step
+    /// of an app build, after the largest booking of any step of the build.
+    MostMemoryLeft,
+    /// `MostMemoryLeft` for the first step of an app build, and
+    /// `MostFreeCores` for any other job.
+    BuildsMostMemoryLeft,
+}
+
+impl Placement {
+    /// Whether the rule places the first step of an app build, which picks
+    /// the host of all its steps, by the memory left.
+    pub fn places_builds_by_memory(self) -> bool {
+        matches!(
+            self,
+            Placement::MostMemoryLeft | Placement::BuildsMostMemoryLeft
+        )
+    }
 }
 
 impl Rule {
@@ -591,6 +609,10 @@ pub struct Request<'a> {
     /// The host the job prefers while it has room for the job: the warm host
     /// of a cargo run, the host of an agent's own checkout.
     pub preferred: Option<&'a str>,
+    /// What each step of the app build the job starts books, when the job is
+    /// the build's first step (`Placement::MostMemoryLeft` places the build
+    /// by the largest); empty for any other job.
+    pub steps: &'a [Need],
 }
 
 /// What a live job asks for: its request, what names it, and how builds
@@ -1822,6 +1844,7 @@ impl Lent {
                 things: Things::default(),
                 hosts: &hosts,
                 preferred: None,
+                steps: &[],
             },
             what: &held.what,
             worktree: held.worktree.as_deref(),
@@ -2236,14 +2259,44 @@ impl<'a> HostNow<'a> {
         self.rule.least_cores(need, self.host.request(need.cores))
     }
 
-    /// How much room the host has for `place` to rank it by under its rule's
-    /// placement: its unreserved cores, or their share of its cores in
+    /// How much room the host has for <request>, for `place` to rank it by
+    /// under its rule's placement: its unreserved cores, their share of its
+    /// cores in thousandths, or the share of its bookable memory left in
     /// thousandths.
-    fn room(&self) -> u32 {
+    fn room(&self, request: &Request) -> i64 {
         match self.rule.placement {
-            Placement::MostFreeCores => self.free,
-            Placement::MostFreeShare => self.free * 1000 / self.host.cores.max(1),
+            Placement::MostFreeCores => i64::from(self.free),
+            Placement::MostFreeShare => i64::from(self.free * 1000 / self.host.cores.max(1)),
+            Placement::BuildsMostMemoryLeft if request.steps.is_empty() => i64::from(self.free),
+            Placement::MostMemoryLeft | Placement::BuildsMostMemoryLeft => {
+                let own = [request.need()];
+                let needs = if request.steps.is_empty() {
+                    &own[..]
+                } else {
+                    request.steps
+                };
+                self.memory_left(needs)
+            }
         }
+    }
+
+    /// The share of the host's bookable memory, in thousandths, left after
+    /// the job books the most that any of <needs> books there: each need's
+    /// own memory, its simulator device's running size and the Gradle
+    /// daemons' size (`booked`), as they book when the need's step runs here.
+    /// Negative when the largest does not fit.
+    pub(crate) fn memory_left(&self, needs: &[Need]) -> i64 {
+        let bookable = self.memory.measured.bookable();
+        let most = needs
+            .iter()
+            .map(|need| {
+                let device = self.device_for(*need);
+                self.booked(&[Load::of(*need, &device)])
+            })
+            .max()
+            .unwrap_or_else(|| self.booked(&[]));
+        let left = i128::from(bookable) - i128::from(most);
+        (left * 1000 / i128::from(bookable.max(1))) as i64
     }
 
     /// The cores a job that asks for <need> and has room there takes: what
@@ -2988,7 +3041,7 @@ fn place<T: Taker>(
         (
             left_free == Some(now.host.host.as_str()),
             !whole(now),
-            std::cmp::Reverse(now.room()),
+            std::cmp::Reverse(now.room(request)),
         )
     });
     let mut unrecorded = Vec::new();

@@ -17,6 +17,7 @@ pub(in crate::replay) fn recorded(agent: &str, asked_ms: i64, ended_ms: i64) -> 
         priority: Priority::Normal,
         things: Things::default(),
         hosts: vec![crate::host::LOCAL.to_string()],
+        here: false,
         warm: None,
         asked_ms,
         waited_ms: Some(0),
@@ -201,4 +202,40 @@ fn a_cargo_run_stays_on_this_mac() {
 #[test]
 fn a_run_in_the_main_checkout_stays_on_this_mac() {
     assert_eq!(hosts_of("test", "/d/bae"), [crate::host::LOCAL]);
+}
+
+/// A step of the build <run> that asks at <asked_ms>, on `m1` in the record.
+fn step_of(run: i64, asked_ms: i64) -> Recorded {
+    let mut step = recorded("unused", asked_ms, asked_ms + 10_000);
+    step.agent = Agent::Build { store: 0, run };
+    step.kind = Job::Xcodebuild;
+    step.hosts = vec!["m1".to_string()];
+    step.host = "m1".to_string();
+    step
+}
+
+#[test]
+fn under_memfit_the_first_step_of_a_build_may_go_to_any_host_and_the_others_follow() {
+    let record = Record {
+        jobs: vec![step_of(1, 0), step_of(1, 20_000), step_of(2, 5_000)],
+        keeps: HashMap::from([
+            ("m1".to_string(), true),
+            (crate::host::LOCAL.to_string(), true),
+        ]),
+        ..Record::default()
+    };
+    let cores = HashMap::from([(crate::host::LOCAL.to_string(), 14), ("m1".to_string(), 10)]);
+    let rule = Rule {
+        placement: crate::reservations::Placement::MostMemoryLeft,
+        ..Rule::LIVE
+    };
+    let (jobs, _) = jobs(&record, rule, &cores).unwrap();
+    assert_eq!(jobs[0].hosts, ["m1", crate::host::LOCAL]);
+    assert_eq!(jobs[0].steps.len(), 2);
+    assert_eq!(jobs[1].follows, Some(0));
+    assert_eq!(jobs[2].steps.len(), 1);
+    // Under today's rule, each step stays on its recorded host.
+    let (jobs, _) = super::jobs(&record, Rule::LIVE, &cores).unwrap();
+    assert_eq!(jobs[0].hosts, ["m1"]);
+    assert_eq!(jobs[1].follows, None);
 }

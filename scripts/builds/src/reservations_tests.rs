@@ -58,6 +58,7 @@ fn ask<'a>(job: Job, hosts: &'a [Capacity], preferred: Option<&'a str>) -> Ask<'
             standing: Standing::waits(Priority::Normal),
             hosts,
             preferred,
+            steps: &[],
         },
         what: "a test",
         worktree: None,

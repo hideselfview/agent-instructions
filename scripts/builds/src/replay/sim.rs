@@ -105,6 +105,14 @@ pub struct Job {
     /// Whether it leaves to window steps a host that alone can show their
     /// windows while one waits for it (reservations.rs `host_left_free`).
     pub leaves_window_host: bool,
+    /// What each step of its build asks for, for the first step of a build
+    /// that the rule places (`Placement::MostMemoryLeft`), which picks the
+    /// host for all of the build's steps; empty for any other job.
+    pub steps: Vec<reservations::Need>,
+    /// The first step of its build, for a later step of a build whose first
+    /// step the rule places: it runs on the host where that step ran, in the
+    /// checkout that step took.
+    pub follows: Option<usize>,
 }
 
 /// A simulated host.
@@ -482,7 +490,7 @@ impl Sim<'_> {
                     cores: job.kind.asked_cores(false, job.booking.cores),
                     memory: job.memory,
                     things: job.things,
-                    hosts: job.hosts.clone(),
+                    hosts: self.hosts_of(in_line.job),
                     looks: in_line.looks.clone(),
                 }
             })
@@ -524,6 +532,17 @@ impl Sim<'_> {
         })
     }
 
+    /// The hosts the job of <index> may run on now: those it names, or for a
+    /// later step of a build, the host where the build's first step ran once
+    /// it has.
+    fn hosts_of(&self, index: usize) -> Vec<String> {
+        let job = &self.jobs[index];
+        match job.follows.and_then(|first| self.ran[first].as_ref()) {
+            Some(first) => vec![first.host.clone()],
+            None => job.hosts.clone(),
+        }
+    }
+
     fn host(&self, name: &str) -> &Host {
         self.hosts
             .iter()
@@ -548,8 +567,13 @@ impl Sim<'_> {
         for waiter in &ledger.waiting {
             let index = waiter.pid as usize;
             let job = &self.jobs[index];
-            let capacities: Vec<Capacity> = job
-                .hosts
+            if job.follows.is_some_and(|first| self.ran[first].is_none()) {
+                // The build's first step has not run, so the build has no
+                // checkout yet.
+                continue;
+            }
+            let capacities: Vec<Capacity> = self
+                .hosts_of(index)
                 .iter()
                 .map(|name| self.host(name).capacity.clone())
                 .collect();
@@ -578,6 +602,7 @@ impl Sim<'_> {
                 things: job.things,
                 hosts: &capacities,
                 preferred: preferred.map(String::as_str),
+                steps: &job.steps,
             };
             let mine = (waiter.priority, waiter.joined, waiter.pid, waiter.number);
             let shows_windows_alone =
@@ -685,7 +710,7 @@ impl Sim<'_> {
         let waited_for: Vec<String> = self
             .line
             .iter()
-            .flat_map(|in_line| self.jobs[in_line.job].hosts.iter().cloned())
+            .flat_map(|in_line| self.hosts_of(in_line.job))
             .collect();
         for host in self.hosts {
             let name = &host.capacity.host;
