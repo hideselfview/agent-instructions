@@ -1800,6 +1800,7 @@ fn a_store(places: &Places) -> ShotsCache {
         ]
         .map(|prefix| (prefix.to_string(), BaseRun::Saved))
         .to_vec(),
+        _unbuilt: None,
         probe: None,
     }
 }
@@ -2308,7 +2309,9 @@ fn a_lanes_shots_runs_compare_with_the_cached_run_of_the_merge_base_and_a_run_of
             &a_screens(),
             false,
             false,
-            Building::Commit { built: &[] },
+            Building::Commit {
+                made: &BaseMade::default(),
+            },
             false,
             Path::new("/nonexistent/builds"),
         )
@@ -2362,7 +2365,9 @@ fn a_prefix_that_starts_no_shot_declared_at_the_merge_base_compares_with_no_run(
         &new,
         false,
         false,
-        Building::Commit { built: &[] },
+        Building::Commit {
+            made: &BaseMade::default(),
+        },
         false,
         Path::new("/nonexistent/builds"),
     )
@@ -2396,6 +2401,156 @@ fn a_prefix_that_starts_no_shot_declared_at_the_merge_base_compares_with_no_run(
         "the run is told its base holds nothing, so each pair is new: {command:?}"
     );
     assert!(!command.contains(&"--before".to_string()), "{command:?}");
+}
+
+/// A merge base whose build step fails rendered none of its scenes: the lane
+/// says origin/main is broken and goes on with the branch, whose run of each
+/// prefix the merge base was to give compares with a run that lists each
+/// declared scene under it as one the base never rendered, so the branch's
+/// run passes or fails on its own findings.
+#[test]
+fn a_merge_base_that_does_not_build_counts_each_of_its_scenes_as_never_rendered() {
+    let scratch = Scratch::new("base-does-not-build");
+    let places = scratch.places();
+    let held = held_in(&scratch);
+    let top = scratch.dir.join("repo");
+    shots_repo(&top);
+    let config_text = "step mac macos sh -c 'echo error: Bridge.kt >&2; exit 1'\nshots mac true {select}\nshots-declared mac app/shots\n";
+    std::fs::write(top.join(CONFIG), crate::testing::listed(config_text)).unwrap();
+    std::fs::write(
+        top.join("app/shots/Shots.swift"),
+        "let scenes = [\"mac.a.one\", \"mac.a.two\", \"mac.b.one\"]\n",
+    )
+    .unwrap();
+    crate::testing::git(&top, &["add", CONFIG, "app"]);
+    crate::testing::git(&top, &["commit", "-qm", "Break the build"]);
+    crate::testing::git(&top, &["fetch", "-q", "origin"]);
+    let base = resolve(&top, "HEAD").unwrap();
+    crate::testing::git(&top, &["checkout", "-qb", "fix"]);
+    crate::testing::git(&top, &["commit", "--allow-empty", "-qm", "Fix the build"]);
+    let head = resolve(&top, "HEAD").unwrap();
+    let config = parse_config(config_text).unwrap();
+    let programs = crate::testing::pinned_programs(&scratch.dir, &places.home);
+    crate::testing::write_holding_builds(&programs.builds());
+    let picks = a_screens();
+    let needs = ["macos".to_string()];
+    let build = LaneBuild {
+        places: &places,
+        repo: "demo",
+        lane: Lane::MAC,
+        request: LaneRequest {
+            of: BuildOf {
+                purpose: crate::app_build_purpose::Purpose::Check,
+                commit: &head,
+                named: "fix",
+                project: None,
+                host: None,
+                person: None,
+            },
+            names: &needs,
+            picks: &picks,
+            reused_shots: &[],
+            needs_only: true,
+            fresh: false,
+            owner: None,
+        },
+        programs: &programs,
+        source: top.clone(),
+        config: parse_config(config_text).unwrap(),
+        windowed: Vec::new(),
+        base: None,
+    };
+    let a = shots::Prefix::parse("mac.a.").unwrap();
+    let merge_base = MergeBase {
+        commit: base.clone(),
+        config: parse_config(config_text).unwrap(),
+        names: needs.to_vec(),
+        prefixes: vec![a],
+        windowed: Vec::new(),
+    };
+    let mut site = Site::Local(
+        top.clone(),
+        scratch.dir.join("no.xcconfig"),
+        held.checkout_lock(),
+        scratch.system(),
+    );
+    let mut timing = Timing::start();
+    let (ended, made) = build
+        .ensure_base(
+            &merge_base,
+            ENVIRONMENT,
+            &mut site,
+            &held,
+            &scratch.dir.join("built"),
+            &mut timing,
+        )
+        .unwrap();
+    assert_eq!(ended, Ended::Finished, "the lane goes on with the branch");
+    let unbuilt = made.unbuilt.as_ref().expect("the merge base did not build");
+    assert_eq!(unbuilt.commit, base);
+    assert!(unbuilt.why.contains("step macos failed"), "{}", unbuilt.why);
+    assert_eq!(
+        timing.base.as_ref().map(|built| built.failed.is_some()),
+        Some(true),
+        "the store records that origin/main did not build, for `builds health`"
+    );
+
+    let store = ShotsCache::of(
+        &places,
+        &top,
+        "demo",
+        Lane::MAC,
+        ENVIRONMENT,
+        &head,
+        picture_tree(&top, &head, &config, Lane::MAC, ENVIRONMENT).unwrap(),
+        &picks,
+        false,
+        false,
+        Building::Commit { made: &made },
+        false,
+        Path::new("/nonexistent/builds"),
+    )
+    .unwrap();
+    assert_eq!(
+        store.bases,
+        [(
+            "mac.a.".to_string(),
+            BaseRun::Built(crate::shots_cache::MissCause::NoneSaved)
+        )]
+    );
+    let [(prefix, Compared::With(file))] = store.befores.as_slice() else {
+        panic!(
+            "the run compares with a run of the merge base: {:?}",
+            store.befores
+        )
+    };
+    assert_eq!(prefix, "mac.a.");
+    let run: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+    assert_eq!(run["commit"], base.as_str());
+    assert_eq!(run["scenes"], serde_json::json!([]));
+    let failed: Vec<(&str, &str)> = run["failed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|one| {
+            (
+                one["scene"].as_str().unwrap(),
+                one["error"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        failed,
+        [
+            ("mac.a.one", unbuilt.why.as_str()),
+            ("mac.a.two", unbuilt.why.as_str())
+        ],
+        "each scene the merge base declares under the prefix, and no other"
+    );
+    let file = file.clone();
+    drop(store);
+    assert!(!file.exists(), "the run goes when the store drops");
 }
 
 /// The app build of a branch whose merge base holds <base_config> as its
@@ -2446,7 +2601,9 @@ fn plans_over_a_base_without_the_lanes_shots(base_config: Option<&str>) {
         &a_screens(),
         false,
         false,
-        Building::Commit { built: &[] },
+        Building::Commit {
+            made: &BaseMade::default(),
+        },
         false,
         Path::new("/nonexistent/builds"),
     )

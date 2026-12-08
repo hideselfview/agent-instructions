@@ -593,6 +593,13 @@ The spec uses these words:
   board. For each new warning the run names the scene, the warning and the base
   commit it compared with. A scene the branch adds lists its findings and
   warnings without failing.
+- When the branch's merge base does not build in a lane, as when the branch
+  fixes a main that does not build, the app build says that origin/main is
+  broken in that lane and goes on with the branch. The branch's run then lists
+  the findings and warnings of each scene the merge base declares without
+  failing on them, since the merge base rendered none of those scenes, and
+  `builds land` names those scenes. The lane passes or fails on the branch's own
+  steps and on its other scenes.
 - A warning that an element moved or changed size is new only if the app draws
   the element somewhere else in the window, or at another size, than the base's
   shot does, by more than one pixel. A shot that lines up with the board another

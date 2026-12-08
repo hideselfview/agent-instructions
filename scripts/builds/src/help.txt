@@ -844,7 +844,12 @@ shot and it compares with what the base found on the old board. The run prints e
 and the base commit, and `builds shots findings` marks it `new warning`. A
 scene the branch adds has its findings listed as first observations and fails
 nothing, and so does a pair the merge base could not render; `builds land`
-prints those pairs. A
+prints those pairs. A merge base that does not build in the lane renders no
+pair: the build says that origin/main is broken there, goes on with the
+branch, and counts each scene that the merge base declares under a prefix it
+lacks a run of as a pair it could not render, with the failed step as the
+reason. builds caches no run of such a merge base, so the next build of a
+branch on it builds it again. A
 scene with no board, or whose capture wrote no picture, still fails. A run of
 a commit on origin/main compares with nothing. After a change to the shots
 checker's comparison, the next read of a cached run checks it again with the

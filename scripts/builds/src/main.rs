@@ -238,6 +238,7 @@ mod shots_declared;
 mod shots_in_use;
 mod shots_picture;
 mod shots_program;
+mod shots_unbuilt_base;
 mod side_git;
 mod simulator;
 mod simulator_lock;

@@ -118,7 +118,7 @@ esac"#,
     );
     let mut timing = Timing::start();
 
-    let (result, ran) = build
+    let (result, made) = build
         .ensure_base(
             &merge_base,
             ENVIRONMENT,
@@ -129,8 +129,9 @@ esac"#,
         )
         .unwrap();
     assert_eq!(result, Ended::Finished);
+    assert!(made.unbuilt.is_none(), "the merge base built");
     assert_eq!(
-        ran,
+        made.built,
         prefixes
             .iter()
             .map(|prefix| (prefix.clone(), crate::shots_cache::MissCause::NoneSaved))

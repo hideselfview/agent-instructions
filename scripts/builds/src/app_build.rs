@@ -2196,6 +2196,9 @@ struct ShotsCache {
     /// Whether the run each shots prefix compares with was saved, built in
     /// this build's turn, or not needed.
     bases: Vec<(String, BaseRun)>,
+    /// The runs of a merge base that did not build, which the befores name,
+    /// kept until the store drops.
+    _unbuilt: Option<crate::shots_unbuilt_base::UnbuiltRuns>,
     /// For a probe (`Phase::Probe`), where its shots check leaves the scenes
     /// with findings that it listed, once it ran, or why it could not read
     /// them: the check caches nothing, and the build reads them from here.
@@ -2204,14 +2207,35 @@ struct ShotsCache {
 
 /// Which commit a lane runs, with what only that run has.
 enum Building<'a> {
-    /// The commit the build was asked for. `built` holds the prefixes whose
-    /// merge-base run this build made in its own turn (`ensure_base`).
-    Commit {
-        built: &'a [(shots::Prefix, MissCause)],
-    },
+    /// The commit the build was asked for. `made` holds what this build did
+    /// in its own turn to make the merge base's runs (`ensure_base`).
+    Commit { made: &'a BaseMade },
     /// The commit's merge base, whose runs it compares with: `held` is what
     /// cached runs already hold of its prefixes.
     Base { held: BaseHeld },
+}
+
+/// What a build did in its own turn to make the runs of the merge base that
+/// its shots compare with (`LaneBuild::ensure_base`).
+#[derive(Default)]
+struct BaseMade {
+    /// The prefixes whose run of the merge base was missing when the build
+    /// looked, each with what the cache held then.
+    built: Vec<(shots::Prefix, MissCause)>,
+    /// Set when the merge base failed to build, so that it made none of
+    /// those runs.
+    unbuilt: Option<Unbuilt>,
+}
+
+/// A merge base that failed at a step that builds, in a build's own turn, so
+/// it rendered none of the scenes it declares: the branch's runs of the
+/// prefixes whose run it was to make compare with a run that lists each
+/// declared scene under the prefix as one it could not render
+/// (shots_unbuilt_base.rs).
+struct Unbuilt {
+    commit: String,
+    /// The reason each scene gives: the step that failed.
+    why: String,
 }
 
 /// What cached runs hold of the shots prefixes a run of a merge base takes:
@@ -2308,10 +2332,12 @@ impl ShotsCache {
         let mut befores = Vec::new();
         let mut bases = Vec::new();
         let mut base_declared_names = None;
-        let (built, base_held) = match building {
-            Building::Commit { built } => (built, None),
-            Building::Base { held } => (&[][..], Some(held)),
+        let no_base = BaseMade::default();
+        let (made, base_held) = match building {
+            Building::Commit { made } => (made, None),
+            Building::Base { held } => (&no_base, Some(held)),
         };
+        let mut unbuilt_runs = None;
         for selected in Pick::prefixes(picks) {
             let prefix = selected.as_str();
             let base = crate::derive::merge_base(source, commit)?;
@@ -2333,12 +2359,49 @@ impl ShotsCache {
                 },
             )? {
                 Some(before) => {
-                    let how = match built.iter().find(|(prefix, _)| prefix == selected) {
+                    let how = match made.built.iter().find(|(prefix, _)| prefix == selected) {
                         Some((_, cause)) => BaseRun::Built(*cause),
                         None => BaseRun::Saved,
                     };
                     bases.push((prefix.to_string(), how));
                     befores.push((prefix.to_string(), Compared::With(before.findings_json())))
+                }
+                // The merge base failed to build in this build's turn, so it
+                // rendered none of the scenes it declares under the prefix.
+                None if let Some(unbuilt) = made
+                    .unbuilt
+                    .as_ref()
+                    .filter(|unbuilt| unbuilt.commit == base)
+                    && let Some((_, cause)) =
+                        made.built.iter().find(|(prefix, _)| prefix == selected) =>
+                {
+                    let scenes: Vec<String> =
+                        base_declared(&mut base_declared_names, source, &base, lane)?
+                            .iter()
+                            .filter(|name| shots::selects(prefix, name))
+                            .cloned()
+                            .collect();
+                    let runs = match &mut unbuilt_runs {
+                        Some(runs) => runs,
+                        None => unbuilt_runs
+                            .insert(crate::shots_unbuilt_base::UnbuiltRuns::new(places)?),
+                    };
+                    let file = runs.write(
+                        prefix,
+                        versions,
+                        &base,
+                        lane.platform(),
+                        &scenes,
+                        &unbuilt.why,
+                    )?;
+                    bases.push((prefix.to_string(), BaseRun::Built(*cause)));
+                    befores.push((prefix.to_string(), Compared::With(file)));
+                    note(format!(
+                        "the merge base {} did not build in {}, so the run of {prefix} counts each of its {} as one the base never rendered: their findings fail nothing",
+                        short(&base),
+                        lane.word(),
+                        crate::text::counted(scenes.len(), "scene", "scenes")
+                    ));
                 }
                 // A prefix that starts no shot declared at the merge base has
                 // nothing to compare with: its scenes are all new.
@@ -2377,6 +2440,7 @@ impl ShotsCache {
             retake,
             base: base_held,
             bases,
+            _unbuilt: unbuilt_runs,
             probe: probe.then(|| std::sync::Mutex::new(None)),
         })
     }
@@ -3400,7 +3464,7 @@ impl<'a> LaneBuild<'a> {
         let pictures =
             (!prefixes.is_empty()).then(|| shots_cache::AppPictures::of(places, repo, lane, &tree));
         let run = |cached_shots| {
-            let mut built = Vec::new();
+            let mut made = BaseMade::default();
             // The prefixes of the merge base that the cache holds no run of
             // yet. When there are none, the build compares with saved runs.
             // Otherwise it checks its own shots first, and makes the merge
@@ -3446,7 +3510,7 @@ impl<'a> LaneBuild<'a> {
                     environment: &environment,
                     cached_shots,
                     retake: fresh,
-                    building: Building::Commit { built: &built },
+                    building: Building::Commit { made: &made },
                     compared: picks,
                     phase: Phase::Whole,
                 };
@@ -3462,7 +3526,7 @@ impl<'a> LaneBuild<'a> {
                 environment: &environment,
                 cached_shots,
                 retake: fresh,
-                building: Building::Commit { built: &built },
+                building: Building::Commit { made: &made },
                 compared: &[],
                 phase: Phase::Probe,
             };
@@ -3506,12 +3570,12 @@ impl<'a> LaneBuild<'a> {
             ));
             let dirty_picks = MergeBase::commands(lane, &dirty);
             if let Some(now) = MergeBase::of(lane, &self.source, commit, &dirty_picks)? {
-                let (ended, made) =
+                let (ended, now_made) =
                     self.ensure_base(&now, &environment, site, held, built_file, timing)?;
                 if ended != Ended::Finished {
                     return Ok(ended);
                 }
-                built = made;
+                made = now_made;
             }
             let mut compared: Vec<Pick> =
                 MergeBase::commands(lane, &known.into_iter().cloned().collect::<Vec<_>>());
@@ -3533,7 +3597,7 @@ impl<'a> LaneBuild<'a> {
                 environment: &environment,
                 cached_shots: true,
                 retake: false,
-                building: Building::Commit { built: &built },
+                building: Building::Commit { made: &made },
                 compared: &compared,
                 phase: Phase::Final,
             };
@@ -3770,9 +3834,12 @@ impl<'a> LaneBuild<'a> {
     /// lane's process that needs the same runs waits for them and reads them
     /// from the cache. The lane then goes on with the commit in the same
     /// turn. A run of the merge base compares with nothing, so the findings
-    /// it lists fail nothing; a step that fails without cached findings fails
-    /// the build. Returns how the lane ended and the prefixes whose run was
-    /// missing when it looked.
+    /// it lists fail nothing. A step that builds that fails says the merge
+    /// base does not build in the lane: the lane says origin/main is broken
+    /// there and goes on with the commit, whose runs count each scene of the
+    /// missing prefixes as one the base never rendered (`Unbuilt`). Any other
+    /// step that fails without cached findings fails the build. Returns how
+    /// the lane ended and what it made (`BaseMade`).
     fn ensure_base(
         &self,
         base: &MergeBase,
@@ -3781,7 +3848,7 @@ impl<'a> LaneBuild<'a> {
         held: &lock::Held,
         built_file: &Path,
         timing: &mut Timing,
-    ) -> LaneResult<(Ended, Vec<(shots::Prefix, MissCause)>)> {
+    ) -> LaneResult<(Ended, BaseMade)> {
         let LaneBuild {
             places, repo, lane, ..
         } = *self;
@@ -3789,7 +3856,7 @@ impl<'a> LaneBuild<'a> {
         let missing = |prefixes: &[shots::Prefix]| self.missing_runs(base, environment, prefixes);
         let asked = missing(&base.prefixes)?;
         if asked.is_empty() {
-            return Ok((Ended::Finished, Vec::new()));
+            return Ok((Ended::Finished, BaseMade::default()));
         }
         // The cause is what the cache holds before this build, or one it
         // waits for, adds a run.
@@ -3809,15 +3876,19 @@ impl<'a> LaneBuild<'a> {
             })
             .collect::<Result<Vec<_>>>()?;
         let Some(_lock) = lock_base_run(places, repo, lane, &base.commit, environment)? else {
-            return Ok((Ended::Stopped, Vec::new()));
+            return Ok((Ended::Stopped, BaseMade::default()));
         };
         let wanted = missing(&asked)?;
+        let made = |unbuilt| BaseMade {
+            built: causes,
+            unbuilt,
+        };
         if wanted.is_empty() {
             note(format!(
                 "another build cached the runs at the merge base {} that these runs compare with",
                 short(&base.commit)
             ));
-            return Ok((Ended::Finished, causes));
+            return Ok((Ended::Finished, made(None)));
         }
         let versions = crate::shots_program::versions(lane.platform());
         note(format!(
@@ -3875,7 +3946,7 @@ impl<'a> LaneBuild<'a> {
                 });
                 None
             }
-            Ok(other) => return Ok((other, Vec::new())),
+            Ok(other) => return Ok((other, BaseMade::default())),
             // A shots run whose pairs fail it cached its findings, and a
             // capture that failed let the prefixes' runs cache theirs: what
             // matters is whether every run is cached.
@@ -3890,15 +3961,26 @@ impl<'a> LaneBuild<'a> {
                         step: step.name.clone(),
                         excerpt: step.result.failure().and_then(|said| said.excerpt.clone()),
                     };
-                    return Err(Fail::Message(crate::main_broken::broken_words(
+                    note(crate::main_broken::broken_words(
                         places,
                         &self.source,
                         repo,
                         lane.word(),
                         &base.commit,
                         &failure,
-                    )?)
-                    .into());
+                    )?);
+                    let why = format!(
+                        "the merge base did not build in {}: step {} failed",
+                        lane.word(),
+                        failure.step
+                    );
+                    return Ok((
+                        Ended::Finished,
+                        made(Some(Unbuilt {
+                            commit: base.commit.clone(),
+                            why,
+                        })),
+                    ));
                 }
                 Some(format!("a step failed (exit {code})"))
             }
@@ -3920,7 +4002,7 @@ impl<'a> LaneBuild<'a> {
                 short(commit)
             ));
         }
-        Ok((Ended::Finished, causes))
+        Ok((Ended::Finished, made(None)))
     }
 }
 
