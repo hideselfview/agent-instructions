@@ -18,7 +18,6 @@ use super::compile_record::{self, Compile, Key};
 use super::remote_compile::{self, Offer, Plan};
 use crate::fail::Result;
 use crate::output::note;
-use crate::places::Places;
 
 /// Where `take_or_send` put the compile.
 pub enum Took {
@@ -31,16 +30,17 @@ pub enum Took {
 
 /// Places the compile of <args> (the compiler, then rustc's arguments) in
 /// <folder>, of the job whose FIFO is <fifo> and whose crate's records under
-/// <records> are by <key> (the module's doc).
+/// <records> are by <key>, in the wrapper's <process> (the module's doc).
 pub fn take_or_send(
     args: &[OsString],
     folder: &Path,
     fifo: &Path,
     (key, records): (Option<&Key>, Option<&Path>),
     store: Option<&Path>,
+    process: &super::Process,
 ) -> Result<Took> {
     let here = || Ok(Took::Here(crate::token_request::take(fifo)?));
-    let env = |name: &str| std::env::var_os(name);
+    let env = |name: &str| process.var(name);
     let (Some(offer), Some(key), Some(records)) = (Offer::from_env(&env)?, key, records) else {
         return here();
     };
@@ -68,7 +68,7 @@ pub fn take_or_send(
     let Ok(plan) = remote_compile::plan(args, folder, &env, &offer, &compiles)? else {
         return here();
     };
-    let variables = match remote_compile::sent_variables(std::env::vars_os()) {
+    let variables = match remote_compile::sent_variables(process.variables.iter().cloned()) {
         Ok(variables) => variables,
         Err(why) => {
             note(format!(
@@ -78,12 +78,13 @@ pub fn take_or_send(
             return here();
         }
     };
-    let places = Places::from_env()?;
-    let ssh = crate::system::System::from_env()?.ssh(&places.root);
+    let places = &process.places;
+    let ssh = crate::system::System::from_setting(env(crate::system::VARIABLE).as_deref())?
+        .ssh(&places.root);
     let hosts = offer
         .hosts
         .iter()
-        .map(|name| crate::host::named(&places, name))
+        .map(|name| crate::host::named(places, name))
         .collect::<Result<Vec<_>>>()?;
     let name = crate::token_place::new_name();
     let what = format!("compile of {} for {}", key.text(), offer.what);
@@ -93,7 +94,7 @@ pub fn take_or_send(
     )];
     for (host, there) in hosts.iter().zip(&plan.there) {
         ways.push((
-            crate::token_place::way_on(&places, &ssh, host, (&name, offer.started_ms, &what))?,
+            crate::token_place::way_on(places, &ssh, host, (&name, offer.started_ms, &what))?,
             crate::token_place::Extra(*there),
         ));
     }
@@ -116,7 +117,7 @@ pub fn take_or_send(
     }
     let host = &hosts[won.at - 1];
     let sent = remote_compile::send(
-        &places,
+        places,
         &ssh,
         host,
         (&offer, &won.name),

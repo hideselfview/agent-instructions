@@ -150,11 +150,25 @@ fn basedirs(folder: &Path, homes: &[PathBuf]) -> OsString {
     dirs
 }
 
-/// This process's cargo home and home folder, when builds can tell them.
-fn homes() -> Vec<PathBuf> {
-    match crate::places::Places::from_env() {
-        Ok(places) => vec![places.cargo_home, places.home],
-        Err(_) => Vec::new(),
+/// What the wrapper reads of its process once, at its top (`run`), and
+/// passes to what it calls: the host's places and the process's variables.
+pub struct Process {
+    pub places: crate::places::Places,
+    pub variables: Vec<(OsString, OsString)>,
+}
+
+impl Process {
+    /// The value of the variable <name>, None when it is unset.
+    pub fn var(&self, name: &str) -> Option<OsString> {
+        self.variables
+            .iter()
+            .find(|(set, _)| set == name)
+            .map(|(_, value)| value.clone())
+    }
+
+    /// The process's cargo home and home folder (`basedirs`).
+    fn homes(&self) -> [PathBuf; 2] {
+        [self.places.cargo_home.clone(), self.places.home.clone()]
     }
 }
 
@@ -235,7 +249,7 @@ pub fn outputs(args: &[OsString]) -> Result<Vec<PathBuf>> {
 
 /// Runs <program>, sccache, with <args> (the compiler, then its arguments),
 /// the remap of <folder>, the current folder, and <added> (`added_arg`), with
-/// <folder> as its base folder, and waits for it. When it succeeds and <store>
+/// <folder> and <homes> as its base folders, and waits for it. When it succeeds and <store>
 /// is some, shares its outputs through the store (`clone_store::share`).
 /// Returns its exit code.
 ///
@@ -246,6 +260,7 @@ fn compile(
     args: &[OsString],
     folder: &Path,
     added: Option<OsString>,
+    homes: &[PathBuf],
     (store, jobserver): (Option<&Path>, Option<&Path>),
 ) -> Result<u8> {
     let mut command = std::process::Command::new(program);
@@ -253,7 +268,7 @@ fn compile(
         .args(args)
         .arg(folder_arg(folder))
         .args(added)
-        .env(BASEDIRS, basedirs(folder, &homes()))
+        .env(BASEDIRS, basedirs(folder, homes))
         .env(VERBATIM, "CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH");
     if let Some(fifo) = jobserver {
         command.envs(
@@ -276,31 +291,17 @@ fn compile(
     Ok(crate::fail::exit_code(status) as u8)
 }
 
-/// The store for the files this process writes: the build volume's, when
-/// the volume has one.
-fn store() -> Option<PathBuf> {
-    let places = crate::places::Places::from_env().ok()?;
-    places.caches().is_dir().then(|| clone_store::root(&places))
-}
-
-/// The folder of the compile locks: the build volume's, when the volume has
-/// one.
-fn locks() -> Option<PathBuf> {
-    let places = crate::places::Places::from_env().ok()?;
-    places
-        .caches()
-        .is_dir()
-        .then(|| compile_lock::root(&places))
-}
-
-/// The folder of the compiles' records: the build volume's, when the volume
-/// has one.
-fn records() -> Option<PathBuf> {
-    let places = crate::places::Places::from_env().ok()?;
-    places
-        .caches()
-        .is_dir()
-        .then(|| compile_record::root(&places))
+/// The folders on the build volume of <places> that the wrapper writes, when
+/// the volume has its caches: the clone store, the compile locks and the
+/// compiles' records.
+fn volume(places: &crate::places::Places) -> Option<[PathBuf; 3]> {
+    places.caches().is_dir().then(|| {
+        [
+            clone_store::root(places),
+            compile_lock::root(places),
+            compile_record::root(places),
+        ]
+    })
 }
 
 /// Whether <args> compile a crate, which takes a core token: rustc's call
@@ -323,22 +324,24 @@ fn compiles(args: &[OsString]) -> bool {
 /// that a compile that waits for another's lock holds no token. The token is
 /// this host's (`token_request`), or the compile runs on another host where
 /// it would finish first (compile_place.rs). A crate's compile that passes
-/// adds its record under <records> (compile_record.rs).
+/// adds its record under <records> (compile_record.rs). <process> gives
+/// the variables and places of the wrapper's process.
 fn compile_locked(
     program: &OsStr,
     args: &[OsString],
     folder: &Path,
     added: Option<OsString>,
     (store, locks, records): (Option<&Path>, Option<&Path>, Option<&Path>),
+    process: &Process,
     fifo: Option<&Path>,
 ) -> Result<u8> {
-    let manifest = std::env::var_os("CARGO_MANIFEST_DIR").map(PathBuf::from);
+    let manifest = process.var("CARGO_MANIFEST_DIR").map(PathBuf::from);
     let _lock = locks.and_then(|root| {
         let key = compile_lock::key(args, folder, manifest.as_deref())?;
         compile_lock::take(root, &key)
     });
     let crate_key = compiles(args)
-        .then(|| compile_record::Key::of(args, &|name| std::env::var_os(name)))
+        .then(|| compile_record::Key::of(args, &|name| process.var(name)))
         .flatten();
     let token = match fifo.filter(|_| compiles(args)) {
         Some(fifo) => match compile_place::take_or_send(
@@ -347,6 +350,7 @@ fn compile_locked(
             fifo,
             (crate_key.as_ref(), records),
             store,
+            process,
         )? {
             compile_place::Took::Here(held) => held.map(|held| (held, fifo)),
             compile_place::Took::Sent => return Ok(0),
@@ -359,6 +363,7 @@ fn compile_locked(
         args,
         folder,
         added,
+        &process.homes(),
         (store, token.as_ref().map(|(_, fifo)| *fifo)),
     )?;
     if let (0, Some(key), Some(records)) = (code, &crate_key, records) {
@@ -424,18 +429,27 @@ pub fn prune_locks(tool: &crate::tool::Tool, run: crate::prune::Run) {
 /// outputs through the clone store. Returns sccache's exit code, and fails
 /// only when it cannot start sccache.
 pub fn run(args: &[OsString]) -> Result<std::process::ExitCode> {
+    let process = Process {
+        places: crate::places::Places::from_env()?,
+        variables: std::env::vars_os().collect(),
+    };
     let folder = std::env::current_dir().context(|| "reading the current folder".to_string())?;
-    let out_dir = std::env::var_os("OUT_DIR").map(PathBuf::from);
+    let out_dir = process.var("OUT_DIR").map(PathBuf::from);
     let added = added_arg(out_dir.as_deref())?;
     crate::output::finish();
-    let (store, locks, records) = (store(), locks(), records());
-    let fifo = crate::token_request::job_fifo(&|name| std::env::var_os(name));
+    let volume = volume(&process.places);
+    let [store, locks, records] = match &volume {
+        Some(folders) => folders.each_ref().map(|folder| Some(folder.as_path())),
+        None => [None; 3],
+    };
+    let fifo = crate::token_request::job_fifo(&|name| process.var(name));
     let code = compile_locked(
         OsStr::new(SCCACHE),
         args,
         &folder,
         added,
-        (store.as_deref(), locks.as_deref(), records.as_deref()),
+        (store, locks, records),
+        &process,
         fifo.as_deref(),
     )?;
     crate::output::finish();
@@ -594,6 +608,7 @@ mod tests {
                 &rustc_args(out, exit),
                 &folder,
                 None,
+                &[],
                 (Some(&store), None),
             )
             .unwrap()
@@ -640,6 +655,10 @@ mod tests {
         );
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::create_dir_all(&out).unwrap();
+        let process = Process {
+            places: scratch.places(),
+            variables: Vec::new(),
+        };
         let run = |exit: &str| {
             compile_locked(
                 program.as_os_str(),
@@ -647,12 +666,12 @@ mod tests {
                 &folder,
                 None,
                 (None, None, Some(&records)),
+                &process,
                 None,
             )
             .unwrap()
         };
-        let key = compile_record::Key::of(&rustc_args(&out, "0"), &|name| std::env::var_os(name))
-            .unwrap();
+        let key = compile_record::Key::of(&rustc_args(&out, "0"), &|_| None).unwrap();
         assert_eq!(run("1"), 1);
         assert!(compile_record::read(&records, &key).unwrap().is_empty());
         assert_eq!(run("0"), 0);
@@ -706,10 +725,15 @@ mod tests {
         let program = slow_sccache(scratch);
         let (folder, locks) = (scratch.dir.join("checkout"), scratch.dir.join("locks"));
         std::fs::create_dir_all(&folder).unwrap();
+        let process = Process {
+            places: scratch.places(),
+            variables: Vec::new(),
+        };
         let log = scratch.dir.join("log");
         std::thread::scope(|scope| {
             for (name, kind) in runs {
-                let (program, folder, locks, log) = (&program, &folder, &locks, &log);
+                let (program, folder, locks, log, process) =
+                    (&program, &folder, &locks, &log, &process);
                 scope.spawn(move || {
                     let args: Vec<OsString> = [
                         "rustc",
@@ -731,6 +755,7 @@ mod tests {
                         folder,
                         None,
                         (None, Some(locks), None),
+                        process,
                         fifo,
                     )
                     .unwrap();
