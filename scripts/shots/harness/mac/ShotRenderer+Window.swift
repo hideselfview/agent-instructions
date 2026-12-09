@@ -170,12 +170,16 @@ extension ShotRenderer {
     /// takes the focus, AppKit takes main from the window. When the focus
     /// comes back to a sheet or a panel over the window, AppKit names the
     /// window the app's main window again but leaves it not main, and
-    /// `makeMain` then changes nothing. A window that takes main for a
-    /// moment, and never shows, moves main off the window, so that
-    /// `makeMain` moves it back.
+    /// `makeMain` then changes nothing. A panel like the scene's window,
+    /// which takes main for a moment and never shows, moves main off the
+    /// window, so that `makeMain` moves it back.
     private static func giveMain(to window: NSWindow) {
         if NSApplication.shared.mainWindow === window {
-            let standIn = MainStandIn()
+            let standIn = ShotPanel(
+                contentRect: NSRect(x: 0, y: 0, width: 1, height: 1),
+                style: .borderless
+            )
+            standIn.isReleasedWhenClosed = false
             standIn.makeMain()
             window.makeMain()
             standIn.close()
@@ -487,22 +491,6 @@ extension ShotRenderer {
             throw ShotError.pngEncodingFailed(sceneId)
         }
         return data
-    }
-}
-
-/// A window that can be main and never shows, which `giveMain` makes main
-/// for a moment. Like the scene's window, it does not activate the app.
-private final class MainStandIn: NSPanel {
-    override var canBecomeMain: Bool { true }
-
-    convenience init() {
-        self.init(
-            contentRect: NSRect(x: 0, y: 0, width: 1, height: 1),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        isReleasedWhenClosed = false
     }
 }
 

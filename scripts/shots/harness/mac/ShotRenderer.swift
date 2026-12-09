@@ -406,7 +406,7 @@ private struct WindowScene {
 /// and draws its controls, title bar and toolbar as active, while another app
 /// holds the focus: a window of an app that is not active is never key. A
 /// borderless panel is never key unless it says it can be.
-private final class ShotPanel: NSPanel {
+final class ShotPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 
