@@ -91,7 +91,7 @@ fn wrapper(real: &Path, builds: &Path, tool: &str) -> String {
 /// wrappers that run <builds>, unless it exists as that stamp says. Returns
 /// its folder. A toolchain made for another Xcode is replaced. Several
 /// builds on one Mac start Xcode steps at once and may all find the toolchain
-/// stale, so a process makes it only while it holds the lock `lock_path`:
+/// stale, so a process makes it only while it holds the lock beside it:
 /// the first makes it, and each one that waited finds its stamp.
 pub fn ensure(places: &Places, real: &Path, xcode: &str, builds: &Path) -> Result<PathBuf> {
     let made = folder(places);
@@ -102,34 +102,25 @@ pub fn ensure(places: &Places, real: &Path, xcode: &str, builds: &Path) -> Resul
     if stamped(&made) {
         return Ok(made);
     }
-    let lock = lock_path(places);
-    std::fs::create_dir_all(&places.root)
-        .context(|| format!("creating {}", places.root.display()))?;
+    let parent = toolchains_dir(places);
+    std::fs::create_dir_all(&parent).context(|| format!("creating {}", parent.display()))?;
+    // The lock and the half-made toolchain go beside the toolchains folder, so
+    // that no search of it finds them, the rename stays on one volume, and
+    // every process that makes the toolchain in this home takes the same lock.
+    let beside = parent.parent().unwrap_or(&parent);
+    let lock = beside.join(format!(".{FOLDER}.lock"));
     let _lock = crate::flock::lock_creating(&lock, libc::LOCK_EX)?;
     if stamped(&made) {
         return Ok(made);
     }
-    let parent = toolchains_dir(places);
-    std::fs::create_dir_all(&parent).context(|| format!("creating {}", parent.display()))?;
-    // Beside the toolchains folder, so that no search of it finds the
-    // half-made toolchain and the rename stays on one volume. A process that
-    // died while it made one left it here.
-    let new = parent
-        .parent()
-        .unwrap_or(&parent)
-        .join(format!(".{FOLDER}.new"));
+    // A process that died while it made the toolchain left it here.
+    let new = beside.join(format!(".{FOLDER}.new"));
     crate::owned_tree::remove(&new).context(|| format!("deleting {}", new.display()))?;
     build(&new, real, builds, &stamp)?;
     crate::owned_tree::remove(&made).context(|| format!("deleting {}", made.display()))?;
     std::fs::rename(&new, &made)
         .context(|| format!("moving {} to {}", new.display(), made.display()))?;
     Ok(made)
-}
-
-/// The file whose lock a process holds while it makes the toolchain
-/// (`ensure`).
-fn lock_path(places: &Places) -> PathBuf {
-    places.root.join(".xcode-toolchain.lock")
 }
 
 /// Writes the toolchain into the folder <at>.

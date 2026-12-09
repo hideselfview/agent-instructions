@@ -201,11 +201,16 @@ fn a_toolchain_made_for_the_same_xcode_is_left_and_another_is_made_again() {
         wrapper.contains("'/elsewhere/builds' token --"),
         "{wrapper}"
     );
-    let left: Vec<_> = std::fs::read_dir(places.home.join("Library/Developer"))
+    let mut left: Vec<_> = std::fs::read_dir(places.home.join("Library/Developer"))
         .unwrap()
         .map(|entry| entry.unwrap().file_name())
         .collect();
-    assert_eq!(left, ["Toolchains"], "no half-made toolchain stays");
+    left.sort();
+    assert_eq!(
+        left,
+        [".BuildsTokens.xctoolchain.lock", "Toolchains"],
+        "no half-made toolchain stays"
+    );
 }
 
 #[test]
