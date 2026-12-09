@@ -1038,6 +1038,33 @@ fn an_ios_lanes_test_and_shots_runs_use_its_simulator_and_its_steps_do_not() {
 }
 
 #[test]
+fn a_test_line_a_no_simulator_line_names_runs_in_no_device() {
+    let phone = "com.apple.CoreSimulator.SimDeviceType.iPhone-17";
+    let config = parse_config(&format!(
+        "step ios build ./b\nsources ios:app app\ntest ios ./t {{class}}\ntest ios:app ./t --app {{class}}\nsimulator ios {phone}\nno-simulator ios:app\n"
+    ))
+    .unwrap();
+    let picks = [
+        Pick::Class(Lane::IOS, "A".to_string()),
+        Pick::Class(Lane::IOS, "Hosted".to_string()),
+    ];
+    let program = |class: &str| Ok((class == "Hosted").then(|| "app".to_string()));
+    let steps = lane_steps(&config, Lane::IOS, &args(&["build"]), &picks, &[], &program).unwrap();
+    let simulators: Vec<(&str, Option<&str>)> = steps
+        .iter()
+        .map(|step| (step.name.as_str(), step.simulator.as_deref()))
+        .collect();
+    assert_eq!(
+        simulators,
+        [
+            ("build", None),
+            ("test A", Some(phone)),
+            ("test Hosted", None)
+        ]
+    );
+}
+
+#[test]
 fn a_lane_without_the_line_refuses_a_pick() {
     let config = parse_config("step mac one ./one\ntest mac ./t {class}\n").unwrap();
     let Err(Fail::Message(message)) = lane_steps(

@@ -977,6 +977,10 @@ A repo's `.app-build` at its root says what its app builds run, one line each:
                     android-bridge)
   opens-windows <lane>[:<name>]...
                     the test lines whose runs open windows (bae's mac:ui)
+  no-simulator <lane>[:<name>]...
+                    the test lines of an app in the simulator whose runs
+                    take no simulator device and run the app on the Mac
+                    itself (bae's ios:app)
   ci-only <step>... steps that only CI runs, such as a whole test suite
   limit <step> <time>
                     how long the step may print nothing (90s, 30m, 2h), in

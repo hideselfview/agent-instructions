@@ -75,7 +75,10 @@
 //! (`com.apple.CoreSimulator.SimDeviceType.iPhone-17`) of the iOS simulator
 //! device that the test and shots runs of an app on a platform that uses the
 //! simulator (app_platform.rs) run in (simulator.rs). Such an app with a
-//! `test` or `shots` line has one, and no other app has one.
+//! `test` or `shots` line has one, and no other app has one. A
+//! `no-simulator <lane>:<program>...` line names test lines of such an app
+//! whose runs take no device: they run the app on the Mac itself, as bae's
+//! iOS hosted tests run the iPhone app on the Mac.
 //!
 //! A `ci-only <step>...` line names steps that only CI runs, such as a whole
 //! test suite: `builds app-build` refuses such a step when a caller names it,
@@ -480,6 +483,10 @@ pub struct Picker {
     /// one only when its prefix starts a scene shown in its window
     /// (`Step::window`).
     pub opens_windows: bool,
+    /// True for a test line a `no-simulator` line names: its runs run the
+    /// app on the Mac itself, so they take no simulator device even in a
+    /// lane that has one.
+    pub no_simulator: bool,
     /// The limits of a `test-time` line for this line: how long a test and a
     /// step of a test may take (test_times.rs).
     pub limits: Option<TestLimits>,
@@ -854,6 +861,8 @@ pub fn parse_config(text: &str) -> Result<Config> {
     let mut ci_only: Vec<String> = Vec::new();
     let mut stored: Vec<(String, crate::step_store::Stored)> = Vec::new();
     let mut windowed: Vec<(Lane, Option<String>)> = Vec::new();
+    // The test lines `no-simulator` lines name.
+    let mut unsimulated: Vec<(Lane, Option<String>)> = Vec::new();
     let mut test_times: Vec<(Lane, Option<String>, TestLimits)> = Vec::new();
     // The `test-time` lines that name a test: line, part of the name, time.
     let mut own_times: Vec<(Lane, Option<String>, String, Duration)> = Vec::new();
@@ -982,6 +991,7 @@ pub fn parse_config(text: &str) -> Result<Config> {
                     program,
                     command,
                     opens_windows,
+                    no_simulator: false,
                     limits: None,
                     // A `runs` line that names the line sets it below.
                     tool: Tool::Script,
@@ -1093,6 +1103,20 @@ pub fn parse_config(text: &str) -> Result<Config> {
                         );
                     };
                     windowed.push(test);
+                }
+            }
+            ("no-simulator", _) => {
+                let named = words(field);
+                if named.is_empty() {
+                    fail!("{CONFIG}: a no-simulator line names no test line");
+                }
+                for word in named {
+                    let Some(test) = lane_and_program(&apps, &word) else {
+                        fail!(
+                            "{CONFIG}: {line:?}: a no-simulator line names test lines by app, with a program after a colon for a named one, not {word:?}"
+                        );
+                    };
+                    unsimulated.push(test);
                 }
             }
             ("test-time", _) => {
@@ -1265,6 +1289,23 @@ pub fn parse_config(text: &str) -> Result<Config> {
             Some(picker) => picker.opens_windows = true,
             None => {
                 fail!("{CONFIG}: opens-windows names {named}, which has no `test {named}` line")
+            }
+        }
+    }
+    for (lane, program) in unsimulated {
+        let named = lane_and_program_word(lane, program.as_deref());
+        if !simulators.iter().any(|(own, _)| *own == lane) {
+            fail!(
+                "{CONFIG}: no-simulator names {named}, whose app has no `simulator` line, so its runs take no device already"
+            );
+        }
+        match pickers
+            .iter_mut()
+            .find(|picker| picker.is(lane, PickKind::Class, program.as_deref()))
+        {
+            Some(picker) => picker.no_simulator = true,
+            None => {
+                fail!("{CONFIG}: no-simulator names {named}, which has no `test {named}` line")
             }
         }
     }

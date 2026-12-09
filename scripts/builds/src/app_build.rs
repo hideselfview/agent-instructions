@@ -529,7 +529,8 @@ fn lane_steps_with(
         chosen(config, lane, names)?
     };
     // The parser gives every lane that uses the simulator and has a test or
-    // shots line its device type, and no other lane one.
+    // shots line its device type, and no other lane one. A test line that a
+    // `no-simulator` line names runs the app on the Mac itself.
     let simulator = config.simulator_of(lane);
     let mut runs: Vec<PickRun> = Vec::new();
     for pick in picks.iter().filter(|pick| pick.lane() == lane) {
@@ -613,7 +614,9 @@ fn lane_steps_with(
             },
             ci_only: false,
             // A run that reads its shots from the picture folder runs no app.
-            simulator: simulator.filter(|_| !reads_pictures).map(str::to_string),
+            simulator: simulator
+                .filter(|_| !reads_pictures && !run.picker.no_simulator)
+                .map(str::to_string),
             // A run that reads its shots from the picture folder runs no
             // build tool either.
             tool: if reads_pictures {

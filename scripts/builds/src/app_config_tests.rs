@@ -195,6 +195,7 @@ fn a_test_line_gives_a_lane_the_command_that_runs_its_classes() {
                 program: None,
                 command: words("./t.sh --run-only {class}"),
                 opens_windows: false,
+                no_simulator: false,
                 limits: None,
                 tool: crate::app_config::Tool::Script,
             },
@@ -204,6 +205,7 @@ fn a_test_line_gives_a_lane_the_command_that_runs_its_classes() {
                 program: None,
                 command: words("./g.sh --tests *{class}"),
                 opens_windows: false,
+                no_simulator: false,
                 limits: None,
                 tool: crate::app_config::Tool::Script,
             },
@@ -249,6 +251,7 @@ fn the_word_that_holds_the_class_appears_once_for_each_class() {
         program: None,
         command: words("./g.sh --tests *{class} --continue"),
         opens_windows: false,
+        no_simulator: false,
         limits: None,
         tool: crate::app_config::Tool::Script,
     };
@@ -724,6 +727,42 @@ fn a_simulator_line_that_is_wrong_is_refused() {
         (
             "shots ios builds shots run --app ios --select {select}\n".to_string(),
             "ios has a shots line and no `simulator ios <device type id>` line",
+        ),
+    ] {
+        let error = parse_config(&text).unwrap_err().text();
+        assert!(error.contains(says), "{text}: {error}");
+    }
+}
+
+#[test]
+fn a_no_simulator_line_marks_its_test_lines_as_taking_no_device() {
+    let config = parse_config(&format!(
+        "test ios ./t.sh {{class}}\n\
+         test ios:app ./t.sh --bundle app {{class}}\n\
+         simulator ios {PHONE}\n\
+         no-simulator ios:app\n"
+    ))
+    .unwrap();
+    let unsimulated = |program| {
+        config
+            .picker_in(Lane::IOS, PickKind::Class, program)
+            .unwrap()
+            .no_simulator
+    };
+    assert!(unsimulated(Some("app")));
+    assert!(!unsimulated(None));
+    for (text, says) in [
+        (
+            "no-simulator\n".to_string(),
+            "a no-simulator line names no test line",
+        ),
+        (
+            format!("test ios ./t.sh {{class}}\nsimulator ios {PHONE}\nno-simulator ios:app\n"),
+            "no-simulator names ios:app, which has no `test ios:app` line",
+        ),
+        (
+            "test mac ./t.sh {class}\nno-simulator mac\n".to_string(),
+            "no-simulator names mac, whose app has no `simulator` line",
         ),
     ] {
         let error = parse_config(&text).unwrap_err().text();
