@@ -97,7 +97,6 @@ struct Waiter {
 
 /// A job's request for a token in this Mac's pool, as a placement's
 /// waiter keeps it.
-#[derive(Default)]
 struct Requested {
     stop: crate::token_request::Stop,
     held: Mutex<Option<crate::token_request::Held>>,
@@ -123,7 +122,10 @@ impl Waiter {
                 })
             }
             Way::Request(fifo, spare) => {
-                let request = Arc::new(Requested::default());
+                let request = Arc::new(Requested {
+                    stop: crate::token_request::Stop::new()?,
+                    held: Mutex::new(None),
+                });
                 let there = request.clone();
                 let thread = std::thread::spawn(move || {
                     tell(Heard::Placed(spare, false));

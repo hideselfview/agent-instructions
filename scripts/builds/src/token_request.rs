@@ -23,9 +23,10 @@
 //! job's (token_pool_link.rs `Kept`). A request fails only when no pool takes
 //! it for `ANSWER_WITHIN` from the moment a pool last had it (`Away`).
 
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::fail;
@@ -63,7 +64,7 @@ enum Tried {
 /// grants it. None when no pool listens beside the FIFO. Fails when the pool
 /// refuses the job, or when no pool takes the request for `ANSWER_WITHIN`.
 pub fn take(fifo: &Path) -> Result<Option<Held>> {
-    Ok(match take_unless_stopped(fifo, &Stop::default())? {
+    Ok(match take_unless_stopped(fifo, &Stop::new()?)? {
         Taken::Held(held) => Some(held),
         Taken::NoPool => None,
         Taken::Stopped => unreachable!("nothing stops the request"),
@@ -79,58 +80,47 @@ pub enum Taken {
     Stopped,
 }
 
-/// What lets another thread stop a request that waits (`take_unless_stopped`).
-#[derive(Default)]
+/// What lets another thread stop a request that waits (`take_unless_stopped`):
+/// a flag, and a pipe whose byte wakes the request's wait for the pool's
+/// answer, so the request ends its own wait on its own connection.
 pub struct Stop {
-    /// Whether `stop` came, and the connection the request waits on, which
-    /// `stop` shuts down: one lock, so that a connection shown after the
-    /// stop is shut down too.
-    state: Mutex<(bool, Option<UnixStream>)>,
+    stopped: AtomicBool,
+    wake_read: OwnedFd,
+    wake_write: OwnedFd,
 }
 
 impl Stop {
-    /// Ends the request's wait: the pool's answer can no longer reach it.
-    pub fn stop(&self) {
-        let mut state = self.state.lock().expect("no thread panicked holding it");
-        state.0 = true;
-        if let Some(stream) = state.1.take() {
-            shut(&stream);
+    /// A stop that has not come.
+    pub fn new() -> Result<Stop> {
+        let mut fds = [0; 2];
+        // SAFETY: pipe writes two descriptors into the array it is given.
+        if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+            fail!(
+                "making the pipe that stops a request: {}",
+                std::io::Error::last_os_error()
+            );
         }
+        // SAFETY: pipe made both descriptors, which nothing else owns.
+        let (wake_read, wake_write) =
+            unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+        Ok(Stop {
+            stopped: AtomicBool::new(false),
+            wake_read,
+            wake_write,
+        })
+    }
+
+    /// Ends the request: it takes no token from now on, and a wait for the
+    /// pool's answer ends.
+    pub fn stop(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
+        // SAFETY: writes one byte from a buffer that lives through the call.
+        // A pipe that holds bytes already wakes the request all the same.
+        unsafe { libc::write(self.wake_write.as_raw_fd(), [0u8].as_ptr().cast(), 1) };
     }
 
     fn stopped(&self) -> bool {
-        self.state.lock().expect("no thread panicked holding it").0
-    }
-
-    /// Whether the request keeps the token the pool granted: no stop came,
-    /// and none can end the connection from now on.
-    fn keep(&self) -> bool {
-        let mut state = self.state.lock().expect("no thread panicked holding it");
-        state.1 = None;
-        !state.0
-    }
-
-    /// Keeps <stream>, the connection the request now waits on, for `stop`,
-    /// or shuts it down when the stop came first.
-    fn show(&self, stream: UnixStream) {
-        let mut state = self.state.lock().expect("no thread panicked holding it");
-        if state.0 {
-            shut(&stream);
-        } else {
-            state.1 = Some(stream);
-        }
-    }
-}
-
-/// Shuts down a request's connection. One that the pool already ended has
-/// nothing left to shut down, which is no failure.
-fn shut(stream: &UnixStream) {
-    if let Err(error) = stream.shutdown(std::net::Shutdown::Both)
-        && error.kind() != std::io::ErrorKind::NotConnected
-    {
-        crate::output::note(format!(
-            "builds could not end a request for a token: {error}"
-        ));
+        self.stopped.load(Ordering::SeqCst)
     }
 }
 
@@ -149,10 +139,10 @@ pub fn take_unless_stopped(fifo: &Path, stop: &Stop) -> Result<Taken> {
         if stop.stopped() {
             return Ok(Taken::Stopped);
         }
-        let why = match try_take(&socket, &line, &|stream| stop.show(stream))? {
+        let why = match try_take(&socket, &line, Some(stop.wake_read.as_raw_fd()))? {
             // A token granted after the stop goes back as its connection
             // drops here.
-            Tried::Granted(_) if !stop.keep() => return Ok(Taken::Stopped),
+            Tried::Granted(_) if stop.stopped() => return Ok(Taken::Stopped),
             Tried::Granted(connection) => {
                 let keep = crate::token_pool_serve::keep_line(fifo);
                 let kept = Kept::new(connection, socket, "a compile's token", move |socket| {
@@ -189,9 +179,9 @@ fn not_joined_yet(why: &str) -> bool {
 
 /// Asks the pool at <socket> with <line> and waits for its answer, with no
 /// limit: a younger job's request waits as long as older jobs have work.
-/// <waiting> gets the connection while the pool has not answered.
-fn try_take(socket: &Path, line: &str, waiting: &dyn Fn(UnixStream)) -> Result<Tried> {
-    let answer = match crate::token_pool_link::ask_shown(socket, line, None, Some(waiting))? {
+/// A byte on <wake> ends the wait (`Stop`).
+fn try_take(socket: &Path, line: &str, wake: Option<RawFd>) -> Result<Tried> {
+    let answer = match crate::token_pool_link::ask_unless_woken(socket, line, None, wake)? {
         Answer::Answered(stream, answer) if answer == "granted" => {
             return Ok(Tried::Granted(stream));
         }

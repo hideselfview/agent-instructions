@@ -47,17 +47,17 @@ fn ended(error: &std::io::Error) -> bool {
 /// Connects to the pool at <socket>, sends <line> and reads the answer,
 /// waiting for it at most <within>, or with no limit when None.
 pub fn ask(socket: &Path, line: &str, within: Option<Duration>) -> Result<Answer> {
-    ask_shown(socket, line, within, None)
+    ask_unless_woken(socket, line, within, None)
 }
 
-/// `ask`, which also hands <shown> a handle of the connection before it
-/// waits for the answer, so that another thread can end the wait by shutting
-/// the connection down; the wait then ends as `Answer::Ended`.
-pub fn ask_shown(
+/// `ask`, which, with <wake>, also ends its wait for the answer as soon as
+/// the descriptor <wake> has something to read, as `Answer::Ended`: another
+/// thread wakes it so (token_request.rs `Stop`).
+pub fn ask_unless_woken(
     socket: &Path,
     line: &str,
     within: Option<Duration>,
-    shown: Option<&dyn Fn(UnixStream)>,
+    wake: Option<std::os::fd::RawFd>,
 ) -> Result<Answer> {
     let mut stream = match UnixStream::connect(socket) {
         Ok(stream) => stream,
@@ -93,8 +93,33 @@ pub fn ask_shown(
         }
         Err(error) => fail!("{}: {error}", what()),
     }
-    if let Some(shown) = shown {
-        shown(stream.try_clone().context(what)?);
+    if let Some(wake) = wake {
+        use std::os::fd::AsRawFd;
+        let mut fds = [
+            libc::pollfd {
+                fd: stream.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: wake,
+                events: libc::POLLIN,
+                revents: 0,
+            },
+        ];
+        loop {
+            // SAFETY: <fds> holds two pollfds that live through the call.
+            if unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) } >= 0 {
+                break;
+            }
+            let error = std::io::Error::last_os_error();
+            if error.kind() != std::io::ErrorKind::Interrupted {
+                fail!("{}: {error}", what());
+            }
+        }
+        if fds[1].revents != 0 && fds[0].revents == 0 {
+            return Ok(Answer::Ended("the request was stopped".to_string()));
+        }
     }
     let mut answer = String::new();
     match std::io::BufReader::new(&stream).read_line(&mut answer) {
