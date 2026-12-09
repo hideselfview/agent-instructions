@@ -1,8 +1,10 @@
-//! The cleanup: the one process on a host that deletes build folders from the
-//! build volume, and what nothing references, such as the clone store's
-//! files that no other file is a clone of. A capped store's writer deletes the
-//! store's least recently used units to make room for what it adds
-//! (store_room.rs); nothing else deletes. The service manager (launchd or
+//! The cleanup: the one process on a host that deletes whole build folders
+//! from the build volume, and what nothing references, such as the clone
+//! store's files that no other file is a clone of. Builds delete too, to make
+//! room for what they write: a capped store's writer deletes the store's
+//! least recently used units (store_room.rs), and builds deletes cargo's build
+//! copies in a worktree's folders after each `builds cargo` run and before an
+//! app build (units/runs.rs, units/room.rs). The service manager (launchd or
 //! systemd, cleanup_service.rs) runs `builds cleanup` every CLEANUP_HOURS
 //! hours and when a command asks it to (`ask`). The cleanup deletes whole
 //! folders: it renames each into the trash and removes the trash (evict.rs,

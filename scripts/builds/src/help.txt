@@ -1628,8 +1628,11 @@ DISK
 
 builds keeps disk use bounded with one cleanup service on each host, which
 runs every 6 hours and whenever a builds command finds the volume under the
-floor, and deletes only whole folders that no build uses. Besides it, only
-a capped store's writer deletes, to make room for what it adds (below).
+floor, and deletes only whole folders that no build uses. Builds also
+delete, to make room for what they write: builds deletes cargo's build copies
+in a worktree's folders after each `builds cargo` run and before an app build
+(BUILD FOLDERS), and a capped store's writer deletes the store's least
+recently used units (below).
 
 Each build folder has a cap (the smaller of its `.build-dirs` cap and 20 GiB):
 the cleanup deletes a folder over its cap whole while no build runs in it, and
@@ -1640,8 +1643,8 @@ build used for BUILDS_UNUSED_DAYS days. The shared download caches and
 DerivedData have caps as well, and so do the shots runs and pictures, which
 the cleanup holds to theirs. The stored steps, the review texts and the web
 pictures each stay under their cap as they grow: each add first deletes the
-store's least recently used units until it fits. A command that needs a deleted review text (`builds review audit`,
-`propose`) says so and goes on.
+store's least recently used units until it fits. A command that needs a
+deleted review text (`builds review audit`, `propose`) says so and goes on.
 
 Files of the same bytes share disk blocks through the clone store
 (caches/clones): each rustc output of at least 64 KiB when its compile ends,
