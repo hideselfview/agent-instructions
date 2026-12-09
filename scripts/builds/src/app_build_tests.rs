@@ -345,6 +345,87 @@ fn a_stored_step_with_kept_outputs_books_nothing_and_a_step_without_is_admitted(
     );
 }
 
+/// A runner whose steps in the simulator run on this Mac, which records what
+/// happened in order.
+struct OnThisMac {
+    shots: ShotsCache,
+    folder: PathBuf,
+    events: Vec<String>,
+}
+
+impl StepRunner for OnThisMac {
+    fn shots(&self) -> &ShotsCache {
+        &self.shots
+    }
+    fn results_folder(&self) -> PathBuf {
+        self.folder.clone()
+    }
+    fn scenes(&mut self, _count: &[String]) -> Result<usize> {
+        unreachable!("no step takes scenes")
+    }
+    fn device_host(&self) -> Option<crate::host::Host> {
+        Some(crate::host::Host::local())
+    }
+    fn stage_for_device(&mut self) -> Result<()> {
+        self.events.push("copy".to_string());
+        Ok(())
+    }
+    fn ready_simulator(
+        &mut self,
+        _host: &str,
+        _log: &crate::simulator_log::Log,
+        _device: &str,
+        _device_type: &str,
+    ) -> Result<std::result::Result<String, crate::simulator::Unusable>> {
+        self.events.push("device leased".to_string());
+        Ok(Err(crate::simulator::Unusable::NoRuntime))
+    }
+    fn end_simulator_apps(&mut self, _host: &str, _device: &str, _udid: &str) -> Result<()> {
+        unreachable!("the device was unusable")
+    }
+    fn run(
+        &mut self,
+        _step: &Step,
+        _limit: Duration,
+        _kind: StepKind,
+        _simulator: Option<&str>,
+        _reservation: &crate::reservations::Reservation,
+        _fault: Option<&Found>,
+        _read: &lock::EachLine,
+        _overrun: &lock::OverrunWatch,
+    ) -> Result<Within> {
+        unreachable!("the device was unusable")
+    }
+}
+
+#[test]
+fn a_step_in_the_simulator_on_another_mac_copies_its_checkout_before_it_leases_a_device() {
+    let scratch = crate::testing::Scratch::new("app-build-copy-first");
+    let held = held_in(&scratch);
+    let step = Step {
+        work: "test ios".to_string(),
+        name: "ios".to_string(),
+        lane: Lane::MAC,
+        command: vec!["true".to_string()],
+        limit: None,
+        scenes: None,
+        place: lock::Where::Anywhere,
+        window: None,
+        ci_only: false,
+        booking: crate::testing::booking(),
+        simulator: Some("iPhone".to_string()),
+        tests: None,
+    };
+    let mut runner = OnThisMac {
+        shots: any_store(&scratch),
+        folder: scratch.dir.clone(),
+        events: Vec::new(),
+    };
+    let ended = run_steps_with(&held, &[step], &mut Vec::new(), false, &mut runner).unwrap();
+    assert!(matches!(ended, Ended::HostFault(AppFault::Simulator, _)));
+    assert_eq!(runner.events, ["copy", "device leased"]);
+}
+
 #[test]
 fn a_build_whose_steps_all_have_kept_outputs_prepares_nothing() {
     let scratch = crate::testing::Scratch::new("app-build-kept-only");

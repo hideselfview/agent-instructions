@@ -1303,9 +1303,10 @@ memory that devices book, not a count, limits how many run on a host.
 A step in the simulator of an app checkout on a host that keeps no simulator
 devices (`builds host simulators`) asks this Mac's record instead and runs
 here, in a copy of the checkout at its commit: the job worktree
-remote-<host>-<checkout> of this Mac's clone, into which builds first copies
-the folders of the repo's `built` lines from the host with rsync, which sends
-only the files that changed. The step's `results` folders then go to the
+remote-<host>-<checkout> of this Mac's clone, into which builds copies the
+folders of the repo's `built` lines from the host with rsync, which sends only
+the files that changed, before the step asks for its device, so that no device
+waits for the copy. The step's `results` folders then go to the
 checkout's folder on this Mac, as a step's on the host do, and its shots are
 drawn in this Mac's environment.
 
