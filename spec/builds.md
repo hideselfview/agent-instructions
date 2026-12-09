@@ -493,18 +493,19 @@ The spec uses these words:
     reads, once a second, the CPU time of every process of the step (the figures
     below), and asks the job's pool for the token time that the job's processes
     held, over the pool's socket (`held`, answered with the token-milliseconds
-    they held since the job joined). Over the last 5 seconds, the cores the
-    step's processes used, less the tokens the job's other processes held,
-    rounded to the nearest whole number and at most the host's cores, is the
-    number of tokens the hold then holds. It asks the pool for each token it
-    lacks as a request of the job, as a compile does, and gives back each one it
-    holds beyond that number, the latest first. So a test or shots run holds a
-    token for each core that the app under test, its test runner and the
-    simulator use, an Xcode step holds one for each core of its build service
-    and driver beyond its compiles' tokens, and the pool's count of tokens out
-    follows the cores the steps use. The hold's tokens come after the cores were
-    used, one look later, and they keep the next younger job's work from
-    starting while the step's work runs outside its tokens.
+    they held since the job joined it and the pool's process, which tells one
+    pool from the next). Over the last 5 seconds, the cores the step's processes
+    used, less the tokens the job's other processes held, rounded to the nearest
+    whole number and at most the host's cores, is the number of tokens the hold
+    then holds. It asks the pool for each token it lacks as a request of the
+    job, as a compile does, and gives back each one it holds beyond that number,
+    the latest first. So a test or shots run holds a token for each core that
+    the app under test, its test runner and the simulator use, an Xcode step
+    holds one for each core of its build service and driver beyond its compiles'
+    tokens, and the pool's count of tokens out follows the cores the steps use.
+    The hold's tokens come after the cores were used, one look later, and they
+    keep the next younger job's work from starting while the step's work runs
+    outside its tokens.
   - Each C and C++ compile that a build script starts takes a token from the
     pool as a request of the job, as a crate's compile does. builds gives cargo
     `CC_<target>` and `CXX_<target>` for this host's target and each target that
@@ -566,7 +567,10 @@ The spec uses these words:
   server runs, show beside them. A run on another host measures cargo there and
   passes the figures back to the run here. A run inside a step's or a job's
   reservation records none, since that job's own figures count its cargo, and
-  neither does a run that a stop signal ended.
+  neither does a run that a stop signal ended. A run whose pool does not say
+  what its job held, or whose pool started again while cargo ran, so that no one
+  pool counted all its tokens, records none either and says why on stderr, and
+  cargo runs all the same.
 - builds records why each build compiled. For each `builds cargo` run of
   `build`, `check`, `clippy`, `doc`, `rustc`, `rustdoc`, `test` or `bench` whose
   stderr passes through builds (a run whose stderr is a terminal prints its

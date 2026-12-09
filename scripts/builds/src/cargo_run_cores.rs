@@ -54,7 +54,7 @@ impl Used {
 
 /// The token time the job whose FIFO is <fifo> held so far, as the pool
 /// beside the FIFO says; fails when no pool says.
-fn held_now(fifo: &Path) -> Result<u64> {
+fn held_now(fifo: &Path) -> Result<crate::token_pool_serve::HeldSoFar> {
     let Some(socket) = crate::token_pool::socket_of_fifo(fifo) else {
         fail!("{} is in no pool's jobs folder", fifo.display());
     };
@@ -70,12 +70,13 @@ pub struct Metered {
     running: crate::step_meter::Running,
     began: Instant,
     fifo: PathBuf,
-    held_before: u64,
+    held_before: crate::token_pool_serve::HeldSoFar,
 }
 
 impl Metered {
     /// Starts measuring the processes <watch> names, whose job takes its
-    /// tokens from <fifo>.
+    /// tokens from <fifo>. Fails when the job's pool does not say what the
+    /// job held, as while the pool starts again.
     pub fn start(watch: crate::step_meter::Watch, fifo: &Path) -> Result<Metered> {
         let held_before = held_now(fifo)?;
         Ok(Metered {
@@ -87,17 +88,25 @@ impl Metered {
     }
 
     /// Looks once more, once cargo has exited and been waited for, and gives
-    /// what it used and the tokens its job held meanwhile.
+    /// what it used and the tokens its job held meanwhile. Fails when the
+    /// job's pool does not say what the job held, or when another pool says
+    /// it: a pool that started again while cargo ran counts the job's tokens
+    /// only from the job's join to it.
     pub fn finish(self) -> Result<Used> {
         let wall_ms = self.began.elapsed().as_millis() as u64;
         let measured = self.running.finish()?;
         let held = held_now(&self.fifo)?;
+        if held.pool != self.held_before.pool {
+            fail!(
+                "the token pool started again while cargo ran (process {}, then {}), so no pool counted all the tokens the run held",
+                self.held_before.pool,
+                held.pool
+            );
+        }
         Ok(Used {
             cpu_ms: measured.cpu_ms,
             wall_ms,
-            // A pool that started again while cargo ran counts the job's
-            // tokens from its join to that pool.
-            held_ms: held.checked_sub(self.held_before).unwrap_or(held),
+            held_ms: held.ms.saturating_sub(self.held_before.ms),
         })
     }
 }

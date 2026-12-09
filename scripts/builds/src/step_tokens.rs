@@ -117,8 +117,8 @@ pub struct Keeper {
     /// watched, over every pool that answered.
     job_ms: u64,
     /// What the job's pool answered at the last look; None before the
-    /// first, and after a pool that started again answered less.
-    pool_ms: Option<u64>,
+    /// first.
+    pool_ms: Option<crate::token_pool_serve::HeldSoFar>,
     /// Why the pool did not say what the job held, the first time it did
     /// not.
     unanswered: Option<String>,
@@ -160,10 +160,16 @@ impl Keeper {
             }
         };
         // A pool that started again counts the job's token time from the
-        // job's join to it, so the time before belongs to the old pool.
+        // job's join to it, which came after the old pool's last answer; the
+        // looks before then compare with another pool's count.
         match self.pool_ms {
-            Some(before) if answered >= before => self.job_ms += answered - before,
-            Some(_) => self.looks.clear(),
+            Some(before) if before.pool == answered.pool => {
+                self.job_ms += answered.ms.saturating_sub(before.ms)
+            }
+            Some(_) => {
+                self.job_ms += answered.ms;
+                self.looks.clear();
+            }
             None => {}
         }
         self.pool_ms = Some(answered);

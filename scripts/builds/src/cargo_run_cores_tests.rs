@@ -130,6 +130,7 @@ fn the_meter_gives_the_token_time_the_job_held() {
     while crate::token_pool_serve::held(&socket, job.fifo())
         .unwrap()
         .unwrap()
+        .ms
         < 100
     {
         std::thread::sleep(crate::token_pool::TICK);

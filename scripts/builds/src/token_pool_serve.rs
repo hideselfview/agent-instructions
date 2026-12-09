@@ -28,9 +28,11 @@
 //! placement's connection (token_place.rs).
 //! A process of a joined job asks how long the job's processes held its
 //! tokens with `held <protocol> <fifo>` (`held_line`), and the pool answers
-//! `held <token_ms>`, the token-milliseconds they held since the job joined
-//! (`Pool::held_ms`), or `refused <why>`, and closes the connection; the
-//! hold of an app build's step asks it (step_tokens.rs).
+//! `held <token_ms> <pid>`, the token-milliseconds they held since the job
+//! joined it (`Pool::held_ms`) and the pool's own process, which tells one
+//! pool from the next, or `refused <why>`, and closes the connection; the
+//! hold of an app build's step and a cargo run ask it (step_tokens.rs,
+//! cargo_run_cores.rs).
 //! `hello` asks the pool who it is (`Hello`), which `builds install` asks
 //! before it decides whether to start the pool again. `jobs` asks for its
 //! tokens and joined jobs (`PoolNow`), which the pool answers as one line of
@@ -115,11 +117,19 @@ pub fn parse_held(line: &str) -> Result<PathBuf> {
     Ok(PathBuf::from(fifo))
 }
 
-/// The token-milliseconds that the processes of the job whose FIFO is
-/// <fifo> held since it joined the pool at <socket>; None when no pool
-/// listens there. Fails when the pool refuses, as when no job joined with
-/// the FIFO, or answers something else.
-pub fn held(socket: &Path, fifo: &Path) -> Result<Option<u64>> {
+/// What a pool said of the token time of a job: the token-milliseconds the
+/// job's processes held since the job joined it, and the pool's process.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeldSoFar {
+    pub ms: u64,
+    pub pool: u32,
+}
+
+/// What the pool at <socket> says the processes of the job whose FIFO is
+/// <fifo> held since the job joined it; None when no pool listens there.
+/// Fails when the pool refuses, as when no job joined with the FIFO, or
+/// answers something else.
+pub fn held(socket: &Path, fifo: &Path) -> Result<Option<HeldSoFar>> {
     let line = held_line(fifo);
     let answer = match crate::token_pool_link::ask(socket, &line, Some(Duration::from_secs(5)))? {
         crate::token_pool_link::Answer::Answered(_, answer) => answer,
@@ -135,11 +145,17 @@ pub fn held(socket: &Path, fifo: &Path) -> Result<Option<u64>> {
             why.trim()
         );
     }
-    match answer
-        .strip_prefix("held ")
-        .and_then(|ms| ms.trim().parse().ok())
-    {
-        Some(ms) => Ok(Some(ms)),
+    let words: Vec<&str> = answer.split_whitespace().collect();
+    let read = match words[..] {
+        ["held", ms, pool] => ms
+            .parse()
+            .ok()
+            .zip(pool.parse().ok())
+            .map(|(ms, pool)| HeldSoFar { ms, pool }),
+        _ => None,
+    };
+    match read {
+        Some(held) => Ok(Some(held)),
         None => fail!(
             "the token pool at {} answered {answer:?} to a question of held tokens",
             socket.display()
@@ -843,7 +859,9 @@ fn welcome(
         });
         match answer {
             Ok(ms) => {
-                if let Err(error) = stream.write_all(format!("held {ms}\n").as_bytes()) {
+                if let Err(error) =
+                    stream.write_all(format!("held {ms} {}\n", std::process::id()).as_bytes())
+                {
                     log(&format!(
                         "answering a question of held tokens failed: {error}"
                     ))?;

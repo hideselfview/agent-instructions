@@ -867,8 +867,19 @@ struct Measure {
 }
 
 impl Measure {
-    fn start(self) -> Result<crate::cargo_run_cores::Metered> {
-        crate::cargo_run_cores::Metered::start(self.watch, &self.fifo)
+    /// Starts the meter; when it cannot start, builds says why and the run
+    /// has no figures, and cargo runs all the same.
+    fn start(self) -> Option<crate::cargo_run_cores::Metered> {
+        match crate::cargo_run_cores::Metered::start(self.watch, &self.fifo) {
+            Ok(metered) => Some(metered),
+            Err(error) => {
+                crate::output::note(format!(
+                    "builds could not measure what cargo used: {}",
+                    error.text()
+                ));
+                None
+            }
+        }
     }
 }
 
@@ -1239,7 +1250,7 @@ fn run_here(
     // Held until cargo has exited and the recorder has read its last line.
     let guard = crate::units::hold_guard(places, checkout)?;
     let started = crate::clock::now_seconds();
-    let metered = measure.map(Measure::start).transpose()?;
+    let metered = measure.and_then(Measure::start);
     // SAFETY: isatty(2) reads nothing but the descriptor's kind.
     let relayed = unsafe { libc::isatty(libc::STDERR_FILENO) } == 0;
     let verbosity =
@@ -1678,7 +1689,7 @@ fn run_mutants_here(
 ) -> Result<Exited> {
     let setup = CargoSetup::read(places, checkout, args, env)?;
     let guard = crate::units::hold_guard(places, checkout)?;
-    let metered = measure.map(Measure::start).transpose()?;
+    let metered = measure.and_then(Measure::start);
     let settings = crate::cargo_mutants::cargo_args(
         setup
             .config
@@ -2140,7 +2151,8 @@ mod tests {
 
     /// A run inside a job measures nothing, and a run that a run on this
     /// Mac started on a host measures the reservation it carries, with the
-    /// FIFO it inherited.
+    /// FIFO it inherited, or runs unmeasured when that FIFO's pool does not
+    /// say what the job held.
     #[test]
     fn a_run_inside_a_job_measures_only_when_its_starter_asks() {
         let scratch = Scratch::new("cargo-usage-watch");
@@ -2170,6 +2182,8 @@ mod tests {
             .unwrap();
         assert_eq!(measure.watch.step.reservation, "7.0");
         assert_eq!(measure.fifo, std::path::PathBuf::from("/pool/jobs/7.0"));
+        // No pool says what the job held, so cargo runs unmeasured.
+        assert!(measure.start().is_none());
         assert!(usage_watch(&inherited, None, &asked).unwrap().is_none());
     }
 

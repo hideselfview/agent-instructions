@@ -770,7 +770,9 @@ included, how long cargo ran and the token time its job held meanwhile, which
 the token pool says. The CPU time beyond the token time shows the cores the
 run used outside its tokens, such as the code generation threads of each rustc
 that sccache's server runs. A run inside an app build's step records none:
-the step's figures count it.
+the step's figures count it. Nor does a run whose pool does not say what its
+job held, or whose pool started again while cargo ran: builds says why, and
+cargo runs all the same.
 
 The comparison program that builds starts to compare a cached run's pictures
 again (`builds shots recheck`) runs under `builds token --` and holds one token.
