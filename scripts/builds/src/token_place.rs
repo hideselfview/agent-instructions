@@ -84,15 +84,23 @@ pub enum Way {
 /// One host's placement while it lasts: dropping it ends the placement, and
 /// frees the token the pool granted it.
 struct Waiter {
-    ending: Arc<AtomicBool>,
-    /// The placement's connection to this Mac's pool, which a drop shuts down.
-    stream: Arc<Mutex<Option<UnixStream>>>,
-    /// The `builds token-pool place` on another host, which a drop kills.
-    child: Option<Child>,
-    /// The request of a `Way::Request`, which a drop stops, and the token
-    /// the pool granted it.
-    request: Option<Arc<Requested>>,
+    side: Side,
     thread: Option<std::thread::JoinHandle<()>>,
+}
+
+/// What a placement holds, by its way.
+enum Side {
+    /// A placement in this Mac's pool: the flag that ends it, and its
+    /// connection, which a drop shuts down.
+    Socket {
+        ending: Arc<AtomicBool>,
+        stream: Arc<Mutex<Option<UnixStream>>>,
+    },
+    /// The `builds token-pool place` on another host, which a drop kills.
+    Command(Child),
+    /// A job's request in this Mac's pool, which a drop stops, and the token
+    /// the pool granted it.
+    Request(Arc<Requested>),
 }
 
 /// A job's request for a token in this Mac's pool, as a placement's
@@ -105,19 +113,16 @@ struct Requested {
 impl Waiter {
     /// Starts the placement <line> by <way>, telling <tell> what it hears.
     fn start(way: Way, line: String, tell: impl Fn(Heard) + Send + 'static) -> Result<Waiter> {
-        let ending = Arc::new(AtomicBool::new(false));
-        let stream = Arc::new(Mutex::new(None));
         match way {
             Way::Socket(socket) => {
+                let ending = Arc::new(AtomicBool::new(false));
+                let stream = Arc::new(Mutex::new(None));
                 let (ending_there, stream_there) = (ending.clone(), stream.clone());
                 let thread = std::thread::spawn(move || {
                     on_socket(&socket, &line, &tell, &ending_there, &stream_there)
                 });
                 Ok(Waiter {
-                    ending,
-                    stream,
-                    child: None,
-                    request: None,
+                    side: Side::Socket { ending, stream },
                     thread: Some(thread),
                 })
             }
@@ -143,10 +148,7 @@ impl Waiter {
                     }
                 });
                 Ok(Waiter {
-                    ending,
-                    stream,
-                    child: None,
-                    request: Some(request),
+                    side: Side::Request(request),
                     thread: Some(thread),
                 })
             }
@@ -161,10 +163,7 @@ impl Waiter {
                 let stderr = child.stderr.take().expect("piped above");
                 let thread = std::thread::spawn(move || from_command(stdout, stderr, &tell));
                 Ok(Waiter {
-                    ending,
-                    stream,
-                    child: Some(child),
-                    request: None,
+                    side: Side::Command(child),
                     thread: Some(thread),
                 })
             }
@@ -174,23 +173,24 @@ impl Waiter {
 
 impl Drop for Waiter {
     fn drop(&mut self) {
-        self.ending.store(true, Ordering::SeqCst);
-        if let Some(stream) = self
-            .stream
-            .lock()
-            .expect("no thread panicked holding it")
-            .as_ref()
-        {
-            stream.shutdown(std::net::Shutdown::Both).ok();
-        }
-        if let Some(request) = &self.request {
-            request.stop.stop();
-        }
-        if let Some(child) = self.child.as_mut() {
-            // Its stdin closes with the kill, and the host's placement ends
-            // with its process there.
-            child.kill().ok();
-            child.wait().ok();
+        match &mut self.side {
+            Side::Socket { ending, stream } => {
+                ending.store(true, Ordering::SeqCst);
+                if let Some(stream) = stream
+                    .lock()
+                    .expect("no thread panicked holding it")
+                    .as_ref()
+                {
+                    stream.shutdown(std::net::Shutdown::Both).ok();
+                }
+            }
+            Side::Request(request) => request.stop.stop(),
+            Side::Command(child) => {
+                // Its stdin closes with the kill, and the host's placement
+                // ends with its process there.
+                child.kill().ok();
+                child.wait().ok();
+            }
         }
         if let Some(thread) = self.thread.take()
             && thread.join().is_err()
@@ -382,13 +382,14 @@ impl Placed {
     /// The token the pool granted a `Way::Request` that won, which the job
     /// holds from now on; None for a placement of any other way.
     pub fn held(self) -> Option<crate::token_request::Held> {
-        self.waiter.request.as_ref().and_then(|request| {
-            request
+        match &self.waiter.side {
+            Side::Request(request) => request
                 .held
                 .lock()
                 .expect("no thread panicked holding it")
-                .take()
-        })
+                .take(),
+            Side::Socket { .. } | Side::Command(_) => None,
+        }
     }
 }
 
