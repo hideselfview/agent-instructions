@@ -769,20 +769,24 @@ The spec uses these words:
   knows, then a new one, among the first `devices-N`; it takes one that is shut
   down, which boots it. A run of a test line that a `no-simulator` line of
   `.app-build` names uses no device: it runs the app on the Mac itself, as bae's
-  iOS hosted tests run the iPhone app on the Mac. Two jobs never share a device,
-  two jobs share the windows only when both share them, and every job shares the
-  Gradle daemons. Each thing has its own line: the jobs that wait for one thing
-  take it in this order, then by when they began to wait: the person's own job,
-  then the builds of items placed first in the queue, then every other job. A
-  job passes the jobs ahead of it that wait for things it does not use. When a
-  step that ran in a device ends, builds ends the apps that run in the device
-  (`simctl terminate` of each) and uninstalls each app that is not Apple's
-  (`simctl uninstall` of each bundle id of `simctl listapps` that is not
-  `com.apple.*` and has `ApplicationType = User`), so an idle device holds only
-  the simulator's own processes and apps, and no data container of a test app. A
-  step that ran to its end fails, naming the device, when either fails.
-  `builds host list` shows, for each host, how many jobs run there, what holds
-  its things and which jobs wait for it.
+  iOS hosted tests run the iPhone app on the Mac. Such a run stays on the
+  build's Mac, as a step outside the simulator does, even on a Mac that keeps no
+  simulators: a `here` line for the step that builds what it runs keeps the
+  build on this Mac, as bae's line for its hosted tests' step does, since only
+  this Mac signs that app. Two jobs never share a device, two jobs share the
+  windows only when both share them, and every job shares the Gradle daemons.
+  Each thing has its own line: the jobs that wait for one thing take it in this
+  order, then by when they began to wait: the person's own job, then the builds
+  of items placed first in the queue, then every other job. A job passes the
+  jobs ahead of it that wait for things it does not use. When a step that ran in
+  a device ends, builds ends the apps that run in the device (`simctl terminate`
+  of each) and uninstalls each app that is not Apple's (`simctl uninstall` of
+  each bundle id of `simctl listapps` that is not `com.apple.*` and has
+  `ApplicationType = User`), so an idle device holds only the simulator's own
+  processes and apps, and no data container of a test app. A step that ran to
+  its end fails, naming the device, when either fails. `builds host list` shows,
+  for each host, how many jobs run there, what holds its things and which jobs
+  wait for it.
 - A host's record says whether it keeps simulator devices
   (`builds host simulators <name> keep|none`); this Mac always keeps them. A
   step in the simulator of an app build on a host that keeps none runs on this
