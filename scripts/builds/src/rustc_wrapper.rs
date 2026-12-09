@@ -58,9 +58,13 @@
 //! token pool of the host (`token_request`), as a request of the job
 //! `BUILDS_TOKENS` names, waits until the pool grants it, and gives it back
 //! when the compile ends. rustc runs on that token, and takes the
-//! extra tokens of its code generation threads from the job's FIFO: the
-//! wrapper gives rustc the FIFO as its jobserver (`MAKEFLAGS` and
-//! `CARGO_MAKEFLAGS`) in place of the one cargo gave it. A call that compiles
+//! extra tokens of its code generation threads from a FIFO of the wrapper's,
+//! which the wrapper joins to the pool as a part of the job
+//! (token_pool_job.rs `JoinedPart`) and gives rustc as its jobserver
+//! (`MAKEFLAGS` and `CARGO_MAKEFLAGS`) in place of the one cargo gave it. The
+//! pool counts every token it handed through that FIFO as free again when
+//! the wrapper's connection closes, so a rustc that is killed while it holds
+//! some loses none. A call that compiles
 //! no crate, such as cargo's `rustc -vV`, takes no token (`compiles`). With
 //! no `BUILDS_TOKENS`, or no pool socket beside the job's FIFO, the wrapper
 //! runs the compile with no token.
@@ -299,8 +303,8 @@ pub fn outputs(args: &[OsString]) -> Result<Vec<PathBuf>> {
 /// when <recorded> is some, records the compile in the hit store with what it
 /// printed (`compile_hits`). Returns its exit code.
 ///
-/// A compile that holds a pool token (<jobserver> is the job's FIFO) gets the
-/// FIFO as the jobserver of its extra threads.
+/// A compile that holds a pool token gets <jobserver>, the FIFO of its part
+/// of the job, as the jobserver of its extra threads.
 fn compile(
     program: &OsStr,
     args: &[OsString],
@@ -318,11 +322,7 @@ fn compile(
         .env(BASEDIRS, basedirs(folder, homes))
         .env(VERBATIM, "CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH");
     if let Some(fifo) = jobserver {
-        command.envs(
-            crate::token_pool_job::variables_of(fifo)
-                .into_iter()
-                .filter(|(name, _)| *name != crate::token_pool_job::VARIABLE),
-        );
+        command.envs(crate::token_pool_job::jobserver_variables_of(fifo));
     }
     let ran = match recorded {
         Some(_) => compile_hits::run_printing(&mut command)
@@ -435,7 +435,11 @@ fn compile_locked(
             store,
             process,
         )? {
-            compile_place::Took::Here(held) => held.map(|held| (held, fifo)),
+            compile_place::Took::Here(Some(held)) => {
+                let part = crate::token_pool_job::JoinedPart::join(fifo)?;
+                Some((held, part))
+            }
+            compile_place::Took::Here(None) => None,
             compile_place::Took::Sent => return Ok(0),
         },
         None => None,
@@ -447,7 +451,13 @@ fn compile_locked(
         folder,
         added,
         &process.homes(),
-        (store, token.as_ref().map(|(_, fifo)| *fifo)),
+        (
+            store,
+            token
+                .as_ref()
+                .and_then(|(_, part)| part.as_ref())
+                .map(crate::token_pool_job::JoinedPart::fifo),
+        ),
         recorded.as_ref(),
     )?;
     if let (0, Some(key), Some(records)) = (code, &crate_key, records) {

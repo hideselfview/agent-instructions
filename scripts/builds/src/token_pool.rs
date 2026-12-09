@@ -9,9 +9,9 @@
 //! commands get that FIFO in `BUILDS_TOKENS`, and as make's jobserver
 //! (`MAKEFLAGS` and `CARGO_MAKEFLAGS`) except for cargo's own. A make-style
 //! process of the job takes a token by reading a byte from the FIFO and gives
-//! it back by writing the byte back, as rustc's code generation threads and
-//! Gradle's tasks do; the compiler wrappers and `builds token` ask the pool
-//! for theirs over the socket (below). The job
+//! it back by writing the byte back, as a Gradle task does; the compiler
+//! wrappers and `builds token` ask the pool for theirs over the socket
+//! (below), and rustc reads a FIFO of its own (parts, below). The job
 //! stays joined while its connection stays open: the kernel closes the
 //! connection when the job's process exits, however it exits, and the pool
 //! then counts every token it handed the job as its own again, so a crashed
@@ -53,9 +53,7 @@
 //! token that an older job's crate waits for. The wrapper gives the token
 //! back by ending the request, which it does by closing its connection, as
 //! the kernel does when the wrapper is killed. A granted token counts as the
-//! job's, as one its processes hold from the FIFO does, and rustc takes its
-//! extra code generation threads from the job's FIFO (`MAKEFLAGS`), with the
-//! granted token as its own.
+//! job's, as one its processes hold from the FIFO does.
 //!
 //! A request asks for a count of tokens, which the pool grants all at once
 //! and never in part, so two requests that each need most of the pool never
@@ -75,6 +73,14 @@
 //! waits only for the rest. The borrowed tokens count once, as the lender's;
 //! they go back to the lender when the borrower ends, and stay the
 //! borrower's when the lender ends first.
+//!
+//! rustc's code generation threads read their tokens from a FIFO, which the
+//! compiler wrapper makes for each compile and joins to the pool as a part
+//! of the job (`Part`, `Pool::join_part`): the pool serves it as it serves
+//! the job's own FIFO, after it, and counts what it handed through it as the
+//! job's. When the part's connection closes, however the compile ends, every
+//! token the pool handed through the part's FIFO is free again, those a
+//! killed rustc read included (`Pool::leave_part`).
 //!
 //! The C and C++ compilers that cargo's build scripts start ask for their
 //! tokens in the same way, through the wrapper `builds cargo` names in the
@@ -296,6 +302,15 @@ pub enum Refused {
     TooMany { need: u32 },
 }
 
+/// A part of a job: a FIFO of one process of the job, which the pool serves
+/// as it serves the job's own, and whose tokens come back when the part ends
+/// (`Pool::join_part`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Part {
+    pub job: Age,
+    number: u64,
+}
+
 /// A job's FIFO as the pool reaches it.
 pub trait Pipe {
     /// Takes every token out of the FIFO without waiting, and returns how
@@ -409,7 +424,7 @@ enum Demand {
     },
 }
 
-/// A job's FIFO, as the pool keeps it.
+/// A FIFO of a job, its own or a part's, as the pool keeps it.
 struct Reader<P> {
     pipe: P,
     /// The tokens the pool handed through the FIFO and has not taken back:
@@ -504,11 +519,14 @@ impl Asked {
     }
 }
 
+/// The number of the job's own FIFO among its readers; a part's is higher.
+const OWN: u64 = 0;
+
 /// A joined job, as the pool keeps it.
 struct Job<P> {
     what: String,
-    /// Its FIFO.
-    own: Reader<P>,
+    /// Its own FIFO (`OWN`), then the FIFO of each of its parts.
+    readers: BTreeMap<u64, Reader<P>>,
     /// The requests that wait, oldest first.
     waiting: VecDeque<Request>,
     /// The tries that came since the last look, oldest first, each of which
@@ -539,10 +557,10 @@ struct Job<P> {
 }
 
 impl<P: Pipe> Job<P> {
-    /// The tokens its processes hold: those they read from its FIFO and
+    /// The tokens its processes hold: those they read from its FIFOs and
     /// those the pool granted its requests, beyond those they borrow.
     fn held(&self) -> u32 {
-        self.own.held()
+        self.readers.values().map(Reader::held).sum::<u32>()
             + self
                 .requests
                 .values()
@@ -552,9 +570,12 @@ impl<P: Pipe> Job<P> {
     }
 
     /// The tokens the pool counts as the job's: those it handed through its
-    /// FIFO and those of its granted requests.
+    /// FIFOs and those of its granted requests.
     fn counted(&self) -> u32 {
-        self.own.handed
+        self.readers
+            .values()
+            .map(|reader| reader.handed)
+            .sum::<u32>()
             + self
                 .requests
                 .values()
@@ -564,19 +585,23 @@ impl<P: Pipe> Job<P> {
     }
 
     /// Whether a process of the job may wait for a token: a request waits,
-    /// or its processes took every token the pool put in its FIFO.
+    /// or the readers of one of its FIFOs took every token the pool put in.
     fn wants(&self) -> bool {
-        !self.waiting.is_empty() || self.own.hungry()
+        !self.waiting.is_empty() || self.readers.values().any(Reader::hungry)
     }
 
-    /// Takes every token out of its FIFO back to the pool at <now>, and
+    /// Takes every token out of its FIFOs back to the pool at <now>, and
     /// returns how many more tokens its processes hold than at the last
-    /// look; an error when the pool could not read its FIFO.
-    fn look(&mut self, now: Instant) -> std::io::Result<u32> {
+    /// look, and the error of each FIFO the pool could not read.
+    fn look(&mut self, now: Instant) -> (u32, Vec<std::io::Error>) {
         let before = self.held();
-        self.own.look(now)?;
+        let errors = self
+            .readers
+            .values_mut()
+            .filter_map(|reader| reader.look(now).err())
+            .collect();
         self.peak = self.peak.max(self.held());
-        Ok(self.held().saturating_sub(before))
+        (self.held().saturating_sub(before), errors)
     }
 
     /// The granted request that lends its tokens as <name>.
@@ -648,6 +673,7 @@ pub struct Pool<P> {
     /// The tries the last look turned down, which `turned_down` returns.
     newly_turned_down: Vec<Request>,
     requested: u64,
+    parts: u64,
     minute: Minute,
     minute_started: Option<Instant>,
 }
@@ -668,6 +694,7 @@ impl<P: Pipe> Pool<P> {
             newly_granted: Vec::new(),
             newly_turned_down: Vec::new(),
             requested: 0,
+            parts: 0,
             minute: Minute::default(),
             minute_started: None,
         }
@@ -692,13 +719,16 @@ impl<P: Pipe> Pool<P> {
             age,
             Job {
                 what: what.to_string(),
-                own: Reader {
-                    pipe,
-                    handed: 0,
-                    put: 0,
-                    unread: false,
-                    demand: Demand::Hungry,
-                },
+                readers: BTreeMap::from([(
+                    OWN,
+                    Reader {
+                        pipe,
+                        handed: 0,
+                        put: 0,
+                        unread: false,
+                        demand: Demand::Hungry,
+                    },
+                )]),
                 waiting: VecDeque::new(),
                 trying: VecDeque::new(),
                 requests: BTreeMap::new(),
@@ -916,8 +946,21 @@ impl<P: Pipe> Pool<P> {
     /// pool: those in the FIFO come back at the next look, and the others
     /// when the processes give them back.
     pub fn adopt(&mut self, age: Age, tokens: u32) {
-        if let Some(job) = self.jobs.get_mut(&age) {
-            job.own.handed += tokens;
+        self.adopt_reader(age, OWN, tokens);
+    }
+
+    /// `adopt`, for the FIFO of <part>.
+    pub fn adopt_part(&mut self, part: Part, tokens: u32) {
+        self.adopt_reader(part.job, part.number, tokens);
+    }
+
+    fn adopt_reader(&mut self, age: Age, number: u64, tokens: u32) {
+        if let Some(reader) = self
+            .jobs
+            .get_mut(&age)
+            .and_then(|job| job.readers.get_mut(&number))
+        {
+            reader.handed += tokens;
         }
     }
 
@@ -925,7 +968,47 @@ impl<P: Pipe> Pool<P> {
     /// not taken back, in the FIFO or held by its processes: what a later
     /// pool adopts (`adopt`).
     pub fn handed(&self, age: Age) -> Option<u32> {
-        self.jobs.get(&age).map(|job| job.own.handed)
+        Some(self.jobs.get(&age)?.readers.get(&OWN)?.handed)
+    }
+
+    /// `handed`, for the FIFO of <part>.
+    pub fn handed_part(&self, part: Part) -> Option<u32> {
+        Some(self.jobs.get(&part.job)?.readers.get(&part.number)?.handed)
+    }
+
+    /// Adds a part to the job at <age>: the FIFO <pipe> of one of its
+    /// processes, which the pool serves as it serves the job's own. The part
+    /// gets one spare at the next look, and more as its readers take them.
+    /// None when no such job is joined.
+    pub fn join_part(&mut self, age: Age, pipe: P, now: Instant) -> Option<Part> {
+        let job = self.jobs.get_mut(&age)?;
+        self.parts += 1;
+        job.readers.insert(
+            self.parts,
+            Reader {
+                pipe,
+                handed: 0,
+                put: 0,
+                unread: false,
+                demand: Demand::Sated {
+                    idle_since: None,
+                    next_offer: now,
+                    backoff: IDLE,
+                },
+            },
+        );
+        Some(Part {
+            job: age,
+            number: self.parts,
+        })
+    }
+
+    /// Ends <part>: every token the pool handed through its FIFO is free
+    /// again, whether it waits in the FIFO or a process that read it ended.
+    pub fn leave_part(&mut self, part: Part) {
+        if let Some(job) = self.jobs.get_mut(&part.job) {
+            job.readers.remove(&part.number);
+        }
     }
 
     /// The token-milliseconds the processes of the job at <age> held since
@@ -1130,7 +1213,7 @@ impl<P: Pipe> Pool<P> {
     pub fn drained(&self) -> Vec<RawFd> {
         self.jobs
             .values()
-            .map(|job| &job.own)
+            .flat_map(|job| job.readers.values())
             .filter(|reader| reader.put == 0 && !reader.unread)
             .filter_map(|reader| reader.pipe.fd())
             .collect()
@@ -1156,13 +1239,15 @@ impl<P: Pipe> Pool<P> {
             self.recent.pop_front();
         }
         for (age, job) in self.jobs.iter_mut() {
-            match job.look(now) {
-                Ok(0) => {}
-                Ok(took) => self.recent.push_back((now, *age, took)),
-                Err(error) => lines.push(format!(
-                    "the pool cannot take the tokens out of the FIFO of {}: {error}",
+            let (took, errors) = job.look(now);
+            if took > 0 {
+                self.recent.push_back((now, *age, took));
+            }
+            for error in errors {
+                lines.push(format!(
+                    "the pool cannot take the tokens out of a FIFO of {}: {error}",
                     job.what
-                )),
+                ));
             }
         }
         if let Some(line) = self.pressure_changed(now, pressure) {
@@ -1239,8 +1324,9 @@ impl<P: Pipe> Pool<P> {
 
     /// Hands the free tokens out at <now>, the oldest job or placement
     /// first: a job's waiting requests get their tokens, all of a request's
-    /// at once, then its tries one token each, then a hungry job gets every
-    /// free token and another job one spare, unless it waits for its next
+    /// at once, then its tries one token each, then each of its FIFOs gets
+    /// every free token when its readers are hungry and one spare otherwise,
+    /// unless it waits for its next
     /// (`Demand::Sated`); a placement that waits gets one. A request that
     /// needs more tokens than are free ends the hand-out, so that no younger
     /// job takes the tokens it waits for.
@@ -1297,24 +1383,25 @@ impl<P: Pipe> Pool<P> {
                 self.recent.push_back((now, age, 1));
                 free -= 1;
             }
-            if free == 0 {
-                break;
+            for reader in job.readers.values_mut() {
+                if free == 0 {
+                    break;
+                }
+                if reader.unread {
+                    continue;
+                }
+                let offer = match reader.demand {
+                    Demand::Hungry => free,
+                    Demand::Sated { next_offer, .. } if now >= next_offer => 1,
+                    Demand::Sated { .. } => 0,
+                };
+                if offer == 0 {
+                    continue;
+                }
+                reader.put = reader.pipe.give(offer);
+                reader.handed += reader.put;
+                free -= reader.put;
             }
-            let reader = &mut job.own;
-            if reader.unread {
-                continue;
-            }
-            let offer = match reader.demand {
-                Demand::Hungry => free,
-                Demand::Sated { next_offer, .. } if now >= next_offer => 1,
-                Demand::Sated { .. } => 0,
-            };
-            if offer == 0 {
-                continue;
-            }
-            reader.put = reader.pipe.give(offer);
-            reader.handed += reader.put;
-            free -= reader.put;
         }
     }
 

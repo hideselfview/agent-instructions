@@ -482,13 +482,14 @@ The spec uses these words:
   its compiles may go to, above), and starts every crate whose inputs are ready,
   and the compiler wrapper of each crate takes the crate's token from the pool
   as a request of the job (below), or compiles the crate on another Mac. The
-  wrapper gives rustc the job's pipe as its jobserver, so the token it took is
-  rustc's own, and rustc's extra code generation threads read tokens from the
-  pipe. sccache's server runs rustc with the wrapper's `MAKEFLAGS`, so a rustc
-  that the server runs takes its threads' tokens from the pipe too. In a step of
-  an app build, the step's hold takes a token for each core that the step's
-  processes keep busy beyond the tokens they hold (below). `.app-build` lists no
-  `cores` line, and builds refuses one.
+  token it took is rustc's own, and the wrapper gives rustc a pipe of its own as
+  its jobserver, a part of the job (below), from which rustc's extra code
+  generation threads read tokens. sccache's server runs rustc with the
+  wrapper's `MAKEFLAGS`, so a rustc that the server runs takes its threads'
+  tokens from the wrapper's pipe too. In a step of an app build, the step's hold
+  takes a token for each core that the step's processes keep busy beyond the
+  tokens they hold (below). `.app-build` lists no `cores` line, and builds
+  refuses one.
   - Some of a step's processes take no token of their own: the app under test
     and its test runner, the processes of the simulator device the step runs in,
     Xcode's build service and Swift driver, and the threads that a tool runs
@@ -813,10 +814,20 @@ The spec uses these words:
     - The pool takes only tokens that no process has read, so a process keeps
       each token it reads until it gives it back. A process that is killed
       before it writes a token back loses it, and the pool counts the token as
-      the job's until the job ends, so only make-style tools read the pipe:
-      rustc's code generation threads (`MAKEFLAGS`) and Gradle's tasks. The
-      compiler wrappers and `builds token` take their tokens as requests
-      (below).
+      the job's until the job ends, so only make-style tools read the job's
+      pipe: Gradle's tasks, and a make-style tool that a job's command runs
+      itself (`MAKEFLAGS`). The compiler wrappers and `builds token` take their
+      tokens as requests, and rustc reads a pipe of its own (below).
+    - A process of a job whose make-style tool reads tokens from a pipe, as a
+      compile's rustc does, gives the tool a pipe of its own in the pool's
+      folder, which it joins to the pool over the pool's socket as a part of the
+      job (`part`, naming the job's pipe and the part's), and keeps the
+      connection open while the tool runs. The pool serves the part's pipe as it
+      serves the job's, after the job's own, and counts the tokens it handed
+      through it as the job's. A new part gets one spare token, and more as its
+      readers take them. When the connection closes, however the process ends,
+      the pool counts every token it handed through the part's pipe as free
+      again, those its readers kept included, and deletes the pipe.
     - A job's compiles do not read their tokens from the pipe. The compiler
       wrapper of each crate that a cargo run compiles asks the pool over its
       socket for one token, naming the job's pipe (`BUILDS_TOKENS`), once it
@@ -860,18 +871,19 @@ The spec uses these words:
     or read from it by its processes) to `.token-pool/handed.json`, and the new
     pool reads the file when it starts. Each job joins the new pool again with
     its pipe and its start, keeps its place in line, and the new pool counts
-    those tokens as the job's. A compile that holds a granted token tells the
-    new pool with a `keep`, which the pool grants at once and counts as the
-    job's, and so does a `builds token` that holds its tokens; a keep says how
-    many it borrowed and from which lender, and the new pool counts them once,
-    as the lender's, whichever of the two keeps first. A request that waited
-    asks the new pool again. A joined job joins again for as long as it runs; a
-    job that starts while no pool answers, and a request, try again for 30
-    seconds from the moment a pool last had them, and only then fail. A pool
-    that crashes writes no file, and the tokens its jobs' processes held then
-    are no job's in the new pool until they come back. The pool binds its socket
-    beside its path and renames it onto the path, so a socket is there at every
-    moment.
+    those tokens as the job's, and each part joins it again with its pipe and
+    keeps the tokens the old pool handed through it. A compile that holds a
+    granted token tells the new pool with a `keep`, which the pool grants at
+    once and counts as the job's, and so does a `builds token` that holds its
+    tokens; a keep says how many it borrowed and from which lender, and the new
+    pool counts them once, as the lender's, whichever of the two keeps first. A
+    request that waited asks the new pool again. A joined job joins again for as
+    long as it runs; a job that starts while no pool answers, and a request, try
+    again for 30 seconds from the moment a pool last had them, and only then
+    fail. A pool that crashes writes no file, and the tokens its jobs' processes
+    held then are no job's in the new pool until they come back. The pool binds
+    its socket beside its path and renames it onto the path, so a socket is
+    there at every moment.
   - The pool hands out no token while macOS's memory pressure level
     (`kern.memorystatus_vm_pressure_level`) is not normal (1), and takes back
     each token that a process gives back meanwhile; a process that holds a token

@@ -670,7 +670,11 @@ step of an app build stands where its build started.
     connection when the compile ends, as the kernel does when the wrapper is
     killed. An older job's crates therefore get tokens before a younger job's,
     whatever the younger job's cargo has started. rustc takes its extra code
-    generation threads from the job's pipe, also when sccache's server runs it. A compile that may go to another
+    generation threads from a pipe of its own, also when sccache's server runs
+    it, which the wrapper joins to the pool as a part of the job: the pool
+    serves it as it serves the job's pipe, and when the wrapper's connection
+    closes, however the compile ends, every token it handed through it is free
+    again. A compile that may go to another
     Mac (CARGO) also places itself in that Mac's pool, and ends the side it
     does not take. With BUILDS_TOKENS unset, or with
     no pool socket beside the job's pipe, the wrapper compiles with no token.
@@ -749,8 +753,9 @@ TAKING A CORE TOKEN FOR A COMMAND
 A job's commands get the path of the job's named pipe in the environment
 variable BUILDS_TOKENS, and the path names the job to its pool. Every wrapper, script and helper program
 takes its tokens with `builds token`, and nothing else of theirs reads or
-writes the pipe: only make-style tools (rustc's code generation threads, which
-read MAKEFLAGS, and Gradle's tasks) take a token by reading a byte from it.
+writes the pipe: only make-style tools take a token by reading a byte from it,
+Gradle's tasks and a make-style tool that a job's command runs itself
+(MAKEFLAGS).
 
   {token}
       Asks the job's token pool for N tokens (1 without --count) as one

@@ -23,6 +23,12 @@
 //! each extra one with `try <protocol> <fifo>` (`try_line`); the pool answers
 //! `granted 0` at its next look when the job's turn has a token free, and
 //! else `busy`, and closes the connection (`Pool::try_ask`).
+//! A process of a joined job whose make-style tool reads tokens from a FIFO
+//! of its own, as a compile's rustc does, joins that FIFO as a part of its
+//! job with `part <protocol> <fifo>\t<part fifo>` (`part_line`); the pool
+//! answers `joined`, serves the part's FIFO as it serves the job's, and
+//! counts every token it handed through it as free again once the
+//! connection closes, however the process ends.
 //! A job that may start on several hosts asks each host's pool for a token
 //! to start with: `place <protocol> <started_ms> <name>\t<what>`
 //! (`place_line`). The pool answers `placed <free> <waiting>` at once, what it
@@ -63,7 +69,7 @@ use std::time::{Duration, Instant};
 use crate::fail;
 use crate::fail::{Context, Result};
 use crate::host_memory::Pressure;
-use crate::token_pool::{Age, CODE, Fifo, PROTOCOL, Pool, Refused, Request, TICK, Want};
+use crate::token_pool::{Age, CODE, Fifo, PROTOCOL, Part, Pool, Refused, Request, TICK, Want};
 
 /// What a job asks the pool when it joins: `join <protocol> <started_ms>
 /// <pid> <fifo>\t<what>`.
@@ -111,6 +117,32 @@ pub fn keep_line(fifo: &Path, want: &Want, borrowed: u32) -> String {
         name_word(&want.borrows_from),
         fifo.display()
     )
+}
+
+/// What a process of a joined job asks the pool to serve its FIFO <part>
+/// as a part of the job whose FIFO is <fifo>: `part <protocol>
+/// <fifo>\t<part>`.
+pub fn part_line(fifo: &Path, part: &Path) -> String {
+    format!("part {PROTOCOL} {}\t{}\n", fifo.display(), part.display())
+}
+
+/// Reads a line `part_line` wrote, and returns the job's FIFO and the
+/// part's; fails, saying why, for any other line.
+pub fn parse_part(line: &str) -> Result<(PathBuf, PathBuf)> {
+    let line = line.trim_end_matches('\n');
+    let Some((protocol, fifos)) = line
+        .strip_prefix("part ")
+        .and_then(|rest| rest.split_once(' '))
+    else {
+        fail!("a part is `part <protocol> <fifo>\\t<part>`: {line:?}");
+    };
+    if protocol != PROTOCOL.to_string() {
+        fail!("the process speaks protocol {protocol} and this pool speaks {PROTOCOL}");
+    }
+    let Some((fifo, part)) = fifos.split_once('\t') else {
+        fail!("a part is `part <protocol> <fifo>\\t<part>`: {line:?}");
+    };
+    Ok((PathBuf::from(fifo), PathBuf::from(part)))
 }
 
 /// What the pool answers a request it grants, which borrowed <borrowed> of
@@ -350,7 +382,7 @@ pub fn parse_ask(line: &str) -> Result<AskLine> {
         (true, rest)
     } else {
         fail!(
-            "the pool takes `join`, `take`, `try`, `keep`, `held`, `place`, `release`, `jobs` or `hello`, not {line:?}"
+            "the pool takes `join`, `take`, `try`, `keep`, `part`, `held`, `place`, `release`, `jobs` or `hello`, not {line:?}"
         );
     };
     let words = if keep { 6 } else { 5 };
@@ -406,7 +438,7 @@ pub fn parse_join(line: &str) -> Result<JoinAsk> {
     let line = line.trim_end_matches('\n');
     let Some(rest) = line.strip_prefix("join ") else {
         fail!(
-            "the pool takes `join`, `take`, `try`, `keep`, `held`, `place`, `release`, `jobs` or `hello`, not {line:?}"
+            "the pool takes `join`, `take`, `try`, `keep`, `part`, `held`, `place`, `release`, `jobs` or `hello`, not {line:?}"
         );
     };
     let Some((head, what)) = rest.split_once('\t') else {
@@ -555,6 +587,14 @@ struct Asked {
     request: Request,
 }
 
+/// A part of a job, its connection, which the process closes when the part
+/// ends, and its FIFO.
+struct PartClient {
+    stream: UnixStream,
+    part: Part,
+    fifo: PathBuf,
+}
+
 /// A job's placement, and its connection, which it closes to give up its
 /// place, and which the pool closes when the job's join ends it.
 struct Placement {
@@ -566,6 +606,7 @@ struct Placement {
 enum Welcomed {
     Job(Client),
     Asked(Asked),
+    Part(PartClient),
     Placed(Placement),
     /// A join's release of a placement, which names it, on a connection that
     /// waits for the answer.
@@ -701,6 +742,7 @@ pub fn run(
     let mut pool: Pool<Fifo> = Pool::new(total);
     let mut clients: Vec<Client> = Vec::new();
     let mut asked: Vec<Asked> = Vec::new();
+    let mut parts: Vec<PartClient> = Vec::new();
     let mut placements: Vec<Placement> = Vec::new();
     let mut pressure_failed = false;
     let mut adopted = match take_handoff(dir) {
@@ -717,6 +759,7 @@ pub fn run(
         let mut fds: Vec<libc::pollfd> = std::iter::once(listener.as_raw_fd())
             .chain(clients.iter().map(|client| client.stream.as_raw_fd()))
             .chain(asked.iter().map(|asked| asked.stream.as_raw_fd()))
+            .chain(parts.iter().map(|part| part.stream.as_raw_fd()))
             .chain(placements.iter().map(|placed| placed.stream.as_raw_fd()))
             .chain(pool.drained())
             .map(|fd| libc::pollfd {
@@ -741,6 +784,7 @@ pub fn run(
                     match welcome(&mut pool, (&clients, &mut adopted), stream, jobs, now, log)? {
                         Welcomed::Job(client) => clients.push(client),
                         Welcomed::Asked(one) => asked.push(one),
+                        Welcomed::Part(part) => parts.push(part),
                         Welcomed::Placed(placed) => placements.push(placed),
                         Welcomed::Release(stream, name) => {
                             release_named(&mut pool, &mut placements, stream, &name, now, log)?
@@ -772,6 +816,10 @@ pub fn run(
             // token of the pool: closing their connections tells those that
             // wait.
             asked.retain(|one| one.request.job != client.age);
+            for part in parts.iter().filter(|part| part.part.job == client.age) {
+                crate::whole_file::remove_if_present(&part.fifo)?;
+            }
+            parts.retain(|part| part.part.job != client.age);
             crate::whole_file::remove_if_present(&client.fifo)?;
         }
         asked.retain(|one| {
@@ -785,6 +833,22 @@ pub fn run(
             }
             !ended
         });
+        let mut ended_parts = Vec::new();
+        parts.retain(|part| {
+            let fd = part.stream.as_raw_fd();
+            let ended = fds
+                .iter()
+                .any(|polled| polled.fd == fd && polled.revents != 0)
+                && closed(&part.stream);
+            if ended {
+                pool.leave_part(part.part);
+                ended_parts.push(part.fifo.clone());
+            }
+            !ended
+        });
+        for fifo in ended_parts {
+            crate::whole_file::remove_if_present(&fifo)?;
+        }
         let mut gone = Vec::new();
         placements.retain(|placed| {
             let fd = placed.stream.as_raw_fd();
@@ -875,6 +939,13 @@ pub fn run(
                 tokens: pool.handed(client.age)?,
             })
         })
+        .chain(parts.iter().filter_map(|part| {
+            Some(Handed {
+                fifo: part.fifo.clone(),
+                started_ms: part.part.job.started_ms,
+                tokens: pool.handed_part(part.part)?,
+            })
+        }))
         .collect();
     crate::whole_file::write(
         &handoff(dir),
@@ -956,6 +1027,9 @@ fn welcome(
     }
     if line.starts_with("take ") || line.starts_with("try ") || line.starts_with("keep ") {
         return take(pool, clients, stream, &line, log);
+    }
+    if line.starts_with("part ") {
+        return join_part(pool, (clients, adopted), stream, (&line, jobs), now, log);
     }
     if line.starts_with("held ") {
         let answer = parse_held(&line).and_then(|fifo| {
@@ -1098,6 +1172,56 @@ fn take(
             Ok(Welcomed::Neither)
         }
     }
+}
+
+/// Adds the part that <line> names to the joined job whose FIFO it names,
+/// with the tokens the last pool handed through the part's FIFO, when its
+/// handoff (in <adopted>) names them, answers `joined`, and keeps its
+/// connection <stream>. The part's FIFO is in the pool's jobs folder <jobs>.
+fn join_part(
+    pool: &mut Pool<Fifo>,
+    (clients, adopted): (&[Client], &mut BTreeMap<(PathBuf, i64), u32>),
+    mut stream: UnixStream,
+    (line, jobs): (&str, &Path),
+    now: Instant,
+    log: &mut dyn FnMut(&str) -> Result<()>,
+) -> Result<Welcomed> {
+    let joined = parse_part(line).and_then(|(fifo, path)| {
+        let Some(client) = clients.iter().find(|client| client.fifo == fifo) else {
+            fail!("no job joined with the FIFO {}", fifo.display());
+        };
+        if path.parent() != Some(jobs) {
+            fail!(
+                "a part's FIFO is in {}, and {} is not",
+                jobs.display(),
+                path.display()
+            );
+        }
+        let pipe = Fifo::open(&path)?;
+        match pool.join_part(client.age, pipe, now) {
+            Some(part) => Ok((part, path)),
+            None => fail!("the job of the FIFO {} has ended", fifo.display()),
+        }
+    });
+    let (part, fifo) = match joined {
+        Ok(joined) => joined,
+        Err(error) => {
+            refuse(stream, &error.text(), log)?;
+            return Ok(Welcomed::Neither);
+        }
+    };
+    if let Some(tokens) = adopted.remove(&(fifo.clone(), part.job.started_ms)) {
+        pool.adopt_part(part, tokens);
+    }
+    let answered = stream
+        .write_all(b"joined\n")
+        .and_then(|()| stream.set_nonblocking(true));
+    if let Err(error) = answered {
+        log(&format!("answering a part of a job failed: {error}"))?;
+        pool.leave_part(part);
+        return Ok(Welcomed::Neither);
+    }
+    Ok(Welcomed::Part(PartClient { stream, part, fifo }))
 }
 
 /// Adds the placement that <line> makes, answers what the pool had to give

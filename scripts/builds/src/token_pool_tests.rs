@@ -754,3 +754,50 @@ fn a_lender_and_its_borrower_that_keep_count_each_token_once() {
         assert_eq!(pool.free(), 3);
     }
 }
+
+/// A part of a job gets one spare, and every free token once its reader
+/// takes the spare; when the part ends, the tokens its reader took come back
+/// though the reader never gave them back, as when it was killed.
+#[test]
+fn a_parts_tokens_come_back_when_it_ends_though_its_reader_kept_them() {
+    let start = Instant::now();
+    let mut pool: Pool<Fake> = Pool::new(4);
+    let own = Fake::default();
+    let (age, _) = pool.join(1_000, "job", own.clone(), start);
+    let compile = pool.ask(age, Want::one()).unwrap();
+    pool.step(start, Pressure::Normal);
+    pool.granted();
+    // The job's own FIFO was hungry and got the other three; nothing reads
+    // them, so they come back.
+    pool.step(after(start, 20), Pressure::Normal);
+    let rustc = Fake::default();
+    let part = pool
+        .join_part(age, rustc.clone(), after(start, 30))
+        .unwrap();
+    for look in 2..10 {
+        pool.step(after(start, 20 * look), Pressure::Normal);
+        if rustc.0.get() > 0 {
+            break;
+        }
+    }
+    assert_eq!(rustc.0.get(), 1, "one spare");
+    assert!(rustc.read());
+    let mut taken = 1;
+    for look in 10..20 {
+        pool.step(after(start, 20 * look), Pressure::Normal);
+        while rustc.read() {
+            taken += 1;
+        }
+    }
+    assert!(taken >= 2, "the hungry part got more: {taken}");
+    // The job's own FIFO may hold a spare, which counts as handed to it.
+    assert_eq!(pool.free() + own.0.get() + taken, 3);
+    pool.leave_part(part);
+    assert_eq!(
+        pool.free() + own.0.get(),
+        3,
+        "the {taken} its reader kept are free"
+    );
+    pool.end(compile);
+    assert_eq!(pool.free(), 4);
+}

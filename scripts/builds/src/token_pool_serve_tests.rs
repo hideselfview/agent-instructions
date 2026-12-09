@@ -115,10 +115,10 @@ fn a_join_reads_back_what_a_job_sent() {
     );
 }
 
-/// A take, a try and a keep name the FIFO of their job and what they
-/// want, and read back as they were written.
+/// A take, a try, a keep and a part name the FIFO of their job and what
+/// they want, and read back as they were written.
 #[test]
-fn a_take_a_try_and_a_keep_read_back_what_they_named() {
+fn a_take_a_try_a_keep_and_a_part_read_back_what_they_named() {
     let fifo = Path::new("/v/.token-pool/jobs/77.0");
     let want = Want {
         count: 3,
@@ -153,6 +153,11 @@ fn a_take_a_try_and_a_keep_read_back_what_they_named() {
             want: borrowing,
             fifo: fifo.to_path_buf()
         }
+    );
+    let part = Path::new("/v/.token-pool/jobs/80.0");
+    assert_eq!(
+        parse_part(&part_line(fifo, part)).unwrap(),
+        (fifo.to_path_buf(), part.to_path_buf())
     );
     assert_eq!(parse_granted(&granted_answer(2)), Some(2));
     assert!(parse_ask("take 1 1 - - /f\n").is_err(), "another protocol");
@@ -342,4 +347,33 @@ fn the_pool_answers_jobs_with_its_tokens_and_joined_jobs() {
         .collect();
     assert_eq!(seen, vec![("first", 1), ("second", 0)], "{now:?}");
     assert_eq!(jobs(&pool.dir.join("none.sock")).unwrap(), None);
+}
+
+/// A token that a process read from its part's FIFO, and never gave back as
+/// a process that is killed does not, comes back when the part's process
+/// ends, and the job's next request gets it.
+#[test]
+fn a_token_read_from_a_part_comes_back_when_the_part_ends() {
+    let pool = running("pool-part", 1);
+    let job = Joined::join(&pool.dir, 1_000, "job").unwrap();
+    let part = crate::token_pool_job::JoinedPart::join(job.fifo())
+        .unwrap()
+        .unwrap();
+    let mut read = std::fs::File::open(part.fifo()).unwrap();
+    let mut byte = [0u8];
+    std::io::Read::read_exact(&mut read, &mut byte).unwrap();
+    job_holds(&pool, "job", 1);
+    let (granted, got) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let token = crate::token_request::take(job.fifo(), &Want::one())
+                .unwrap()
+                .unwrap();
+            granted.send(()).unwrap();
+            drop(token);
+        });
+        drop(part);
+        got.recv_timeout(Duration::from_secs(10))
+            .expect("the part's token came back");
+    });
 }

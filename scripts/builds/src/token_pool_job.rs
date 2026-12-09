@@ -20,6 +20,13 @@
 //! A job whose commands run on a host other than this Mac joins that host's
 //! pool: it runs them there under `builds token-pool join` with its start
 //! (`joined_there`, `cmd_join`).
+//!
+//! A process of a job whose make-style tool reads tokens from a FIFO, as a
+//! compile's rustc does, gives the tool a FIFO of its own instead of the
+//! job's, joined to the pool as a part of the job (`JoinedPart`): the pool
+//! serves it as it serves the job's FIFO, and counts every token it handed
+//! through it as free again once the process's connection closes, so a tool
+//! that is killed while it holds tokens it read loses none of them.
 
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -230,6 +237,119 @@ fn try_join(socket: &Path, line: &str) -> Result<Again> {
         );
     }
     Ok(Again::Kept(stream))
+}
+
+/// A FIFO of one process of a job, joined to the job's pool as a part of the
+/// job (token_pool.rs `Part`), until the value drops.
+pub struct JoinedPart {
+    fifo: PathBuf,
+    /// This process's descriptor of the FIFO, which keeps the tokens in it
+    /// while the pool starts again.
+    _own: std::fs::File,
+    /// The part's connection to the pool, joined again whenever the pool
+    /// closes it.
+    _kept: Kept,
+}
+
+impl JoinedPart {
+    /// Makes a FIFO beside <job>, the FIFO of this process's job, and joins
+    /// it to the job's pool as a part of the job. None when no pool listens
+    /// beside the job's FIFO. Fails when the pool refuses the part, or when
+    /// no pool takes it within `ANSWER_WITHIN`.
+    pub fn join(job: &Path) -> Result<Option<JoinedPart>> {
+        let (Some(socket), Some(jobs)) = (crate::token_pool::socket_of_fifo(job), job.parent())
+        else {
+            return Ok(None);
+        };
+        if !socket.exists() {
+            return Ok(None);
+        }
+        let fifo = jobs.join(format!(
+            "{}.{}",
+            std::process::id(),
+            MADE.fetch_add(1, Ordering::SeqCst)
+        ));
+        make_fifo(&fifo)?;
+        let joined = (|| {
+            let own = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&fifo)
+                .context(|| format!("opening {}", fifo.display()))?;
+            let line = crate::token_pool_serve::part_line(job, &fifo);
+            let deadline = Instant::now() + ANSWER_WITHIN;
+            let stream = loop {
+                match try_part(&socket, &line)? {
+                    Again::Kept(stream) => break stream,
+                    Again::NotYet(_) if Instant::now() < deadline => {
+                        std::thread::sleep(crate::token_pool_link::TRY_EVERY)
+                    }
+                    Again::NotYet(why) => fail!(
+                        "the token pool at {} did not take a part of the job of {}: {why}",
+                        socket.display(),
+                        job.display()
+                    ),
+                }
+            };
+            let kept = Kept::new(stream, socket, "a part of a job", move |socket| {
+                try_part(socket, &line)
+            })?;
+            Ok((own, kept))
+        })();
+        match joined {
+            Ok((own, kept)) => Ok(Some(JoinedPart {
+                fifo,
+                _own: own,
+                _kept: kept,
+            })),
+            Err(error) => {
+                crate::whole_file::remove_if_present(&fifo)?;
+                Err(error)
+            }
+        }
+    }
+
+    /// The part's FIFO.
+    pub fn fifo(&self) -> &Path {
+        &self.fifo
+    }
+}
+
+impl Drop for JoinedPart {
+    fn drop(&mut self) {
+        // As for a job: the pool deletes the file too when it sees the part
+        // end.
+        if let Err(error) = crate::whole_file::remove_if_present(&self.fifo) {
+            note(format!(
+                "builds could not delete the FIFO {}: {}",
+                self.fifo.display(),
+                error.text()
+            ));
+        }
+    }
+}
+
+/// Joins a part with <line> to the pool at <socket>; `NotYet` when no pool
+/// answers there, or the pool has not seen the part's job join it yet, as
+/// while the pool starts again. Fails when the pool refuses the part.
+fn try_part(socket: &Path, line: &str) -> Result<Again> {
+    let (stream, answer) = match crate::token_pool_link::ask(socket, line, Some(ANSWER_WITHIN))? {
+        Answer::Answered(stream, answer) => (stream, answer),
+        Answer::Unreached(why) | Answer::Ended(why) => return Ok(Again::NotYet(why)),
+    };
+    match answer.strip_prefix("refused ") {
+        Some(why) if why.starts_with("no job joined") => Ok(Again::NotYet(why.to_string())),
+        Some(why) => fail!(
+            "the token pool at {} refused a part of a job: {}",
+            socket.display(),
+            why.trim()
+        ),
+        None if answer == "joined" => Ok(Again::Kept(stream)),
+        None => fail!(
+            "the token pool at {} answered {answer:?} to a part of a job",
+            socket.display()
+        ),
+    }
 }
 
 /// Where a job's commands take their tokens from: a FIFO this process joined
