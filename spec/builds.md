@@ -237,6 +237,11 @@ The spec uses these words:
   host only when no other host has room for the run, even when that host is
   warm. A run that has started stays where it is. A command that needs this Mac
   stays here.
+- A crate compiled through `builds cargo` writes the same bytes in every
+  checkout: builds' compiler wrapper has rustc write the folder it compiles in
+  as `.`, and a build script's output folder as `/OUT_DIR`. sccache strips that
+  folder before it hashes a compile, so a crate one checkout compiled is a cache
+  hit in every other checkout on the host.
 - Only `cargo test`, `clippy`, `check` and `doc`, `cargo nextest run` and
   `list`, and `cargo mutants` may go to a host: every other subcommand, such as
   `build`, `run`, `bench`, `rustc` or `install`, stays on this Mac. Such a run's

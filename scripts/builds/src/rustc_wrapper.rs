@@ -1,23 +1,26 @@
 //! `builds-rustc`: the compiler wrapper `builds cargo` gives cargo
-//! (`cargo_env`). builds-rustc runs sccache with rustc's arguments, and for a
-//! crate whose build script wrote files into its OUT_DIR it adds
-//! `--remap-path-prefix=<OUT_DIR>=/OUT_DIR`.
+//! (`cargo_env`). builds-rustc runs sccache with rustc's arguments, adding
+//! `--remap-path-prefix=<folder>=.` for the folder cargo runs rustc in, and
+//! for a crate whose build script wrote files into its OUT_DIR
+//! `--remap-path-prefix=<OUT_DIR>=/OUT_DIR` after it. It sets
+//! `SCCACHE_BASEDIRS` to that folder for the compile.
 //!
-//! cargo puts a build script's OUT_DIR inside the checkout's target, so its
-//! path names the checkout. A crate that includes a file its build script
-//! wrote there, as serde and thiserror include `private.rs`, records that
-//! path in its rmeta and rlib, so without the remap the same crate built in
-//! two checkouts differs in those bytes. sccache hashes the bytes of every
-//! library a crate names with `--extern`, so every crate above serde or
-//! thiserror would miss the cache in each new checkout. With the remap the
-//! output names `/OUT_DIR/...` wherever it was built, and the crates above it
-//! hit the cache across checkouts.
+//! cargo runs rustc for a workspace crate in the checkout's top folder, so
+//! the paths rustc records in what it writes (debug information's source
+//! paths and compile folder, `file!()`) name the checkout. With the remap the
+//! same crate built in two checkouts writes the same bytes, which lets a file
+//! system share their blocks and lets the bytes of every crate above it match
+//! too. A build script's OUT_DIR is inside the checkout's target, and a crate
+//! that includes a file its build script wrote there, as serde and thiserror
+//! include `private.rs`, records that path; the later OUT_DIR remap wins over
+//! the folder's for those paths, so they read `/OUT_DIR/...` wherever they
+//! were built.
 //!
-//! The added argument names the checkout, and sccache hashes it, so a crate
-//! that gets it misses the cache in each new checkout. Such a crate already
-//! did when it reads its OUT_DIR, since sccache hashes the environment
-//! values rustc reports reading. A crate whose build script wrote nothing
-//! there gets no argument, and so keeps its hits.
+//! The added arguments and rustc's own (`--out-dir`, the source path, `-L`)
+//! name the checkout, and sccache hashes its arguments. `SCCACHE_BASEDIRS`
+//! has sccache strip the folder from the arguments, the working folder and
+//! the `CARGO_*` and `env!` variables before it hashes them, so a crate built
+//! in one checkout hits the cache in every other.
 //!
 //! `~/.local/bin/builds-rustc` is a symlink to builds (`builds install`,
 //! `builds host setup`), and builds runs as the wrapper when started by that
@@ -71,17 +74,34 @@ pub fn added_arg(out_dir: Option<&Path>) -> Result<Option<OsString>> {
     Ok(Some(remap))
 }
 
-/// Runs sccache with <args> (the compiler, then its arguments) and what
-/// `added_arg` adds for the OUT_DIR in this process's environment, in this
-/// process. `run` returns only when it cannot start sccache.
+/// The argument that has rustc write the folder <folder>, where cargo runs
+/// it, as `.`.
+pub fn folder_arg(folder: &Path) -> OsString {
+    let mut remap = OsString::from("--remap-path-prefix=");
+    remap.push(folder);
+    remap.push("=.");
+    remap
+}
+
+/// The variable that tells sccache which folder to strip before it hashes a
+/// compile.
+const BASEDIRS: &str = "SCCACHE_BASEDIRS";
+
+/// Runs sccache with <args> (the compiler, then its arguments), the remap of
+/// the current folder and what `added_arg` adds for the OUT_DIR in this
+/// process's environment, in this process, with the current folder as
+/// sccache's base folder. `run` returns only when it cannot start sccache.
 pub fn run(args: &[OsString]) -> Result<std::convert::Infallible> {
     use std::os::unix::process::CommandExt;
+    let folder = std::env::current_dir().context(|| "reading the current folder".to_string())?;
     let out_dir = std::env::var_os("OUT_DIR").map(PathBuf::from);
     let added = added_arg(out_dir.as_deref())?;
     crate::output::finish();
     let error = std::process::Command::new(SCCACHE)
         .args(args)
+        .arg(folder_arg(&folder))
         .args(added)
+        .env(BASEDIRS, &folder)
         .exec();
     fail!("running {SCCACHE}: {error}")
 }
@@ -107,6 +127,14 @@ mod tests {
             )))
         );
         assert!(added_arg(Some(&scratch.dir.join("gone"))).is_err());
+    }
+
+    #[test]
+    fn the_folder_cargo_runs_rustc_in_becomes_dot() {
+        assert_eq!(
+            folder_arg(Path::new("/Users/someone/dev/bae-worktrees/side-3")),
+            OsString::from("--remap-path-prefix=/Users/someone/dev/bae-worktrees/side-3=.")
+        );
     }
 
     #[test]
