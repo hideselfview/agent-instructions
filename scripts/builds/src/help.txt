@@ -775,7 +775,9 @@ ld, which run the real tool under `builds token --`. Each Swift compile, C
 compile and link then holds one token while it runs; a compile that Xcode's
 cache answers starts no tool and takes none, and a wrapped tool started by
 another wrapped tool takes none of its own. builds makes the toolchain again
-when the selected Xcode or the path of builds changes.
+when the selected Xcode or the path of builds changes. Xcode's build service
+and the Swift driver run in no wrapped tool: the step's hold takes the tokens
+of the cores they use (APP BUILDS).
 
 `builds install` also writes an init script to ~/.gradle/init.d, which every
 Gradle run reads. With BUILDS_TOKENS set, each Gradle task that has an action
@@ -1058,6 +1060,16 @@ and the Gradle daemons it uses included, and the memory of the device and of
 the Gradle daemons when the step began and at most while it ran. After each
 step, the lane prints these figures with the step's time, and builds records
 them with the step (`builds item times`).
+
+Some of a step's processes take no core token of their own: the app under
+test and its test runner, the simulator's processes, Xcode's build service and
+Swift driver, and a tool's threads beyond its one token. Once a second the
+hold asks the step's token pool how long the job's processes held tokens, and
+over the last 5 seconds it holds one token of the job for each core the step's
+processes used beyond the tokens the others held, rounded to the nearest whole
+number: it asks the pool for each one it lacks, as a compile does, and gives
+back each one beyond that number. The step's figures then give the token time
+the job held and the part the hold took.
 
 An app's build holds a step, and keeps its worktree, while its host cannot
 run the step, and prints why. Two holds differ in how they end:

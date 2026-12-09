@@ -481,10 +481,30 @@ The spec uses these words:
   as a request of the job (below), or compiles the crate on another Mac. The
   wrapper gives rustc the job's pipe as its jobserver, so the token it took is
   rustc's own, and rustc's extra code generation threads read tokens from the
-  pipe. builds sets no limit on the job's other threads: the code generation
-  threads of each rustc that sccache's server runs for it, an app under test and
-  a simulator device. `.app-build` lists no `cores` line, and builds refuses
-  one.
+  pipe. In a cargo run, builds sets no limit on the code generation threads of
+  each rustc that sccache's server runs for it. In a step of an app build, the
+  step's hold takes a token for each core that the step's processes keep busy
+  beyond the tokens they hold (below). `.app-build` lists no `cores` line, and
+  builds refuses one.
+  - Some of a step's processes take no token of their own: the app under test
+    and its test runner, the processes of the simulator device the step runs in,
+    Xcode's build service and Swift driver, and the threads that a tool runs
+    beyond the one token it holds. The `builds programs hold` that runs the step
+    reads, once a second, the CPU time of every process of the step (the figures
+    below), and asks the job's pool for the token time that the job's processes
+    held, over the pool's socket (`held`, answered with the token-milliseconds
+    they held since the job joined). Over the last 5 seconds, the cores the
+    step's processes used, less the tokens the job's other processes held,
+    rounded to the nearest whole number and at most the host's cores, is the
+    number of tokens the hold then holds. It asks the pool for each token it
+    lacks as a request of the job, as a compile does, and gives back each one it
+    holds beyond that number, the latest first. So a test or shots run holds a
+    token for each core that the app under test, its test runner and the
+    simulator use, an Xcode step holds one for each core of its build service
+    and driver beyond its compiles' tokens, and the pool's count of tokens out
+    follows the cores the steps use. The hold's tokens come after the cores were
+    used, one look later, and they keep the next younger job's work from
+    starting while the step's work runs outside its tokens.
   - Each C and C++ compile that a build script starts takes a token from the
     pool as a request of the job, as a crate's compile does. builds gives cargo
     `CC_<target>` and `CXX_<target>` for this host's target and each target that
@@ -611,11 +631,12 @@ The spec uses these words:
   Each Swift compile, C compile and link then holds one token while it runs, and
   a compile that Xcode's compilation cache answers starts no tool and takes
   none. A wrapped tool that another wrapped tool starts, such as the `ld` that
-  `clang` starts, takes no token of its own (`BUILDS_TOKEN_HELD`). builds makes
-  the toolchain again when the selected Xcode's path or version, or the path of
-  `builds`, changes. Settings that name the wrappers (`SWIFT_EXEC`, `CC`, `LD`)
-  are not used: Xcode then turns explicit modules off, and it ignores a
-  toolchain named by a path.
+  `clang` starts, takes no token of its own (`BUILDS_TOKEN_HELD`). Xcode's build
+  service and the Swift driver run in no wrapped tool, and the step's hold takes
+  the tokens of the cores they use (above). builds makes the toolchain again
+  when the selected Xcode's path or version, or the path of `builds`, changes.
+  Settings that name the wrappers (`SWIFT_EXEC`, `CC`, `LD`) are not used: Xcode
+  then turns explicit modules off, and it ignores a toolchain named by a path.
 - The same settings file turns on Xcode's compilation cache, with one store on
   the build volume (`caches/xcode-cas`), and maps the checkout's working tree
   and build folder to the same names in every checkout, so that one checkout's
@@ -1004,8 +1025,12 @@ The spec uses these words:
   the app under test and its test runner, the simulator device the step runs in
   and the Gradle daemons it uses. For the device and for the Gradle daemons,
   builds also records the memory they used when the step began and the most they
-  used while it ran. The app build prints these figures after each step, and
-  `builds item times` shows them beside each step.
+  used while it ran. For a step whose job has a pool, builds records the token
+  time the job's processes held while the step ran, as the pool counted it, and
+  the part of it that the step's hold took for the work outside the tokens
+  (`app_build_step_tokens`), so the step's CPU time beside its token time shows
+  whether it used more cores than it held. The app build prints these figures
+  after each step, and `builds item times` shows them beside each step.
 - A test or step that runs past the time the repo's `.app-build` gives it fails
   the build. A wait of 3 seconds or more inside a test shows as a stall, even
   when the test passes.

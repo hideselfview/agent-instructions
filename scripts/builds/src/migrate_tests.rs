@@ -505,3 +505,22 @@ fn a_store_that_records_what_only_the_health_report_read_loses_those_tables() {
         db::schema_rows(&db::memory()).unwrap()
     );
 }
+
+/// A store of the schema before builds recorded the token time of each app
+/// build step's job gains its table and equals a fresh schema.
+#[test]
+fn a_store_from_before_step_tokens_gains_their_table() {
+    let scratch = Scratch::new("move-step-tokens");
+    let places = scratch.places();
+    let path = store_at(
+        &places.lists.join("bae"),
+        &db::schema_before_step_tokens(),
+        BEFORE_STEP_TOKENS_STAMP,
+    );
+    migrate_stores(&places).unwrap();
+    let conn = db::open(&path, db::Make::Never).unwrap();
+    assert_eq!(
+        db::schema_rows(&conn).unwrap(),
+        db::schema_rows(&db::memory()).unwrap()
+    );
+}

@@ -54,7 +54,10 @@
 //!
 //! The C and C++ compilers that cargo's build scripts start ask for their
 //! tokens in the same way, through the wrapper `builds cargo` names in the
-//! variables the cc crate reads (cc_wrapper.rs).
+//! variables the cc crate reads (cc_wrapper.rs), and so does the hold of an
+//! app build's step for the cores its processes use beyond the tokens they
+//! hold (step_tokens.rs), which reads the token time its job held
+//! (`Pool::held_ms`).
 //!
 //! A job that may start on several hosts waits for a token on each of them
 //! before it joins any (token_place.rs). On each host it is a placement
@@ -631,6 +634,15 @@ impl<P: Pipe> Pool<P> {
     /// requests: what a later pool adopts (`adopt`).
     pub fn handed(&self, age: Age) -> Option<u32> {
         self.jobs.get(&age).map(|job| job.handed)
+    }
+
+    /// The token-milliseconds the processes of the job at <age> held since
+    /// it joined, as the pool's looks saw them (`step`); None when no such
+    /// job is joined.
+    pub fn held_ms(&self, age: Age) -> Option<u64> {
+        self.jobs
+            .get(&age)
+            .map(|job| (job.held_seconds * 1000.0).round() as u64)
     }
 
     /// Ends <request>: its token, when it was granted one, is free again.

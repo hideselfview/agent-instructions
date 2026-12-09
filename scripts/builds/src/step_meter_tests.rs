@@ -115,19 +115,19 @@ fn the_step_tree_counts_once_as_its_processes_end() {
     host.run(102, 101, "clang", SINCE + 1, 0.5, GB);
     let mut meter = Meter::new(watch(None, false));
     meter.look(&host).unwrap();
-    assert_eq!(meter.measured().cpu_ms, 1500);
+    assert_eq!(meter.measured(None).cpu_ms, 1500);
     meter.mark(5_000);
     host.end(102);
     host.run(101, ROOT, "xcodebuild", SINCE, 2.0, 2 * GB);
     host.reaped(101, 0.8);
     meter.look(&host).unwrap();
-    assert_eq!(meter.measured().cpu_ms, 2800);
+    assert_eq!(meter.measured(None).cpu_ms, 2800);
     host.end(101);
     host.reaped(ROOT, 3.0);
     meter.look(&host).unwrap();
     meter.mark(7_200);
     assert_eq!(
-        meter.measured(),
+        meter.measured(None),
         Measured {
             cpu_ms: 3000,
             cpu: vec![
@@ -143,6 +143,7 @@ fn the_step_tree_counts_once_as_its_processes_end() {
             peak_bytes: 3 * GB,
             simulator: None,
             gradle: None,
+            tokens: None,
         }
     );
 }
@@ -158,12 +159,12 @@ fn a_process_that_ends_with_its_parent_counts_once() {
     host.run(102, 101, "rustc", SINCE + 1, 20.0, GB);
     let mut meter = Meter::new(watch(None, false));
     meter.look(&host).unwrap();
-    assert_eq!(meter.measured().cpu_ms, 21_000);
+    assert_eq!(meter.measured(None).cpu_ms, 21_000);
     host.end(102);
     host.end(101);
     host.reaped(ROOT, 21.5);
     meter.look(&host).unwrap();
-    assert_eq!(meter.measured().cpu_ms, 21_500);
+    assert_eq!(meter.measured(None).cpu_ms, 21_500);
 }
 
 /// A process whose parent ends while it runs on under launchd, outside the
@@ -180,7 +181,7 @@ fn a_process_left_running_by_its_parent_keeps_its_time() {
     host.reaped(ROOT, 1.0);
     host.run(102, 1, "daemon", SINCE + 1, 6.0, GB);
     meter.look(&host).unwrap();
-    assert_eq!(meter.measured().cpu_ms, 6_000);
+    assert_eq!(meter.measured(None).cpu_ms, 6_000);
 }
 
 /// The step's simulator device counts from the first look, with its memory
@@ -210,7 +211,7 @@ fn a_leased_device_counts_from_the_first_look_and_another_not_at_all() {
     host.run(400, 1, "Safari", SINCE - 60, 9.0, 9 * GB);
     meter.look(&host).unwrap();
     assert_eq!(
-        meter.measured(),
+        meter.measured(None),
         Measured {
             cpu_ms: 5000,
             cpu: Vec::new(),
@@ -220,6 +221,7 @@ fn a_leased_device_counts_from_the_first_look_and_another_not_at_all() {
                 peak_bytes: GB / 2 + 6 * GB,
             }),
             gradle: None,
+            tokens: None,
         }
     );
 }
@@ -247,13 +249,14 @@ fn processes_launchd_started_for_the_step_count_and_keep_their_time() {
     host.end(500);
     meter.look(&host).unwrap();
     assert_eq!(
-        meter.measured(),
+        meter.measured(None),
         Measured {
             cpu_ms: 5000,
             cpu: Vec::new(),
             peak_bytes: 4 * GB,
             simulator: None,
             gradle: None,
+            tokens: None,
         }
     );
 }
@@ -281,7 +284,7 @@ fn a_compile_sccache_s_server_runs_for_the_step_counts() {
     host.with_environment(602, &["BUILDS_RESERVATION=r8"]);
     let mut meter = Meter::new(watch(None, false));
     meter.look(&host).unwrap();
-    assert_eq!(meter.measured().cpu_ms, 12_000);
+    assert_eq!(meter.measured(None).cpu_ms, 12_000);
 }
 
 /// A process launchd started whose arguments do not read while it runs
@@ -303,10 +306,10 @@ fn a_process_whose_arguments_do_not_read_counts_once_they_read() {
     host.unreadable.extend([500, 501]);
     let mut meter = Meter::new(watch(None, false));
     meter.look(&host).unwrap();
-    assert_eq!(meter.measured().cpu_ms, 0);
+    assert_eq!(meter.measured(None).cpu_ms, 0);
     host.unreadable.remove(&500);
     meter.look(&host).unwrap();
-    assert_eq!(meter.measured().cpu_ms, 4000);
+    assert_eq!(meter.measured(None).cpu_ms, 4000);
     assert_eq!(meter.unread(), ["process 501 still runs"]);
 }
 
@@ -326,7 +329,7 @@ fn gradle_measured(gradle: bool) -> Measured {
         host.with_environment(pid, environment);
     }
     meter.look(&host).unwrap();
-    meter.measured()
+    meter.measured(None)
 }
 
 /// A step that uses Gradle counts the daemons of builds, never the person's,
@@ -344,6 +347,7 @@ fn a_gradle_step_counts_the_daemons_of_builds_only() {
                 idle_bytes: None,
                 peak_bytes: 3 * GB,
             }),
+            tokens: None,
         }
     );
 }
@@ -359,6 +363,7 @@ fn a_step_without_gradle_counts_no_daemon() {
             peak_bytes: 0,
             simulator: None,
             gradle: None,
+            tokens: None,
         }
     );
 }
@@ -380,6 +385,10 @@ fn the_figures_read_back_from_their_line() {
             peak_bytes: 2 * GB,
         }),
         gradle: None,
+        tokens: Some(crate::step_tokens::TokenTime {
+            held_ms: 9_000,
+            taken_ms: 1_500,
+        }),
     };
     assert_eq!(
         Measured::in_line(&format!("partial output{}", measured.line())),
@@ -410,5 +419,5 @@ fn a_look_here_reads_the_memory_of_the_roots_child() {
     child.kill().unwrap();
     child.wait().unwrap();
     looked.unwrap();
-    assert!(meter.measured().peak_bytes > 0);
+    assert!(meter.measured(None).peak_bytes > 0);
 }

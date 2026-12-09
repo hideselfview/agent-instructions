@@ -33,6 +33,11 @@
 //! `SAMPLE_EVERY` that the meter's looks fell in (`CpuSample`), which show
 //! the step's peaks that its whole CPU time hides.
 //!
+//! At each look the meter also gives the step's CPU time so far to the
+//! keeper of the tokens the step's work outside the tokens uses
+//! (step_tokens.rs), when the step's job has a pool, and the figures end with
+//! the token time the job held (`TokenTime`).
+//!
 //! When the step ends, the hold prints one line (`MARKER`, then the figures
 //! as JSON), which the app build reads from the step's output
 //! (app_build_step_usage.rs).
@@ -108,6 +113,9 @@ pub struct Measured {
     pub simulator: Option<WarmMemory>,
     /// The Gradle daemons' memory; None for a step that does not use them.
     pub gradle: Option<WarmMemory>,
+    /// The token time the step's job held while the step ran; None for a
+    /// step whose job has no pool.
+    pub tokens: Option<crate::step_tokens::TokenTime>,
 }
 
 impl Measured {
@@ -551,7 +559,7 @@ impl Meter {
     }
 
     /// The CPU time of the step's processes so far.
-    fn cpu_ms(&self) -> u64 {
+    pub fn cpu_ms(&self) -> u64 {
         let live: f64 = self
             .tracked
             .values()
@@ -560,14 +568,16 @@ impl Meter {
         ((self.kept + live).max(0.0) * 1000.0).round() as u64
     }
 
-    /// The figures so far, with the intervals that `mark` ended.
-    pub fn measured(&self) -> Measured {
+    /// The figures so far, with the intervals that `mark` ended and the
+    /// job's token time <tokens>.
+    pub fn measured(&self, tokens: Option<crate::step_tokens::TokenTime>) -> Measured {
         Measured {
             cpu_ms: self.cpu_ms(),
             cpu: self.cpu.clone(),
             peak_bytes: self.peak,
             simulator: self.simulator,
             gradle: self.gradle,
+            tokens,
         }
     }
 }
@@ -579,8 +589,9 @@ pub struct Running {
     thread: std::thread::JoinHandle<Result<Measured>>,
 }
 
-/// Starts a meter of <watch> on this host's processes.
-pub fn start(watch: Watch) -> Result<Running> {
+/// Starts a meter of <watch> on this host's processes, which gives each
+/// look to <keeper>, when the step's job has a pool.
+pub fn start(watch: Watch, mut keeper: Option<crate::step_tokens::Keeper>) -> Result<Running> {
     let (stop, stopped) = mpsc::channel::<()>();
     let thread = std::thread::Builder::new()
         .name("step meter".to_string())
@@ -592,6 +603,9 @@ pub fn start(watch: Watch) -> Result<Running> {
             loop {
                 meter.look(&Here)?;
                 let now = std::time::Instant::now();
+                if let Some(keeper) = keeper.as_mut() {
+                    keeper.look(now, meter.cpu_ms());
+                }
                 if now.duration_since(marked) >= SAMPLE_EVERY {
                     meter.mark(since(now));
                     marked = now;
@@ -604,11 +618,19 @@ pub fn start(watch: Watch) -> Result<Running> {
             // The last look comes after the step's root ended and the hold
             // waited for it, so the root's time is in the hold's.
             meter.look(&Here)?;
-            meter.mark(since(std::time::Instant::now()));
+            let now = std::time::Instant::now();
+            meter.mark(since(now));
             for why in meter.unread() {
                 crate::output::note(format!("the step's figures may leave out a process: {why}"));
             }
-            Ok(meter.measured())
+            let tokens = keeper.map(|keeper| {
+                let (tokens, missed) = keeper.finish(now);
+                for why in missed {
+                    crate::output::note(format!("the step's token figures may be short: {why}"));
+                }
+                tokens
+            });
+            Ok(meter.measured(tokens))
         })
         .context(|| "starting the step's meter".to_string())?;
     Ok(Running { stop, thread })

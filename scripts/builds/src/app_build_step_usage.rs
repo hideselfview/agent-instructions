@@ -1,8 +1,9 @@
 //! What each step of an app build used (app_build_step_usage.sql): the host
 //! it ran on, the CPU time over the whole step and in each interval of it
 //! (app_build_step_cpu.sql) and the most memory of every process it started,
-//! and the memory of the simulator device and of the Gradle daemons it used,
-//! when it began and at most while it ran. The `builds programs hold` that
+//! the memory of the simulator device and of the Gradle daemons it used,
+//! when it began and at most while it ran, and the token time its job held
+//! (app_build_step_tokens.sql). The `builds programs hold` that
 //! runs the step measures it on the step's host and prints the figures as the
 //! step's last line (step_meter.rs).
 //!
@@ -24,6 +25,7 @@ use crate::fail::Result;
 use crate::group_run::EachLine;
 use crate::hook_stats::seconds;
 use crate::step_meter::{CpuSample, Measured, WarmMemory};
+use crate::step_tokens::TokenTime;
 use crate::text::human_bytes;
 
 /// The simulator device a step ran in, by its name, with its memory.
@@ -50,6 +52,9 @@ pub struct StepUsage {
     pub device: Option<DeviceUse>,
     /// The Gradle daemons' memory; None for a step that did not use them.
     pub gradle: Option<WarmMemory>,
+    /// The token time the step's job held; None for a step whose job had no
+    /// pool.
+    pub tokens: Option<TokenTime>,
 }
 
 impl StepUsage {
@@ -83,14 +88,23 @@ impl StepUsage {
             peak_bytes: measured.peak_bytes,
             device,
             gradle: measured.gradle,
+            tokens: measured.tokens,
         })
     }
 
-    /// The figures in words: `412.3s of CPU and at most 6.1G of memory on m1;
+    /// The figures in words: `412.3s of CPU, 380.0s of core tokens (40.1s of
+    /// them for work that held none) and at most 6.1G of memory on m1;
     /// builds-1 4.5G before the step, at most 5.6G`.
     pub fn words(&self) -> String {
+        let tokens = self.tokens.map_or(String::new(), |tokens| {
+            format!(
+                ", {} of core tokens ({} of them for work that held none)",
+                seconds(tokens.held_ms),
+                seconds(tokens.taken_ms)
+            )
+        });
         let mut said = format!(
-            "{} of CPU and at most {} of memory on {}",
+            "{} of CPU{tokens} and at most {} of memory on {}",
             seconds(self.cpu_ms),
             human_bytes(self.peak_bytes),
             self.host
@@ -203,6 +217,9 @@ pub fn record(tx: &Transaction, run_id: i64, steps: &[StepRecord]) -> Result<()>
         if let Some(cpu) = &usage.cpu {
             crate::app_build_step_cpu::record(tx, (run_id, position as i64), cpu)?;
         }
+        if let Some(tokens) = &usage.tokens {
+            crate::app_build_step_tokens::record(tx, (run_id, position as i64), tokens)?;
+        }
     }
     Ok(())
 }
@@ -222,9 +239,11 @@ type StoredStep = (
 );
 
 /// What each measured step of run <run_id> used, by its position, with the
-/// CPU time of each interval of its run (app_build_step_cpu.rs).
+/// CPU time of each interval of its run (app_build_step_cpu.rs) and its
+/// job's token time (app_build_step_tokens.rs).
 pub fn read(db: &Connection, run_id: i64) -> Result<HashMap<u32, StepUsage>> {
     let mut cpu = crate::app_build_step_cpu::read(db, run_id)?;
+    let mut tokens = crate::app_build_step_tokens::read(db, run_id)?;
     let rows: Vec<StoredStep> = db
         .prepare(
             "SELECT position, host, cpu_ms, peak_bytes, device, device_idle_bytes, device_peak_bytes, gradle_idle_bytes, gradle_peak_bytes
@@ -277,6 +296,7 @@ pub fn read(db: &Connection, run_id: i64) -> Result<HashMap<u32, StepUsage>> {
                 peak_bytes: read_back(peak_bytes)?,
                 device,
                 gradle: warm_read_back(gradle_idle, gradle_peak)?,
+                tokens: tokens.remove(&position),
             },
         );
     }

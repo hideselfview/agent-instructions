@@ -14,6 +14,14 @@ fn memory(idle_bytes: Option<u64>, peak_bytes: u64) -> WarmMemory {
     }
 }
 
+/// The token time of a step's job, part of it the hold's.
+fn tokens() -> crate::step_tokens::TokenTime {
+    crate::step_tokens::TokenTime {
+        held_ms: 380_000,
+        taken_ms: 40_100,
+    }
+}
+
 /// What the hold of a step measured that ran in a device and used the
 /// Gradle daemons, which did not run as it began.
 fn measured() -> Measured {
@@ -32,6 +40,7 @@ fn measured() -> Measured {
         peak_bytes: 13 * GB,
         simulator: Some(memory(Some(4 * GB), 5 * GB)),
         gradle: Some(memory(None, GB)),
+        tokens: Some(tokens()),
     }
 }
 
@@ -54,6 +63,7 @@ fn a_step_names_the_device_it_measured_by_its_lease() {
                 memory: memory(Some(4 * GB), 5 * GB),
             }),
             gradle: Some(memory(None, GB)),
+            tokens: Some(tokens()),
         }
     );
 }
@@ -84,7 +94,7 @@ fn a_leased_device_its_hold_did_not_measure_is_refused() {
 fn the_words_give_the_steps_figures_and_each_warm_things() {
     assert_eq!(
         on_m1().words(),
-        "412.3s of CPU and at most 13.0G of memory on m1; builds-1 4.0G before the step, at most 5.0G; the Gradle daemons not running before the step, at most 1.0G"
+        "412.3s of CPU, 380.0s of core tokens (40.1s of them for work that held none) and at most 13.0G of memory on m1; builds-1 4.0G before the step, at most 5.0G; the Gradle daemons not running before the step, at most 1.0G"
     );
 }
 
@@ -126,6 +136,7 @@ fn a_run_read_back_holds_what_each_step_used() {
         peak_bytes: 2 * GB,
         device: None,
         gradle: None,
+        tokens: None,
     };
     let run = RunRecord {
         purpose: crate::app_build_purpose::Purpose::Check,

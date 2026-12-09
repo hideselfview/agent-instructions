@@ -26,6 +26,11 @@
 //! ends the placement with `release <protocol> <name>` (`release_line`) on a
 //! connection of its own, which the pool answers `released`, closing the
 //! placement's connection (token_place.rs).
+//! A process of a joined job asks how long the job's processes held its
+//! tokens with `held <protocol> <fifo>` (`held_line`), and the pool answers
+//! `held <token_ms>`, the token-milliseconds they held since the job joined
+//! (`Pool::held_ms`), or `refused <why>`, and closes the connection; the
+//! hold of an app build's step asks it (step_tokens.rs).
 //! `hello` asks the pool who it is (`Hello`), which `builds install` asks
 //! before it decides whether to start the pool again. `jobs` asks for its
 //! tokens and joined jobs (`PoolNow`), which the pool answers as one line of
@@ -86,6 +91,60 @@ pub fn place_line(started_ms: i64, name: &str, what: &str) -> String {
 /// placement <name> there: `release <protocol> <name>`.
 pub fn release_line(name: &str) -> String {
     format!("release {PROTOCOL} {name}\n")
+}
+
+/// What a process of a joined job asks the pool for the token time its
+/// job held: `held <protocol> <fifo>`, naming the FIFO of its job.
+pub fn held_line(fifo: &Path) -> String {
+    format!("held {PROTOCOL} {}\n", fifo.display())
+}
+
+/// Reads a line `held_line` wrote, and returns the FIFO it names; fails,
+/// saying why, for any other line.
+pub fn parse_held(line: &str) -> Result<PathBuf> {
+    let line = line.trim_end_matches('\n');
+    let Some((protocol, fifo)) = line
+        .strip_prefix("held ")
+        .and_then(|rest| rest.split_once(' '))
+    else {
+        fail!("a question of held tokens is `held <protocol> <fifo>`: {line:?}");
+    };
+    if protocol != PROTOCOL.to_string() {
+        fail!("the process speaks protocol {protocol} and this pool speaks {PROTOCOL}");
+    }
+    Ok(PathBuf::from(fifo))
+}
+
+/// The token-milliseconds that the processes of the job whose FIFO is
+/// <fifo> held since it joined the pool at <socket>; None when no pool
+/// listens there. Fails when the pool refuses, as when no job joined with
+/// the FIFO, or answers something else.
+pub fn held(socket: &Path, fifo: &Path) -> Result<Option<u64>> {
+    let line = held_line(fifo);
+    let answer = match crate::token_pool_link::ask(socket, &line, Some(Duration::from_secs(5)))? {
+        crate::token_pool_link::Answer::Answered(_, answer) => answer,
+        crate::token_pool_link::Answer::Unreached(_) | crate::token_pool_link::Answer::Ended(_) => {
+            return Ok(None);
+        }
+    };
+    if let Some(why) = answer.strip_prefix("refused ") {
+        fail!(
+            "the token pool at {} refused to say what {} held: {}",
+            socket.display(),
+            fifo.display(),
+            why.trim()
+        );
+    }
+    match answer
+        .strip_prefix("held ")
+        .and_then(|ms| ms.trim().parse().ok())
+    {
+        Some(ms) => Ok(Some(ms)),
+        None => fail!(
+            "the token pool at {} answered {answer:?} to a question of held tokens",
+            socket.display()
+        ),
+    }
 }
 
 /// A placement, as the pool reads it.
@@ -206,7 +265,7 @@ pub fn parse_ask(line: &str) -> Result<(Ask, PathBuf)> {
         (Ask::Keep, rest)
     } else {
         fail!(
-            "the pool takes `join`, `take`, `keep`, `place`, `release`, `jobs` or `hello`, not {line:?}"
+            "the pool takes `join`, `take`, `keep`, `held`, `place`, `release`, `jobs` or `hello`, not {line:?}"
         );
     };
     let Some((protocol, fifo)) = rest.split_once(' ') else {
@@ -232,7 +291,7 @@ pub fn parse_join(line: &str) -> Result<JoinAsk> {
     let line = line.trim_end_matches('\n');
     let Some(rest) = line.strip_prefix("join ") else {
         fail!(
-            "the pool takes `join`, `take`, `keep`, `place`, `release`, `jobs` or `hello`, not {line:?}"
+            "the pool takes `join`, `take`, `keep`, `held`, `place`, `release`, `jobs` or `hello`, not {line:?}"
         );
     };
     let Some((head, what)) = rest.split_once('\t') else {
@@ -771,6 +830,28 @@ fn welcome(
     }
     if line.starts_with("take ") || line.starts_with("keep ") {
         return take(pool, clients, stream, &line, log);
+    }
+    if line.starts_with("held ") {
+        let answer = parse_held(&line).and_then(|fifo| {
+            let Some(client) = clients.iter().find(|client| client.fifo == fifo) else {
+                fail!("no job joined with the FIFO {}", fifo.display());
+            };
+            match pool.held_ms(client.age) {
+                Some(ms) => Ok(ms),
+                None => fail!("the job of the FIFO {} has ended", fifo.display()),
+            }
+        });
+        match answer {
+            Ok(ms) => {
+                if let Err(error) = stream.write_all(format!("held {ms}\n").as_bytes()) {
+                    log(&format!(
+                        "answering a question of held tokens failed: {error}"
+                    ))?;
+                }
+            }
+            Err(error) => refuse(stream, &error.text(), log)?,
+        }
+        return Ok(Welcomed::Neither);
     }
     if line.starts_with("place ") {
         return place(pool, stream, &line, now, log);

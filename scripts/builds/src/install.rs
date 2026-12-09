@@ -1268,12 +1268,12 @@ mod tests {
         std::fs::create_dir_all(&store).unwrap();
         let path = store.join(crate::db::DATABASE);
         let conn = rusqlite::Connection::open(&path).unwrap();
-        conn.execute_batch(&crate::db::schema_that_lacks_compile_reasons())
+        conn.execute_batch(&crate::db::schema_before_step_tokens())
             .unwrap();
         conn.pragma_update(
             None,
             "user_version",
-            crate::migrate::BEFORE_COMPILE_REASONS_STAMP,
+            crate::migrate::BEFORE_STEP_TOKENS_STAMP,
         )
         .unwrap();
         drop(conn);

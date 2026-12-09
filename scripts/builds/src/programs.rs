@@ -261,9 +261,11 @@ pub fn remove_others(home: &Path, also: &[String]) -> Result<()> {
 /// programs a step's script runs (`reservations::ID_VARIABLE`). A lane runs each step this
 /// way, with Xcode's settings for <system>'s Xcode. For a step of a job, whose
 /// environment names its reservation, this process measures what the step
-/// uses while it runs and prints the figures once the command ends
-/// (step_meter.rs). Once the command ends, the files the step wrote in its
-/// checkout's build folders go through the clone store (step_clones.rs).
+/// uses while it runs, holds a token of the step's job for each core the
+/// step's processes keep busy beyond the tokens they hold (step_tokens.rs),
+/// and prints the figures once the command ends (step_meter.rs). Once the
+/// command ends, the files the step wrote in its checkout's build folders go
+/// through the clone store (step_clones.rs).
 pub fn cmd_programs(
     places: &crate::places::Places,
     system: &crate::system::System,
@@ -291,8 +293,17 @@ pub fn cmd_programs(
         crate::app_timing::now(),
     )?;
     // The meter starts before the command, so a meter that cannot start
-    // fails the hold while no command of the step runs.
-    let meter = watch.map(crate::step_meter::start).transpose()?;
+    // fails the hold while no command of the step runs. It holds the tokens
+    // of the step's work outside the tokens in the step's job's pool.
+    let meter = watch
+        .map(|watch| {
+            let keeper =
+                crate::token_request::job_fifo(&|name| std::env::var_os(name)).and_then(|fifo| {
+                    crate::step_tokens::Keeper::of_fifo(&fifo, crate::procs::cores() as u32)
+                });
+            crate::step_meter::start(watch, keeper)
+        })
+        .transpose()?;
     crate::output::finish();
     let started = std::time::SystemTime::now();
     let mut child = std::process::Command::new(&command[0])

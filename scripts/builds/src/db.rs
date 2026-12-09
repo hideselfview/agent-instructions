@@ -216,6 +216,11 @@ pub const CARGO_RUN_UNIT_PART: &str = include_str!("cargo_run_unit.sql");
 /// units.
 pub const APP_BUILD_STEP_SWIFT_PART: &str = include_str!("app_build_step_swift.sql");
 
+/// The token time of each measured app build step's job
+/// (app_build_step_tokens.sql); the schema holds it after the Swift files
+/// each step compiled.
+pub const APP_BUILD_STEP_TOKENS_PART: &str = include_str!("app_build_step_tokens.sql");
+
 /// The parts that record why each build compiled, in the order the schema
 /// holds them.
 pub const COMPILE_REASON_PARTS: [&str; 2] = [CARGO_RUN_UNIT_PART, APP_BUILD_STEP_SWIFT_PART];
@@ -231,10 +236,10 @@ pub const COMPILE_REASON_PARTS: [&str; 2] = [CARGO_RUN_UNIT_PART, APP_BUILD_STEP
 /// the cargo runs' outcomes, then the commits of the cargo runs and the app
 /// builds, then what the failed hook checks said, then what the failed app
 /// build steps said, then what builds told the judge, then the branches over the
-/// review's cap, then when each judge last gave a verdict, then the calls on shot warnings, then the app builds that make pictures, then each app build step's CPU time over its run, then the units each cargo run compiled and the Swift files each app build step compiled. A table points at ones earlier or
+/// review's cap, then when each judge last gave a verdict, then the calls on shot warnings, then the app builds that make pictures, then each app build step's CPU time over its run, then the units each cargo run compiled and the Swift files each app build step compiled, then the token time of each app build step's job. A table points at ones earlier or
 /// later (SQLite resolves foreign keys when rows are written), but the order is
 /// the one to read the schema in. A part that joins the schema goes at the end.
-const SCHEMA_PARTS: [&str; 56] = [
+const SCHEMA_PARTS: [&str; 57] = [
     include_str!("lists/project.sql"),
     include_str!("lists/area.sql"),
     include_str!("lists/record.sql"),
@@ -291,6 +296,7 @@ const SCHEMA_PARTS: [&str; 56] = [
     APP_BUILD_STEP_CPU_PART,
     CARGO_RUN_UNIT_PART,
     APP_BUILD_STEP_SWIFT_PART,
+    APP_BUILD_STEP_TOKENS_PART,
 ];
 
 /// The length of <parts> joined with a newline between each two.
@@ -400,7 +406,7 @@ const APP_BUILD_BASES_TABLE: &str = "CREATE TABLE app_build_bases (run_id INTEGE
 #[cfg(test)]
 pub fn schema_before_no_report_records() -> String {
     [
-        schema().as_str(),
+        schema_before_step_tokens().as_str(),
         HOST_CPU_SAMPLE_TABLE,
         SIMULATOR_BOOT_WAIT_TABLE,
         RUST_CHECK_TABLE,
@@ -465,12 +471,12 @@ pub fn schema_before_compile_reasons() -> String {
     without_parts(schema_before_run_usage(), &COMPILE_REASON_PARTS)
 }
 
-/// Today's schema without the tables of why each build compiled: a store
-/// that lacks only what today's schema adds, under
-/// `migrate::BEFORE_COMPILE_REASONS_STAMP`, whose move adds those tables.
+/// The schema as it was before builds recorded the token time of each app
+/// build step's job: a store that lacks only what today's schema adds, under
+/// `migrate::BEFORE_STEP_TOKENS_STAMP`, whose move adds that table.
 #[cfg(test)]
-pub fn schema_that_lacks_compile_reasons() -> String {
-    without_parts(schema(), &COMPILE_REASON_PARTS)
+pub fn schema_before_step_tokens() -> String {
+    without_parts(schema(), &[APP_BUILD_STEP_TOKENS_PART])
 }
 
 /// The schema as it was before builds recorded the most memory each cargo
