@@ -447,6 +447,18 @@ The spec uses these words:
     of that folder's files, and records nothing. builds never places a
     `builds run` job on another host unless `--host` names it, since it cannot
     tell which files and programs the command needs there.
+- `builds token [--count N] -- <command>...` runs a command while it holds N
+  core tokens (1 without `--count`). A job's tokens are the bytes of the named
+  pipe whose path is in `BUILDS_TOKENS`: `builds token` reads N bytes, waiting
+  while the pipe holds fewer, runs the command with the same standard streams
+  and environment, and writes the same bytes back when the command ends by an
+  exit or a signal. It exits with the command's code, or 128 plus the signal
+  that ended the command. A SIGINT, SIGTERM or SIGHUP that reaches it goes to
+  the command first; one that arrives while it waits returns the tokens it took,
+  runs nothing and exits with 128 plus the signal. With `BUILDS_TOKENS` unset or
+  empty it takes no token and runs the command in its own place. It is the one
+  way wrappers, scripts and helper programs take tokens, and it starts before
+  anything else of builds does.
 - Live builds runs under one rule, named by the first line of the file
   `live-rule` beside the lists' folder, or by the default name when the file
   does not exist:

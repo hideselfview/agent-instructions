@@ -200,6 +200,7 @@ impl crate::command::Command {
             | Brief
             | Install
             | Version
+            | Token
             | Next
             | Pause
             | Resume

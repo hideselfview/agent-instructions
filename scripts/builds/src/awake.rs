@@ -368,6 +368,7 @@ impl crate::command::Command {
             | Replay
             | Brief
             | Version
+            | Token
             | Next
             | Pause
             | Resume

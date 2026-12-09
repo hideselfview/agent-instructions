@@ -1293,6 +1293,7 @@ impl crate::command::Command {
             Help
             | Brief
             | Version
+            | Token
             | Install
             | Programs
             | Simulator

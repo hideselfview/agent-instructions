@@ -267,6 +267,7 @@ mod test_times;
 #[cfg(test)]
 mod testing;
 mod text;
+mod token;
 mod tool;
 mod trash;
 mod tree_state;
@@ -303,6 +304,15 @@ fn run_program() -> ExitCode {
     let mut argv = std::env::args_os();
     let program = argv.next().unwrap_or_default();
     let args: Vec<std::ffi::OsString> = argv.collect();
+    // Wrappers start `builds token` for each compile, so nothing else of
+    // builds' start-up runs before it.
+    if let [word, rest @ ..] = args.as_slice()
+        && word == token::COMMAND
+    {
+        let code = token::run(rest);
+        output::finish();
+        std::process::exit(code);
+    }
     // builds installs each Rust toolchain itself, under a lock, so rustup
     // installs none for this command or for anything it starts
     // (rust_toolchain.rs).
@@ -699,6 +709,7 @@ fn run(
             crate::reservations::Booking::of_flag(args, false)?,
             changed,
         ),
+        Token => unreachable!("main runs `builds token` before any other start-up"),
         Version => {
             output::answer_line(version());
             Ok(())

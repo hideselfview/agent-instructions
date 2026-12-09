@@ -173,6 +173,7 @@ impl Args {
             | InstallHook
             | Install
             | Version
+            | Token
             | Replay
             | Shots(shots::Findings | shots::WarningCalls | shots::CheckProgram | shots::Checker)
             | Web(web::Picture)

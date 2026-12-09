@@ -703,6 +703,7 @@ impl Args {
             | Brief
             | Install
             | Version
+            | Token
             | Next
             | Agent(
                 agent::Start

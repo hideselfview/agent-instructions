@@ -298,6 +298,7 @@ impl crate::command::Command {
             | Units(units::GitCheckouts | units::Room)
             | Install
             | Version
+            | Token
             | Next
             | Pause
             | Resume

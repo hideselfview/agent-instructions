@@ -612,6 +612,29 @@ the command.
       Runs that read on this Mac with --locked.
 
 
+TAKING A CORE TOKEN FOR A COMMAND
+
+A job's core tokens are the bytes of a named pipe whose path is in the
+environment variable BUILDS_TOKENS. A process takes a token by reading one
+byte and returns it by writing the same byte back. Nothing reads or writes the
+pipe itself: every wrapper, script and helper program takes its tokens with
+`builds token`.
+
+  {token}
+      Takes N tokens (1 without --count), waiting while the pipe holds fewer,
+      runs the command with the same standard streams and environment, and
+      writes the same bytes back when the command ends, by an exit or by a
+      signal. It exits with the command's exit code, or with 128 plus the
+      signal that ended the command.
+
+A SIGINT, SIGTERM or SIGHUP that reaches `builds token` goes to the command
+first. A signal that arrives while `builds token` waits for tokens returns
+the tokens it took so far, runs nothing, and exits with 128 plus the signal.
+With BUILDS_TOKENS unset or empty, `builds token` takes no token and runs the
+command in its own place. It starts before anything else of builds does, since
+wrappers start it for each compile.
+
+
 RUNNING OTHER HEAVY COMMANDS
 
 Run every command that you expect to use more than one core or more than 1 GB
