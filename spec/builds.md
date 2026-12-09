@@ -1036,14 +1036,18 @@ The spec uses these words:
   in each pool at once and runs on the Mac where it would finish first, in the
   build's worktree there (a job worktree at the same commit), through that Mac's
   own store; then builds copies the outputs its `stored` lines declare to the
-  build's worktree. On the other Mac the step's time grows by the copy of its
-  outputs, at the rate the link copies (1.7 GB of the iOS bridge's outputs in
-  2.1 s); a cold worktree there adds nothing, as for a cargo run. A step the
-  repo keeps here, one that opens windows and one in the simulator does not move
-  on its own. Every other step reads the compile tree of the steps before it,
-  such as the dependency files Xcode wrote that the screen field check reads,
-  which no line of `.app-build` declares, so it runs in the build's worktree,
-  where that tree is.
+  build's worktree. builds copies each output as the store keeps it: an output
+  whose path is a link, such as a worktree's link to its main checkout's copy of
+  a file, arrives as the file or folder the link names, and a link inside an
+  output folder arrives as a link. A declared output that the step's worktree
+  lacks, or whose link names nothing, fails the step and names the output. On
+  the other Mac the step's time grows by the copy of its outputs, at the rate
+  the link copies (1.7 GB of the iOS bridge's outputs in 2.1 s); a cold worktree
+  there adds nothing, as for a cargo run. A step the repo keeps here, one that
+  opens windows and one in the simulator does not move on its own. Every other
+  step reads the compile tree of the steps before it, such as the dependency
+  files Xcode wrote that the screen field check reads, which no line of
+  `.app-build` declares, so it runs in the build's worktree, where that tree is.
 - A build whose steps change a file of the commit it builds, or add one that no
   ignore rule covers, fails and names the files; in a job worktree builds also
   puts the worktree back on its commit, and in the worktree it was run from

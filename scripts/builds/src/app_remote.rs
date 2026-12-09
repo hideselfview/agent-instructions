@@ -938,7 +938,8 @@ cat .new"#,
 
     /// Replaces what the output patterns <outputs> of a stored step
     /// (step_store.rs `matches`) name in the checkout <into> on this Mac
-    /// with what they name in the worktree, which the step ran in.
+    /// with what they name in the worktree, which the step ran in, as
+    /// `outputs_tar_script` carries them.
     pub fn bring_outputs(&mut self, outputs: &[String], into: &Path) -> Result<()> {
         let mut paths = Vec::new();
         for output in outputs {
@@ -958,13 +959,9 @@ cat .new"#,
         if paths.is_empty() {
             return Ok(());
         }
-        let script = format!(
-            "cd {} && tar -cf - -- {}",
-            sh_quote(&self.locate()),
-            shell_line(&paths)
-        );
         crate::remote::unpack_with(
-            self.transport().command(&script)?,
+            self.transport()
+                .command(&outputs_tar_script(&self.locate(), &paths))?,
             (into, crate::remote::Links::Follow),
             &format!("the outputs of a step from host {}", self.host.name),
             crate::remote::pipe,
@@ -973,7 +970,7 @@ cat .new"#,
 
     /// Replaces what the output patterns <outputs> of a stored step name in
     /// the worktree with what they name in the checkout <from> on this Mac,
-    /// which the step ran in.
+    /// which the step ran in, as `outputs_tar_script` carries them.
     pub fn send_outputs(&mut self, outputs: &[String], from: &Path) -> Result<()> {
         let mut here = Vec::new();
         let mut there = Vec::new();
@@ -994,13 +991,9 @@ cat .new"#,
         if here.is_empty() {
             return Ok(());
         }
-        let mut tar = Command::new("tar");
-        tar.arg("-cf")
-            .arg("-")
-            .arg("-C")
-            .arg(from)
-            .arg("--")
-            .args(&here);
+        let mut tar = Command::new("sh");
+        tar.arg("-c")
+            .arg(outputs_tar_script(&from.to_string_lossy(), &here));
         let receive = self.transport().command(&format!(
             "cd {} && tar {}",
             sh_quote(&self.locate()),
@@ -1035,6 +1028,35 @@ cat .new"#,
             self.unpack(script, &into, &format!("{path} from host {host}"))
         })
     }
+}
+
+/// The `sh` script that writes to its stdout a tar of each of <paths>
+/// (outputs of a stored step, relative to the checkout <top>) as the store
+/// keeps it (step_store.rs `run_capped`): a path that is itself a link goes as
+/// the file or folder it names, and a link inside an output folder goes as a
+/// link. A link at an output's path names a path of its own Mac, such as a
+/// worktree's link to its main checkout's copy of a file, which the other Mac
+/// lacks or holds another file at. tar has no flag that follows only the
+/// links it is named, so the script copies each such output's target, with
+/// `cp -RH`, under its path in a temporary folder, which it deletes when it
+/// ends, and tars it from there. An output whose link names nothing fails
+/// the copy, and cp's error names the output. Each name goes as `./<path>`,
+/// so that tar reads none as an option.
+fn outputs_tar_script(top: &str, paths: &[String]) -> String {
+    let names = paths
+        .iter()
+        .map(|path| sh_quote(&format!("./{path}")))
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!(
+        "cd {top} && stage=$(mktemp -d \"${{TMPDIR:-/tmp}}/builds-outputs.XXXXXX\") && trap 'rm -rf \"$stage\"' EXIT && set -- && \
+         for p in {names}; do if [ -L \"$p\" ]; then \
+         mkdir -p \"$stage/${{p%/*}}\" && cp -RH \"$p\" \"$stage/$p\" || exit 1; \
+         else set -- \"$@\" \"$p\"; fi; done && set -- \"$@\" -C \"$stage\" && \
+         for p in {names}; do if [ -L \"$p\" ]; then set -- \"$@\" \"$p\"; fi; done && \
+         tar -cf - \"$@\"",
+        top = sh_quote(top)
+    )
 }
 
 /// Replaces each of <paths> (folders of the checkout <worktree>) in the

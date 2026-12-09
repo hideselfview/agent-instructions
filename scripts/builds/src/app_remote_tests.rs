@@ -311,6 +311,127 @@ fn a_built_app_comes_back_with_its_links_as_links() {
     assert_eq!(std::fs::read_to_string(copied.join("A/F")).unwrap(), "code");
 }
 
+/// Lays out in <top> the outputs `cfg/Features.xcconfig`, `out/F.framework`
+/// and `gen` of a stored step as a worktree holds them: the first a link to
+/// a file of the main checkout <main>, the second a folder with a link
+/// inside, and the third a link to a folder of the build volume <volume>
+/// with a link inside.
+fn lay_out_outputs(top: &Path, main: &Path, volume: &Path) -> Vec<String> {
+    std::fs::create_dir_all(main).unwrap();
+    std::fs::write(main.join("Features.xcconfig"), "CONDITIONS = CAST\n").unwrap();
+    std::fs::create_dir_all(top.join("cfg")).unwrap();
+    std::os::unix::fs::symlink(
+        main.join("Features.xcconfig"),
+        top.join("cfg/Features.xcconfig"),
+    )
+    .unwrap();
+    let versions = top.join("out/F.framework/Versions");
+    std::fs::create_dir_all(versions.join("A")).unwrap();
+    std::fs::write(versions.join("A/F"), "code").unwrap();
+    std::os::unix::fs::symlink("A", versions.join("Current")).unwrap();
+    std::fs::create_dir_all(volume.join("gen")).unwrap();
+    std::fs::write(volume.join("gen/a.swift"), "swift").unwrap();
+    std::os::unix::fs::symlink("a.swift", volume.join("gen/b.swift")).unwrap();
+    std::os::unix::fs::symlink(volume.join("gen"), top.join("gen")).unwrap();
+    ["cfg/Features.xcconfig", "out/F.framework", "gen"]
+        .map(str::to_string)
+        .to_vec()
+}
+
+/// Checks that <top> holds the outputs `lay_out_outputs` laid out as what
+/// their paths name: no output is a link, and the links inside them stay
+/// links.
+fn assert_outputs_arrived(top: &Path) {
+    let cfg = top.join("cfg/Features.xcconfig");
+    assert!(
+        !cfg.is_symlink(),
+        "an output that is a link arrives as the file it names"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&cfg).unwrap(),
+        "CONDITIONS = CAST\n"
+    );
+    assert_eq!(
+        std::fs::read_link(top.join("out/F.framework/Versions/Current")).unwrap(),
+        Path::new("A"),
+        "a link inside an output stays a link"
+    );
+    assert!(
+        !top.join("gen").is_symlink(),
+        "an output that links to a folder arrives as the folder"
+    );
+    assert_eq!(
+        std::fs::read_to_string(top.join("gen/a.swift")).unwrap(),
+        "swift"
+    );
+    assert_eq!(
+        std::fs::read_link(top.join("gen/b.swift")).unwrap(),
+        Path::new("a.swift")
+    );
+}
+
+#[test]
+fn a_stored_steps_outputs_reach_the_hosts_tree_as_what_their_paths_name() {
+    let s = setup("remote-app-send-outputs", Lane::MAC);
+    let mut app = remote_app(&s);
+    let here = s.places.root.join("copy");
+    let outputs = lay_out_outputs(
+        &here,
+        &s.places.root.join("main"),
+        &s.places.root.join("volume"),
+    );
+    // The host's tree holds an earlier copy's link, which names this Mac's
+    // main checkout.
+    let wt = job_worktree(&s);
+    std::fs::create_dir_all(wt.join("cfg")).unwrap();
+    std::os::unix::fs::symlink(
+        s.places.root.join("gone/Features.xcconfig"),
+        wt.join("cfg/Features.xcconfig"),
+    )
+    .unwrap();
+    app.send_outputs(&outputs, &here).unwrap();
+    assert_outputs_arrived(&wt);
+    assert!(
+        here.join("cfg/Features.xcconfig").is_symlink(),
+        "the copy leaves the tree the step ran in as it was"
+    );
+}
+
+#[test]
+fn a_stored_steps_outputs_reach_this_macs_tree_as_what_their_paths_name() {
+    let s = setup("remote-app-bring-outputs", Lane::MAC);
+    let mut app = remote_app(&s);
+    let wt = job_worktree(&s);
+    let outputs = lay_out_outputs(&wt, &s.home.join("dev/demo/main"), &s.home.join("volume"));
+    let into = s.places.root.join("copy");
+    std::fs::create_dir_all(into.join("cfg")).unwrap();
+    std::os::unix::fs::symlink(
+        s.places.root.join("gone/Features.xcconfig"),
+        into.join("cfg/Features.xcconfig"),
+    )
+    .unwrap();
+    app.bring_outputs(&outputs, &into).unwrap();
+    assert_outputs_arrived(&into);
+}
+
+#[test]
+fn an_output_that_links_to_nothing_fails_its_copy_naming_it() {
+    let s = setup("remote-app-send-dangling", Lane::MAC);
+    let mut app = remote_app(&s);
+    let here = s.places.root.join("copy");
+    std::fs::create_dir_all(here.join("cfg")).unwrap();
+    std::os::unix::fs::symlink(
+        s.places.root.join("gone/Features.xcconfig"),
+        here.join("cfg/Features.xcconfig"),
+    )
+    .unwrap();
+    let error = app
+        .send_outputs(&["cfg/Features.xcconfig".to_string()], &here)
+        .unwrap_err()
+        .text();
+    assert!(error.contains("cfg/Features.xcconfig"), "{error}");
+}
+
 /// The folder where the host keeps the board pictures it was sent.
 fn host_boards(s: &Setup) -> PathBuf {
     s.home.join(".cache/builds-pictures/demo/boards")
