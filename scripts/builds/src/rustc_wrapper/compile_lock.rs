@@ -23,8 +23,6 @@ use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use sha2::{Digest, Sha256};
-
 use super::roots::Roots;
 use crate::places::Places;
 
@@ -66,19 +64,14 @@ pub fn key(args: &[OsString], roots: &Roots, manifest_dir: Option<&Path>) -> Opt
     {
         return None;
     }
-    let mut hash = Sha256::new();
-    let mut part = |label: &str, bytes: &[u8]| {
-        hash.update(label.as_bytes());
-        hash.update((bytes.len() as u64).to_le_bytes());
-        hash.update(bytes);
-    };
+    let mut hash = crate::key_hash::KeyHash::default();
     for word in &words {
-        part("word", roots.marked(word).as_bytes());
+        hash.part("word", roots.marked(word).as_bytes());
     }
     for path in externs {
         let path = roots.folder().join(path);
         if let Ok(bytes) = std::fs::read(&path) {
-            part("extern", &bytes);
+            hash.part("extern", &bytes);
         }
     }
     let mut held = BTreeSet::new();
@@ -91,13 +84,13 @@ pub fn key(args: &[OsString], roots: &Roots, manifest_dir: Option<&Path>) -> Opt
                 continue;
             };
             let name = file.strip_prefix(manifest_dir).unwrap_or(&file);
-            part("source", name.to_string_lossy().as_bytes());
-            part("bytes", &bytes);
+            hash.part("source", name.to_string_lossy().as_bytes());
+            hash.part("bytes", &bytes);
             held.insert(file);
         }
     }
     Some(Key {
-        text: crate::text::hex(hash.finalize().as_slice()),
+        text: hash.hex(),
         sources: held,
     })
 }

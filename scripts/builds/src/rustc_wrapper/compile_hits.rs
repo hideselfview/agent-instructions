@@ -195,16 +195,11 @@ impl Compile {
         }
         let name = super::flag_value(args, "--crate-name")?;
         let out_dir = super::out_dir(args)?;
-        let mut hash = Sha256::new();
-        let mut part = |label: &str, bytes: &[u8]| {
-            hash.update(label.as_bytes());
-            hash.update((bytes.len() as u64).to_le_bytes());
-            hash.update(bytes);
-        };
-        part("lock", lock_key.text.as_bytes());
-        part("compiler", identity.as_bytes());
+        let mut hash = crate::key_hash::KeyHash::default();
+        hash.part("lock", lock_key.text.as_bytes());
+        hash.part("compiler", identity.as_bytes());
         if let Some(added) = added {
-            part("added", roots.marked(added.to_str()?).as_bytes());
+            hash.part("added", roots.marked(added.to_str()?).as_bytes());
         }
         let mut keyed: Vec<(&str, &str)> = Vec::new();
         for (name, value) in &env {
@@ -215,8 +210,8 @@ impl Compile {
         }
         keyed.sort();
         for (name, value) in keyed {
-            part("variable", name.as_bytes());
-            part("value", roots.marked(value).as_bytes());
+            hash.part("variable", name.as_bytes());
+            hash.part("value", roots.marked(value).as_bytes());
         }
         let native_folders = native_folders(args);
         for file in super::short_flag_values(args, "-l")
@@ -228,7 +223,7 @@ impl Compile {
                 .map(|native| roots.folder().join(native).join(&file))
                 .find(|path| path.is_file())?;
             match std::fs::read(&library) {
-                Ok(bytes) => part("static", &bytes),
+                Ok(bytes) => hash.part("static", &bytes),
                 Err(error) => {
                     crate::output::note(format!(
                         "builds-rustc: compiling {name} with no record: reading {}: {error}",
@@ -238,7 +233,7 @@ impl Compile {
                 }
             }
         }
-        let key = crate::text::hex(hash.finalize().as_slice());
+        let key = hash.hex();
         let stem = format!("{name}{}", super::extra_filename(args));
         let mut kept = Vec::new();
         if emits.iter().any(|kind| kind == "metadata") {

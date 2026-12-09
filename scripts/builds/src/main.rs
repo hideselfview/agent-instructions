@@ -154,6 +154,7 @@ mod install_hook;
 mod install_pending;
 mod job_claim;
 mod kept;
+mod key_hash;
 #[cfg(target_os = "macos")]
 mod kqueue;
 mod lake_run;

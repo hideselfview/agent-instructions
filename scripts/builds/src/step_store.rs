@@ -54,7 +54,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use crate::capped_store::{self, Group, Kept, Use};
 use crate::fail;
@@ -458,35 +457,25 @@ pub fn key(top: &Path, step: &str, stored: &Stored, command: &[String]) -> Resul
             stored.inputs.join(" ")
         );
     }
-    let mut hash = Sha256::new();
-    let mut part = |label: &str, bytes: &[u8]| {
-        hash.update(label.as_bytes());
-        hash.update((bytes.len() as u64).to_le_bytes());
-        hash.update(bytes);
-    };
-    part("step", step.as_bytes());
+    let mut hash = crate::key_hash::KeyHash::default();
+    hash.part("step", step.as_bytes());
     for word in command {
-        part("word", word.as_bytes());
+        hash.part("word", word.as_bytes());
     }
-    part("inputs", tree.as_bytes());
+    hash.part("inputs", tree.as_bytes());
     for output in &stored.outputs {
-        part("output", output.as_bytes());
+        hash.part("output", output.as_bytes());
     }
     for name in &stored.env {
         let value = std::env::var(name).unwrap_or_default();
-        part("env", format!("{name}={value}").as_bytes());
+        hash.part("env", format!("{name}={value}").as_bytes());
     }
     let program = top.join(&command[0]);
     if program.is_file() {
         let bytes = std::fs::read(&program).context(|| format!("reading {}", program.display()))?;
-        part("program", &bytes);
+        hash.part("program", &bytes);
     }
-    Ok(Key::Of(
-        hash.finalize()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect(),
-    ))
+    Ok(Key::Of(hash.hex()))
 }
 
 fn as_strs(words: &[String]) -> Vec<&str> {
