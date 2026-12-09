@@ -122,11 +122,39 @@ fn a_test_program_runs_a_thread_for_each_token_it_gets() {
     drop((first, others));
 }
 
-/// A program runs the test harness when its symbol table names the
-/// harness's entry: this test program does, a script and a program the
-/// harness did not build do not, and a Mach-O file cut short fails.
+/// The harness's `test::test_main` functions count in either mangling and
+/// under any name a toolchain gives them; a function of that name in a
+/// module `test` of another crate, and a crate whose name only ends in
+/// `test`, do not.
 #[test]
-fn a_program_runs_the_harness_when_its_symbols_name_the_harness_entry() {
+fn the_harness_is_the_test_crates_test_main_functions() {
+    for name in [
+        &b"\0__RNvCs9qOCnTc1q49_4test18test_main_env_args\0"[..],
+        b"\0__RNvCsbjLeP659uW4_4test16test_main_static\0",
+        b"\0__ZN4test16test_main_static17h0123456789abcdefE\0",
+    ] {
+        assert!(names_the_harness(name), "{}", String::from_utf8_lossy(name));
+    }
+    for name in [
+        &b"\0__RNvNtCs1a_5mycr84test14test_main_like\0"[..],
+        b"\0__ZN6mycrate4test9test_mainE\0",
+        b"\0__RNvCs1a_8the_test9test_main\0",
+        b"\0__RNvCs1a_4test5other\0",
+    ] {
+        assert!(
+            !names_the_harness(name),
+            "{}",
+            String::from_utf8_lossy(name)
+        );
+    }
+}
+
+/// A program runs the test harness when its symbol table names one of the
+/// harness's `test::test_main` functions: this test program does, a script
+/// and a program the harness did not build do not, and a Mach-O file cut
+/// short fails.
+#[test]
+fn a_program_runs_the_harness_when_its_symbols_name_a_harness_main() {
     let scratch = crate::testing::Scratch::new("test-threads-harness");
     assert!(runs_the_harness(&std::env::current_exe().unwrap()).unwrap());
     let script = scratch.dir.join("script");

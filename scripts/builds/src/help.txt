@@ -782,8 +782,8 @@ another job's token. The program then runs with RUST_TEST_THREADS, and its
 --test-threads argument, set to the tokens the runner holds. On a busy host a
 test program may run its tests on one thread. A doctest's program and a target
 with `harness = false` run threads of their own: the runner tells them by
-their symbol table, which lacks the harness's entry, and runs them as they
-were given, on one token.
+their symbol table, which names none of the harness's test_main functions,
+and runs them as they were given, on one token.
 
 A `builds cargo` run that reserves its own place records the CPU time of every
 process cargo starts, the compiles that sccache's server runs for it

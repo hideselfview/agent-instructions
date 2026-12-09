@@ -658,13 +658,15 @@ The spec uses these words:
     that the harness refuses, the program runs as it was given. cargo also runs
     each doctest's program and each target with `harness = false` through the
     runner: such a program runs threads of its own, and `builds token` tells it
-    from the harness's by its symbol table, which names the harness's entry
-    (`test::test_main_static`) only in a program the harness built. It runs a
-    program whose table names no such entry as it was given, on its one token,
-    and one whose file it cannot read that far on one test thread, saying why on
-    stderr. Build scripts and procedural macros run as part of a compile and do
-    not go through the runner. cargo refuses a second runner for the target, so
-    builds sets this runner on macOS only, leaving bae's Linux runner alone.
+    from the harness's by its symbol table, which names one of the functions of
+    the harness's crate whose names start with `test_main` (such as
+    `test::test_main_static` or `test::test_main_env_args`, by toolchain) only
+    in a program the harness built. It runs a program whose table names no such
+    function as it was given, on its one token, and one whose file it cannot
+    read that far on one test thread, saying why on stderr. Build scripts and
+    procedural macros run as part of a compile and do not go through the runner.
+    cargo refuses a second runner for the target, so builds sets this runner on
+    macOS only, leaving bae's Linux runner alone.
   - The comparison program that builds starts to compare a cached run's pictures
     again (`builds shots recheck`, which `builds shots check-program` and the
     cache lookups start) runs under `builds token --` and holds one token.

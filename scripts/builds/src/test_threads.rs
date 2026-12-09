@@ -20,8 +20,10 @@
 //! runner: each doctest's program, and a test target with `harness = false`.
 //! Such a program runs its own threads, whatever `RUST_TEST_THREADS` says, so
 //! the runner tries for no more tokens for it. A program is the harness's when
-//! its symbol table names the harness's entry, `test::test_main_static`
-//! (`runs_the_harness`).
+//! its symbol table names one of the harness's `test::test_main` functions
+//! (`runs_the_harness`): only a program linked with the harness's crate has
+//! them, and each toolchain names its own, such as `test_main_static` or
+//! `test_main_env_args`.
 
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
@@ -88,9 +90,30 @@ pub fn count(word: &OsStr) -> Option<usize> {
         .filter(|count| *count >= 1)
 }
 
-/// The part of the harness entry's name that every symbol name rustc gives
-/// it contains, in the legacy and the v0 mangling alike.
-const HARNESS_ENTRY: &[u8] = b"4test16test_main_static";
+/// The mangled name of the harness's crate, `test`, at the root of a path:
+/// after `_ZN` in the legacy mangling, after `C` or a crate's disambiguator
+/// (`Cs<hash>_`) in the v0 mangling.
+const HARNESS_CRATE: &[u8] = b"4test";
+
+/// The start of the name of each `test::test_main` function.
+const HARNESS_MAIN: &[u8] = b"test_main";
+
+/// Whether the symbol names <names> include one of the harness's
+/// `test::test_main` functions: `HARNESS_CRATE` at a path's root, then a
+/// name's length and a name that starts with `HARNESS_MAIN`.
+fn names_the_harness(names: &[u8]) -> bool {
+    names
+        .windows(HARNESS_CRATE.len())
+        .enumerate()
+        .filter(|(at, window)| {
+            *window == HARNESS_CRATE && *at > 0 && matches!(names[at - 1], b'N' | b'C' | b'_')
+        })
+        .any(|(at, _)| {
+            let rest = &names[at + HARNESS_CRATE.len()..];
+            let digits = rest.iter().take_while(|byte| byte.is_ascii_digit()).count();
+            digits > 0 && rest[digits..].starts_with(HARNESS_MAIN)
+        })
+}
 
 /// The magic number of a 64-bit Mach-O file, in the byte order of an arm64
 /// or x86_64 Mac.
@@ -143,9 +166,7 @@ pub fn runs_the_harness(path: &Path) -> crate::fail::Result<bool> {
             // symtab_command: cmd, cmdsize, symoff, nsyms, stroff, strsize.
             let (start, size) = (word(&commands, at + 16), word(&commands, at + 20));
             let names = read(u64::from(start), size as usize)?;
-            return Ok(names
-                .windows(HARNESS_ENTRY.len())
-                .any(|window| window == HARNESS_ENTRY));
+            return Ok(names_the_harness(&names));
         }
         if size < 8 {
             crate::fail!("{} has a load command of {size} bytes", path.display());
