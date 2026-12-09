@@ -74,6 +74,11 @@ pub enum Way {
     /// With this command, `builds token-pool place` on another host, whose
     /// output says what the pool answered.
     Command(Command),
+    /// As a request for a token of the joined job whose FIFO this is, in
+    /// this Mac's pool, which had this to give (token_request.rs): a crate's
+    /// compile that may go to another host waits for its own job's token
+    /// here, which the job keeps once granted (`Placed::held`).
+    Request(PathBuf, Spare),
 }
 
 /// One host's placement while it lasts: dropping it ends the placement, and
@@ -84,7 +89,18 @@ struct Waiter {
     stream: Arc<Mutex<Option<UnixStream>>>,
     /// The `builds token-pool place` on another host, which a drop kills.
     child: Option<Child>,
+    /// The request of a `Way::Request`, which a drop stops, and the token
+    /// the pool granted it.
+    request: Option<Arc<Requested>>,
     thread: Option<std::thread::JoinHandle<()>>,
+}
+
+/// A job's request for a token in this Mac's pool, as a placement's
+/// waiter keeps it.
+#[derive(Default)]
+struct Requested {
+    stop: crate::token_request::Stop,
+    held: Mutex<Option<crate::token_request::Held>>,
 }
 
 impl Waiter {
@@ -102,6 +118,33 @@ impl Waiter {
                     ending,
                     stream,
                     child: None,
+                    request: None,
+                    thread: Some(thread),
+                })
+            }
+            Way::Request(fifo, spare) => {
+                let request = Arc::new(Requested::default());
+                let there = request.clone();
+                let thread = std::thread::spawn(move || {
+                    tell(Heard::Placed(spare, false));
+                    match crate::token_request::take_unless_stopped(&fifo, &there.stop) {
+                        Ok(crate::token_request::Taken::Held(held)) => {
+                            *there.held.lock().expect("no thread panicked holding it") = Some(held);
+                            tell(Heard::Granted);
+                        }
+                        Ok(crate::token_request::Taken::NoPool) => tell(Heard::Gone(format!(
+                            "no token pool listens beside {}",
+                            fifo.display()
+                        ))),
+                        Ok(crate::token_request::Taken::Stopped) => {}
+                        Err(error) => tell(Heard::Gone(error.text())),
+                    }
+                });
+                Ok(Waiter {
+                    ending,
+                    stream,
+                    child: None,
+                    request: Some(request),
                     thread: Some(thread),
                 })
             }
@@ -119,6 +162,7 @@ impl Waiter {
                     ending,
                     stream,
                     child: Some(child),
+                    request: None,
                     thread: Some(thread),
                 })
             }
@@ -136,6 +180,9 @@ impl Drop for Waiter {
             .as_ref()
         {
             stream.shutdown(std::net::Shutdown::Both).ok();
+        }
+        if let Some(request) = &self.request {
+            request.stop.stop();
         }
         if let Some(child) = self.child.as_mut() {
             // Its stdin closes with the kill, and the host's placement ends
@@ -320,7 +367,7 @@ pub struct Placed {
     /// What each host had to give when the job placed itself there, in the
     /// caller's order; None for a host that did not answer.
     pub spares: Vec<Option<Spare>>,
-    _waiter: Waiter,
+    waiter: Waiter,
 }
 
 impl Placed {
@@ -328,6 +375,18 @@ impl Placed {
     /// which then counts the job's own tokens.
     pub fn joined(self, socket: &Path) -> Result<()> {
         crate::token_pool_serve::release(socket, &self.name)
+    }
+
+    /// The token the pool granted a `Way::Request` that won, which the job
+    /// holds from now on; None for a placement of any other way.
+    pub fn held(self) -> Option<crate::token_request::Held> {
+        self.waiter.request.as_ref().and_then(|request| {
+            request
+                .held
+                .lock()
+                .expect("no thread panicked holding it")
+                .take()
+        })
     }
 }
 
@@ -437,7 +496,7 @@ pub fn place_among(
         at: winner,
         name: name.to_string(),
         spares: hosts.iter().map(|host| host.spare).collect(),
-        _waiter: waiter,
+        waiter,
     }))
 }
 

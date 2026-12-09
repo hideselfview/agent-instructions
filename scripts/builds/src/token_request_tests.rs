@@ -74,3 +74,24 @@ fn a_request_counts_its_time_away_from_the_last_pool_that_took_it() {
     assert!(!away.too_long(lost + Duration::from_secs(1)));
     assert!(away.too_long(lost + ANSWER_WITHIN));
 }
+
+/// A request that waits ends without a token once another thread stops it,
+/// and the token it would have got goes to the next request.
+#[test]
+fn a_stopped_request_ends_without_a_token() {
+    let pool = crate::testing::TokenPool::start_at(crate::testing::test_dir("tr-stop"), 1);
+    let job = crate::token_pool_job::Joined::join(&pool.dir, 1_000, "job").unwrap();
+    let first = take(job.fifo()).unwrap().unwrap();
+    let stop = Stop::default();
+    std::thread::scope(|scope| {
+        let waiting = scope.spawn(|| take_unless_stopped(job.fifo(), &stop).unwrap());
+        // The request waits on its connection once it shows it.
+        while stop.state.lock().unwrap().1.is_none() {
+            std::thread::yield_now();
+        }
+        stop.stop();
+        assert!(matches!(waiting.join().unwrap(), Taken::Stopped));
+    });
+    drop(first);
+    assert!(take(job.fifo()).unwrap().is_some());
+}

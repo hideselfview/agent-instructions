@@ -573,20 +573,11 @@ exit ${EXIT:-0}
 /// `choose` for the repo `demo` with no priority, which drops the
 /// reservation at once.
 fn chosen(places: &Places, ssh: &Ssh, wanted: Wanted, runs: Runs) -> Result<Choice> {
-    chosen_with(places, ssh, wanted, runs).map(|(choice, _held, _placed)| choice)
+    chosen_with(places, ssh, wanted, runs).map(|chosen| chosen.choice)
 }
 
 /// `chosen`, with the reservation kept.
-fn chosen_with(
-    places: &Places,
-    ssh: &Ssh,
-    wanted: Wanted,
-    runs: Runs,
-) -> Result<(
-    Choice,
-    crate::reservations::Reservation,
-    Option<crate::token_place::Placed>,
-)> {
+fn chosen_with(places: &Places, ssh: &Ssh, wanted: Wanted, runs: Runs) -> Result<Chosen> {
     choose(
         places,
         ssh,

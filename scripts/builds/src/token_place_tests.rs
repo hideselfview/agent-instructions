@@ -276,3 +276,74 @@ fn a_cold_free_host_wins_once_the_warm_one_could_no_longer_finish_first() {
         .unwrap();
     assert_eq!(placed.at, 1);
 }
+
+/// A compile's own request in its job's pool waits beside a placement on
+/// another host, with every token of both held: the side whose token frees
+/// first, by <frees>, wins, and the other side keeps nothing.
+fn a_request_races_a_placement(frees: usize, name: &str) {
+    let here = running(&format!("tpr-h{name}"), 1);
+    let there = running(&format!("tpr-t{name}"), 1);
+    let holders: Vec<Joined> = [&here, &there]
+        .iter()
+        .map(|pool| Joined::join(&pool.dir, 1_000, "holder").unwrap())
+        .collect();
+    let mut held: Vec<Option<std::fs::File>> =
+        holders.iter().map(|joined| Some(take(joined))).collect();
+    let job = Joined::join(&here.dir, 2_000, "job").unwrap();
+    let spare = Spare {
+        free: 0,
+        waiting: 0,
+    };
+    let placed = std::thread::scope(|scope| {
+        let waiting = scope.spawn(|| {
+            place_among(
+                vec![
+                    (
+                        Way::Request(job.fifo().to_path_buf(), spare),
+                        Extra::default(),
+                    ),
+                    (
+                        Way::Socket(crate::token_pool::socket(&there.dir)),
+                        Extra::default(),
+                    ),
+                ],
+                (&new_name(), 2_000, "job"),
+                &|_| {},
+            )
+        });
+        there.lines_once(|lines| lines.iter().any(|line| line.starts_with("placed: job")));
+        give_back(held[frees].take().unwrap());
+        waiting.join().unwrap()
+    })
+    .unwrap()
+    .unwrap();
+    assert_eq!(placed.at, frees);
+    match frees {
+        0 => {
+            assert!(placed.held().is_some(), "the request holds its token");
+            there.lines_once(|lines| {
+                lines.iter().any(|line| {
+                    line.starts_with("placement ended: job")
+                        && line.ends_with("never granted a token")
+                })
+            });
+        }
+        _ => {
+            drop(placed);
+            // The request stopped, so the token that frees here goes to the
+            // job's next request.
+            give_back(held[0].take().unwrap());
+            assert!(crate::token_request::take(job.fifo()).unwrap().is_some());
+        }
+    }
+}
+
+#[test]
+fn a_request_wins_when_its_jobs_pool_frees_a_token_first() {
+    a_request_races_a_placement(0, "0");
+}
+
+#[test]
+fn a_placement_wins_when_its_pool_frees_a_token_first() {
+    a_request_races_a_placement(1, "1");
+}

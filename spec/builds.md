@@ -249,7 +249,9 @@ The spec uses these words:
   pool takes no placement takes no part; when no pool takes one, the run goes to
   the warm host, else this Mac. While builds is paused, a run waits in line for
   the first of those hosts that takes it, and places nothing. A run that has
-  started stays where it is. A command that needs this Mac stays here.
+  started stays where it is, though single crates' compiles of a run that stays
+  on this Mac may go to another Mac (below). A command that needs this Mac stays
+  here.
 - A `cargo build` or `cargo rustc` run moves as a test does, but only to a host
   of this Mac's system and processor, since the caller then runs or links what
   it made. Once it passes, builds copies the files cargo made for the checkout's
@@ -258,6 +260,62 @@ The spec uses these words:
   worktree goes back to the host. A run whose argument names another path for a
   product (`--out-dir`, `--artifact-dir`, or rustc's `-o`, `--out-dir` or
   `--emit <kind>=<path>`) stays here.
+- A `builds cargo` run that could have gone to other Macs of this Mac's system
+  and processor and stays on this Mac offers them its crates' compiles: cargo's
+  `-j` is this Mac's cores plus theirs, and the compiler wrapper of each crate
+  decides where the crate compiles. A compile takes its token here as every
+  compile does while this Mac's pool has a token free, less those that hungry
+  jobs wait for. Otherwise a compile of a library (no binary, test, procedural
+  macro or other crate type that links, and no incremental compile) may go, when
+  the median of its last 5 compiles recorded here (below) is at least 4 times
+  its move: 150 ms of ssh round trips, plus its inputs' and outputs' bytes at
+  750 MB/s, the rate measured over the cable between the Macs. Its wrapper then
+  waits for a token in its job's pool here and in each such Mac's pool at once,
+  oldest job first, and the compile runs where it would finish first: here at
+  the moment this Mac's pool grants the token plus its time here, there at the
+  moment that Mac's pool grants it plus the median of its last 5 compiles
+  recorded there with their moves, or, before any, its time here plus its move.
+  A compile that a crate's dependents wait for gains nothing on a slower Mac,
+  and goes only when the wait here is longer. No list names the crates: their
+  records do.
+  - A compile that goes reads on the other Mac the same files at the same paths
+    under a mirror of this Mac's files there
+    (`.compile-mirror/<this Mac's host name>` in that Mac's builds root): the
+    crate's folder, the files that the dep-info of its last compile names, its
+    build script's output folder, and its dependencies' libraries. A compile
+    whose last compile left no dep-info stays here, since only that names the
+    files it reads outside its folder, and so does one whose Rust sources name
+    `CARGO_MANIFEST_DIR` or `CARGO_MANIFEST_PATH` other than to include a file,
+    since rustc there would write the mirror's path into what it makes. builds
+    sends only the files the mirror lacks or holds with another size or
+    modification time, keeping each file's time, and the other Mac puts each in
+    place by a rename and shares its blocks through its clone store.
+  - There the compile joins that Mac's pool as its run's job, runs through that
+    Mac's compiler wrapper with the variables cargo set for it, its paths
+    written as the mirror's and its toolchain that Mac's, and rustc writes each
+    mirror path as this Mac's (`--remap-path-prefix=<mirror>=`), so its outputs
+    hold this Mac's paths as a compile here does. Its outputs, and its dep-info
+    with this Mac's paths and its time kept, come back to the same paths here,
+    each put in place by a rename, then what rustc printed, with this Mac's
+    paths. The outputs stay in the mirror, so a later compile that reads them
+    sends nothing. One line on stderr names the crate, the Mac, the time and the
+    bytes sent and brought back.
+  - A compile that the other Mac did not take, or that failed there, compiles
+    here, and one line on stderr says why: a file that the crate's last dep-info
+    did not name is missing there.
+  - The prune on each Mac deletes each mirror file that no compile read for a
+    day.
+- builds records each crate's compiles on each host. After every compile of a
+  crate that passes, the compiler wrapper adds a line to the record of the
+  crate's key: when it ended, the host it ran on, how long it took (on another
+  Mac, from the send of its inputs to the end of its outputs' copy back), the
+  bytes it wrote, and for a compile on another Mac the bytes sent. The key is
+  the crate's name, its package's version, its crate types, what rustc emits,
+  whether it compiles tests and its optimization level, and no path or commit,
+  so a crate's compiles in every checkout and commit share one record. Each
+  key's record is a file in `caches/compile-records` on the build volume that
+  keeps the last 16 compiles, and the prune deletes one that no compile wrote
+  for 30 days.
 - A crate compiled through `builds cargo` writes the same bytes in every
   checkout: builds' compiler wrapper has rustc write the folder it compiles in
   as `.`, and a build script's output folder as `/OUT_DIR`. sccache strips that
@@ -370,14 +428,16 @@ The spec uses these words:
   make's jobserver in `MAKEFLAGS=--jobserver-auth=fifo:<pipe>` and
   `CARGO_MAKEFLAGS=-j --jobserver-auth=fifo:<pipe>` for every command but cargo,
   limits how many of their processes run at once. cargo gets no such jobserver:
-  it makes one of its own, of `-j` the host's cores, and starts every crate
-  whose inputs are ready, and the compiler wrapper of each crate takes the
-  crate's token from the pool as a request of the job (below). The wrapper gives
-  rustc the job's pipe as its jobserver, so the token it took is rustc's own,
-  and rustc's extra code generation threads read tokens from the pipe. builds
-  sets no limit on the job's other threads: the code generation threads of each
-  rustc that sccache's server runs for it, an app under test and a simulator
-  device. `.app-build` lists no `cores` line, and builds refuses one.
+  it makes one of its own, of `-j` the host's cores (plus those of the Macs that
+  its compiles may go to, above), and starts every crate whose inputs are ready,
+  and the compiler wrapper of each crate takes the crate's token from the pool
+  as a request of the job (below), or compiles the crate on another Mac. The
+  wrapper gives rustc the job's pipe as its jobserver, so the token it took is
+  rustc's own, and rustc's extra code generation threads read tokens from the
+  pipe. builds sets no limit on the job's other threads: the code generation
+  threads of each rustc that sccache's server runs for it, an app under test and
+  a simulator device. `.app-build` lists no `cores` line, and builds refuses
+  one.
   - Each C and C++ compile that a build script starts takes a token from the
     pool as a request of the job, as a crate's compile does. builds gives cargo
     `CC_<target>` and `CXX_<target>` for this host's target and each target that
@@ -620,7 +680,10 @@ The spec uses these words:
       crates get the tokens first, whatever the younger job's cargo has started.
       A call that compiles no crate, such as cargo's `rustc -vV`, takes no
       token. With `BUILDS_TOKENS` unset, or with no pool socket beside the job's
-      pipe, the wrapper compiles with no token.
+      pipe, the wrapper compiles with no token. A compile that may go to another
+      Mac waits for that Mac's token at the same time, as a placement in its
+      pool, and ends its request here when it goes, or its placement there when
+      it stays.
   - A job whose pool starts again, as when `builds install` starts a pool of new
     code, carries on and fails nothing. The old pool, which the service manager
     stops with SIGTERM, writes the tokens it handed each joined job (in its pipe

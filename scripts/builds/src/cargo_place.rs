@@ -906,15 +906,20 @@ pub fn choose(
     floor_kib: u64,
     placing: &Placing,
     say: &dyn Fn(String),
-) -> Result<(
-    Choice,
-    reservations::Reservation,
-    Option<crate::token_place::Placed>,
-)> {
+) -> Result<Chosen> {
     let Candidates {
         hosts: mut candidates,
         mut why,
     } = candidates(places, ssh, floor_kib, placing)?;
+    let here = crate::host_platform::Platform::here();
+    let others: Vec<(String, u32)> = candidates
+        .iter()
+        .filter_map(|(host, probe)| {
+            let probe = probe.as_ref()?;
+            (host.target.is_some() && probe.platform == here)
+                .then(|| (host.name.clone(), probe.cores))
+        })
+        .collect();
     let warm = match placing.wanted {
         Wanted::Warm(warm) => Some(warm.host),
         Wanted::Named(_) | Wanted::Room => None,
@@ -998,7 +1003,26 @@ pub fn choose(
         (true, Some(probe)) => Choice::On(host, Box::new(probe), why),
         _ => Choice::Here(why),
     };
-    Ok((choice, reserved, placed))
+    Ok(Chosen {
+        choice,
+        reservation: reserved,
+        placed,
+        others,
+    })
+}
+
+/// Where `choose` put a command.
+pub struct Chosen {
+    pub choice: Choice,
+    /// The command's place on its host, until the value drops.
+    pub reservation: reservations::Reservation,
+    /// The placement that won, which holds its token until the command's
+    /// join on its host ends it.
+    pub placed: Option<crate::token_place::Placed>,
+    /// The other Macs of this Mac's system and processor that could take
+    /// the command, with their cores: a cargo run that stays here offers
+    /// them its crates' compiles (remote_compile.rs).
+    pub others: Vec<(String, u32)>,
 }
 
 /// How a job ranks <host>, which answered <probe> (None for a host builds

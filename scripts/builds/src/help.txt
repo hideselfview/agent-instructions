@@ -563,6 +563,21 @@ the command again here. These stay on this Mac:
     path outside the checkout
   - every command in a main checkout
 
+A run that could have gone to other Macs of this Mac's system and processor
+and stays here offers them its crates' compiles: cargo's -j counts their cores
+too. While this Mac's pool has no token free, a library's compile whose last 5
+compiles here took a median of at least 4 times its move (150 ms of ssh, plus
+its bytes at 750 MB/s) waits for a token here and on those Macs at once, and
+runs where it would finish first, by its records of each Mac. It reads this
+Mac's files there in a mirror under .compile-mirror in that Mac's builds root,
+which gets only the files it lacks, and its outputs come back to the same
+paths. One stderr line names each compile that went, its time and its bytes.
+A compile with no dep-info of an earlier compile, of anything that links, or
+whose sources name CARGO_MANIFEST_DIR other than to include a file stays here,
+and one that fails there compiles here again, saying why. The compiler wrapper
+records every crate's compile that passes, by its crate, version, crate types,
+emit and optimization level, in caches/compile-records on the build volume.
+
 When a `builds cargo nextest run` ends, builds prints `test times:` lines: the
 count of tests and their total time, and the five slowest tests. Read them
 after every test run and fix a test that runs badly. Each repo's nextest
@@ -647,7 +662,9 @@ step of an app build stands where its build started.
     connection when the compile ends, as the kernel does when the wrapper is
     killed. An older job's crates therefore get tokens before a younger job's,
     whatever the younger job's cargo has started. rustc takes its extra code
-    generation threads from the job's pipe. With BUILDS_TOKENS unset, or with
+    generation threads from the job's pipe. A compile that may go to another
+    Mac (CARGO) also places itself in that Mac's pool, and ends the side it
+    does not take. With BUILDS_TOKENS unset, or with
     no pool socket beside the job's pipe, the wrapper compiles with no token.
   - Each C and C++ compile that a cargo build script starts asks the pool for
     a token in the same way. builds gives cargo CC_<target> and CXX_<target>

@@ -336,6 +336,14 @@ fn run_program() -> ExitCode {
             Err(error) => exit_code_after(step_store::COMMAND, error),
         };
     }
+    if let [word, rest @ ..] = args.as_slice()
+        && word == rustc_wrapper::compile_mirror::COMMAND
+    {
+        return match rustc_wrapper::compile_mirror::run_command(rest) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => exit_code_after(rustc_wrapper::compile_mirror::COMMAND, error),
+        };
+    }
     if let [word, worktree] = args.as_slice()
         && word == host_guard::COMMAND
     {

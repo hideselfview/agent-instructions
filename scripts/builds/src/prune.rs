@@ -347,6 +347,8 @@ pub fn prune_shared(tool: &Tool, run: Run) -> Result<()> {
     crate::step_store::prune(tool, run)?;
     crate::rustc_wrapper::clone_store::prune(tool, run)?;
     crate::rustc_wrapper::prune_locks(tool, run);
+    crate::rustc_wrapper::compile_record::prune(tool, run);
+    crate::rustc_wrapper::compile_mirror::prune(tool, run);
     crate::review::texts::prune(tool, run)?;
     crate::web_picture::prune(tool, run)?;
     crate::agent_prune::prune(tool, run)?;
@@ -437,6 +439,12 @@ pub fn prune_listed(run: Run, what: &str, listing: std::result::Result<Vec<PathB
 /// took for a day: a run touches its lock file's time each time it takes the
 /// lock, and a lock file holds no bytes. The <what> names them.
 pub fn prune_lock_files(tool: &Tool, run: Run, root: &Path, what: &str) {
+    prune_unwritten_files(tool, run, (root, 1), what);
+}
+
+/// Deletes the files, in the folders directly under <root>, that nothing
+/// wrote for <days> days. The <what> names them.
+pub fn prune_unwritten_files(tool: &Tool, run: Run, (root, days): (&Path, i64), what: &str) {
     let listing = (|| {
         let folders: Vec<PathBuf> = match std::fs::read_dir(root) {
             Ok(entries) => entries
@@ -447,7 +455,7 @@ pub fn prune_lock_files(tool: &Tool, run: Run, root: &Path, what: &str) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(format!("{}: {error}", root.display())),
         };
-        old_entries(&folders, 1, tool.places.uid, tool.now, |_, meta| {
+        old_entries(&folders, days, tool.places.uid, tool.now, |_, meta| {
             meta.is_file()
         })
     })();

@@ -23,7 +23,9 @@
 //! job's (token_pool_link.rs `Kept`). A request fails only when no pool takes
 //! it for `ANSWER_WITHIN` from the moment a pool last had it (`Away`).
 
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::fail;
@@ -49,7 +51,7 @@ pub fn job_fifo(env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Option<Path
 
 /// How one try to take a token ended.
 enum Tried {
-    Granted(std::os::unix::net::UnixStream),
+    Granted(UnixStream),
     /// A pool took the request and ended it, for this reason: it stopped.
     Lost(String),
     /// No pool took the request, for this reason: none listens, or the job
@@ -61,23 +63,104 @@ enum Tried {
 /// grants it. None when no pool listens beside the FIFO. Fails when the pool
 /// refuses the job, or when no pool takes the request for `ANSWER_WITHIN`.
 pub fn take(fifo: &Path) -> Result<Option<Held>> {
+    Ok(match take_unless_stopped(fifo, &Stop::default())? {
+        Taken::Held(held) => Some(held),
+        Taken::NoPool => None,
+        Taken::Stopped => unreachable!("nothing stops the request"),
+    })
+}
+
+/// What a request that another thread may stop got.
+pub enum Taken {
+    Held(Held),
+    /// No pool listens beside the FIFO: the compile runs with no token.
+    NoPool,
+    /// The other thread stopped the request before the pool granted it.
+    Stopped,
+}
+
+/// What lets another thread stop a request that waits (`take_unless_stopped`).
+#[derive(Default)]
+pub struct Stop {
+    /// Whether `stop` came, and the connection the request waits on, which
+    /// `stop` shuts down: one lock, so that a connection shown after the
+    /// stop is shut down too.
+    state: Mutex<(bool, Option<UnixStream>)>,
+}
+
+impl Stop {
+    /// Ends the request's wait: the pool's answer can no longer reach it.
+    pub fn stop(&self) {
+        let mut state = self.state.lock().expect("no thread panicked holding it");
+        state.0 = true;
+        if let Some(stream) = state.1.take() {
+            shut(&stream);
+        }
+    }
+
+    fn stopped(&self) -> bool {
+        self.state.lock().expect("no thread panicked holding it").0
+    }
+
+    /// Whether the request keeps the token the pool granted: no stop came,
+    /// and none can end the connection from now on.
+    fn keep(&self) -> bool {
+        let mut state = self.state.lock().expect("no thread panicked holding it");
+        state.1 = None;
+        !state.0
+    }
+
+    /// Keeps <stream>, the connection the request now waits on, for `stop`,
+    /// or shuts it down when the stop came first.
+    fn show(&self, stream: UnixStream) {
+        let mut state = self.state.lock().expect("no thread panicked holding it");
+        if state.0 {
+            shut(&stream);
+        } else {
+            state.1 = Some(stream);
+        }
+    }
+}
+
+/// Shuts down a request's connection. One that the pool already ended has
+/// nothing left to shut down, which is no failure.
+fn shut(stream: &UnixStream) {
+    if let Err(error) = stream.shutdown(std::net::Shutdown::Both)
+        && error.kind() != std::io::ErrorKind::NotConnected
+    {
+        crate::output::note(format!(
+            "builds could not end a request for a token: {error}"
+        ));
+    }
+}
+
+/// `take`, which ends without a token once another thread calls
+/// <stop>'s `Stop::stop`.
+pub fn take_unless_stopped(fifo: &Path, stop: &Stop) -> Result<Taken> {
     let Some(socket) = crate::token_pool::socket_of_fifo(fifo) else {
-        return Ok(None);
+        return Ok(Taken::NoPool);
     };
     if !socket.exists() {
-        return Ok(None);
+        return Ok(Taken::NoPool);
     }
     let line = crate::token_pool_serve::take_line(fifo);
     let mut away = Away::default();
     loop {
-        let why = match try_take(&socket, &line)? {
+        if stop.stopped() {
+            return Ok(Taken::Stopped);
+        }
+        let why = match try_take(&socket, &line, &|stream| stop.show(stream))? {
+            // A token granted after the stop goes back as its connection
+            // drops here.
+            Tried::Granted(_) if !stop.keep() => return Ok(Taken::Stopped),
             Tried::Granted(connection) => {
                 let keep = crate::token_pool_serve::keep_line(fifo);
                 let kept = Kept::new(connection, socket, "a compile's token", move |socket| {
                     try_keep(socket, &keep)
                 })?;
-                return Ok(Some(Held { _connection: kept }));
+                return Ok(Taken::Held(Held { _connection: kept }));
             }
+            Tried::Lost(_) if stop.stopped() => return Ok(Taken::Stopped),
             Tried::Lost(why) => {
                 away.lost(Instant::now());
                 why
@@ -106,8 +189,9 @@ fn not_joined_yet(why: &str) -> bool {
 
 /// Asks the pool at <socket> with <line> and waits for its answer, with no
 /// limit: a younger job's request waits as long as older jobs have work.
-fn try_take(socket: &Path, line: &str) -> Result<Tried> {
-    let answer = match crate::token_pool_link::ask(socket, line, None)? {
+/// <waiting> gets the connection while the pool has not answered.
+fn try_take(socket: &Path, line: &str, waiting: &dyn Fn(UnixStream)) -> Result<Tried> {
+    let answer = match crate::token_pool_link::ask_shown(socket, line, None, Some(waiting))? {
         Answer::Answered(stream, answer) if answer == "granted" => {
             return Ok(Tried::Granted(stream));
         }

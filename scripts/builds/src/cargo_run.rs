@@ -401,7 +401,7 @@ pub fn cmd_cargo(
                         }
                     };
                     let macos = crate::cargo_needs::macos_package(args, checkout, &dir)?;
-                    let (choice, reserved, placed) = cargo_place::choose(
+                    let chosen = cargo_place::choose(
                         &places,
                         &ssh,
                         Rules::from_env()?.floor_kib,
@@ -420,11 +420,12 @@ pub fn cmd_cargo(
                         &say,
                     )?;
                     (
-                        choice,
-                        Reserved::Held(Box::new(reserved), None),
+                        chosen.choice,
+                        Reserved::Held(Box::new(chosen.reservation), None),
                         Some(Leaving {
                             args: host_args,
-                            placed,
+                            placed: chosen.placed,
+                            others: chosen.others,
                         }),
                     )
                 }
@@ -463,10 +464,26 @@ pub fn cmd_cargo(
         }
         _ => args,
     };
-    let (host_args, mut placed) = match leaving {
-        Some(Leaving { args, placed }) => (Some(args), placed),
-        None => (None, None),
+    let (host_args, mut placed, others) = match leaving {
+        Some(Leaving {
+            args,
+            placed,
+            others,
+        }) => (Some(args), placed, others),
+        None => (None, None, Vec::new()),
     };
+    // A run that stays here offers its crates' compiles to the other Macs
+    // that could have taken it (remote_compile.rs).
+    let offer = (picked.is_none() && !others.is_empty()).then(|| {
+        (
+            crate::rustc_wrapper::remote_compile::Offer {
+                hosts: others.iter().map(|(name, _)| name.clone()).collect(),
+                started_ms,
+                what: what.clone(),
+            },
+            others.iter().map(|(_, cores)| cores).sum::<u32>(),
+        )
+    });
     let host_args = host_args.map(|host_args| match tool {
         cargo_place::CargoTool::Mutants => host_args.mutants_capped(cores),
         _ => host_args,
@@ -582,7 +599,7 @@ pub fn cmd_cargo(
             .and_then(|runner| {
                 let setup = CargoSetup::read(&places, checkout.as_ref(), args, &env)?
                     .with_runner(runner)
-                    .with_reservation(&reservation, &env);
+                    .with_reservation(&reservation, &env, offer.as_ref());
                 run_here(
                     &places,
                     checkout.as_ref(),
@@ -736,6 +753,8 @@ impl RunKey {
 struct Leaving {
     args: cargo_place::HostArgs,
     placed: Option<crate::token_place::Placed>,
+    /// The other Macs that could take the run (`cargo_place::Chosen`).
+    others: Vec<(String, u32)>,
 }
 
 /// The host that ran the last recorded run of <key> in <checkout>, whose
@@ -1493,23 +1512,33 @@ impl CargoSetup {
         })
     }
 
-    /// This setup with the run's jobs and test threads set to the cores of
-    /// its host, which limits how many compiles cargo starts at once (the pool
-    /// limits how many run, as each takes a token), and its processes marked
-    /// as the reservation's job, with its FIFO in `BUILDS_TOKENS`.
+    /// This setup with the run's test threads set to the cores of its host
+    /// and its jobs to those cores, plus, with an <offer> of other hosts'
+    /// <cores> to its compiles, theirs, which limits how many compiles cargo
+    /// starts at once (the pools limit how many run, as each takes a token),
+    /// and its processes marked as the reservation's job, with its FIFO in
+    /// `BUILDS_TOKENS` and the offer in `remote_compile::HOSTS_VARIABLE`.
     fn with_reservation(
         mut self,
         reservation: &Reserved,
         env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+        offer: Option<&(crate::rustc_wrapper::remote_compile::Offer, u32)>,
     ) -> CargoSetup {
         let cores = reservation.cores();
+        let jobs = cores + offer.map_or(0, |(_, cores)| *cores);
         self.config.push("--config".to_string());
-        self.config.push(format!("build.jobs={cores}"));
+        self.config.push(format!("build.jobs={jobs}"));
         self.variables = ["RUST_TEST_THREADS", "NEXTEST_TEST_THREADS"]
             .into_iter()
             .filter(|name| env(name).is_none())
             .map(|name| (name, cores.to_string()))
             .chain(reservation.cargo_variables())
+            .chain(offer.map(|(offer, _)| {
+                (
+                    crate::rustc_wrapper::remote_compile::HOSTS_VARIABLE,
+                    offer.value(),
+                )
+            }))
             .collect();
         self
     }
@@ -1830,12 +1859,16 @@ mod tests {
                 runner: None,
                 variables: Vec::new(),
             }
-            .with_reservation(&Reserved::Inherited("/pool/jobs/7.0".into()), &|name| {
-                caller
-                    .iter()
-                    .find(|(set, _)| set == name)
-                    .map(|(_, value)| value.clone())
-            })
+            .with_reservation(
+                &Reserved::Inherited("/pool/jobs/7.0".into()),
+                &|name| {
+                    caller
+                        .iter()
+                        .find(|(set, _)| set == name)
+                        .map(|(_, value)| value.clone())
+                },
+                None,
+            )
         };
         let cores = crate::procs::cores().to_string();
         let fifo = crate::token_pool_job::variables_of(std::path::Path::new("/pool/jobs/7.0"));
@@ -1855,6 +1888,46 @@ mod tests {
         assert_eq!(plain.variables, expected);
         let set = setup(&[("RUST_TEST_THREADS", "1")]);
         assert_eq!(set.variables, expected[1..].to_vec());
+    }
+
+    /// A run that offers its compiles to other Macs starts as many as they
+    /// and its host have cores, and names them to its compiles; its test
+    /// threads stay its host's cores.
+    #[test]
+    fn a_run_that_offers_its_compiles_counts_the_other_macs_cores() {
+        let offer = crate::rustc_wrapper::remote_compile::Offer {
+            hosts: vec!["m1".to_string()],
+            started_ms: 7,
+            what: "a run".to_string(),
+        };
+        let setup = CargoSetup {
+            config: Vec::new(),
+            linker: Vec::new(),
+            wrapper: None,
+            workspace_wrapper: None,
+            compilers: Vec::new(),
+            runner: None,
+            variables: Vec::new(),
+        }
+        .with_reservation(
+            &Reserved::Inherited("/pool/jobs/7.0".into()),
+            &|_| None,
+            Some(&(offer.clone(), 10)),
+        );
+        let cores = crate::procs::cores();
+        assert_eq!(
+            setup.config,
+            ["--config".to_string(), format!("build.jobs={}", cores + 10)]
+        );
+        assert!(
+            setup
+                .variables
+                .contains(&("RUST_TEST_THREADS", cores.to_string()))
+        );
+        assert!(setup.variables.contains(&(
+            crate::rustc_wrapper::remote_compile::HOSTS_VARIABLE,
+            offer.value()
+        )));
     }
 
     #[test]

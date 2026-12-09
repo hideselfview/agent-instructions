@@ -69,27 +69,30 @@ pub fn cmd_lake(system: &crate::system::System, args: &[String], changed: &Chang
             )?;
             (Choice::Here(why), held, None)
         }
-        None => cargo_place::choose(
-            &places,
-            &ssh,
-            Rules::from_env()?.floor_kib,
-            &cargo_place::Placing {
-                repo: &checkout.as_ref().expect("a checkout was found").repo(),
-                wanted: match named.as_deref() {
-                    Some(name) => cargo_place::Wanted::Named(name),
-                    None => cargo_place::Wanted::Room,
+        None => {
+            let chosen = cargo_place::choose(
+                &places,
+                &ssh,
+                Rules::from_env()?.floor_kib,
+                &cargo_place::Placing {
+                    repo: &checkout.as_ref().expect("a checkout was found").repo(),
+                    wanted: match named.as_deref() {
+                        Some(name) => cargo_place::Wanted::Named(name),
+                        None => cargo_place::Wanted::Room,
+                    },
+                    runs: Runs::Lake,
+                    macos: None,
+                    products: false,
+                    standing,
+                    what: &what,
+                    worktree: worktree.as_deref(),
+                    rule,
+                    started_ms,
                 },
-                runs: Runs::Lake,
-                macos: None,
-                products: false,
-                standing,
-                what: &what,
-                worktree: worktree.as_deref(),
-                rule,
-                started_ms,
-            },
-            &say,
-        )?,
+                &say,
+            )?;
+            (chosen.choice, chosen.reservation, chosen.placed)
+        }
     };
     let remote = matches!(choice, Choice::On(..));
     let job = match &checkout {

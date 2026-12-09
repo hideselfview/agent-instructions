@@ -65,6 +65,10 @@ use std::path::{Path, PathBuf};
 
 pub mod clone_store;
 pub mod compile_lock;
+pub mod compile_mirror;
+pub mod compile_place;
+pub mod compile_record;
+pub mod remote_compile;
 
 use crate::fail;
 use crate::fail::{Context, Result};
@@ -154,40 +158,65 @@ fn homes() -> Vec<PathBuf> {
     }
 }
 
+/// The folder rustc's arguments <args> write their outputs to (`--out-dir`),
+/// None when they name none.
+pub fn out_dir(args: &[OsString]) -> Option<PathBuf> {
+    flag_value(args, "--out-dir").map(PathBuf::from)
+}
+
+/// The dep-info that a compile of rustc's arguments <args> writes: `<crate
+/// name><extra filename>.d` in its `--out-dir`. None when <args> name no
+/// output folder or crate.
+pub fn dep_info(args: &[OsString]) -> Option<PathBuf> {
+    let name = flag_value(args, "--crate-name")?;
+    let extra = extra_filename(args);
+    Some(out_dir(args)?.join(format!("{name}{extra}.d")))
+}
+
+/// The last value of rustc's flag <flag> in <args>, given as `<flag> value`
+/// or `<flag>=value`.
+fn flag_value(args: &[OsString], flag: &str) -> Option<String> {
+    let mut found = None;
+    let mut words = args.iter().map(|arg| arg.to_string_lossy().into_owned());
+    while let Some(word) = words.next() {
+        if word == flag {
+            found = words.next();
+        } else if let Some(value) = word.strip_prefix(&format!("{flag}=")) {
+            found = Some(value.to_string());
+        }
+    }
+    found
+}
+
+/// The `-C extra-filename` of rustc's arguments <args>, empty when they set
+/// none.
+fn extra_filename(args: &[OsString]) -> String {
+    let mut extra = String::new();
+    let mut words = args.iter().map(|arg| arg.to_string_lossy().into_owned());
+    while let Some(word) = words.next() {
+        let setting = if word == "-C" {
+            words.next().unwrap_or_default()
+        } else if let Some(setting) = word.strip_prefix("-C") {
+            setting.to_string()
+        } else {
+            continue;
+        };
+        if let Some(value) = setting.strip_prefix("extra-filename=") {
+            extra = value.to_string();
+        }
+    }
+    extra
+}
+
 /// The files a compile of rustc's arguments <args> writes in its `--out-dir`:
 /// those named for its `--crate-name` and `-C extra-filename`, as `lib<name>
 /// <extra>.rlib`, `<name><extra>` or `<name><extra>.d`. None when <args> name
 /// no output folder or crate, as for `rustc -vV`.
 pub fn outputs(args: &[OsString]) -> Vec<PathBuf> {
-    let (mut out_dir, mut name, mut extra) = (None, None, String::new());
-    let mut words = args.iter().map(|arg| arg.to_string_lossy().into_owned());
-    while let Some(word) = words.next() {
-        let mut flag_value = |flag: &str| -> Option<String> {
-            if word == flag {
-                words.next()
-            } else {
-                word.strip_prefix(&format!("{flag}=")).map(str::to_string)
-            }
-        };
-        if let Some(value) = flag_value("--out-dir") {
-            out_dir = Some(value);
-        } else if let Some(value) = flag_value("--crate-name") {
-            name = Some(value);
-        } else if word == "-C" || word.starts_with("-Cextra-filename=") {
-            let setting = if word == "-C" {
-                words.next().unwrap_or_default()
-            } else {
-                word[2..].to_string()
-            };
-            if let Some(value) = setting.strip_prefix("extra-filename=") {
-                extra = value.to_string();
-            }
-        }
-    }
-    let (Some(out_dir), Some(name)) = (out_dir, name) else {
+    let (Some(out_dir), Some(name)) = (out_dir(args), flag_value(args, "--crate-name")) else {
         return Vec::new();
     };
-    let stem = format!("{name}{extra}");
+    let stem = format!("{name}{}", extra_filename(args));
     let Ok(entries) = std::fs::read_dir(&out_dir) else {
         return Vec::new();
     };
@@ -265,6 +294,16 @@ fn locks() -> Option<PathBuf> {
         .then(|| compile_lock::root(&places))
 }
 
+/// The folder of the compiles' records: the build volume's, when the volume
+/// has one.
+fn records() -> Option<PathBuf> {
+    let places = crate::places::Places::from_env().ok()?;
+    places
+        .caches()
+        .is_dir()
+        .then(|| compile_record::root(&places))
+}
+
 /// Whether <args> compile a crate, which takes a core token: rustc's call
 /// names the crate and the folder it writes to, and the calls cargo makes to
 /// learn the compiler's version and target (`-vV`, `--print`) name no such
@@ -281,15 +320,17 @@ fn compiles(args: &[OsString]) -> bool {
 
 /// `compile`, holding the lock of the compile's key under <locks> while it
 /// runs, when it has a key (`compile_lock::key`), and, once it holds the
-/// lock, a core token of the job <fifo> when the compile is of a crate
-/// (`token_request`), so that a compile that waits for another's lock holds
-/// no token.
+/// lock, a core token of the job <fifo> when the compile is of a crate, so
+/// that a compile that waits for another's lock holds no token. The token is
+/// this host's (`token_request`), or the compile runs on another host where
+/// it would finish first (compile_place.rs). A crate's compile that passes
+/// adds its record under <records> (compile_record.rs).
 fn compile_locked(
     program: &OsStr,
     args: &[OsString],
     folder: &Path,
     added: Option<OsString>,
-    (store, locks): (Option<&Path>, Option<&Path>),
+    (store, locks, records): (Option<&Path>, Option<&Path>, Option<&Path>),
     fifo: Option<&Path>,
 ) -> Result<u8> {
     let manifest = std::env::var_os("CARGO_MANIFEST_DIR").map(PathBuf::from);
@@ -297,17 +338,73 @@ fn compile_locked(
         let key = compile_lock::key(args, folder, manifest.as_deref())?;
         compile_lock::take(root, &key)
     });
+    let crate_key = compiles(args)
+        .then(|| compile_record::Key::of(args, &|name| std::env::var_os(name)))
+        .flatten();
     let token = match fifo.filter(|_| compiles(args)) {
-        Some(fifo) => crate::token_request::take(fifo)?.map(|held| (held, fifo)),
+        Some(fifo) => match compile_place::take_or_send(
+            args,
+            folder,
+            fifo,
+            (crate_key.as_ref(), records),
+            store,
+        )? {
+            compile_place::Took::Here(held) => held.map(|held| (held, fifo)),
+            compile_place::Took::Sent => return Ok(0),
+        },
         None => None,
     };
-    compile(
+    let began = std::time::Instant::now();
+    let code = compile(
         program,
         args,
         folder,
         added,
         (store, token.as_ref().map(|(_, fifo)| *fifo)),
-    )
+    )?;
+    if let (0, Some(key), Some(records)) = (code, &crate_key, records) {
+        record_here(records, key, began.elapsed(), args);
+    }
+    Ok(code)
+}
+
+/// Adds the record of a compile of <key> on this host, which took <took>
+/// and wrote the outputs of <args>, under <records>; a failure says why on
+/// stderr and leaves the compile as it passed.
+fn record_here(
+    records: &Path,
+    key: &compile_record::Key,
+    took: std::time::Duration,
+    args: &[OsString],
+) {
+    let out_bytes = outputs(args)
+        .iter()
+        .map(|output| std::fs::metadata(output).map(|meta| meta.len()))
+        .sum::<std::io::Result<u64>>();
+    let added = match out_bytes {
+        Ok(out_bytes) => compile_record::add(
+            records,
+            key,
+            &compile_record::Compile {
+                key: key.text().to_string(),
+                at_ms: crate::token_pool_job::now_ms(),
+                host: crate::host::LOCAL.to_string(),
+                ms: took.as_millis() as u64,
+                out_bytes,
+                sent_bytes: None,
+            },
+        ),
+        Err(error) => Err(crate::fail::Fail::Message(format!(
+            "reading the compile's outputs: {error}"
+        ))),
+    };
+    if let Err(error) = added {
+        crate::output::note(format!(
+            "builds-rustc: recording the compile of {}: {}",
+            key.text(),
+            error.text()
+        ));
+    }
 }
 
 /// Deletes the compile locks that no compile took for a day (prune.rs).
@@ -331,14 +428,14 @@ pub fn run(args: &[OsString]) -> Result<std::process::ExitCode> {
     let out_dir = std::env::var_os("OUT_DIR").map(PathBuf::from);
     let added = added_arg(out_dir.as_deref())?;
     crate::output::finish();
-    let (store, locks) = (store(), locks());
+    let (store, locks, records) = (store(), locks(), records());
     let fifo = crate::token_request::job_fifo(&|name| std::env::var_os(name));
     let code = compile_locked(
         OsStr::new(SCCACHE),
         args,
         &folder,
         added,
-        (store.as_deref(), locks.as_deref()),
+        (store.as_deref(), locks.as_deref(), records.as_deref()),
         fifo.as_deref(),
     )?;
     crate::output::finish();
@@ -528,6 +625,51 @@ mod tests {
         );
     }
 
+    /// A crate's compile that passes adds its record, with the bytes it
+    /// wrote; one that fails adds none.
+    #[test]
+    fn a_crates_compile_that_passes_is_recorded() {
+        let scratch = Scratch::new("rustc-wrapper-record");
+        let program = fake_sccache(&scratch);
+        let (folder, out, records) = (
+            scratch.dir.join("checkout"),
+            scratch.dir.join("out"),
+            scratch.dir.join("records"),
+        );
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        let run = |exit: &str| {
+            compile_locked(
+                program.as_os_str(),
+                &rustc_args(&out, exit),
+                &folder,
+                None,
+                (None, None, Some(&records)),
+                None,
+            )
+            .unwrap()
+        };
+        let key = compile_record::Key::of(&rustc_args(&out, "0"), &|name| std::env::var_os(name))
+            .unwrap();
+        assert_eq!(run("1"), 1);
+        assert!(compile_record::read(&records, &key).unwrap().is_empty());
+        assert_eq!(run("0"), 0);
+        let recorded = compile_record::read(&records, &key).unwrap();
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].host, crate::host::LOCAL);
+        assert_eq!(recorded[0].out_bytes, 100_000);
+    }
+
+    /// The dep-info of a compile is its crate's name and extra filename in
+    /// its output folder.
+    #[test]
+    fn a_compiles_dep_info_is_in_its_output_folder() {
+        let args = rustc_args(Path::new("/t/out"), "0");
+        assert_eq!(out_dir(&args), Some(PathBuf::from("/t/out")));
+        assert_eq!(dep_info(&args), Some(PathBuf::from("/t/out/x-abc.d")));
+        assert_eq!(dep_info(&["rustc".into(), "-vV".into()]), None);
+    }
+
     /// A stand-in for sccache that appends `start <name>` to the file after
     /// `--log`, sleeps a second, and appends `end <name>`, `<name>` being
     /// the word after `--crate-name`.
@@ -586,7 +728,7 @@ mod tests {
                         &args,
                         folder,
                         None,
-                        (None, Some(locks)),
+                        (None, Some(locks), None),
                         fifo,
                     )
                     .unwrap();

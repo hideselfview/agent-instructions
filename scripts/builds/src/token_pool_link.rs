@@ -47,6 +47,18 @@ fn ended(error: &std::io::Error) -> bool {
 /// Connects to the pool at <socket>, sends <line> and reads the answer,
 /// waiting for it at most <within>, or with no limit when None.
 pub fn ask(socket: &Path, line: &str, within: Option<Duration>) -> Result<Answer> {
+    ask_shown(socket, line, within, None)
+}
+
+/// `ask`, which also hands <shown> a handle of the connection before it
+/// waits for the answer, so that another thread can end the wait by shutting
+/// the connection down; the wait then ends as `Answer::Ended`.
+pub fn ask_shown(
+    socket: &Path,
+    line: &str,
+    within: Option<Duration>,
+    shown: Option<&dyn Fn(UnixStream)>,
+) -> Result<Answer> {
     let mut stream = match UnixStream::connect(socket) {
         Ok(stream) => stream,
         Err(error)
@@ -80,6 +92,9 @@ pub fn ask(socket: &Path, line: &str, within: Option<Duration>) -> Result<Answer
             )));
         }
         Err(error) => fail!("{}: {error}", what()),
+    }
+    if let Some(shown) = shown {
+        shown(stream.try_clone().context(what)?);
     }
     let mut answer = String::new();
     match std::io::BufReader::new(&stream).read_line(&mut answer) {
