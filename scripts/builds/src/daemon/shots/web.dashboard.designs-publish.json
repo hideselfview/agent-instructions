@@ -1251,8 +1251,6 @@
      "active": []
     },
     "worktrees": [],
-    "locks": [],
-    "queues": [],
     "findings": [],
     "hosts": [],
     "leftover": [],
@@ -1297,9 +1295,6 @@
      "has_designs": true
     }
    ]
-  },
-  "hooks": {
-   "projects": []
   },
   "designs": {
    "project": "bae",

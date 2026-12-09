@@ -1,7 +1,9 @@
-//! A lane's app checkout on a host, end to end: real `builds app-build`
+//! An app build on another host, end to end: real `builds app-build`
 //! processes on a scratch build volume, with a fake ssh (a program that runs
 //! the command on this Mac with a second folder as the host's home) and a
-//! scratch repo `demo` whose clone sits in that home. Never a real host.
+//! scratch repo `demo` with a clone in each home. A build of the checkout
+//! `demo` runs on the host in that host's job worktree of it,
+//! `remote-demo` (remote.rs `claim_on`). Never a real host.
 
 use std::io::{BufRead, BufReader};
 use std::os::unix::fs::PermissionsExt;
@@ -12,8 +14,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 mod common;
-#[path = "common/cores.rs"]
-mod cores;
 mod programs;
 mod stand_in;
 
@@ -25,11 +25,13 @@ const BUILDS: &str = env!("CARGO_BIN_EXE_builds");
 /// The hang step's limit counts from before the host's builds starts, so it
 /// covers that start on a loaded Mac too: the step has to be running when the
 /// limit passes.
-const APP_BUILD: &str = "step mac xcode ./xcode.sh\nstep mac quick ./hello.sh\nstep android hello ./hello.sh\nstep android hang ./hang.sh\nstep android signed ./hello.sh\nhere signed\nlimit hang 10s\ntest android ./t.sh {class}\ntest mac ./t.sh {class}\nopens-windows mac\nresults android out\nmac build ./t.sh Sleepy\nmac app out.app\nmac bundle demo.test\n";
+const APP_BUILD: &str = "step mac xcode ./xcode.sh\nstep mac quick ./hello.sh\nstep mac sleepy ./t.sh Sleepy\nstep android hello ./hello.sh\nstep android hang ./hang.sh\nstep android signed ./hello.sh\nhere signed\nlimit hang 10s\ntest android ./t.sh {class}\ntest mac ./t.sh {class}\nopens-windows mac\nresults android out\nmac build ./t.sh Sleepy\nmac app out.app\nmac bundle demo.test\n";
 
 struct World {
     dir: PathBuf,
     source: PathBuf,
+    /// The token pools of this Mac and of the hosts, which every step joins.
+    pools: Vec<std::process::Child>,
 }
 
 fn run(dir: &Path, args: &[&str]) -> Output {
@@ -47,15 +49,21 @@ fn run(dir: &Path, args: &[&str]) -> Output {
     output
 }
 
-/// The lines of a host's stand-in `builds`: the builds under test keeps the
-/// host awake, as a host's builds does while it runs a command, and a guard
-/// held for a checkout is held until the connection ends, as a host's builds
-/// holds it (the stand-in's checkouts have no build root to guard).
-fn hold_with_the_builds_under_test() -> String {
+/// A host's `builds`: the builds under test, with the host's build volume
+/// (`HOST_VOLUME`) as its builds root, as on a host whose build volume is
+/// mounted. It first writes each run's arguments to `builds-calls` in the
+/// host's home, so a test sees what this Mac had the host do and in what
+/// order.
+fn host_builds() -> String {
     format!(
-        "[ \"$1\" != __hold-awake ] || exec '{BUILDS}' \"$@\"\n[ \"$1\" != __hold-guard ] || {{ echo held; cat > /dev/null; exit 0; }}\n"
+        "#!/bin/sh\necho \"$*\" >> \"$HOME/builds-calls\"\nBUILDS_ROOT=\"$BUILDS_VOLUME\" exec '{BUILDS}' \"$@\"\n"
     )
 }
+
+/// The host's build volume, a folder of the test's own: short, since the
+/// host's token pool listens on a socket in it, whose path has room for about
+/// 100 bytes.
+const HOST_VOLUME: &str = "hv";
 
 fn script(path: &Path, text: &str) {
     std::fs::write(path, text).unwrap();
@@ -66,37 +74,45 @@ impl World {
     fn new(name: &str) -> World {
         // Short: the dashboard's socket path may not pass 104 bytes.
         let dir = test_dir(&format!("br-{name}"));
-        let source = dir.join("src/demo");
+        // This Mac's clone of demo, in which `builds` claims this Mac's job
+        // worktrees (remote.rs `claim_here`).
+        let source = dir.join("home/dev/demo");
         let origin = dir.join("origin.git");
         let remote_home = dir.join("remote-home");
-        let second_home = dir.join("remote-home-2");
         std::fs::create_dir_all(&source).unwrap();
         std::fs::create_dir_all(remote_home.join("dev")).unwrap();
-        std::fs::create_dir_all(second_home.join("dev")).unwrap();
         std::fs::create_dir_all(remote_home.join("Library/Android/sdk")).unwrap();
-        // Each host's `builds`, whose setup an app checkout's setup runs. A
-        // real one would link the build folders into this Mac's build volume.
-        for home in [&remote_home, &second_home] {
-            std::fs::create_dir_all(home.join(".local/bin")).unwrap();
-            script(
-                &home.join(".local/bin/builds"),
-                &format!("#!/bin/sh\n{}", hold_with_the_builds_under_test()),
-            );
-        }
+        // This Mac's installed `builds`, which sets up its job worktrees.
+        std::fs::create_dir_all(dir.join("home/.local/bin")).unwrap();
+        script(
+            &dir.join("home/.local/bin/builds"),
+            &format!("#!/bin/sh\nexec '{BUILDS}' \"$@\"\n"),
+        );
+        // The host's `builds`, which sets up its job worktrees.
+        std::fs::create_dir_all(remote_home.join(".local/bin")).unwrap();
+        std::fs::create_dir_all(dir.join(HOST_VOLUME)).unwrap();
+        script(&remote_home.join(".local/bin/builds"), &host_builds());
         std::fs::create_dir_all(dir.join("home")).unwrap();
         programs::programs_folder(&dir.join("home"));
         let system = common::system(&dir);
         stand_in::xcode(&system);
+        // Each step runs under `builds programs hold`, which makes the
+        // Xcode's toolchain that the build's compiles take tokens in from
+        // the toolchain xcrun finds: here an empty one of the test's own.
+        let clang = dir.join("toolchain/usr/bin/clang");
+        std::fs::create_dir_all(clang.parent().unwrap()).unwrap();
+        std::fs::write(&clang, "").unwrap();
+        stand_in::stand_in(&system, "xcrun", &format!("echo '{}'", clang.display()));
         std::fs::create_dir_all(dir.join("volume/demo")).unwrap();
         run(&source, &["init", "-q", "-b", "main"]);
         run(&source, &["config", "user.email", "test@example.com"]);
         run(&source, &["config", "user.name", "test"]);
         std::fs::write(source.join(".build-dirs"), "target 1G\n").unwrap();
         std::fs::write(source.join(".gitignore"), "target\nout\n").unwrap();
-        std::fs::write(source.join(".app-build"), cores::with_cores(APP_BUILD)).unwrap();
+        std::fs::write(source.join(".app-build"), APP_BUILD).unwrap();
         script(
             &source.join("hello.sh"),
-            "#!/bin/sh\necho \"hello from $(basename \"$PWD\")\"\necho oops >&2\n",
+            "#!/bin/sh\necho \"step hello\" >> \"$HOME/builds-calls\"\necho \"hello from $(basename \"$PWD\")\"\necho oops >&2\n",
         );
         script(
             &source.join("hang.sh"),
@@ -137,19 +153,10 @@ impl World {
                 remote_home.join("dev/demo").to_str().unwrap(),
             ],
         );
-        run(
-            &dir,
-            &[
-                "clone",
-                "-q",
-                origin.to_str().unwrap(),
-                second_home.join("dev/demo").to_str().unwrap(),
-            ],
-        );
-        // The hosts run on this Mac, so each reads its display from the
+        // The host runs on this Mac, so it reads its display from the
         // stand-in system's ioreg and lsappinfo: whether this Mac's screen is
-        // locked never holds a window step. BUILDS_VOLUME names no folder, so each host's
-        // builds root is in its own home, not on this Mac's build volume.
+        // locked never holds a window step. BUILDS_VOLUME names the host's own
+        // build volume, not this Mac's.
         script(
             &system.join("ioreg"),
             "#!/bin/sh\necho '\"IOConsoleLocked\" = No'\n",
@@ -159,8 +166,14 @@ impl World {
             "lsappinfo",
             r#"echo '"LSDisplayName"="Terminal" "pid"=1'"#,
         );
-        // No loginwindow dialog or system alert is on screen.
+        // No loginwindow dialog or system alert is on screen, and Automation
+        // Mode turns on without a password.
         stand_in::stand_in(&system, "osascript", "exit 0");
+        stand_in::stand_in(
+            &system,
+            "automationmodetool",
+            "echo 'This device DOES NOT REQUIRE user authentication to enable Automation Mode.'",
+        );
         stand_in::stand_in(&system, "pgrep", "exit 1");
         // A step that opens windows runs under caffeinate, which here only
         // runs the step.
@@ -180,20 +193,20 @@ while [ $# -gt 0 ]; do
     *) break;;
   esac
 done
-case "$1" in
-  user@m2) home='{second}';;
-  *) home='{home}';;
-esac
 shift
-cd "$home" && HOME="$home" BUILDS_VOLUME="$home/no-volume" exec sh -c "$*"
+home='{home}'
+cd "$home" && HOME="$home" BUILDS_VOLUME='{volume}' exec sh -c "$*"
 "#,
                 home = remote_home.display(),
-                second = second_home.display()
+                volume = dir.join(HOST_VOLUME).display()
             ),
         );
         std::fs::write(dir.join("hosts"), "m1 user@m1 10\n").unwrap();
-        std::fs::write(dir.join("volume/demo/app-android-checkouts"), "m1:app-1\n").unwrap();
-        World { dir, source }
+        let pools = vec![
+            pool(&dir, &dir.join("home"), &dir.join("volume")),
+            pool(&dir, &remote_home, &dir.join(HOST_VOLUME)),
+        ];
+        World { dir, source, pools }
     }
 
     /// A `builds` command with <args>, run in the repo with the world's
@@ -249,15 +262,28 @@ cd "$home" && HOME="$home" BUILDS_VOLUME="$home/no-volume" exec sh -c "$*"
         }
     }
 
-    /// Makes the project store that records demo's app builds, and puts the
-    /// mac lane's app checkout m1:mac-1 on host m1.
-    fn with_store_and_mac_checkout(&self) {
+    /// Makes the project store that records demo's app builds.
+    fn with_store(&self) {
         let made = self
             .builds(&["lists", "init", "demo", "--repos", "demo", "--by", "person"])
             .output()
             .unwrap();
         assert!(made.status.success(), "{made:?}");
-        std::fs::write(self.dir.join("volume/demo/app-mac-checkouts"), "m1:mac-1\n").unwrap();
+    }
+
+    /// The job worktree of `demo` on host m1.
+    fn host_worktree(&self) -> PathBuf {
+        self.dir.join("remote-home/dev/demo-worktrees/remote-demo")
+    }
+
+    /// What host m1's `builds` was run with, and the steps that ran there,
+    /// one line each, in order.
+    fn host_calls(&self) -> Vec<String> {
+        std::fs::read_to_string(self.dir.join("remote-home/builds-calls"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
     }
 
     /// The outcome of each recorded app build run, and the result of each of
@@ -288,8 +314,10 @@ cd "$home" && HOME="$home" BUILDS_VOLUME="$home/no-volume" exec sh -c "$*"
     }
 }
 
-/// How long a test waits for what a build prints or does before it fails.
-const PATIENCE: Duration = Duration::from_secs(60);
+/// How long a test waits for what a build prints or does before it fails:
+/// less than the 30 seconds after which nextest ends a test
+/// (.config/nextest.toml), so that the failure says what the test saw.
+const PATIENCE: Duration = Duration::from_secs(20);
 
 /// A builds command the test started, stopped when the test ends however it
 /// ends.
@@ -346,16 +374,17 @@ impl Drop for Running {
     }
 }
 
-/// What a step writes to the FIFO <path>, read as soon as the step writes
-/// it; the test fails when no step writes it within `PATIENCE`.
-fn read_fifo(path: &Path) -> String {
+/// What a step of <build> writes to the FIFO <path>, read as soon as the
+/// step writes it; the test fails, with what <build> printed, when no step
+/// writes it within `PATIENCE`.
+fn read_fifo(path: &Path, build: &Running) -> String {
     let (sent, read) = channel();
     let path = path.to_path_buf();
     std::thread::spawn(move || {
         let _ = sent.send(std::fs::read_to_string(&path).unwrap());
     });
     read.recv_timeout(PATIENCE)
-        .unwrap_or_else(|_| panic!("no step wrote to the FIFO"))
+        .unwrap_or_else(|_| panic!("no step wrote to the FIFO:\n{}", build.said()))
 }
 
 /// Opens the lock file <path>, taking its lock, or None while a process
@@ -373,8 +402,40 @@ fn try_lock(path: &Path) -> Option<std::fs::File> {
     taken.then_some(file)
 }
 
+/// Starts the token pool of the Mac whose home is <home> and builds root is
+/// <root>, and waits until it listens.
+fn pool(dir: &Path, home: &Path, root: &Path) -> std::process::Child {
+    let said = root.join("pool.err");
+    let mut child = common::builds(dir)
+        .env("HOME", home)
+        .env("BUILDS_ROOT", root)
+        .args(["token-pool", "serve"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(std::fs::File::create(&said).unwrap())
+        .spawn()
+        .unwrap();
+    let socket = root.join(".token-pool/pool.sock");
+    let deadline = Instant::now() + PATIENCE;
+    while std::os::unix::net::UnixStream::connect(&socket).is_err() {
+        let ended = child.try_wait().unwrap();
+        assert!(
+            ended.is_none() && Instant::now() < deadline,
+            "no token pool listens on {} ({ended:?}): {}",
+            socket.display(),
+            std::fs::read_to_string(&said).unwrap_or_default()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    child
+}
+
 impl Drop for World {
     fn drop(&mut self) {
+        for pool in &mut self.pools {
+            unsafe { libc::kill(pool.id() as i32, libc::SIGTERM) };
+            let _ = pool.wait();
+        }
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
@@ -384,31 +445,68 @@ fn text(bytes: &[u8]) -> String {
 }
 
 #[test]
-fn a_step_runs_in_the_hosts_checkout_and_its_output_comes_back_behind_the_checkouts_name() {
+fn a_step_runs_in_the_hosts_job_worktree_and_its_output_comes_back_behind_its_name() {
     let world = World::new("step");
-    let output = world.app_build(&["main", "hello"]);
+    let output = world.app_build(&["main", "hello", "--host", "m1"]);
     let (out, err) = (text(&output.stdout), text(&output.stderr));
     assert!(output.status.success(), "{out}\n{err}");
-    assert!(out.contains("[android m1:app-1] hello from app-1"), "{out}");
-    assert!(err.contains("[android m1:app-1] oops"), "{err}");
-    let worktree = world.dir.join("remote-home/dev/demo-worktrees/app-1");
-    assert!(worktree.join("hello.sh").exists());
+    assert!(
+        out.contains("[android m1:remote-demo] hello from remote-demo"),
+        "{out}"
+    );
+    assert!(err.contains("[android m1:remote-demo] oops"), "{err}");
+    assert!(world.host_worktree().join("hello.sh").exists());
     assert!(
         world
             .dir
-            .join("volume/demo/m1:app-1/.last-app-build")
+            .join("volume/demo/m1:remote-demo/.last-app-build-android")
             .exists(),
-        "the build is recorded on this Mac under the entry's name"
+        "the build is recorded on this Mac under the tree's name"
     );
 }
 
-/// An app build whose step runs on a host keeps both Macs awake: this one from
-/// the build's start to its end, answering the host's connection, and the host
-/// while the step's command runs there.
+/// A host whose job worktree of the checkout does not exist yet makes it, and
+/// its `builds setup` makes the worktree's build folders, before the build
+/// holds the worktree's build guard there and before any step runs: the
+/// host's builds holds no guard of a worktree with no build root.
+#[test]
+fn a_new_job_worktree_on_a_host_has_its_build_folders_before_the_guard_and_the_steps() {
+    let world = World::new("setup");
+    assert!(!world.host_worktree().exists());
+    let output = world.app_build(&["main", "hello", "--host", "m1"]);
+    let (out, err) = (text(&output.stdout), text(&output.stderr));
+    assert!(output.status.success(), "{out}\n{err}");
+    assert!(!err.contains("has no build root"), "{err}");
+    let calls = world.host_calls();
+    let first = |prefix: &str| {
+        calls
+            .iter()
+            .position(|call| call.starts_with(prefix) && call.contains("remote-demo"))
+            .unwrap_or_else(|| panic!("no `{prefix}` call in {calls:?}"))
+    };
+    let setup = first("setup");
+    let guard = first("__hold-guard");
+    let step = calls
+        .iter()
+        .position(|call| call == "step hello")
+        .unwrap_or_else(|| panic!("the step never ran: {calls:?}"));
+    assert!(setup < guard && guard < step, "{calls:?}");
+    assert!(
+        world
+            .dir
+            .join(HOST_VOLUME)
+            .join("demo/remote-demo")
+            .is_dir()
+    );
+}
+
+/// An app build whose step runs on a host keeps both Macs awake: this one
+/// from the build's start to its end, answering the host's connection while
+/// the build uses the host, and the host while the step runs there.
 #[test]
 fn a_step_on_a_host_keeps_this_mac_and_the_host_awake() {
     let world = World::new("awake");
-    let output = world.app_build(&["main", "hello"]);
+    let output = world.app_build(&["main", "hello", "--host", "m1"]);
     assert!(output.status.success(), "{}", text(&output.stderr));
     let record = std::fs::read_to_string(common::system(&world.dir).join("power")).unwrap();
     let lines: Vec<&str> = record.lines().collect();
@@ -427,13 +525,12 @@ fn a_step_on_a_host_keeps_this_mac_and_the_host_awake() {
         );
         found(
             &format!("{end} NetworkClientActive "),
-            &["builds: demo's app checkout app-1 on host m1"],
+            &["the android app build of demo on host m1"],
         );
     }
-    // The app build's one connection holds the host awake; its steps start
-    // no hold of their own.
+    // The host holds its own assertions for the step, naming its worktree.
     for kind in ["PreventUserIdleSystemSleep", "PreventSystemSleep"] {
-        found(&format!("take {kind} "), &["build of demo in m1:app-1"]);
+        found(&format!("take {kind} "), &["remote-demo"]);
     }
 }
 
@@ -477,10 +574,10 @@ fn a_hosts_hold_ends_with_the_process_it_watches() {
 #[test]
 fn a_run_of_tests_copies_the_results_back_whether_it_passes_or_fails() {
     let world = World::new("pick");
-    let output = world.app_build(&["main", "hello", "--test", "android", "Good"]);
+    let output = world.app_build(&["main", "hello", "--test", "android", "Good", "--host", "m1"]);
     let (out, err) = (text(&output.stdout), text(&output.stderr));
     assert!(output.status.success(), "{out}\n{err}");
-    let report = world.dir.join("volume/demo/m1:app-1/out/report");
+    let report = world.dir.join("volume/demo/m1:remote-demo/out/report");
     assert_eq!(
         std::fs::read_to_string(&report).unwrap(),
         "report of Good\n"
@@ -494,6 +591,8 @@ fn a_run_of_tests_copies_the_results_back_whether_it_passes_or_fails() {
         "--test",
         "android",
         "Bad",
+        "--host",
+        "m1",
     ]);
     let (out, err) = (text(&output.stdout), text(&output.stderr));
     assert!(!output.status.success(), "{out}\n{err}");
@@ -508,7 +607,7 @@ fn a_run_of_tests_copies_the_results_back_whether_it_passes_or_fails() {
 #[test]
 fn a_step_past_its_limit_is_stopped_on_the_host() {
     let world = World::new("limit");
-    let output = world.app_build(&["main", "hang"]);
+    let output = world.app_build(&["main", "hang", "--host", "m1"]);
     let err = text(&output.stderr);
     assert!(!output.status.success(), "{err}");
     assert!(
@@ -529,46 +628,33 @@ fn alive(pid: i32) -> bool {
 }
 
 #[test]
-fn a_step_the_repo_keeps_on_this_mac_never_takes_a_hosts_checkout() {
+fn a_step_the_repo_keeps_on_this_mac_never_goes_to_a_host() {
     let world = World::new("here");
-    let output = world.app_build(&["main", "signed"]);
+    let output = world.app_build(&["main", "signed", "--host", "m1"]);
     let err = text(&output.stderr);
     assert!(!output.status.success(), "{err}");
-    assert!(err.contains("on this Mac"), "{err}");
+    assert!(err.contains("stay on this Mac"), "{err}");
     assert!(
-        !world
-            .dir
-            .join("remote-home/dev/demo-worktrees/app-1")
-            .exists(),
+        !world.host_worktree().exists(),
         "nothing was sent to the host"
     );
 }
 
-/// A mac lane step that fails because the host's Xcode cannot start runs
-/// again in a checkout on another host. builds records the host, so the next
-/// build skips it from the start.
+/// A mac step that fails because the host's Xcode cannot start fails there
+/// for the host, not the code: builds records the host, and the next mac
+/// build passes it over from the start.
 #[test]
-fn a_build_skips_and_records_a_host_whose_xcode_cannot_start() {
+fn a_build_records_and_then_passes_over_a_host_whose_xcode_cannot_start() {
     let world = World::new("xcode");
-    std::fs::write(world.dir.join("hosts"), "m1 user@m1 10\nm2 user@m2 10\n").unwrap();
-    std::fs::write(
-        world.dir.join("volume/demo/app-mac-checkouts"),
-        "m1:mac-1\nm2:mac-1\n",
-    )
-    .unwrap();
     std::fs::write(world.dir.join("remote-home/xcode-broken"), "").unwrap();
-    let output = world.app_build(&["main", "xcode"]);
+    let output = world.app_build(&["main", "xcode", "--host", "m1"]);
     let (out, err) = (text(&output.stdout), text(&output.stderr));
-    assert!(output.status.success(), "{out}\n{err}");
+    assert!(!output.status.success(), "{out}\n{err}");
     assert!(
-        err.contains("[mac m1:mac-1] A required plugin failed"),
+        err.contains("[mac m1:remote-demo] A required plugin failed"),
         "{err}"
     );
     assert!(err.contains("on host m1, its Xcode cannot start"), "{err}");
-    assert!(
-        out.contains("[mac m2:mac-1] built in remote-home-2"),
-        "{out}"
-    );
     let record = world.dir.join("host-xcode-failures/m1");
     assert!(
         std::fs::read_to_string(&record)
@@ -576,22 +662,24 @@ fn a_build_skips_and_records_a_host_whose_xcode_cannot_start() {
             .contains("xcodebuild -runFirstLaunch"),
         "the record keeps what xcodebuild said"
     );
-    let output = world.app_build(&["main", "xcode"]);
-    let (out, err) = (text(&output.stdout), text(&output.stderr));
-    assert!(output.status.success(), "{out}\n{err}");
-    assert!(
-        !out.contains("m1:mac-1") && !err.contains("m1:mac-1"),
-        "{out}\n{err}"
+    let calls = world.host_calls().len();
+    let output = world.app_build(&["main", "xcode", "--host", "m1"]);
+    let err = text(&output.stderr);
+    assert!(!output.status.success(), "{err}");
+    assert_eq!(
+        world.host_calls().len(),
+        calls,
+        "nothing ran on m1 again: {err}"
     );
 }
 
-/// A stop signal reaches an app build while its lane waits between steps for
-/// its host's display, which another run holds. The build ends, its lane's
-/// lock is free, and builds records the run as stopped.
+/// A stop signal reaches an app build while it waits between steps for its
+/// host's display, which another run holds. The build ends, and builds
+/// records the run as stopped.
 #[test]
 fn a_stop_signal_ends_an_app_build_that_waits_for_its_hosts_display() {
-    let world = World::new("stop-wait");
-    world.with_store_and_mac_checkout();
+    let world = World::new("sw");
+    world.with_store();
     let display = try_lock(&world.dir.join("volume/.app-windows/m1")).unwrap();
     let mut build = world.start(&[
         "app-build",
@@ -601,17 +689,15 @@ fn a_stop_signal_ends_an_app_build_that_waits_for_its_hosts_display() {
         "--test",
         "mac",
         "Good",
+        "--host",
+        "m1",
     ]);
-    build.until_said("to release m1's display");
+    build.until_said("no host has the windows alone free");
     build.signal(libc::SIGTERM);
     let status = build
         .ended_within(Duration::from_secs(20))
         .unwrap_or_else(|| panic!("the build ignored SIGTERM: {}", build.said()));
     assert!(!status.success(), "{}", build.said());
-    assert!(
-        try_lock(&world.dir.join("volume/demo/app-mac.locks/m1:mac-1")).is_some(),
-        "the lane's lock is free"
-    );
     drop(display);
     assert_eq!(
         world.recorded_runs(),
@@ -623,13 +709,12 @@ fn a_stop_signal_ends_an_app_build_that_waits_for_its_hosts_display() {
 }
 
 /// A stop signal reaches an app build while a step that opens windows runs
-/// on the host. The step's process on the host ends, the lane's lock and the
-/// host's display lock are free, and builds records the run and the step as
-/// stopped.
+/// on the host. The step's process on the host ends, the host's display lock
+/// is free, and builds records the run and the step as stopped.
 #[test]
 fn a_stop_signal_ends_an_app_builds_step_on_the_host_and_frees_its_locks() {
-    let world = World::new("stop-step");
-    world.with_store_and_mac_checkout();
+    let world = World::new("ss");
+    world.with_store();
     let pid_fifo = world.dir.join("remote-home/sleepy.pid");
     make_fifo(&pid_fifo);
     let mut build = world.start(&[
@@ -640,18 +725,16 @@ fn a_stop_signal_ends_an_app_builds_step_on_the_host_and_frees_its_locks() {
         "--test",
         "mac",
         "Sleepy",
+        "--host",
+        "m1",
     ]);
-    let pid = read_fifo(&pid_fifo).trim().parse::<i32>().unwrap();
+    let pid = read_fifo(&pid_fifo, &build).trim().parse::<i32>().unwrap();
     build.signal(libc::SIGTERM);
     let status = build
         .ended_within(Duration::from_secs(20))
         .unwrap_or_else(|| panic!("the build ignored SIGTERM: {}", build.said()));
     assert!(!status.success(), "{}", build.said());
     assert!(!alive(pid), "the step's process on the host is gone");
-    assert!(
-        try_lock(&world.dir.join("volume/demo/app-mac.locks/m1:mac-1")).is_some(),
-        "the lane's lock is free"
-    );
     assert!(
         try_lock(&world.dir.join("volume/.app-windows/m1")).is_some(),
         "the host's display lock is free"
@@ -674,56 +757,28 @@ fn make_fifo(path: &Path) {
     assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
 }
 
-/// A stop signal reaches a build-app while its build runs on the host. The
-/// build's process on the host ends, the lane's lock is free, and build-app
-/// says the signal stopped it.
+/// A stop signal reaches a build-app while its build runs. The build's
+/// process ends, and build-app says the signal stopped it.
 #[test]
-fn a_stop_signal_ends_a_build_apps_build_on_the_host_and_frees_its_lock() {
-    let world = World::new("stop-build-app");
-    world.with_store_and_mac_checkout();
-    let pid_fifo = world.dir.join("remote-home/sleepy.pid");
+fn a_stop_signal_ends_a_build_apps_build() {
+    let world = World::new("sba");
+    world.with_store();
+    // The build goes to this Mac on a tie, and runs in its job worktree there
+    // with the test's home.
+    let pid_fifo = world.dir.join("home/sleepy.pid");
     make_fifo(&pid_fifo);
     let mut build = world.start(&["build-app", "demo", "mac", "main"]);
-    let pid = read_fifo(&pid_fifo).trim().parse::<i32>().unwrap();
+    let pid = read_fifo(&pid_fifo, &build).trim().parse::<i32>().unwrap();
     build.signal(libc::SIGTERM);
     let status = build
         .ended_within(Duration::from_secs(20))
         .unwrap_or_else(|| panic!("build-app ignored SIGTERM: {}", build.said()));
-    // The exit status a shell gives a program that SIGTERM ended: the daemon
-    // shows such a run as stopped.
+    // The exit status a shell gives a program that SIGTERM ended.
     assert_eq!(status.code(), Some(128 + libc::SIGTERM), "{}", build.said());
     assert!(
         build.said().contains("stopped on SIGTERM"),
         "{}",
         build.said()
     );
-    assert!(!alive(pid), "the build's process on the host is gone");
-    assert!(
-        try_lock(&world.dir.join("volume/demo/app-mac.locks/m1:mac-1")).is_some(),
-        "the lane's lock is free"
-    );
-}
-
-/// A stop signal reaches a build-app that waits in the lane's queue for the
-/// lock another build holds. build-app ends and says the signal stopped it.
-#[test]
-fn a_stop_signal_ends_a_build_app_that_waits_for_its_turn() {
-    let world = World::new("stop-build-app-wait");
-    world.with_store_and_mac_checkout();
-    let lane = try_lock(&world.dir.join("volume/demo/app-mac.locks/m1:mac-1")).unwrap();
-    let mut build = world.start(&["build-app", "demo", "mac", "main"]);
-    build.until_said("waiting for demo's mac app lock");
-    build.signal(libc::SIGTERM);
-    let status = build
-        .ended_within(Duration::from_secs(20))
-        .unwrap_or_else(|| panic!("build-app ignored SIGTERM: {}", build.said()));
-    // The exit status a shell gives a program that SIGTERM ended: the daemon
-    // shows such a run as stopped.
-    assert_eq!(status.code(), Some(128 + libc::SIGTERM), "{}", build.said());
-    assert!(
-        build.said().contains("stopped on SIGTERM"),
-        "{}",
-        build.said()
-    );
-    drop(lane);
+    assert!(!alive(pid), "the build's process is gone");
 }

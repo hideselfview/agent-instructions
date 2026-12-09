@@ -1,23 +1,27 @@
-//! `builds app-build <repo> <ref> [<step>...]`: builds <ref> in the repo's app
-//! checkouts with the steps its `.app-build` names. A step belongs to a lane
-//! (lane.rs), and each lane has an app checkout, lock and queue of its own, so
-//! the lanes the steps are in build at the same time and wait for no one but
-//! their own queue.
+//! `builds app-build <repo> <ref> [<step>...]`: builds <ref> with the steps
+//! the repo's `.app-build` names. A step belongs to an app (lane.rs), and the
+//! apps the steps are in build at the same time, each as a job of the Mac it
+//! runs on (app_job.rs), in a tree of its own (app_site.rs).
 //!
 //! The command starts one `builds app-build <repo> --lane <lane> <ref>
-//! [<step>...]` process per lane, each with its queue ticket (so a takeover or
-//! `top` names that process) and no stdin, and prefixes every line of their
-//! output with `[<lane>] `, which becomes `[<lane> <checkout>] ` once the
-//! lane's process holds a lock and so knows the checkout it builds in (it says
-//! so in a marker line the parent reads and does not print). Each lane runs the steps
-//! named that are in it, in the order named. It exits 1 if either lane fails, saying which.
+//! [<step>...]` process per app, with no stdin, and prefixes every line of
+//! their output with `[<lane>] `, which becomes `[<lane> <tree>] ` once the
+//! app's process has its tree (it says so in a marker line the parent reads
+//! and does not print). Each app's process runs the steps named that are in
+//! it, in the order named. The command exits 1 if any app's build fails,
+//! saying which.
 //!
-//! A lane's process takes the first free lock among the lane's app checkouts
-//! (queue.rs: first come, first served across the set), checks <ref> out in
-//! that checkout (which must be clean) and runs the lane's steps each through
-//! `run_in_group`, stopping at the first one that fails. A step has a time
-//! limit (app_config.rs): past it the step's process group is killed and the
-//! build fails, which gives up the lock.
+//! An app's process picks the Mac its build runs on (app_place.rs `Hosts`):
+//! this Mac for a step that stays here, else a Mac where its first step
+//! starts, ranked by the Macs' token pools. On this Mac the tree is the
+//! worktree the command runs in when that worktree is on the commit with
+//! nothing changed, else this Mac's job worktree of it; on another Mac, that
+//! Mac's job worktree, which the Mac's `builds setup` sets up before any step
+//! runs (app_remote.rs `RemoteApp::claim`). Two apps whose builds write one
+//! folder take turns in a tree builds never switches (`Turns`). The process
+//! runs its steps each through `run_in_group`, stopping at the first one that
+//! fails. A step has a time limit (app_config.rs): past it the step's process
+//! group is killed and the build fails.
 //! With no step named, `builds app-build <repo> <ref> [--test <Class>]...
 //! [--shots <prefix>]... [--fresh]` chooses the steps, the lanes and the
 //! checkouts itself from the branch's diff (derive.rs); the rest of this
@@ -26,9 +30,8 @@
 //! lines.
 //!
 //! `--host <name>` on either form runs the build's steps on that host (`local`
-//! for this Mac): the lane's lock is one of that host's checkouts, and one is
-//! added there when the lane has none (lane_size.rs `ensure_on`). A build that
-//! must run on this Mac (`place_of`) fails any other `--host`.
+//! for this Mac). A build that must run on this Mac (`place_of`) fails any
+//! other `--host`.
 //!
 //! `--test <lane> <Class>` and `--shots <lane> <prefix>` (any number of each,
 //! in any order, after the steps) add, to the end of that lane's steps, the
@@ -50,33 +53,32 @@
 //! with the prefix every shot of the lane starts with, cached like any other
 //! shots run under that prefix.
 //!
-//! A run of picks with no step named tests what the checkout holds, so it
-//! refuses unless the checkout's last build (`Built`, kept beside the lock's
-//! checkout folder, written when a run's steps all finish and removed when a
-//! run with steps starts) is of the commit it names, ran the `needs` steps of
-//! the test lines of the test classes among the picks, and the checkout is
-//! still on that commit; it names what was built instead.
+//! A run of picks with no step named tests what the tree holds, so it refuses
+//! unless the tree's last build (`Built`, kept in the build volume's folder of
+//! the repo, written when a run's steps all finish and removed when a run with
+//! steps starts) is of the commit it names, ran the `needs` steps of the test
+//! lines of the test classes among the picks, and the tree is still on that
+//! commit; it names what was built instead.
 //!
-//! A lane's checkout can be on a host (app_remote.rs): the lock and the queue
-//! stay here, and the host's checkout is switched to the commit and runs the
-//! steps through `builds remote step`, with the same time limits and
-//! takeovers. A lane's build takes a checkout on a host with room for a step
-//! first, its agent's own there when it has one (lock.rs `place_owned`). After each `--test` or `--shots` run on a host,
-//! the `results` lines of `.app-build` name the folders copied back here.
+//! A tree on another Mac runs the steps through `builds remote step`, with the
+//! same time limits (app_remote.rs). After each `--test` or `--shots` run
+//! there, the `results` lines of `.app-build` name the folders copied back
+//! here.
 //!
-//! A lane reads the environment that draws its shots (the macOS and Xcode
-//! builds on a Mac, the OS and architecture for android) from the host of the
-//! checkout it holds (app_platform.rs). That environment keys the runs it
+//! An app's build reads the environment that draws its shots (the macOS and
+//! Xcode builds on a Mac, the OS and architecture for android) from the host
+//! of its tree (app_platform.rs). That environment keys the runs it
 //! caches and the pictures it takes, and a shots run compares only with a run
 //! made in the same environment.
 //!
 //! A shots run of a branch compares with the cached run of the branch's merge
 //! base with origin/main (shots_cache.rs). When the cache lacks the run of a
 //! prefix that starts a shot declared at the merge base, the lane's process
-//! builds the merge base first, in the same checkout and the same turn of the
-//! queue (`LaneBuild::ensure_base`): it holds a lock on the lane's runs of that
-//! merge base, runs the lane's `needs` steps there and the missing prefixes
-//! with `--base`, and then builds the branch. A build never asks a branch to
+//! builds the merge base first (`LaneBuild::ensure_base`), in its job
+//! worktree, which it switches to the merge base, or in this Mac's job
+//! worktree of the tree builds never switches: it holds a lock on the app's
+//! runs of that merge base, runs the app's `needs` steps there and the missing
+//! prefixes with `--base`, and then builds the branch. A build never asks a branch to
 //! rebase for a comparison.
 //!
 //! A lane with two or more shots prefixes starts the app's capture once: a
@@ -84,33 +86,29 @@
 //! (`capture_step`), and each prefix's run then takes its shots from the
 //! picture folder with `--no-capture`.
 //!
-//! A takeover stops the step running; the lane's build then runs again from
-//! the checkout, behind the build that took over.
-//!
 //! A stop signal (SIGTERM, SIGINT or SIGHUP) ends the build. The command
-//! passes it on to each lane's process, and each lane, which answers it from
-//! before it joins the queue (lock.rs `end_on_stop_signals`), passes it on to
-//! the step that runs: a step on a host stops there. A lane that waits, for
-//! its turn in the queue or for a host's display, ends the wait, and a lane
-//! between two steps starts no other. The lane then puts the checkout back
-//! on its commit if the steps changed it, gives up its locks and records the
-//! run as stopped, with the step the signal ended as stopped. The command
-//! says it stopped once the lanes have ended.
+//! passes it on to each app's process, which answers it from its start
+//! (group_run.rs `end_on_stop_signals`) and passes it on to the step that
+//! runs: a step on a host stops there. A process that waits, for a gate, its
+//! cores or a host's display, ends the wait, and one between two steps starts
+//! no other. The process then records the run as stopped, with the step the
+//! signal ended as stopped. The command says it stopped once every app's
+//! process has ended.
 //!
-//! An install never stops a lane: the lane builds to its end on the programs
-//! the build started with (programs.rs), and an install that moves the stores
-//! waits until no app build is left (install_pending.rs), so the lane writes
-//! its run to a store of the schema it knows.
+//! An install never stops an app's build: it builds to its end on the
+//! programs the build started with (programs.rs), and an install that moves
+//! the stores waits until no app build is left (install_pending.rs), so the
+//! build writes its run to a store of the schema it knows.
 //!
 //! When a step of a lane that builds with Xcode fails after xcodebuild printed
 //! that it cannot start (xcode.rs), or after XCTest printed that it timed out
 //! turning on automation mode (ui_test_settings.rs), the host caused the
-//! failure, not the code. The lane then records the host as refusing mac and
-//! ios app builds (host.rs), and the lane passes over the host. An ios lane whose host has no iOS simulator
-//! runtime it can use (simulator.rs) records the host as refusing ios app
-//! builds the same way, with `builds host setup` as the fix.
-//! The lane runs again from its place in the queue, in a checkout on another
-//! host, because the lane's lock skips checkouts on hosts recorded this way.
+//! failure, not the code. The build then records the host as refusing mac and
+//! ios app builds (host.rs) and passes over the host. An ios build whose host
+//! has no iOS simulator runtime it can use (simulator.rs) records the host as
+//! refusing ios app builds the same way, with `builds host setup` as the fix.
+//! The build then runs again on another Mac, since placement passes over a
+//! host recorded this way.
 
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -126,12 +124,12 @@ use crate::app_build_purpose::Purpose;
 use crate::app_build_step_failure::StepRead;
 use crate::app_build_step_shots::{BaseRun, Pictures, ReusedRead, ShotsUse};
 use crate::app_config::{
-    CONFIG, CheckedOut, Config, PickKind, Picker, Scenes, Step, TestRun, check_out, config_in,
-    count_scenes, parse_config, parse_scene_count, resolve, resolve_checkout, run_command_keeping,
-    show_duration,
+    CONFIG, CheckedOut, Config, PickKind, Picker, Scenes, Step, TestRun, config_in, count_scenes,
+    parse_config, parse_scene_count, resolve, run_command_keeping, show_duration,
 };
+use crate::app_job::AppJob;
 use crate::app_landing::covers_prefix;
-use crate::app_lock_guard::CheckoutLock;
+use crate::app_place;
 use crate::app_remote::{RemoteApp, fetched_local_source, local_source};
 use crate::app_site::Site;
 use crate::app_timing::{
@@ -142,10 +140,10 @@ use crate::checkout::Checkout;
 use crate::claim::Claim;
 use crate::fail;
 use crate::fail::{Context, Fail, Result};
+use crate::group_run::{self, Found, Keep, Within};
 use crate::host::{AppFault, Refused, Ssh};
 use crate::install_gate;
 use crate::lane::Lane;
-use crate::lock::{self, Found, Keep, Ran, Within};
 use crate::output::note;
 use crate::places::Places;
 use crate::programs::Pinned;
@@ -162,20 +160,20 @@ use crate::system::System;
 use crate::tool::Tool;
 use crate::window_lock::Access;
 
-/// Set by the parent in each lane's process: print the marker line below once
-/// the checkout is known.
+/// Set by the parent in each app's process: print the marker line below once
+/// the tree is known.
 const PREFIXED: &str = "BUILDS_APP_BUILD_PREFIXED";
 /// Set by the parent to the lane's list of shots comparisons it reused.
 const REUSED_SHOTS: &str = "BUILDS_APP_BUILD_REUSED_SHOTS";
-/// A line of a lane's output that names the checkout it builds in; the parent
+/// A line of a lane's output that names the tree it builds in; the parent
 /// changes the prefix and prints nothing.
-const CHECKOUT_MARKER: &str = "\u{1}builds-app-checkout ";
+const TREE_MARKER: &str = "\u{1}builds-app-tree ";
 
-/// The prefix for <lane>'s lines once <line> is the marker naming a checkout;
+/// The prefix for <lane>'s lines once <line> is the marker naming a tree;
 /// None for any other line.
 fn prefix_from_marker(lane: &str, line: &[u8]) -> Option<String> {
     let text = std::str::from_utf8(line).ok()?;
-    let name = text.strip_prefix(CHECKOUT_MARKER)?.trim_end();
+    let name = text.strip_prefix(TREE_MARKER)?.trim_end();
     Some(format!("[{lane} {name}] "))
 }
 
@@ -607,7 +605,7 @@ fn lane_steps_with(
             limit: Some(kind.limit()),
             scenes,
             command,
-            place: lock::Where::Anywhere,
+            place: app_place::Where::Anywhere,
             window: match kind {
                 PickKind::Shots if !reads_pictures => window_access(&run.args, windowed),
                 PickKind::Shots => None,
@@ -702,7 +700,7 @@ fn capture_step(
         limit: Some(PickKind::Shots.limit()),
         scenes,
         command,
-        place: lock::Where::Anywhere,
+        place: app_place::Where::Anywhere,
         window: window_access(prefixes, windowed),
         ci_only: false,
         simulator: simulator.map(str::to_string),
@@ -710,17 +708,17 @@ fn capture_step(
     })
 }
 
-/// Where a lane's checkout must be to run all of <steps>, on the host the
+/// Where an app's tree must be to run all of <steps>, on the host the
 /// caller chose when it chose one: this Mac for the name of this Mac, else the
 /// host. Fails when a step that stays on this Mac (`place_of`) cannot run
 /// there.
-pub fn place_for(steps: &[Step], host: Option<&str>) -> Result<lock::Where> {
+pub fn place_for(steps: &[Step], host: Option<&str>) -> Result<app_place::Where> {
     let required = place_of(steps);
     let Some(name) = host else {
         return Ok(required);
     };
-    let chosen = lock::Where::on_host(name);
-    if required == lock::Where::Here && chosen != lock::Where::Here {
+    let chosen = app_place::Where::on_host(name);
+    if required == app_place::Where::Here && chosen != app_place::Where::Here {
         let kept: Vec<&str> = steps
             .iter()
             .filter(|step| step_stays_here(step))
@@ -738,17 +736,17 @@ pub fn place_for(steps: &[Step], host: Option<&str>) -> Result<lock::Where> {
 /// line, such as the signed app), or it runs in the iOS simulator, which
 /// only this Mac keeps (the other Mac has 16 GB and no simulators).
 fn step_stays_here(step: &Step) -> bool {
-    step.place == lock::Where::Here || crate::app_platform::of(step.lane).uses_simulator()
+    step.place == app_place::Where::Here || crate::app_platform::of(step.lane).uses_simulator()
 }
 
-/// Where a lane's checkout must be to run all of <steps>: on this Mac when any
-/// of them stays there (`step_stays_here`), else anywhere, by the token pools
-/// of the Macs that have a free checkout (lock.rs `by_room`).
-pub fn place_of(steps: &[Step]) -> lock::Where {
+/// Where an app's tree must be to run all of <steps>: on this Mac when any of
+/// them stays there (`step_stays_here`), else anywhere, by the Macs' token
+/// pools (app_place.rs `Hosts`).
+pub fn place_of(steps: &[Step]) -> app_place::Where {
     if steps.iter().any(step_stays_here) {
-        lock::Where::Here
+        app_place::Where::Here
     } else {
-        lock::Where::Anywhere
+        app_place::Where::Anywhere
     }
 }
 
@@ -766,7 +764,7 @@ fn names_in(config: &Config, lane: Lane, names: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// What an app checkout last built: the commit (full id) and the steps that
+/// What a tree last built for an app: the commit (full id) and the steps that
 /// finished on it, in the order run. Kept in `Places::app_built_file`.
 #[derive(Debug, PartialEq, Eq)]
 struct Built {
@@ -857,11 +855,8 @@ impl Built {
 #[derive(Debug, PartialEq, Eq)]
 enum Ended {
     Finished,
-    /// A takeover stopped a step.
-    Stopped,
-    /// The host holds a window step, and the build lets its checkout go:
-    /// another host can run the step, or an install waits for the lane.
-    /// `Held::hold_display` said why.
+    /// The host holds a window step that another Mac can run now, and the
+    /// build leaves the host for it (`AppJob::hold_display`).
     Left,
     /// The host failed the lane, not the code: a step failed after printing
     /// a line that says so (`HOST_FAULTS`), or the host has no iOS simulator
@@ -901,17 +896,17 @@ fn refused_after(said: &str) -> AppFault {
 /// the step's processes wait.
 fn keep_for<'a>(
     kind: StepKind,
-    all: &'a lock::Captured,
+    all: &'a group_run::Captured,
     fault: Option<&'a Found>,
-    read: &'a lock::EachLine,
-    overrun: &lock::OverrunWatch,
+    read: &'a group_run::EachLine,
+    overrun: &group_run::OverrunWatch,
     sample: impl Fn() -> String + Send + Sync + 'static,
 ) -> Keep<'a> {
     Keep {
         all: (kind == StepKind::Shots).then_some(all),
         line_with: fault.map(|found| (HOST_FAULT_TEXTS, found)),
         each_line: Some(read),
-        overrun: Some(Arc::new(lock::Overrun::new(overrun, sample))),
+        overrun: Some(Arc::new(group_run::Overrun::new(overrun, sample))),
     }
 }
 
@@ -956,7 +951,7 @@ pub(crate) fn with_variables(command: Vec<String>, set: &[(&str, String)]) -> Ve
 #[allow(clippy::too_many_arguments)]
 fn run_steps(
     top: &Path,
-    held: &lock::Held,
+    held: &AppJob,
     steps: &[Step],
     log: &mut Vec<StepRecord>,
     shots: &ShotsCache,
@@ -973,7 +968,6 @@ fn run_steps(
         &mut LocalSteps {
             top,
             root: held.builds_root(),
-            checkout: held.checkout_lock(),
             shots,
             xcode_settings,
             system,
@@ -1063,7 +1057,7 @@ trait StepRunner {
     /// reader. The step runs with its host's cores in `BUILDS_CORES`, the
     /// id of its <reservation>, which marks its processes
     /// (`reservations::ID_VARIABLE`), and the FIFO of <job> (when the
-    /// step's build joined the lane's queue, and what the step is), as
+    /// step's build started, and what the step is), as
     /// which it joins its host's token pool (token_pool.rs). With
     /// <overrun>, the run stops the step once the watch names an overrun,
     /// after it has kept a sample of the step's processes.
@@ -1076,8 +1070,8 @@ trait StepRunner {
         simulator: Option<&str>,
         step_job: (&crate::reservations::Reservation, (i64, &str)),
         fault: Option<&Found>,
-        read: &lock::EachLine,
-        overrun: &lock::OverrunWatch,
+        read: &group_run::EachLine,
+        overrun: &group_run::OverrunWatch,
     ) -> Result<Within>;
 }
 
@@ -1099,11 +1093,11 @@ fn things_of(step: &Step, kind: StepKind) -> crate::reservations::Things {
     }
 }
 
-/// How <step> asks its host's record for what it needs (lock.rs
+/// How <step> asks its host's record for what it needs (app_place.rs
 /// `StepAsk`).
-pub(crate) fn ask_of(step: &Step) -> lock::StepAsk<'_> {
+pub(crate) fn ask_of(step: &Step) -> app_place::StepAsk<'_> {
     let kind = kind_of(step);
-    lock::StepAsk {
+    app_place::StepAsk {
         step: &step.name,
         job: job_of(step, kind),
         things: things_of(step, kind),
@@ -1185,7 +1179,6 @@ struct LocalSteps<'a> {
     top: &'a Path,
     /// This Mac's builds root, which keeps its simulator devices' data.
     root: crate::simulator::BuildsRoot,
-    checkout: CheckoutLock<'a>,
     shots: &'a ShotsCache,
     xcode_settings: &'a Path,
     system: &'a System,
@@ -1214,7 +1207,7 @@ impl StepRunner for LocalSteps<'_> {
     }
 
     fn scenes(&mut self, count: &[String]) -> Result<usize> {
-        count_scenes(self.top, count, self.checkout)
+        count_scenes(self.top, count)
     }
 
     fn ready_simulator(
@@ -1279,11 +1272,11 @@ impl StepRunner for LocalSteps<'_> {
         simulator: Option<&str>,
         (reservation, job): (&crate::reservations::Reservation, (i64, &str)),
         fault: Option<&Found>,
-        read: &lock::EachLine,
-        overrun: &lock::OverrunWatch,
+        read: &group_run::EachLine,
+        overrun: &group_run::OverrunWatch,
     ) -> Result<Within> {
         let (top, shots) = (self.top, self.shots);
-        let kept = lock::Captured::default();
+        let kept = group_run::Captured::default();
         let sampler = {
             let (system, id) = (self.system.clone(), reservation.id());
             let script = crate::app_remote::shell_line(&crate::programs::sample_words(
@@ -1322,7 +1315,6 @@ impl StepRunner for LocalSteps<'_> {
             Some(limit),
             keep,
             self.xcode_settings,
-            self.checkout,
             &{
                 let mut variables = step_variables(reservation, simulator, uses_gradle(step, kind));
                 variables.extend(tokens.variables());
@@ -1346,15 +1338,15 @@ impl StepRunner for LocalSteps<'_> {
 /// The steps that run in a checkout on a host, under the build's programs,
 /// and its steps in the simulator, which run in the checkout's copy on this
 /// Mac when the host keeps no simulator devices (`DeviceCopy`).
-struct RemoteSteps<'a, 'checkout> {
-    remote: &'a mut RemoteApp<'checkout>,
+struct RemoteSteps<'a> {
+    remote: &'a mut RemoteApp,
     with: &'a StepsWith<'a>,
     /// The checkout's copy on this Mac, once a step in the simulator has
     /// made it.
     copy: Option<DeviceCopy>,
 }
 
-impl RemoteSteps<'_, '_> {
+impl RemoteSteps<'_> {
     /// Makes the checkout's copy on this Mac at the checkout's commit, with
     /// the lane's `built` folders as the host has them now.
     fn make_copy(&mut self) -> Result<()> {
@@ -1374,7 +1366,7 @@ impl RemoteSteps<'_, '_> {
     }
 }
 
-impl StepRunner for RemoteSteps<'_, '_> {
+impl StepRunner for RemoteSteps<'_> {
     fn shots(&self) -> &ShotsCache {
         self.with.shots
     }
@@ -1452,13 +1444,13 @@ impl StepRunner for RemoteSteps<'_, '_> {
         simulator: Option<&str>,
         (reservation, job): (&crate::reservations::Reservation, (i64, &str)),
         fault: Option<&Found>,
-        read: &lock::EachLine,
-        overrun: &lock::OverrunWatch,
+        read: &group_run::EachLine,
+        overrun: &group_run::OverrunWatch,
     ) -> Result<Within> {
         // A step that reserved in this Mac's record runs in the checkout's copy
         // here (`device_host`).
         if reservation.host != self.remote.host.name {
-            let (with, checkout) = (self.with, self.remote.checkout_lock());
+            let with = self.with;
             let system = self.remote.ssh().system().clone();
             let Some(copy) = self.copy.as_ref() else {
                 fail!(
@@ -1469,7 +1461,6 @@ impl StepRunner for RemoteSteps<'_, '_> {
             let ran = LocalSteps {
                 top: &copy.top,
                 root: crate::simulator::BuildsRoot::here(&with.places.root),
-                checkout,
                 shots: with.shots,
                 xcode_settings: &copy.settings,
                 system: &system,
@@ -1514,7 +1505,7 @@ impl StepRunner for RemoteSteps<'_, '_> {
 /// rendered, so the steps after it run, and once they pass the run fails
 /// with the first such step's status. A step the host failed stops the run.
 /// `run_steps_with` records each step as it starts in the record <held>
-/// keeps beside its lock (holder_run.rs), and times each step it starts into
+/// keeps of its build (app_jobs.rs), and times each step it starts into
 /// <log> (app_timing.rs), with what a step that failed or ran past its limit
 /// said (app_build_step_failure.rs). With <watch>, each step's run watches for a line of
 /// `HOST_FAULTS`, and a step that fails after printing one ends the run with
@@ -1522,7 +1513,7 @@ impl StepRunner for RemoteSteps<'_, '_> {
 /// fails, naming the signal; the step the signal ended is recorded as
 /// stopped.
 fn run_steps_with(
-    held: &lock::Held,
+    held: &AppJob,
     steps: &[Step],
     log: &mut Vec<StepRecord>,
     watch: bool,
@@ -1540,7 +1531,6 @@ fn run_steps_with(
         if step.window.is_some() {
             match held.hold_display(&step.name)? {
                 crate::host_display::Outcome::Shows => {}
-                crate::host_display::Outcome::Stopped => return Ok(Ended::Stopped),
                 crate::host_display::Outcome::Leaves => return Ok(Ended::Left),
             }
         }
@@ -1610,12 +1600,9 @@ fn run_steps_with(
         if device_host.is_some() {
             runner.stage_for_device()?;
         }
-        let taken = match &device_host {
+        let reservation = match &device_host {
             Some(host) => held.take_on(ask_of(step), host)?,
             None => held.take(ask_of(step))?,
-        };
-        let Some(reservation) = taken else {
-            return Ok(Ended::Stopped);
         };
         let mut simulator: Option<(String, String)> = None;
         if let Some(device_type) = &step.simulator {
@@ -1637,7 +1624,7 @@ fn run_steps_with(
             }
         }
         let udid = simulator.as_ref().map(|(_, udid)| udid.as_str());
-        lock::refuse_when_stopped(&format!("was to start step {}", step.name))?;
+        group_run::refuse_when_stopped(&format!("was to start step {}", step.name))?;
         note(format!("step {}", step.name));
         held.runs(&step.name)?;
         let timer = Timer::start();
@@ -1655,7 +1642,7 @@ fn run_steps_with(
             usage.each_line(),
             swift.each_line(),
         );
-        let each: lock::EachLine = Arc::new(move |text: &str| {
+        let each: group_run::EachLine = Arc::new(move |text: &str| {
             failures(text);
             pictures(text);
             timed(text);
@@ -1674,7 +1661,7 @@ fn run_steps_with(
                 Arc::new(move || times.overrun(&limits))
                     as Arc<dyn Fn() -> Option<String> + Send + Sync>
             });
-        let overrun = lock::OverrunWatch::new(check);
+        let overrun = group_run::OverrunWatch::new(check);
         let (started_ms, what) = held.pool_job(&step.name);
         let outcome = runner.run(
             step,
@@ -1718,30 +1705,28 @@ fn run_steps_with(
             note(format!("{TEST_TIMES} of {}: {why}", step.name));
         }
         let mut breaches = match (&outcome, limits) {
-            (Ok(Within::Ran(Ran::Finished)), Some(_)) if tests.is_empty() => vec![format!(
+            (Ok(Within::Finished), Some(_)) if tests.is_empty() => vec![format!(
                 "the run reported no test times, so the test-time limits in {CONFIG} could not be checked"
             )],
-            (Ok(Within::Ran(Ran::Finished)), Some(limits)) => {
-                crate::test_times::breaches(&tests, limits)
-            }
+            (Ok(Within::Finished), Some(limits)) => crate::test_times::breaches(&tests, limits),
             _ => Vec::new(),
         };
         // A test the run ended with a time no reader could read has no time to
         // check, so a step that ran to its end fails.
-        if matches!(&outcome, Ok(Within::Ran(Ran::Finished))) {
+        if matches!(&outcome, Ok(Within::Finished)) {
             breaches.extend(unread);
             breaches.extend(end_failure);
         }
         let failed_pairs =
             kind == StepKind::Shots && !read.failure().failed.is_empty() && !read.host_failed();
-        let stopped_by = lock::stop_signal();
+        let stopped_by = group_run::stop_signal();
         let result = match &outcome {
-            Ok(Within::Ran(Ran::Finished)) if !breaches.is_empty() => StepResult::Failed(
-                StepFailure::new(Some(breaches.join("\n")), Vec::<String>::new()),
-            ),
-            Ok(Within::Ran(Ran::Finished)) => StepResult::Passed,
+            Ok(Within::Finished) if !breaches.is_empty() => StepResult::Failed(StepFailure::new(
+                Some(breaches.join("\n")),
+                Vec::<String>::new(),
+            )),
+            Ok(Within::Finished) => StepResult::Passed,
             _ if stopped_by.is_some() => StepResult::Stopped,
-            Ok(Within::Ran(Ran::Stopped)) => StepResult::TakenOver,
             Ok(Within::TimedOut) => StepResult::TimedOut(read.failure()),
             Err(_) => StepResult::Failed(read.failure()),
         };
@@ -1782,12 +1767,12 @@ fn run_steps_with(
         if let Some(signal) = stopped_by {
             fail!(
                 "the build stopped on {} during step {}",
-                lock::signal_name(signal),
+                group_run::signal_name(signal),
                 step.name
             );
         }
         match outcome {
-            Ok(Within::Ran(Ran::Finished)) if !breaches.is_empty() => {
+            Ok(Within::Finished) if !breaches.is_empty() => {
                 for breach in &breaches {
                     note(format!("{TEST_TIMES} of {}: {breach}", step.name));
                 }
@@ -1797,20 +1782,19 @@ fn run_steps_with(
                     breaches.join("; ")
                 );
             }
-            Ok(Within::Ran(Ran::Finished)) => {}
-            Ok(Within::Ran(Ran::Stopped)) => return Ok(Ended::Stopped),
+            Ok(Within::Finished) => {}
             Ok(Within::TimedOut) => {
                 let stopped = overrun
                     .stopped()
                     .expect("a run that timed out recorded why with its watch");
                 let quiet = match stopped {
-                    lock::Stopped::Overrun(said) => {
+                    group_run::Stopped::Overrun(said) => {
                         fail!(
                             "step {} was stopped, with its process group killed, for a test past its time: {said}; the lock goes to the next build",
                             step.name,
                         );
                     }
-                    lock::Stopped::Quiet(sample) => sample,
+                    group_run::Stopped::Quiet(sample) => sample,
                 };
                 let hint = if pick_kind_of(&step.name).is_some() {
                     String::new()
@@ -1876,17 +1860,17 @@ fn step_usage(
     }
 }
 
-/// The repo's `.app-build` at <commit>, read without touching a checkout's
-/// tree, to tell which lanes the steps are in before any lock is taken. A
-/// lane's own run reads it again from its checkout, under its lock.
+/// The repo's `.app-build` at <commit>, read without touching a tree, to
+/// tell which apps the steps are in before any build starts. An app's own
+/// run reads it again from its tree.
 pub fn config_at(places: &Places, repo: &str, commit: &str) -> Result<Config> {
     let source = fetched_local_source(places, repo)?;
     config_in(&source, commit)
 }
 
-/// What a lane's build does in its app checkout (app_site.rs).
-impl Site<'_> {
-    /// The commit <commit> names, and the commit the checkout is on now.
+/// What a lane's build does in its tree (app_site.rs).
+impl Site {
+    /// The commit <commit> names, and the commit the tree is on now.
     fn resolved_and_head(
         &mut self,
         places: &Places,
@@ -1894,14 +1878,10 @@ impl Site<'_> {
         commit: &str,
     ) -> Result<(String, String)> {
         let source = self.fetched_source(places, repo)?;
-        let sha = match self {
-            Site::Local(_, _, checkout, _) => resolve_checkout(&source, commit, *checkout)?,
-            Site::Remote(_) => resolve(&source, commit)?,
-        };
-        Ok((sha, self.head()?))
+        Ok((resolve(&source, commit)?, self.head()?))
     }
 
-    /// The host the checkout is on.
+    /// The Mac the tree is on.
     fn host(&self) -> crate::host::Host {
         match self {
             Site::Local(..) => crate::host::Host::local(),
@@ -1909,8 +1889,8 @@ impl Site<'_> {
         }
     }
 
-    /// The cores and load of the checkout's host now; None when the host does
-    /// not answer, and the function says so on stderr.
+    /// The cores and load of the tree's Mac now; None when the Mac does not
+    /// answer, and the function says so on stderr.
     fn load(&self, places: &Places, ssh: &Ssh) -> Option<crate::host::Load> {
         match self {
             Site::Local(..) => Some(crate::host::Load::here()),
@@ -1927,31 +1907,46 @@ impl Site<'_> {
         }
     }
 
-    /// Switches the checkout to <commit> (which must have no changes), reads
-    /// the repo's `.app-build` there, has the checkout's machine install
-    /// the toolchain the commit pins when it lacks it, and makes room in the
-    /// checkout's build folders by the caps of the commit's `.build-dirs`
-    /// for <held>, the build that holds the checkout (`Held::make_room`),
-    /// before any step runs.
+    /// Puts the tree on <commit> and reads the repo's `.app-build` there,
+    /// has the tree's Mac install the toolchain the commit pins when it lacks
+    /// it, and makes room in the tree's build folders by the caps of the
+    /// commit's `.build-dirs` for <job>, the build in the tree
+    /// (`AppJob::make_room`), before any step runs. A job worktree switches
+    /// to the commit; the worktree the build was asked from must be on it
+    /// with nothing changed (app_site.rs `why_not_own`).
     pub fn check_out(
         &mut self,
         places: &Places,
         repo: &str,
         commit: &str,
-        held: &lock::Held,
+        job: &AppJob,
     ) -> Result<CheckedOut> {
         let checked = self.switch(places, repo, commit)?;
-        held.make_room()?;
+        job.make_room()?;
         Ok(checked)
     }
 
     /// `check_out` up to the room-making.
     fn switch(&mut self, places: &Places, repo: &str, commit: &str) -> Result<CheckedOut> {
+        let switches = self.switches();
         match self {
-            Site::Local(top, _, checkout, system) => {
-                let checked = check_out(top, system, commit, *checkout)?;
-                crate::rust_toolchain::ensure_in(places, system, top, top)?;
-                Ok(checked)
+            Site::Local(tree) => {
+                let sha = resolve(&tree.top, commit)?;
+                if switches {
+                    crate::app_config::switch_to(&tree.top, &sha)?;
+                } else if let Some(why) = crate::app_site::why_not_own(
+                    &Checkout::find(&tree.top.to_string_lossy())?,
+                    repo,
+                    &sha,
+                )? {
+                    fail!(
+                        "the build cannot build {sha} in {}, the worktree it was asked from: {why}",
+                        tree.top.display()
+                    );
+                }
+                crate::rust_toolchain::ensure_in(places, &tree.system, &tree.top, &tree.top)?;
+                let config = config_in(&tree.top, &sha)?;
+                Ok(CheckedOut { sha, config })
             }
             Site::Remote(remote) => {
                 let source = fetched_local_source(places, repo)?;
@@ -1970,21 +1965,21 @@ impl Site<'_> {
     /// `run_steps_with` does with its `watch`.
     fn run_steps(
         &mut self,
-        held: &lock::Held,
+        held: &AppJob,
         steps: &[Step],
         with: &StepsWith,
         log: &mut Vec<StepRecord>,
     ) -> Result<Ended> {
         match self {
-            Site::Local(top, settings, _, system) => run_steps(
-                top,
+            Site::Local(tree) => run_steps(
+                &tree.top,
                 held,
                 steps,
                 log,
                 with.shots,
-                settings,
+                &tree.settings,
                 with.watch,
-                system,
+                &tree.system,
                 with.programs.dir(),
             ),
             Site::Remote(remote) => run_steps_with(
@@ -2045,8 +2040,8 @@ fn run_remote_step(
     (reservation, job): (&crate::reservations::Reservation, (i64, &str)),
     with: &StepsWith,
     fault: Option<&Found>,
-    read: &lock::EachLine,
-    overrun: &lock::OverrunWatch,
+    read: &group_run::EachLine,
+    overrun: &group_run::OverrunWatch,
 ) -> Result<Within> {
     let StepsWith { results, shots, .. } = *with;
     let store = takes_pictures(step).then_some(shots);
@@ -2100,7 +2095,7 @@ fn run_remote_step(
         crate::token_pool_job::joined_there(job.0, job.1, held),
         &variables,
     ));
-    let kept = lock::Captured::default();
+    let kept = group_run::Captured::default();
     let sampler = remote.sampler(with.programs, &reservation.id())?;
     let keep = keep_for(kind, &kept, fault, read, overrun, sampler);
     let ran = remote.run_step(&held, &command[0], Some(limit), keep);
@@ -2120,7 +2115,7 @@ fn run_remote_step(
         // that fails fails a capture that finished, as a failed copy of
         // `results` fails a step that passed.
         if is_capture(&step.name)
-            && matches!(ran, Ok(Within::Ran(Ran::Finished)))
+            && matches!(ran, Ok(Within::Finished))
             && let Err(error) = brought
         {
             return Err(error);
@@ -2132,7 +2127,7 @@ fn run_remote_step(
     // Rows that cannot be recorded fail a step that passed; after a step
     // that failed, the run notes the error and keeps the step's own result.
     if let Err(error) = taken {
-        if matches!(ran, Ok(Within::Ran(Ran::Finished))) {
+        if matches!(ran, Ok(Within::Finished)) {
             return Err(error);
         }
         note(error.text());
@@ -2150,12 +2145,9 @@ fn run_remote_step(
 /// a step that failed, the function notes the copy's error and keeps the
 /// step's own result.
 fn bring_back(ran: Result<Within>, copy: impl FnOnce() -> Result<()>) -> Result<Within> {
-    if matches!(ran, Ok(Within::Ran(Ran::Stopped))) {
-        return ran;
-    }
     match (copy(), &ran) {
         (Ok(()), _) => ran,
-        (Err(error), Ok(Within::Ran(Ran::Finished))) => Err(error),
+        (Err(error), Ok(Within::Finished)) => Err(error),
         (Err(error), _) => {
             note(error.text());
             ran
@@ -2179,8 +2171,8 @@ fn copy_results(top: &Path, paths: &[String], into: &Path) -> Result<()> {
     )
 }
 
-/// The copy on this Mac of an app checkout on a host that keeps no simulator
-/// devices, where the checkout's steps in the simulator run: this Mac's job
+/// The copy on this Mac of an app build's tree on a host that keeps no
+/// simulator devices, where the tree's steps in the simulator run: this Mac's job
 /// worktree of the repo for the checkout (remote.rs `claim_here`,
 /// `RemoteApp::copy_name`) at the checkout's commit, claimed while the copy
 /// exists. Before each such step builds copies the lane's `built` folders
@@ -2207,8 +2199,13 @@ impl DeviceCopy {
     fn claim(remote: &mut RemoteApp, with: &StepsWith) -> Result<DeviceCopy> {
         let sha = remote.head()?;
         let (places, ssh) = (with.places.clone(), remote.ssh().clone());
-        let (top, id) =
-            crate::remote::claim_here(&places, &ssh, remote.repo(), &remote.copy_name(), &sha)?;
+        let (top, id) = crate::remote::claim_here(
+            &places,
+            &ssh,
+            (remote.repo(), &remote.copy_name()),
+            &sha,
+            crate::setup::Prepare::Yes,
+        )?;
         // Made before the settings, so that a failure releases the claim.
         let mut copy = DeviceCopy {
             places,
@@ -2244,7 +2241,7 @@ impl Drop for DeviceCopy {
 }
 
 /// The full id of <git_ref> and the repo's `.app-build` at it, read without
-/// touching a checkout's tree, with the app checkout's folder they were read
+/// touching a tree, with the folder of the repo's checkout they were read
 /// from.
 pub fn commit_and_config(
     places: &Places,
@@ -2766,12 +2763,12 @@ impl ShotsCache {
     fn cache_of(
         &self,
         outcome: &Result<Within>,
-        kept: &lock::Captured,
+        kept: &group_run::Captured,
         step: &Step,
         site: &mut dyn RunSite,
     ) {
         let exit = match outcome {
-            Ok(Within::Ran(Ran::Finished)) => 0,
+            Ok(Within::Finished) => 0,
             Err(Fail::Exit(code)) => i64::from(*code),
             _ => return,
         };
@@ -3008,7 +3005,7 @@ trait RunSite {
     fn fetch_report(&mut self, dir: &str, into: &Path) -> Result<()>;
 }
 
-/// An app checkout on this Mac.
+/// A tree on this Mac.
 struct LocalRun<'a>(&'a Path);
 
 impl RunSite for LocalRun<'_> {
@@ -3020,7 +3017,7 @@ impl RunSite for LocalRun<'_> {
     }
 }
 
-impl RunSite for RemoteApp<'_> {
+impl RunSite for RemoteApp {
     fn commit(&mut self) -> Result<String> {
         self.head()
     }
@@ -3039,7 +3036,7 @@ struct Timing {
     commit: Option<String>,
 }
 
-/// The queue wait and checkout `lock::Held` records, with the checkout
+/// The queue wait and checkout `AppJob` records, with the checkout
 /// host's load when the run took it and the run's resolved target commit.
 struct HeldTimes {
     joined_at: i64,
@@ -3050,11 +3047,14 @@ struct HeldTimes {
 }
 
 impl HeldTimes {
-    fn of(held: &lock::Held, commit: &str, load: Option<crate::host::Load>) -> HeldTimes {
+    /// The times of <job>, whose tree is ready now to build <commit>, with
+    /// its host's <load>.
+    fn of(job: &AppJob, commit: &str, load: Option<crate::host::Load>) -> HeldTimes {
+        let waited = crate::app_timing::now().saturating_sub(job.joined_at);
         HeldTimes {
-            joined_at: held.joined_at,
-            wait: held.waited,
-            checkout: held.checkout.clone(),
+            joined_at: job.joined_at,
+            wait: Duration::from_secs(u64::try_from(waited).unwrap_or(0)),
+            checkout: job.tree.clone(),
             load,
             requested_commit: commit.to_string(),
         }
@@ -3127,14 +3127,6 @@ impl Timing {
     }
 }
 
-/// The top of the checkout this process runs in, which the build is for; None
-/// when it runs in none. A working directory or a checkout that cannot be
-/// read fails the build.
-fn process_worktree() -> Result<Option<String>> {
-    let dir = std::env::current_dir().context(|| "reading the working directory".to_string())?;
-    Ok(Checkout::at(&dir)?.map(|checkout| checkout.top.display().to_string()))
-}
-
 /// The claim of the worktree this process runs in: who asked for the build.
 fn who_asked() -> Option<String> {
     let checkout = Checkout::at(Path::new(".")).ok()??;
@@ -3171,10 +3163,8 @@ impl From<LaneError> for Fail {
     }
 }
 
-/// Builds what <request> asks for in <lane>'s app checkout on the lane's
-/// lock, and times the run and its steps and records them (app_timing.rs). A
-/// lane that adds a checkout on a host keeps the host's free disk above
-/// the floor of <tool>'s rules. A stop signal ends the lane from the moment
+/// Builds what <request> asks for in <lane>'s tree (`build_lane`), and times
+/// the run and its steps and records them (app_timing.rs). A stop signal ends the lane from the moment
 /// it starts, and a run that one reached before it passed is recorded as
 /// stopped. <programs> are the build's programs, which the lane copies to
 /// each host it runs a step on.
@@ -3185,12 +3175,13 @@ fn run_lane(
     request: LaneRequest,
     programs: &Pinned,
 ) -> Result<()> {
-    lock::end_on_stop_signals();
+    group_run::end_on_stop_signals();
+    group_run::wake_on_install()?;
     let mut timing = Timing::start();
     let result = build_lane(tool, repo, lane, request, programs, &mut timing);
     let outcome = match &result {
         Ok(()) => RunEnd::Passed,
-        Err(_) if lock::stop_signal().is_some() => RunEnd::Stopped,
+        Err(_) if group_run::stop_signal().is_some() => RunEnd::Stopped,
         Err(_) => RunEnd::Failed,
     };
     let recorded = timing.record(&tool.places, repo, lane, request, outcome);
@@ -3210,9 +3201,6 @@ struct LaneRequest<'a> {
     needs_only: bool,
     /// The run has `--fresh` (`FRESH`).
     fresh: bool,
-    /// The agent whose worktree the command runs in, which owns the lane's
-    /// checkout it builds in (app_owner.rs); None for a folder with no claim.
-    owner: Option<&'a crate::app_owner::Owner>,
 }
 
 /// The merge base of a lane's commit with origin/main, where the lane makes
@@ -3292,17 +3280,16 @@ impl MergeBase {
 /// <base> of <repo> in <environment> (a file in the repo's folder on the
 /// volume), so that one lane's process at a time runs a base commit's shots in
 /// an environment while the others wait for it and then find the runs cached.
-/// A wait says so, and ends when the lock frees, or at once when a takeover
-/// stops this build (None) or a stop signal reaches it (an error), as every
-/// wait for a lock does (lock_wake.rs `wait_for_lock`). The lock lasts as long
-/// as the file returned.
+/// A wait says so, and ends when the lock frees, or at once when a stop
+/// signal reaches it (an error), as every wait for a lock does (lock_wake.rs
+/// `wait_for_lock`). The lock lasts as long as the file returned.
 fn lock_base_run(
     places: &Places,
     repo: &str,
     lane: Lane,
     base: &str,
     environment: &str,
-) -> Result<Option<std::fs::File>> {
+) -> Result<std::fs::File> {
     let folder = places.root.join(repo);
     std::fs::create_dir_all(&folder).context(|| format!("creating {}", folder.display()))?;
     let path = folder.join(format!(
@@ -3310,20 +3297,23 @@ fn lock_base_run(
         lane.word()
     ));
     if let Some(file) = crate::flock::try_lock_creating(&path, libc::LOCK_EX)? {
-        return Ok(Some(file));
+        return Ok(file);
     }
     note(format!(
         "the run of the shots at the merge base {} is being made by another build: waiting for it",
         short(base)
     ));
     let waiting_for = format!("another build's run of the merge base {}", short(base));
-    crate::lock_wake::wait_for_lock(&path, &waiting_for, &lock::takeover_stopped)
+    crate::lock_wake::wait_for_lock(&path, &waiting_for)
 }
 
 /// What a lane's build holds while it works: the request, the repo's commits
 /// and the programs the build runs under.
 struct LaneBuild<'a> {
     places: &'a Places,
+    ssh: &'a Ssh,
+    /// The build roots the build changes, which the command's end measures.
+    changed: &'a crate::roots::Changed,
     repo: &'a str,
     lane: Lane,
     request: LaneRequest<'a>,
@@ -3358,7 +3348,6 @@ fn build_lane(
     timing: &mut Timing,
 ) -> LaneResult<()> {
     let places = &tool.places;
-    let target_kib = tool.rules.floor_target_kib();
     let (source, target, config) = commit_and_config(places, repo, request.of.commit)?;
     let commit = target.as_str();
     let request = LaneRequest {
@@ -3369,10 +3358,6 @@ fn build_lane(
         ..request
     };
     let LaneRequest { picks, .. } = request;
-    note(format!(
-        "waiting for {repo}'s {} app lock, then building {commit}",
-        lane.word()
-    ));
     let ssh = tool.ssh();
     // Only a shots prefix that selects a scene shown in its window draws one.
     let windowed = crate::shots_declared::windowed_prefixes(&source, commit, &config, picks)?;
@@ -3385,6 +3370,8 @@ fn build_lane(
     };
     let build = LaneBuild {
         places,
+        ssh: &ssh,
+        changed: &tool.changed,
         repo,
         lane,
         request,
@@ -3398,17 +3385,13 @@ fn build_lane(
     if let Some(base) = &build.base {
         steps.extend(base.steps(lane)?);
     }
-    // A step the repo keeps on this Mac (`here` lines) keeps the build off
-    // the hosts' checkouts.
-    let rule = crate::reservations::Rule::live(places)?;
+    // A step the repo keeps on this Mac (`here` lines) keeps the build on
+    // this Mac.
     let allowed = place_for(&steps, request.of.host)?;
-    if allowed == lock::Where::Here {
-        crate::worktree::ensure_local_app_checkout(tool, &ssh, (repo, lane), &rule)?;
-    }
     // One build of a branch, and one of a commit, at a time in a lane: a
-    // second build waits here, with no checkout and no place in the queue
-    // (commit_gate.rs). The branch's gate comes first, so no build holds a
-    // commit's gate while it waits for a branch's.
+    // second build waits here, before it takes a tree (commit_gate.rs). The
+    // branch's gate comes first, so no build holds a commit's gate while it
+    // waits for a branch's.
     let asked = who_asked().map_or_else(
         || "another build".to_string(),
         |who| format!("{who}'s app build"),
@@ -3445,102 +3428,153 @@ fn build_lane(
         draws: steps
             .iter()
             .any(|step| step.window.is_some() && takes_pictures(step)),
-        // Only a mac step holds for a host's display (`Held::hold_display`).
+        // Only a mac step holds for a host's display (`AppJob::hold_display`).
         drives_ui: crate::app_platform::of(lane).opens_windows()
             && steps.iter().any(|step| step.window.is_some()),
     };
-    let owner = request.owner;
-    let here = |reason: &str, cleaning| {
-        crate::lane_size::place_on_this_mac(
-            tool,
-            &ssh,
-            (repo, lane),
-            (&rule, target_kib),
-            (reason, cleaning),
-        )
-    };
-    let growth = lock::Growth {
-        rule,
-        target_kib,
-        here: Some(&here),
-    };
-    // The build goes to a host where its first step starts.
+    // The build goes to a Mac where its first step starts.
     let Some(first) = steps.first() else {
         return Err(no_lane_steps(lane).into());
     };
-    let need = ask_of(first).things;
-    let mut held = if windows == crate::host_display::Windows::default() {
-        lock::take_where_owning(places, &ssh, repo, lane, allowed, growth, (owner, need))?
-    } else {
-        lock::take_windows_owning(
-            places,
-            &ssh,
-            repo,
-            lane,
-            allowed,
-            growth,
-            (owner, need, windows),
-        )?
+    let takes = app_place::Takes {
+        allowed,
+        rule: crate::reservations::Rule::live(places)?,
+        windows,
+        need: ask_of(first).things,
+        floor_kib: tool.rules.floor_target_kib(),
     };
-    held.worktree = process_worktree()?;
-    held.person = request.of.person;
+    let dir = std::env::current_dir().context(|| "reading the working directory".to_string())?;
+    let caller = Checkout::at(&dir)?;
+    let worktree = caller
+        .as_ref()
+        .map(|checkout| checkout.top.display().to_string());
+    let joined_at = crate::app_timing::now();
+    let mut hosts = app_place::Hosts::new(places, &ssh, lane, &takes);
+    // The Macs the build left: those that failed it and those it left for
+    // another while one held a window step.
+    let mut left: Vec<String> = Vec::new();
     loop {
-        let mut site = Site::of(
+        let (name, passed_over) = hosts.pick(&left)?;
+        for line in passed_over {
+            note(format!("passed over {line}"));
+        }
+        let host = crate::host::named(places, &name)?;
+        let site = match &host.target {
+            None => build.tree_here(caller.as_ref())?,
+            Some(_) => {
+                match RemoteApp::claim(places, &ssh, (repo, lane), &host, (&build.source, commit))?
+                {
+                    Ok(remote) => Site::Remote(remote),
+                    Err(said) => {
+                        note(format!(
+                            "host {name} took no job worktree for the build: {said}"
+                        ));
+                        left.push(name);
+                        continue;
+                    }
+                }
+            }
+        };
+        let mut site = site;
+        let job = AppJob::new(
             places,
             &ssh,
-            repo,
-            lane,
-            &held.checkout,
-            held.checkout_lock(),
-            &tool.changed,
+            crate::app_job::For {
+                repo,
+                lane,
+                host: host.clone(),
+                name: &site.name(),
+                joined_at,
+                worktree: worktree.clone(),
+                person: request.of.person,
+            },
+            takes.clone(),
         )?;
-        timing.held = Some(HeldTimes::of(&held, commit, site.load(places, &ssh)));
-        note(format!("building in {}", held.checkout));
+        timing.held = Some(HeldTimes::of(&job, commit, site.load(places, &ssh)));
+        note(format!("building {commit} in {}", site.shown()));
         if std::env::var_os(PREFIXED).is_some() {
             // On both streams: each is read by a thread of its own, and a line
             // after the marker in a stream must find the new prefix.
-            crate::output::answer_line(format!("{CHECKOUT_MARKER}{}", held.checkout));
-            crate::output::answer_line_on_stderr(format!("{CHECKOUT_MARKER}{}", held.checkout));
+            crate::output::answer_line(format!("{TREE_MARKER}{}", job.tree));
+            crate::output::answer_line_on_stderr(format!("{TREE_MARKER}{}", job.tree));
         }
         if let Site::Remote(remote) = &site {
             let folder = remote.local_folder();
             std::fs::create_dir_all(&folder)
                 .context(|| format!("creating {}", folder.display()))?;
         }
-        // The host stays awake for the whole build in its checkout, between
-        // steps as well as during them.
-        let _host_awake = match &site {
-            Site::Remote(remote) => Some(crate::awake::keep_host_awake(
-                &ssh,
-                &remote.host,
-                &format!("the {} build of {repo} in {}", lane.word(), held.checkout),
-            )?),
-            _ => None,
-        };
-        let built_file = places.app_built_file(repo, &held.checkout);
-        match build.attempt(&mut site, &held, &built_file, timing)? {
-            Ended::Finished => return Ok(()),
-            Ended::Stopped => {
-                note(format!(
-                    "the build was stopped for a takeover; building {commit} again after it"
-                ));
+        // Two apps whose builds write one folder take turns in a tree that
+        // builds never switches (`Turns`).
+        let _turns = match &site {
+            Site::Local(tree) if !site.switches() => {
+                Turns::take(places, repo, lane, (&site.name(), &tree.top))?
             }
-            Ended::Left => {}
+            _ => Turns::default(),
+        };
+        let built_file = places.app_built_file(repo, &job.tree, lane);
+        match build.attempt(&mut site, &job, &built_file, timing)? {
+            Ended::Finished => return Ok(()),
+            Ended::Left => left.push(name),
             Ended::HostFault(fault, said) => {
-                let host = site.host().name;
-                crate::host::record_refusal(places, Refused::AppBuilds(fault), &host, &said)?;
+                crate::host::record_refusal(places, Refused::AppBuilds(fault), &name, &said)?;
                 let words = fault.words(&said);
                 note(format!(
-                    "on host {host}, {words}, so the build failed there and the code did not cause it. {} app builds skip its app checkouts, and {commit} builds again in a checkout on another host",
+                    "on host {name}, {words}, so the build failed there and the code did not cause it. {} app builds pass over the host, and {commit} builds again on another",
                     lane.word()
                 ));
                 if said != words {
-                    note(format!("{host} said: {said}"));
+                    note(format!("{name} said: {said}"));
+                }
+                left.push(name);
+            }
+        }
+    }
+}
+
+/// The locks by which the builds of two apps take turns in one tree that
+/// builds never switches: a build of an app holds its own app's lock and
+/// the lock of each app that a folder of the tree's `.build-dirs` names
+/// with it (a `lane` field such as `lane mac,ios`), since both apps' builds
+/// write that folder. The locks are files in the tree's build root, taken in
+/// the order of their names, so no two builds wait for each other. Builds
+/// that share only a folder that names no app (host `target`) take no turns:
+/// cargo's own lock orders them.
+#[derive(Default)]
+struct Turns {
+    _held: Vec<std::fs::File>,
+}
+
+impl Turns {
+    fn take(places: &Places, repo: &str, lane: Lane, (name, top): (&str, &Path)) -> Result<Turns> {
+        let mut apps = vec![lane];
+        for dir in crate::manifest::build_dirs(top)? {
+            if let Some(lanes) = dir.lanes.as_ref().filter(|lanes| lanes.contains(lane)) {
+                for other in lanes.all() {
+                    if !apps.contains(other) {
+                        apps.push(*other);
+                    }
                 }
             }
         }
-        drop(site);
-        held = held.requeue()?;
+        apps.sort_by(|a, b| a.word().cmp(b.word()));
+        let root = places.checkout_root(repo, name);
+        std::fs::create_dir_all(&root).context(|| format!("creating {}", root.display()))?;
+        let mut held = Vec::new();
+        for app in apps {
+            let path = root.join(format!(".app-build-{}.lock", app.word()));
+            if let Some(file) = crate::flock::try_lock_creating(&path, libc::LOCK_EX)? {
+                held.push(file);
+                continue;
+            }
+            let waiting_for = format!(
+                "the {} build that runs in {} now, which writes build folders this build writes",
+                app.word(),
+                top.display()
+            );
+            note(format!("waiting for {waiting_for}"));
+            held.push(crate::lock_wake::wait_for_lock(&path, &waiting_for)?);
+        }
+        Ok(Turns { _held: held })
     }
 }
 
@@ -3593,6 +3627,29 @@ enum Phase {
 }
 
 impl<'a> LaneBuild<'a> {
+    /// The tree on this Mac that the build runs in: <caller>, the worktree
+    /// the build was asked from, when it can be (app_site.rs `why_not_own`),
+    /// else this Mac's job worktree of the repo's checkout at the commit.
+    fn tree_here(&self, caller: Option<&Checkout>) -> Result<Site> {
+        let commit = self.request.of.commit;
+        if let Some(checkout) = caller {
+            match crate::app_site::why_not_own(checkout, self.repo, commit)? {
+                None => return Site::own(self.places, self.ssh, checkout, self.changed),
+                Some(why) => note(format!(
+                    "the build runs in a job worktree, not in {}: {why}",
+                    checkout.top.display()
+                )),
+            }
+        }
+        Site::job_here(
+            self.places,
+            self.ssh,
+            (self.repo, &self.source),
+            commit,
+            self.changed,
+        )
+    }
+
     /// The lane's steps at the commit, as `lane_steps` makes them from the
     /// commit's own `.app-build`.
     fn steps(&self) -> Result<Vec<Step>> {
@@ -3617,7 +3674,7 @@ impl<'a> LaneBuild<'a> {
     fn attempt(
         &self,
         site: &mut Site,
-        held: &lock::Held,
+        held: &AppJob,
         built_file: &Path,
         timing: &mut Timing,
     ) -> LaneResult<Ended> {
@@ -3650,16 +3707,13 @@ impl<'a> LaneBuild<'a> {
         if !prefixes.is_empty() {
             let host = site.host();
             let asking = std::cell::RefCell::new(&mut *site);
-            let starts = crate::host_chrome::wait_until_starts(
+            crate::host_chrome::wait_until_starts(
                 &host,
                 &|| asking.borrow_mut().chrome_start(self.programs),
                 &|words| note(words),
                 &|holds| held.holds(crate::host_chrome::STEP, holds),
-                &lock::pause_before_trying_again,
+                &group_run::pause_before_trying_again,
             )?;
-            if starts.is_none() {
-                return Ok(Ended::Stopped);
-            }
         }
         let pictures =
             (!prefixes.is_empty()).then(|| shots_cache::AppPictures::of(places, repo, lane, &tree));
@@ -3688,7 +3742,7 @@ impl<'a> LaneBuild<'a> {
                 Built::allows_class_run(
                     Built::read(built_file)?.as_ref(),
                     &tests_need(&self.config, lane, picks, &program_of)?,
-                    &held.checkout,
+                    &held.tree,
                     commit,
                     &wanted,
                     &head,
@@ -3820,7 +3874,7 @@ impl<'a> LaneBuild<'a> {
     fn run_commit(
         &self,
         site: &mut Site,
-        held: &lock::Held,
+        held: &AppJob,
         built_file: &Path,
         timing: &mut Timing,
         run: CommitRun,
@@ -3835,7 +3889,7 @@ impl<'a> LaneBuild<'a> {
     fn run_commit_probing(
         &self,
         site: &mut Site,
-        held: &lock::Held,
+        held: &AppJob,
         built_file: &Path,
         timing: &mut Timing,
         run: CommitRun,
@@ -3912,7 +3966,7 @@ impl<'a> LaneBuild<'a> {
     fn run_steps_in(
         &self,
         site: &mut Site,
-        held: &lock::Held,
+        held: &AppJob,
         built_file: &Path,
         timing: &mut Timing,
         steps: Vec<Step>,
@@ -3942,7 +3996,6 @@ impl<'a> LaneBuild<'a> {
                     steps,
                 }
                 .write(built_file)?;
-                crate::lane_size::end_booking(self.places, self.repo, self.lane, &held.checkout)?;
             }
             if ended == Ended::Finished {
                 ended = site.run_steps(held, &tests, &with(&results), &mut timing.steps)?;
@@ -4045,7 +4098,7 @@ impl<'a> LaneBuild<'a> {
         base: &MergeBase,
         environment: &str,
         site: &mut Site,
-        held: &lock::Held,
+        held: &AppJob,
         built_file: &Path,
         timing: &mut Timing,
     ) -> LaneResult<(Ended, BaseMade)> {
@@ -4075,9 +4128,7 @@ impl<'a> LaneBuild<'a> {
                 Ok((prefix.clone(), cause))
             })
             .collect::<Result<Vec<_>>>()?;
-        let Some(_lock) = lock_base_run(places, repo, lane, &base.commit, environment)? else {
-            return Ok((Ended::Stopped, BaseMade::default()));
-        };
+        let _lock = lock_base_run(places, repo, lane, &base.commit, environment)?;
         let wanted = missing(&asked)?;
         let made = |unbuilt| BaseMade {
             built: causes,
@@ -4101,6 +4152,30 @@ impl<'a> LaneBuild<'a> {
             versions.capture
         ));
         let base_held = self.base_held(base, environment, &wanted)?;
+        // The worktree the build was asked from never switches, so the merge
+        // base builds in this Mac's job worktree of the repo's checkout.
+        let mut base_tree;
+        let base_job;
+        let base_built;
+        let (site, held, built_file): (&mut Site, &AppJob, &Path) = if site.switches() {
+            (site, held, built_file)
+        } else {
+            base_tree = Site::job_here(
+                places,
+                self.ssh,
+                (repo, &self.source),
+                &base.commit,
+                self.changed,
+            )?;
+            base_job = held.in_tree(&base_tree.name())?;
+            base_built = places.app_built_file(repo, &base_job.tree, lane);
+            note(format!(
+                "the merge base {} builds in {}",
+                short(&base.commit),
+                base_tree.shown()
+            ));
+            (&mut base_tree, &base_job, &base_built)
+        };
         Built::clear(built_file)?;
         let CheckedOut { sha, config } = site.check_out(places, repo, &base.commit, held)?;
         let tree = picture_tree(&self.source, &sha, &config, lane, environment)?;
@@ -4196,13 +4271,15 @@ impl<'a> LaneBuild<'a> {
     }
 }
 
-/// <ran>, how the steps in <site> ended, unless they left the checkout
-/// changed. A step that changes a file the commit holds, or adds one that no
-/// ignore rule covers, built something other than the commit, and the next
-/// build would refuse the changed checkout. So the build fails naming the
-/// files, after it puts the checkout back on its commit and clears the record
-/// of what the checkout built. Steps that failed fail with their own error,
-/// and the files changed go to stderr.
+/// <ran>, how the steps in <site> ended, unless they left the tree changed.
+/// A step that changes a file the commit holds, or adds one that no ignore
+/// rule covers, built something other than the commit, and the next build
+/// would refuse the changed tree. So the build fails naming the files, after
+/// it clears the record of what the tree built and, in a job worktree, puts
+/// the tree back on its commit. The worktree the build was asked from keeps
+/// the files as the steps left them, since builds never changes an agent's
+/// files. Steps that failed fail with their own error, and the files changed
+/// go to stderr.
 fn left_unchanged(site: &mut Site, built_file: &Path, ran: Result<Ended>) -> Result<Ended> {
     let changed = match (site.changes(), &ran) {
         (Ok(changed), _) => changed,
@@ -4216,10 +4293,15 @@ fn left_unchanged(site: &mut Site, built_file: &Path, ran: Result<Ended>) -> Res
         return ran;
     }
     Built::clear(built_file)?;
-    site.put_back()?;
+    let after = if site.switches() {
+        site.put_back()?;
+        "builds put the tree back on its commit"
+    } else {
+        "builds left them as they are; a `.gitignore` rule or a fix of the step keeps the tree unchanged"
+    };
     let message = format!(
-        "the steps changed these files in {}, so they did not build the commit as it is; builds put the checkout back on its commit:\n  {}",
-        site.shown()?,
+        "the steps changed these files in {}, so they did not build the commit as it is; {after}:\n  {}",
+        site.shown(),
         changed.join("\n  ")
     );
     match ran {
@@ -4372,10 +4454,10 @@ extern "C" fn pass_to_lanes(signal: libc::c_int) {
     send_to_lanes(signal);
 }
 
-/// `install_gate::LANES_WAKE`: an install that changes the format waits for
-/// this app build, which passes the wake on to its lanes (lock.rs
-/// `wake_for_install`). A lane that starts after the wake finds the gate
-/// closed at its first reading of a host's display.
+/// `install_gate::APPS_WAKE`: an install that changes the format waits for
+/// this app build, which passes the wake on to its apps' processes
+/// (group_run.rs `wake_for_install`). A process that starts after the wake
+/// finds the gate closed at its first reading of a host's display.
 extern "C" fn wake_lanes(signal: libc::c_int) {
     send_to_lanes(signal);
 }
@@ -4571,11 +4653,11 @@ pub fn run_lanes(
     }
     let pids = lane_pid_slots(lanes.len());
     unsafe {
-        for signal in lock::STOP_SIGNALS {
+        for signal in group_run::STOP_SIGNALS {
             libc::signal(signal, pass_to_lanes as *const () as libc::sighandler_t);
         }
         libc::signal(
-            install_gate::LANES_WAKE,
+            install_gate::APPS_WAKE,
             wake_lanes as *const () as libc::sighandler_t,
         );
     }
@@ -4706,7 +4788,7 @@ pub fn run_lanes(
             0 => format!("app-build failed in {}", failed.join(" and ")),
             signal => format!(
                 "app-build stopped on {}, which ended {}",
-                lock::signal_name(signal),
+                group_run::signal_name(signal),
                 failed.join(" and ")
             ),
         };
@@ -4733,7 +4815,7 @@ fn build_args(argv: &[String]) -> Option<Result<crate::args::Args>> {
 
 /// Returns the commit from the command line <argv> of a lane's process,
 /// `builds app-build <repo> --lane <lane> <commit> ...`, which a request
-/// starts for each lane (`run_lanes`) and which waits in that lane's queue.
+/// starts for each app (`run_lanes`).
 /// Returns None for any other command, and why the words do not fit when
 /// they do not.
 pub fn lane_requested(argv: &[String]) -> Option<Result<String>> {
@@ -4769,8 +4851,8 @@ pub fn requested(argv: &[String]) -> Option<Result<(String, String)>> {
     Some(Ok((repo.clone(), reference.clone())))
 }
 
-/// `builds app-build`. The floor of <tool>'s rules is the free-disk floor a
-/// host keeps when a lane adds a checkout there (lane_size.rs).
+/// `builds app-build`. The floor target of <tool>'s rules is the free disk
+/// under which a host takes no app build (app_place.rs `Takes`).
 pub fn cmd_app_build(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     app_build(tool, args, Purpose::Check)
 }
@@ -4855,7 +4937,6 @@ pub fn app_build(tool: &Tool, args: &crate::args::Args, purpose: Purpose) -> Res
         let pinned = pin(places)?;
         // A lane's process always says why it ended badly: a bare exit status
         // from a path that noted nothing would reach the parent as no output.
-        let owner = crate::app_owner::Owner::here()?;
         let request = LaneRequest {
             of: BuildOf {
                 commit,
@@ -4870,7 +4951,6 @@ pub fn app_build(tool: &Tool, args: &crate::args::Args, purpose: Purpose) -> Res
             reused_shots: &reused_shots,
             needs_only: args.switch("needs-only"),
             fresh: args.switch("fresh"),
-            owner: owner.as_ref(),
         };
         return match run_lane(tool, repo, lane, request, &pinned) {
             Err(Fail::Exit(code)) => {

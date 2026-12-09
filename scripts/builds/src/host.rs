@@ -26,8 +26,8 @@
 //! until `builds host setup` finds the settings that UI tests need in place there
 //! (ui_test_settings.rs). An app build of a lane that uses the iOS simulator
 //! whose host has no iOS runtime it can use (simulator.rs `Unusable`) records
-//! the host in the folder `host-simulator-failures`, and those lanes skip
-//! its app checkouts until `builds host setup` sets up its runtime
+//! the host in the folder `host-simulator-failures`, and those apps' builds
+//! pass over the host until `builds host setup` sets up its runtime
 //! (host_setup.rs).
 //!
 //! host_installed.rs checks what each host has set up for builds' jobs, and
@@ -823,7 +823,7 @@ fn no_simulators_dir(places: &Places) -> PathBuf {
 
 /// Whether host <name> keeps simulator devices: every host does until
 /// `builds host simulators <name> none` records that it keeps none, and this
-/// Mac always does. The steps in the simulator of an app checkout on a host
+/// Mac always does. The steps in the simulator of an app build on a host
 /// that keeps none run on this Mac (app_build.rs `DeviceCopy`).
 pub fn keeps_simulators(places: &Places, name: &str) -> Result<bool> {
     let file = no_simulators_dir(places).join(name);
@@ -875,20 +875,6 @@ impl AppRefusal {
     pub fn words(&self) -> String {
         self.fault.words(&self.said)
     }
-}
-
-/// The folders of the records `refusing_builds_of` reads, each made when
-/// missing, so a wait can watch them.
-pub fn app_refusal_dirs(places: &Places) -> Result<Vec<PathBuf>> {
-    Refused::ALL
-        .into_iter()
-        .filter(|refused| matches!(refused, Refused::AppBuilds(_)))
-        .map(|refused| {
-            let dir = refused.dir(places);
-            std::fs::create_dir_all(&dir).context(|| format!("creating {}", dir.display()))?;
-            Ok(dir)
-        })
-        .collect()
 }
 
 /// The records of hosts that refuse <lane>'s app builds
@@ -1024,8 +1010,8 @@ pub fn named(places: &Places, name: &str) -> Result<Host> {
     }
 }
 
-/// The recorded host <name>, which <entry> (an app checkout, `m1:mac-1`) is
-/// on; fails when `builds host list` has no such host.
+/// The recorded host <name>, which <entry> (a tree there, `m1:remote-side-2`)
+/// is on; fails when `builds host list` has no such host.
 pub fn remote_named(places: &Places, entry: &str, name: &str) -> Result<Host> {
     match read_remote(places)?
         .into_iter()
@@ -1395,9 +1381,7 @@ pub fn cmd_clear_xcode(tool: &Tool, args: &crate::args::Args) -> Result<()> {
         fail!("no host named {name} (`builds host list`)");
     }
     clear_refusal(&tool.places, Refused::AppBuilds(AppFault::Xcode), name)?;
-    crate::output::say(format!(
-        "mac and ios app builds use the app checkouts on host {name} again"
-    ));
+    crate::output::say(format!("mac and ios app builds run on host {name} again"));
     Ok(())
 }
 
@@ -1425,11 +1409,11 @@ pub fn cmd_simulators(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     set_keeps_simulators(&tool.places, &host.name, keeps)?;
     crate::output::say(if keeps {
         format!(
-            "host {name} keeps simulator devices and runs its app checkouts' steps in the simulator"
+            "host {name} keeps simulator devices and runs the steps of its app builds in the simulator"
         )
     } else {
         format!(
-            "host {name} keeps no simulator devices: its app checkouts' steps in the simulator run on this Mac"
+            "host {name} keeps no simulator devices: the steps of its app builds in the simulator run on this Mac"
         )
     });
     Ok(())

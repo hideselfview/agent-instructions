@@ -50,8 +50,9 @@ pub enum Kind {
     /// The dashboard's Open findings: confirmed findings wait for the fix
     /// and the review that closes them.
     Fixing,
-    /// An app build's wait in its lane's queue.
-    AppBuildQueue,
+    /// The time an app build took before its first step: its placement, its
+    /// tree and the commit gates.
+    AppBuildWait,
     /// A step of an app build.
     AppBuildStep,
     /// A commit hook run.
@@ -85,7 +86,7 @@ impl Kind {
             Kind::Review => "reviewers running",
             Kind::WaitingForSettle => "waiting for findings to be settled",
             Kind::Fixing => "fixing review findings",
-            Kind::AppBuildQueue => "app build queue",
+            Kind::AppBuildWait => "app build wait",
             Kind::AppBuildStep => "app build steps",
             Kind::Hook => "commit hooks",
             Kind::Cargo => "cargo runs",
@@ -212,10 +213,11 @@ fn runs_of(item: &Item) -> Result<Vec<RunPlaces>> {
     Ok(runs)
 }
 
-/// <host> for a checkout entry of an app build lane: the host an entry
-/// `host:name` names, else this Mac.
-fn host_of_checkout(entry: &str) -> String {
-    crate::app_remote::split(entry).map_or_else(|| LOCAL.to_string(), |(host, _)| host.to_string())
+/// The host of the worktree <tree> an app build ran in: the host a tree
+/// `host:name` names, else this Mac (app_job.rs `AppJob::tree`).
+fn host_of_tree(tree: &str) -> String {
+    tree.split_once(':')
+        .map_or_else(|| LOCAL.to_string(), |(host, _)| host.to_string())
 }
 
 /// Reads what the store recorded of item <id> at <now>.
@@ -628,8 +630,8 @@ fn read_hooks(
     Ok(())
 }
 
-/// The app builds of <repo> that built <branch> and joined their lane's
-/// queue in [<from>, <to>].
+/// The app builds of <repo> that built <branch> and started in [<from>,
+/// <to>].
 fn read_app_builds(
     db: &Connection,
     repo: &str,
@@ -660,13 +662,13 @@ fn read_app_builds(
         .sql()?;
     for row in rows {
         let (id, at, lane, checkout, wait_ms, outcome, built) = row.sql()?;
-        let host = host_of_checkout(&checkout);
+        let host = host_of_tree(&checkout);
         let built_words = built
             .as_deref()
             .map_or(String::new(), |sha| format!(" {}", short(sha)));
         card.steps.push(Step {
-            kind: Kind::AppBuildQueue,
-            name: format!("app build {lane} queue"),
+            kind: Kind::AppBuildWait,
+            name: format!("app build {lane} wait"),
             start: at,
             end: at + (wait_ms + 999) / 1000,
             host: Some(host.clone()),
@@ -695,9 +697,8 @@ fn read_app_builds(
             .sql()?;
         for step in rows {
             let (position, name, start, wall_ms, result) = step.sql()?;
-            // A step another build took over, or a stop signal ended, says
-            // nothing of the change.
-            if result != "taken over" && result != "stopped" {
+            // A step a stop signal ended says nothing of the change.
+            if result != "stopped" {
                 card.attempts.push(Attempt {
                     kind: StepKind::AppBuild,
                     name: format!("{lane} {name}"),

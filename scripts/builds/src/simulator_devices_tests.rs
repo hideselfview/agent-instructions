@@ -29,11 +29,11 @@ fn setting_the_count_rewrites_the_live_rule_and_keeps_other_lines() {
     let places = scratch.places();
     let file = places.live_rule_file();
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(&file, "checkouts-mac-2+devices-1\nset by hand\n").unwrap();
+    std::fs::write(&file, "before-2026-12-08+devices-1\nset by hand\n").unwrap();
     set_count(&places, 2).unwrap();
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
-        "checkouts-mac-2+devices-2\nset by hand\n"
+        "before-2026-12-08+devices-2\nset by hand\n"
     );
     assert_eq!(Rule::live(&places).unwrap().devices_max, 2);
 }

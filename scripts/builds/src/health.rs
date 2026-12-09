@@ -1,11 +1,10 @@
-//! The machine's health: what its worktrees, locks, build queues and
-//! processes are doing now, which the dashboard draws and `builds fix` reads
+//! The machine's health: what its worktrees and processes are doing now, which the dashboard draws and `builds fix` reads
 //! to decide which claims to release. The dashboard's daemon judges it from
 //! its readings and `builds fix` asks the daemon, or reads it itself when no
 //! daemon answers. It reads; the one thing it keeps is its own record of
 //! sccache's finished compiles.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
@@ -14,20 +13,17 @@ use crate::checkout::{Root, parallel_map};
 use crate::claim::Claim;
 use crate::design_run::{DesignCommand, DesignRun};
 use crate::fail;
-use crate::fail::{Context, Result};
-use crate::holder_run::{HolderRun, RunTimes};
+use crate::fail::Result;
 use crate::host::Host;
-use crate::lane::Lane;
 #[cfg(test)]
 use crate::lists::store::stores;
 use crate::lists::store::{Loaded, Store, load_stores};
 use crate::procs::{
-    BUILD_NAMES, BuildProcess, Place, Process, Processes, args, build_processes, cores, live_args,
-    live_place_of_process, load_average, locked_files, place_of_process,
+    BUILD_NAMES, BuildProcess, Place, Processes, build_processes, cores, live_args,
+    live_place_of_process, load_average, place_of_process,
 };
 use crate::shells::Shells;
 use crate::side_git::SideRead;
-use crate::text::minutes_since;
 use crate::tool::Tool;
 
 /// What git said of a side worktree, or what it said when the read failed.
@@ -36,9 +32,6 @@ pub type GitRead = std::result::Result<SideRead, String>;
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Health {
     pub worktrees: Vec<WorktreeHealth>,
-    pub locks: Vec<LockHealth>,
-    /// Each lane's one queue.
-    pub queues: Vec<LaneQueue>,
     /// The line that says who paused builds, when and why (pause.rs); None
     /// while builds runs.
     pub paused: Option<String>,
@@ -95,101 +88,12 @@ pub struct WorktreeHealth {
     pub landings: Vec<LandingRun>,
     /// The board comparisons that run in it.
     pub design_runs: Vec<DesignRun>,
-    /// The holder of an app lock building for this worktree in the app
-    /// checkout (`Holder::builds_for`).
-    pub app_build: Option<i32>,
-    /// Its app builds that wait in a lane's queue (`Queued::builds_for`).
-    pub in_line: Vec<InLine>,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-pub struct LockHealth {
-    pub repo: String,
-    /// The app lane the lock is for.
-    pub lane: Lane,
-    /// The app checkout (side-N) the lock is for.
-    pub checkout: String,
-    pub path: String,
-    /// False for a lock file of a checkout that left the lane's set: a build
-    /// that holds it keeps no checkout.
-    pub in_set: bool,
-    pub holder: Option<Holder>,
-}
-
-/// The one queue of a repo's lane: those waiting for whichever of the lane's
-/// locks frees first, next first.
-#[derive(Clone, Serialize, Deserialize)]
-pub struct LaneQueue {
-    pub repo: String,
-    pub lane: Lane,
-    pub queue: Vec<Queued>,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-pub struct Queued {
-    pub pid: i32,
-    pub allowed: crate::lock::Where,
-    pub minutes: i64,
-    pub command: String,
-    /// The checkout its working directory is in.
-    pub started_from: Option<String>,
-    /// The commit it builds, when it is a lane's process of a `builds
-    /// app-build` request (`app_build::lane_requested`).
-    pub commit: Option<String>,
-}
-
-/// An app build for a worktree that waits in a lane's queue: the queue's
-/// repo and lane, the waiting process, and its place in line.
-#[derive(Clone, Serialize, Deserialize)]
-pub struct InLine {
-    pub repo: String,
-    pub lane: Lane,
-    pub pid: i32,
-    /// 1 for the next to take a lock.
-    pub place: usize,
-    /// How many wait in the queue.
-    pub of: usize,
-}
-
-impl Queued {
-    /// Does it build for the worktree <label> at <git>? When it was run from
-    /// there, or it builds a commit of that worktree's own (`SideRead::owns`).
-    fn builds_for(&self, label: &str, git: &GitRead) -> bool {
-        self.started_from.as_deref() == Some(label)
-            || self
-                .commit
-                .as_deref()
-                .is_some_and(|commit| git.as_ref().is_ok_and(|git| git.owns(commit)))
-    }
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-pub struct Holder {
-    pub pid: i32,
-    pub minutes: i64,
-    pub command: String,
-    /// What it runs: its children's commands.
-    pub running: Vec<String>,
-    /// The checkout its working directory is in: for `builds lock`, the
-    /// worktree it was run from.
-    pub started_from: Option<String>,
-    /// The app checkout's HEAD while it holds the lock: the commit it builds.
-    pub app_head: Option<String>,
-    /// Does the `builds lock`, `build-app` or `app-build` process that took
-    /// the lock still run? False when only processes it started still have
-    /// the lock file open: the build is over and what is left keeps the lock.
-    pub driver_running: bool,
-    /// How long the build waited for the lock, how long it has built, and
-    /// the step it runs, from the record it keeps beside the lock
-    /// (holder_run.rs); None when the process that took the lock has kept no
-    /// record or no longer runs.
-    pub run: Option<RunTimes>,
 }
 
 /// A `builds app-build` request that runs: the process that the person or
-/// agent started. Each lane's process waits in that lane's queue and then
-/// builds in an app checkout here or on another host, and the request waits
-/// until every lane's process ends.
+/// agent started. It runs one process for each app it builds, which builds
+/// in the worktree it was run from or in a job worktree here or on another
+/// host (app_site.rs), and waits until every app's process ends.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AppBuildRun {
     pub pid: i32,
@@ -280,44 +184,6 @@ impl AppBuildRun {
     }
 }
 
-impl Holder {
-    /// Does it build for the worktree <label> at <git>? When it was run from
-    /// there, or the app checkout is at a commit of that worktree's own (one
-    /// origin/main has no copy of), as when it was run from elsewhere or its
-    /// `builds lock` was killed and a process of its build holds the lock.
-    fn builds_for(&self, label: &str, git: &GitRead) -> bool {
-        self.started_from.as_deref() == Some(label)
-            || self
-                .app_head
-                .as_deref()
-                .is_some_and(|head| git.as_ref().is_ok_and(|git| git.owns(head)))
-    }
-}
-
-/// A repo's app lock for one of a lane's app checkouts, and that checkout.
-pub struct AppLock {
-    pub repo: String,
-    pub lane: Lane,
-    /// The app checkout (side-N) the lock is for.
-    pub checkout: String,
-    /// Whether the lane's set has the checkout.
-    pub in_set: bool,
-    pub path: PathBuf,
-    /// The record its holder keeps of its run (holder_run.rs).
-    pub run_file: PathBuf,
-    /// The app checkout's top, when it is a live checkout.
-    pub app_top: Option<PathBuf>,
-}
-
-fn command_line(pid: i32) -> String {
-    let line = args(pid).unwrap_or_default().join(" ");
-    if line.chars().count() > 200 {
-        format!("{}…", line.chars().take(200).collect::<String>())
-    } else {
-        line
-    }
-}
-
 /// What the processes and sccache say now: the part of health a daemon
 /// samples while a page is open, and a command reads once.
 #[derive(Clone, Serialize, Deserialize)]
@@ -345,20 +211,16 @@ pub struct Machine {
     /// The Claude Code sessions that run (claude_sessions.rs).
     pub claude_sessions: Vec<crate::claude_sessions::Running>,
     pub shells: Shells,
-    pub locks: Vec<LockHealth>,
-    pub queues: Vec<LaneQueue>,
     /// The line that says builds is paused (pause.rs); None while it runs.
     pub paused: Option<String>,
 }
 
 /// Reads the processes now: build processes placed in <places>, the
 /// `builds cargo` runs there that use one of <hosts>, the `builds app-build`
-/// requests, agent shells, and the holders of
-/// <locks> (each repo's app.lock).
+/// requests and agent shells.
 pub fn sample(
     places: &[Place],
     hosts: &[Host],
-    locks: &[AppLock],
     machine: &crate::places::Places,
     now: i64,
 ) -> Result<Machine> {
@@ -445,180 +307,6 @@ pub fn sample(
             }
         }
     }
-    let mut held = Vec::new();
-    for AppLock {
-        repo,
-        lane,
-        checkout,
-        in_set,
-        path,
-        run_file,
-        app_top,
-    } in locks
-    {
-        if !path.is_file() {
-            continue;
-        }
-        let shown = path.display().to_string();
-        let real = std::fs::canonicalize(path).unwrap_or(path.clone());
-        // A process holds the lock when it holds a `flock` on the lock's
-        // file. A process that only has the file open, as a build does while
-        // it waits for the lock or a command does to read whether it is
-        // held, holds nothing.
-        let holds = |pid: i32| {
-            locked_files(pid)
-                .iter()
-                .any(|locked| *locked == real || locked == path)
-        };
-        // `builds lock <repo> ...`, `builds build-app <repo> ...` and
-        // `builds app-build <repo> ...`: the one that holds the lock's file
-        // holds it; the others wait in its queue.
-        let mut holding = processes
-            .list
-            .iter()
-            .filter(|p| p.name == "builds")
-            .find(|process| {
-                let locking = |argv: Vec<String>| {
-                    use crate::command::Command;
-                    let words = crate::ack::agent::without_flag(&argv);
-                    words.get(1..).and_then(Command::of).is_some_and(|parsed| {
-                        matches!(
-                            parsed.command,
-                            Command::Lock
-                                | Command::BuildApp
-                                | Command::AppBuild(crate::command::app_build::Build)
-                        ) && parsed.rest.first() == Some(&repo.as_str())
-                    })
-                };
-                args(process.pid).is_some_and(locking) && holds(process.pid)
-            });
-        // The foreground guard, an external `builds lock` command or an
-        // app-checkout reset can still hold the lock. Only scan other
-        // processes when a lock is taken.
-        let driver_running = holding.is_some();
-        if holding.is_none() {
-            match crate::flock::is_held(path) {
-                Ok(true) => holding = topmost(&processes, machine.uid, holds),
-                Ok(false) => {}
-                Err(error) => unread.push(error.text()),
-            }
-        }
-        let run = match holding.filter(|_| driver_running) {
-            None => None,
-            Some(process) => match HolderRun::read(run_file) {
-                Ok(record) => record.filter(|record| record.pid == process.pid),
-                Err(error) => {
-                    unread.push(error.text());
-                    None
-                }
-            },
-        };
-        let holder = holding.map(|process| Holder {
-            pid: process.pid,
-            minutes: minutes_since(now, process.started),
-            command: command_line(process.pid),
-            running: processes
-                .children(process.pid)
-                .map(|child| command_line(child.pid))
-                .collect(),
-            started_from: started_from(places, process.pid),
-            app_head: app_top.as_deref().and_then(head_of),
-            driver_running,
-            run: run.as_ref().map(|record| record.times(now)),
-        });
-        held.push(LockHealth {
-            repo: repo.clone(),
-            lane: *lane,
-            checkout: checkout.clone(),
-            path: shown,
-            in_set: *in_set,
-            holder,
-        });
-    }
-    let mut queues: Vec<LaneQueue> = Vec::new();
-    for AppLock {
-        repo, lane, path, ..
-    } in locks
-    {
-        if queues.iter().any(|q| q.repo == *repo && q.lane == *lane) {
-            continue;
-        }
-        // `Queue::waiting` is the tickets whose builds hold no lock.
-        let in_line = match path.parent().and_then(|locks_dir| locks_dir.parent()) {
-            Some(repo_dir) => {
-                match crate::queue::Queue::in_repo_dir(repo_dir, machine.claude_sessions(), *lane)
-                    .waiting()
-                {
-                    Ok(in_line) => in_line,
-                    Err(error) => {
-                        unread.push(format!(
-                            "{}, so health cannot tell who waits in {repo}'s {} lane",
-                            error.text(),
-                            lane.word()
-                        ));
-                        Vec::new()
-                    }
-                }
-            }
-            None => {
-                unread.push(format!(
-                    "{} has no repo folder, so health cannot tell who waits in {repo}'s {} lane",
-                    path.display(),
-                    lane.word()
-                ));
-                Vec::new()
-            }
-        };
-        let mut queue = Vec::new();
-        for (pid, allowed) in in_line {
-            let Some(process) = processes
-                .list
-                .iter()
-                .find(|p| p.pid == pid && p.name == "builds")
-            else {
-                continue;
-            };
-            let commit = match live_args(process.pid) {
-                Ok(argv) => match argv.and_then(|argv| crate::app_build::lane_requested(&argv)) {
-                    Some(Ok(commit)) => Some(commit),
-                    Some(Err(fail)) => {
-                        unread.push(format!(
-                            "process {} waits in {repo}'s {} lane with words this builds does not read ({}), so health cannot tell which commit it waits to build",
-                            process.pid,
-                            lane.word(),
-                            fail.text().lines().next().unwrap_or("")
-                        ));
-                        None
-                    }
-                    None => None,
-                },
-                Err(error) => {
-                    unread.push(format!(
-                        "{error}, so health cannot tell which commit it waits to build in {repo}'s {} lane",
-                        lane.word()
-                    ));
-                    None
-                }
-            };
-            queue.push(Queued {
-                pid: process.pid,
-                allowed,
-                minutes: minutes_since(now, process.started),
-                command: command_line(process.pid),
-                started_from: started_from(places, process.pid),
-                commit,
-            });
-        }
-        queues.push(LaneQueue {
-            repo: repo.clone(),
-            lane: *lane,
-            queue,
-        });
-    }
-    let queued: std::collections::HashSet<i32> = queues
-        .iter()
-        .flat_map(|q| q.queue.iter().map(|w| w.pid))
-        .collect();
     let claude_sessions = match crate::claude_sessions::running(
         &machine.claude_sessions(),
         &processes,
@@ -634,7 +322,6 @@ pub fn sample(
         now,
         &machine.home,
         places,
-        &queued,
         &sessions,
     );
     shells.drop_idle();
@@ -661,8 +348,6 @@ pub fn sample(
         commits: crate::procs::git_commits(&processes),
         shells,
         claude_sessions,
-        locks: held,
-        queues,
         paused,
     })
 }
@@ -670,35 +355,6 @@ pub fn sample(
 /// The label of the checkout the working directory of process <pid> is in.
 fn started_from(places: &[Place], pid: i32) -> Option<String> {
     place_of_process(places, pid).map(|at| places[at].label.clone())
-}
-
-/// Of <uid>'s processes for which <holds> is true, the oldest one whose
-/// parent doesn't hold it too: the top of the build holding a lock.
-fn topmost(processes: &Processes, uid: u32, holds: impl Fn(i32) -> bool) -> Option<&Process> {
-    let holding: Vec<&Process> = processes
-        .list
-        .iter()
-        .filter(|p| p.uid == uid && holds(p.pid))
-        .collect();
-    holding
-        .iter()
-        .filter(|p| !holding.iter().any(|q| q.pid == p.ppid))
-        .min_by_key(|p| p.started)
-        .copied()
-}
-
-/// The full sha of <top>'s HEAD.
-fn head_of(top: &Path) -> Option<String> {
-    let output = std::process::Command::new("git")
-        .arg("-C")
-        .arg(top)
-        .args(["--no-optional-locks", "rev-parse", "HEAD"])
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()?;
-    let sha = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    (output.status.success() && !sha.is_empty()).then_some(sha)
 }
 
 /// A claimed side worktree as health judges it.
@@ -712,10 +368,8 @@ pub struct Claimed {
 }
 
 /// A side worktree with no claim that holds commits missing from origin/main:
-/// work an agent left behind. Never the app checkout, which no one claims:
-/// what it has checked out is the branch an app build is building, and never
-/// a worktree an open item is kept in, whose work waits there for the item
-/// (lists/kept_work.rs).
+/// work an agent left behind. Never a worktree an open item is kept in,
+/// whose work waits there for the item (lists/kept_work.rs).
 pub struct Unclaimed {
     pub place: usize,
     pub git: GitRead,
@@ -731,7 +385,7 @@ pub struct LeftBehind {
     pub branches: Vec<crate::unlanded::LooseBranch>,
 }
 
-/// Judges the machine's worktrees, locks and queues, and the work left behind.
+/// Judges the machine's worktrees and the work left behind.
 pub fn assess(
     now: i64,
     machine: Machine,
@@ -823,30 +477,6 @@ pub fn assess(
             .expect("the claim has a start")
             // A write after this reading started is not later than the reading.
             .min(now);
-        let app_build = machine
-            .locks
-            .iter()
-            .filter_map(|lock| lock.holder.as_ref())
-            .find(|h| h.builds_for(&label, &git))
-            .map(|h| h.pid);
-        let in_line: Vec<InLine> = machine
-            .queues
-            .iter()
-            .flat_map(|queue| {
-                queue
-                    .queue
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, waiting)| waiting.builds_for(&label, &git))
-                    .map(|(at, waiting)| InLine {
-                        repo: queue.repo.clone(),
-                        lane: queue.lane,
-                        pid: waiting.pid,
-                        place: at + 1,
-                        of: queue.queue.len(),
-                    })
-            })
-            .collect();
         // A held claim is quiet on purpose: its note says why.
         let held = claim.is_held();
         let idle_for_release = !held
@@ -855,9 +485,7 @@ pub fn assess(
             && remote_runs.is_empty()
             && app_builds.is_empty()
             && landings.is_empty()
-            && design_runs.is_empty()
-            && app_build.is_none()
-            && in_line.is_empty();
+            && design_runs.is_empty();
         worktrees.push(WorktreeHealth {
             checkout: label,
             path: places[place].top.display().to_string(),
@@ -871,14 +499,10 @@ pub fn assess(
             app_builds,
             landings,
             design_runs,
-            app_build,
-            in_line,
         });
     }
     Health {
         worktrees,
-        locks: machine.locks,
-        queues: machine.queues,
         paused: machine.paused,
         leftover,
     }
@@ -908,81 +532,6 @@ pub fn places_of(roots: &[Root]) -> Vec<Place> {
         .collect()
 }
 
-/// Each repo's app lock that exists, a lane's each, with the lane's app
-/// checkout.
-pub fn locks_of(places: &crate::places::Places, roots: &[Root]) -> Result<Vec<AppLock>> {
-    let mut repos: Vec<String> = roots.iter().map(root_repo).collect();
-    repos.dedup();
-    let mut locks = Vec::new();
-    for repo in repos {
-        for lane in crate::repo_lanes::with_files(places, &repo)? {
-            let set = places.app_checkouts_of(&repo, lane)?;
-            // A lock file of a checkout that left the set stays on the volume
-            // when a build made it again after the removal, and a build that
-            // holds it is a build of a checkout the lane no longer has.
-            let mut apps: Vec<(String, bool)> = set.iter().map(|app| (app.clone(), true)).collect();
-            apps.extend(
-                lock_files_outside(places, &repo, lane, &set)?
-                    .into_iter()
-                    .map(|app| (app, false)),
-            );
-            for (app, in_set) in apps {
-                let path = places.app_lock_file(&repo, lane, &app);
-                let app_top = roots
-                    .iter()
-                    .find(|root| {
-                        root_repo(root) == repo && root.name() == app && root.live.is_some()
-                    })
-                    .map(|root| root.top.clone());
-                locks.push(AppLock {
-                    repo: repo.clone(),
-                    lane,
-                    run_file: places.app_lock_run_file(&repo, lane, &app),
-                    checkout: app,
-                    in_set,
-                    path,
-                    app_top,
-                });
-            }
-        }
-    }
-    Ok(locks)
-}
-
-/// The names of the lock files in <repo>'s <lane> locks folder that no
-/// checkout of <set> has: not a checkout's record of its run or of when its
-/// last build ended.
-fn lock_files_outside(
-    places: &crate::places::Places,
-    repo: &str,
-    lane: Lane,
-    set: &[String],
-) -> Result<Vec<String>> {
-    let dir = places.app_locks_dir(repo, lane);
-    let read = match std::fs::read_dir(&dir) {
-        Ok(read) => read,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => fail!("reading {}: {error}", dir.display()),
-    };
-    let mut names = Vec::new();
-    for entry in read {
-        let entry = entry.context(|| format!("reading {}", dir.display()))?;
-        let Ok(name) = entry.file_name().into_string() else {
-            fail!(
-                "{} has a file whose name is not text: {}",
-                dir.display(),
-                entry.path().display()
-            );
-        };
-        if !crate::places::is_app_lock_file_name(&name) || set.contains(&name) {
-            continue;
-        }
-        names.push(name);
-    }
-    names.sort();
-    Ok(names)
-}
-
 /// The agent shells that run now, read from the process list, with the junk
 /// among them that `builds fix --stop-junk` stops (`sample` leaves out idle
 /// ones).
@@ -991,7 +540,6 @@ pub(crate) fn current_shells(tool: &Tool) -> Result<Shells> {
     let machine = sample(
         &places_of(&roots),
         &crate::host::all(&tool.places)?,
-        &locks_of(&tool.places, &roots)?,
         &tool.places,
         tool.now,
     )?;
@@ -1036,13 +584,7 @@ fn read_health(
     let live: Vec<&Root> = roots.iter().filter(|root| root.live.is_some()).collect();
     let places = places_of(&roots);
     timing.done("read: roots");
-    let machine = sample(
-        &places,
-        &crate::host::all(&tool.places)?,
-        &locks_of(&tool.places, &roots)?,
-        &tool.places,
-        now,
-    )?;
+    let machine = sample(&places, &crate::host::all(&tool.places)?, &tool.places, now)?;
     timing.done("read: sample hosts");
     let mut claimed = Vec::new();
     let mut unclaimed = Vec::new();
@@ -1166,112 +708,8 @@ pub(crate) type ClaudeSessions = std::result::Result<Vec<crate::claude_sessions:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::side_git::Commit;
     use crate::side_git::SideRead;
 
-    #[test]
-    fn a_lock_file_of_a_checkout_the_lane_lacks_is_listed() {
-        let scratch = crate::testing::Scratch::new("health-lock-outside");
-        let places = scratch.places();
-        let dir = places.app_locks_dir("demo", Lane::ANDROID);
-        std::fs::create_dir_all(&dir).unwrap();
-        for name in [
-            "m1:kept",
-            "m1:kept.run",
-            "m1:gone",
-            "m1:gone.run",
-            "m1:gone.ended",
-        ] {
-            std::fs::write(dir.join(name), "").unwrap();
-        }
-        assert_eq!(
-            lock_files_outside(&places, "demo", Lane::ANDROID, &["m1:kept".to_string()]).unwrap(),
-            ["m1:gone"]
-        );
-    }
-
-    /// A lock's holder is the process that holds a `flock` on its file, not
-    /// one that has the file open: a process that only has the lock file
-    /// open, older than the holder, is not named, and the lock file of a
-    /// checkout the lane lost on another host has no holder here, though its
-    /// run record names the pid of a process here that holds another lock.
-    #[test]
-    fn a_process_that_holds_one_lock_is_not_the_holder_of_another_lock() {
-        use std::io::BufRead;
-        let scratch = crate::testing::Scratch::new("health-holder-by-lock");
-        let places = scratch.places();
-        let dir = places.app_locks_dir("demo", Lane::ANDROID);
-        std::fs::create_dir_all(&dir).unwrap();
-        let me = std::process::id() as i32;
-        let _held = crate::flock::try_lock_creating(&dir.join("m1:mine"), libc::LOCK_EX)
-            .unwrap()
-            .expect("the lock is free");
-        std::fs::write(dir.join("m1:theirs"), "").unwrap();
-        let mut child = std::process::Command::new("perl")
-            .args([
-                "-e",
-                r#"use Fcntl ":flock"; $| = 1; open(F, "<", $ARGV[0]) or die; flock(F, LOCK_EX) or die; print "held\n"; sleep 60"#,
-            ])
-            .arg(dir.join("m1:theirs"))
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut said = String::new();
-        std::io::BufReader::new(child.stdout.take().unwrap())
-            .read_line(&mut said)
-            .unwrap();
-        assert_eq!(said, "held\n");
-        // This process, older than the child, has the lock file open and
-        // holds nothing on it.
-        let _open = std::fs::File::open(dir.join("m1:theirs")).unwrap();
-        std::fs::write(dir.join("m1:gone"), "").unwrap();
-        std::fs::write(
-            dir.join("m1:gone.run"),
-            format!(r#"{{"pid":{me},"joined_at":1,"waited_ms":0,"step":null}}"#),
-        )
-        .unwrap();
-        let lock = |checkout: &str, in_set: bool| AppLock {
-            repo: "demo".to_string(),
-            lane: Lane::ANDROID,
-            checkout: checkout.to_string(),
-            in_set,
-            path: places.app_lock_file("demo", Lane::ANDROID, checkout),
-            run_file: places.app_lock_run_file("demo", Lane::ANDROID, checkout),
-            app_top: None,
-        };
-        let machine = sample(
-            &[],
-            &[],
-            &[
-                lock("m1:mine", true),
-                lock("m1:theirs", true),
-                lock("m1:gone", false),
-            ],
-            &places,
-            1_800_000_000,
-        )
-        .unwrap();
-        let holder = |checkout: &str| {
-            machine
-                .locks
-                .iter()
-                .find(|lock| lock.checkout == checkout)
-                .unwrap()
-                .holder
-                .as_ref()
-                .map(|holder| holder.pid)
-        };
-        let theirs = child.id() as i32;
-        child.kill().unwrap();
-        child.wait().unwrap();
-        assert_eq!(holder("m1:mine"), Some(me));
-        assert_eq!(holder("m1:theirs"), Some(theirs));
-        assert_eq!(holder("m1:gone"), None);
-    }
-
-    /// A claimed worktree with no change for hours whose `builds cargo` runs
-    /// cargo on another host is building there: it is not idle, and its line
-    /// names the host.
     #[test]
     fn a_quiet_worktree_whose_cargo_runs_on_another_host_is_not_idle() {
         let now = 1_800_000_000;
@@ -1294,8 +732,6 @@ mod tests {
             shells: Shells::default(),
             claude_sessions: Vec::new(),
             paused: None,
-            locks: Vec::new(),
-            queues: Vec::new(),
         };
         let place = Place {
             label: "demo/side-1".to_string(),
@@ -1326,7 +762,7 @@ mod tests {
 
     /// A claimed worktree with no change for hours is building while a
     /// `builds app-build` of its branch runs, wherever it was run from and
-    /// wherever its lanes build; an app build of another branch run from
+    /// wherever its apps build; an app build of another branch run from
     /// elsewhere leaves it idle.
     #[test]
     fn a_quiet_worktree_whose_branch_an_app_build_builds_is_not_idle() {
@@ -1352,8 +788,6 @@ mod tests {
                 shells: Shells::default(),
                 claude_sessions: Vec::new(),
                 paused: None,
-                locks: Vec::new(),
-                queues: Vec::new(),
             };
             let place = Place {
                 label: "demo/side-1".to_string(),
@@ -1407,8 +841,6 @@ mod tests {
                 shells: Shells::default(),
                 claude_sessions: Vec::new(),
                 paused: None,
-                locks: Vec::new(),
-                queues: Vec::new(),
             };
             let place = Place {
                 label: "demo/side-1".to_string(),
@@ -1455,81 +887,5 @@ mod tests {
         assert!(!running.worktrees[0].idle_for_release);
         let none = judge(Vec::new());
         assert!(none.worktrees[0].idle_for_release);
-    }
-
-    /// A claimed worktree with no change for hours is building while an app
-    /// build of one of its commits waits in a lane's queue, wherever the
-    /// build was run from, and health shows its place in line; a queued build
-    /// of another commit leaves it idle.
-    #[test]
-    fn a_quiet_worktree_whose_commit_waits_in_a_lane_queue_is_not_idle() {
-        let now = 1_800_000_000;
-        let commit = |full: &str| Commit {
-            sha: full[..7].to_string(),
-            full: full.to_string(),
-            time: now - 2 * 3600,
-            authored: now - 2 * 3600,
-            subject: "Work".to_string(),
-        };
-        let mine = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-        let queued = |pid: i32, commit: &str| Queued {
-            pid,
-            allowed: crate::lock::Where::Anywhere,
-            minutes: 3,
-            command: format!("builds app-build demo --lane android {commit}"),
-            started_from: Some("demo/main".to_string()),
-            commit: Some(commit.to_string()),
-        };
-        let judge = |queue: Vec<Queued>| {
-            let machine = Machine {
-                at: now,
-                load: [1.0; 3],
-                cores: 8,
-                builds: Vec::new(),
-                remote_runs: Vec::new(),
-                app_builds: Vec::new(),
-                landings: Vec::new(),
-                design_runs: Vec::new(),
-                unread: Vec::new(),
-                commits: Default::default(),
-                shells: Shells::default(),
-                claude_sessions: Vec::new(),
-                paused: None,
-                locks: Vec::new(),
-                queues: vec![LaneQueue {
-                    repo: "demo".to_string(),
-                    lane: Lane::ANDROID,
-                    queue,
-                }],
-            };
-            let place = Place {
-                label: "demo/side-1".to_string(),
-                repo: "demo".to_string(),
-                top: PathBuf::from("/demo-worktrees/side-1"),
-                root: PathBuf::from("/volume/demo/side-1"),
-            };
-            let claimed = Claimed {
-                place: 0,
-                claim: Claim {
-                    who: "agent 1".to_string(),
-                    since: now - 5 * 3600,
-                    note: None,
-                },
-                branch: Some("work".to_string()),
-                git: Ok(SideRead {
-                    head: Some(commit(mine)),
-                    ahead: vec![commit(mine)],
-                    main: "0".repeat(40),
-                    uncommitted: 0,
-                    last_write: None,
-                }),
-                noted_at: 0,
-            };
-            assess(now, machine, &[place], vec![claimed], LeftBehind::default())
-        };
-        let other = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-        let waiting = judge(vec![queued(61, other), queued(62, mine)]);
-        assert!(!waiting.worktrees[0].idle_for_release);
-        assert!(judge(vec![queued(61, other)]).worktrees[0].idle_for_release);
     }
 }

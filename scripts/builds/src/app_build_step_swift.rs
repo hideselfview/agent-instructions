@@ -17,7 +17,7 @@ use rusqlite::{Transaction, params};
 use crate::app_timing::StepRecord;
 use crate::db::Sql;
 use crate::fail::Result;
-use crate::lock::EachLine;
+use crate::group_run::EachLine;
 
 /// The files one target compiled in a step.
 #[derive(Clone, Debug, PartialEq, Eq)]

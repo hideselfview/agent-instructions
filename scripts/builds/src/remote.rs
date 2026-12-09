@@ -783,15 +783,16 @@ echo "worktree=$wt""#,
 
 /// Claims the job worktree <pinned> of this Mac's clone of <repo>, or the
 /// first free `<pinned>.<n>`, for a new job, with <sha> checked out and its
-/// build folders linked without the repo's preparing (`claim_script`), and
-/// returns the worktree and the job's id, which `release_here` takes. The
-/// clone holds every commit of this Mac's checkouts, so nothing is sent.
+/// build folders linked, with the repo's preparing as <prepare> says
+/// (`claim_script`), and returns the worktree and the job's id, which
+/// `release_here` takes. The clone holds every commit of this Mac's
+/// checkouts, so nothing is sent.
 pub fn claim_here(
     places: &Places,
     ssh: &Ssh,
-    repo: &str,
-    pinned: &str,
+    (repo, pinned): (&str, &str),
     sha: &str,
+    prepare: Prepare,
 ) -> Result<(String, String)> {
     let host = Host::local();
     let id = job_id();
@@ -801,15 +802,7 @@ pub fn claim_here(
         host: &host,
     }
     .capture(
-        &claim_script(
-            &host,
-            repo,
-            pinned,
-            sha,
-            &id,
-            &Holders::read()?,
-            Prepare::No,
-        ),
+        &claim_script(&host, repo, pinned, sha, &id, &Holders::read()?, prepare),
         "claiming a worktree",
     )?;
     Ok((worktree_in(&claimed)?, id))
@@ -1213,13 +1206,85 @@ pub enum Start<'a> {
     Refused(String),
 }
 
-/// Installs on <host> the toolchain the commit pins when it lacks it
+/// A job worktree that `claim_on` claimed on a host: its folder there and
+/// the id of the job whose claim and ref hold it.
+pub struct Claimed {
+    pub worktree: String,
+    pub id: String,
+}
+
+/// Installs on <host> the toolchain <sha> pins when it lacks it
 /// (`rust_toolchain::ensure_on`), copies there this Mac's builds of the
-/// checkout's tools for a job that prepares its worktree, sends the commit
-/// and claims a worktree there. A failure on this Mac (making the commit,
-/// starting git or ssh) is an error, and so is a failed install on the host;
-/// any other failure of the host is `Start::Refused`, except on this Mac,
-/// which never refuses its own jobs. Whatever the job left on the host when it did not start is removed.
+/// checkout <source>'s tools for a job of its working tree that prepares its
+/// worktree (<working>), sends <sha> and claims the job worktree of <source>
+/// there (`pinned_name`, `claim_script`), and returns the claim. The outer
+/// error is this Mac's (making the commit, starting git or ssh, a failed
+/// install on the host); the inner one says what the host refused. Whatever
+/// the job left on the host when it did not start is removed. A movable
+/// cargo run (`start_job`) and an app build on a host (app_remote.rs) both
+/// reach a host this way.
+pub fn claim_on(
+    places: &Places,
+    ssh: &Ssh,
+    host: &Host,
+    source: &Path,
+    (repo, sha): (&str, &str),
+    (prepare, working): (Prepare, bool),
+) -> Result<std::result::Result<Claimed, String>> {
+    let pinned = pinned_name(source)?;
+    let id = job_id();
+    let transport = Transport { places, ssh, host };
+    let started = (|| -> Result<std::result::Result<String, String>> {
+        if let Some(toolchain) = crate::rust_toolchain::at_commit(source, sha)?
+            && let OnHost::Unreachable(said) =
+                crate::rust_toolchain::ensure_on(&transport, &toolchain)?
+        {
+            return Ok(Err(said));
+        }
+        // A hook check copies no tool: `builds setup` copies this Mac's
+        // builds to every host. Only the checkout's own files have this
+        // Mac's key.
+        if prepare == Prepare::Yes && working && !crate::manifest::built_tools(source)?.is_empty() {
+            // Each tool's key runs the checkout's toolchain on this Mac.
+            crate::rust_toolchain::ensure_in(places, ssh.system(), source, source)?;
+            crate::built_tools::send_to(places, ssh, host, source);
+        }
+        if let Err(said) = transport.push(source, repo, sha, &id)? {
+            return Ok(Err(said));
+        }
+        let claimed = match transport.ask(
+            &claim_script(host, repo, &pinned, sha, &id, &Holders::read()?, prepare),
+            "claiming a worktree",
+        )? {
+            Ok(claimed) => claimed,
+            Err(said) => return Ok(Err(said)),
+        };
+        Ok(worktree_in(&claimed).map_err(|error| format!("host {}: {}", host.name, error.text())))
+    })();
+    let release = || {
+        if let Err(release) = transport.capture(
+            &release_script(repo, None, &id),
+            "removing the job's ref and claim",
+        ) {
+            note(release.text());
+        }
+    };
+    match started {
+        Ok(Ok(worktree)) => Ok(Ok(Claimed { worktree, id })),
+        Ok(Err(said)) => {
+            release();
+            Ok(Err(said))
+        }
+        Err(error) => {
+            release();
+            Err(error)
+        }
+    }
+}
+
+/// Claims a worktree for <request> on <host> (`claim_on`). A failure of the
+/// host is `Start::Refused`, recorded as refusing jobs, except on this Mac,
+/// which never refuses its own jobs.
 pub fn start_job<'a>(
     places: &'a Places,
     ssh: &'a Ssh,
@@ -1233,59 +1298,15 @@ pub fn start_job<'a>(
         &format!("a job of {}", request.repo),
     )?;
     let sha = commit_of(source, &request.what)?;
-    let pinned = pinned_name(source)?;
-    let id = job_id();
-    let transport = Transport { places, ssh, host };
-    // The outer error is this Mac's; the inner one is the host's.
-    let started = (|| -> Result<std::result::Result<String, String>> {
-        if let Some(toolchain) = crate::rust_toolchain::at_commit(source, &sha)?
-            && let OnHost::Unreachable(said) =
-                crate::rust_toolchain::ensure_on(&transport, &toolchain)?
-        {
-            return Ok(Err(said));
-        }
-        // A hook check copies no tool: `builds setup` copies this Mac's
-        // builds to every host. Only the checkout's own files have this
-        // Mac's key.
-        if request.prepare == Prepare::Yes
-            && request.what == What::Working
-            && !crate::manifest::built_tools(source)?.is_empty()
-        {
-            // Each tool's key runs the checkout's toolchain on this Mac.
-            crate::rust_toolchain::ensure_in(places, ssh.system(), source, source)?;
-            crate::built_tools::send_to(places, ssh, host, source);
-        }
-        if let Err(said) = transport.push(source, &request.repo, &sha, &id)? {
-            return Ok(Err(said));
-        }
-        let claimed = match transport.ask(
-            &claim_script(
-                host,
-                &request.repo,
-                &pinned,
-                &sha,
-                &id,
-                &Holders::read()?,
-                request.prepare,
-            ),
-            "claiming a worktree",
-        )? {
-            Ok(claimed) => claimed,
-            Err(said) => return Ok(Err(said)),
-        };
-        Ok(worktree_in(&claimed).map_err(|error| format!("host {}: {}", host.name, error.text())))
-    })();
-    // Whatever the job left on the host when it did not start.
-    let release = || {
-        if let Err(release) = transport.capture(
-            &release_script(&request.repo, None, &id),
-            "removing the job's ref and claim",
-        ) {
-            note(release.text());
-        }
-    };
-    let said = match started {
-        Ok(Ok(worktree)) => {
+    let said = match claim_on(
+        places,
+        ssh,
+        host,
+        source,
+        (&request.repo, &sha),
+        (request.prepare, request.what == What::Working),
+    )? {
+        Ok(Claimed { worktree, id }) => {
             return Ok(Start::Started(Box::new(Job {
                 places,
                 ssh,
@@ -1297,13 +1318,8 @@ pub fn start_job<'a>(
                 _awake: awake,
             })));
         }
-        Ok(Err(said)) => said,
-        Err(error) => {
-            release();
-            return Err(error);
-        }
+        Err(said) => said,
     };
-    release();
     if host.target.is_none() {
         fail!("{said}");
     }
@@ -1538,11 +1554,10 @@ pub fn run_picked(
 
 /// `builds remote step <host> <worktree> -- <command>...`: runs the command in
 /// <worktree> on the host, which is a folder there that already holds the
-/// files to run on (an app checkout, set up by `app_remote`), and passes its
+/// files to run on (a job worktree that `app_remote` claimed), and passes its
 /// output back. A stop signal stops the command on the host. `builds
-/// app-build` runs each step of a lane on a host through this, so its time
-/// limit and its takeover stop the step on the host the way they stop one
-/// here.
+/// app-build` runs each step of an app on a host through this, so its time
+/// limit stops the step on the host the way it stops one here.
 pub fn cmd_step(tool: &Tool, ssh: &Ssh, args: &crate::args::Args) -> Result<()> {
     let [name, worktree, _dashes, command @ ..] = args.positional() else {
         fail!(

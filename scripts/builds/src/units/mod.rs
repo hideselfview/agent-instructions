@@ -226,7 +226,7 @@ pub fn hold_guard(
 }
 
 /// `hold_guard` for the checkout <name> of <repo>, which a caller that has no
-/// `Checkout` names (a build holding an app checkout); None when the
+/// `Checkout` names (an app build in a tree); None when the
 /// checkout has no build root.
 pub fn hold_guard_of(
     places: &crate::places::Places,

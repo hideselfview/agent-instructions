@@ -1,8 +1,8 @@
 //! The record of every pre-commit hook run: `builds checks run` writes one
 //! run, with its staged files and every check, to `builds.sqlite` in the
 //! project's store folder (the schema is hook_stats.sql), and this Mac's load
-//! when each check started (hook_check_starts.sql). `builds checks stats` and
-//! the dashboard read it back, each check with where it ran: on the host of
+//! when each check started (hook_check_starts.sql). `builds checks stats`
+//! reads it back, each check with where it ran: on the host of
 //! the `builds cargo` run it started (cargo_run.rs), else on this Mac; the
 //! figures are SQL queries over the rows, never stored.
 //!
@@ -23,19 +23,16 @@
 //! what a change did to the hook's times is exact (hook_impact.rs): a run has
 //! a change when its base contains it. The figures also carry, per check, the
 //! trend of its latest runs against the ones before them, and the check sets
-//! whose newest run went over the hook's time limit (`LIMIT_MS`), which the
-//! dashboard shows among the things needing action.
+//! whose newest run went over the hook's time limit (`LIMIT_MS`).
 
 use std::path::Path;
 
 use rusqlite::{Connection, params};
 
-use crate::app_timing::RepoDatabases;
 use crate::checks::Kind;
 use crate::fail;
 use crate::fail::{Context, Result};
 use crate::host::Load;
-use crate::lists::store::Store;
 use crate::step_failure::{RunResult, StepFailure};
 use crate::text::plural;
 
@@ -923,128 +920,6 @@ fn handed_of(run: &Run) -> (u32, u32) {
             .max()
             .unwrap_or(0),
     )
-}
-
-/// The dashboard's panels count the runs of the last 12 hours.
-pub const DASHBOARD_WINDOW_SECONDS: i64 = 12 * 60 * 60;
-
-/// What the dashboard's page reads of the hook runs, as the `hooks` event and
-/// `/api/hooks` carry it: each project with a store, or why the stores'
-/// folder can't be listed.
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(untagged, deny_unknown_fields)]
-pub enum Hooks {
-    Read { projects: Vec<HookProject> },
-    Failed { error: String },
-}
-
-/// One project's app build figures, or why they can't be read.
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct HookProject {
-    pub project: String,
-    pub app_builds: crate::app_timing::AppBuilds,
-}
-
-/// The repos of each of <stores> with the databases that record their app
-/// builds, those of every store that holds the repo: one list for each store.
-/// When the repos of any store can't be read, that store may hold any repo, so
-/// every store's list is why it can't be read.
-fn app_build_databases(stores: &[Store]) -> Vec<std::result::Result<Vec<RepoDatabases>, String>> {
-    let held = stores
-        .iter()
-        .map(|store| match store.repos() {
-            Ok(repos) => Ok((store.database(), repos)),
-            Err(error) => Err(format!(
-                "reading the repos of project {}: {}",
-                store.project,
-                error.text()
-            )),
-        })
-        .collect::<std::result::Result<Vec<_>, String>>();
-    let held = match held {
-        Ok(held) => held,
-        Err(error) => return stores.iter().map(|_| Err(error.clone())).collect(),
-    };
-    held.iter()
-        .map(|(_, repos)| {
-            let mut repos = repos.clone();
-            repos.sort();
-            Ok(repos
-                .into_iter()
-                .map(|repo| {
-                    let paths = held
-                        .iter()
-                        .filter(|(_, own)| own.contains(&repo))
-                        .map(|(path, _)| path.clone())
-                        .collect();
-                    RepoDatabases { repo, paths }
-                })
-                .collect())
-        })
-        .collect()
-}
-
-/// The dashboard's figures for one project as of <now>; its app builds'
-/// figures read <app_builds> (`app_build_databases`).
-fn project_json(
-    project: &str,
-    app_builds: std::result::Result<Vec<RepoDatabases>, String>,
-    now: i64,
-) -> HookProject {
-    HookProject {
-        project: project.to_string(),
-        app_builds: match app_builds {
-            Ok(repos) => crate::app_timing::dashboard_figures(&repos, now),
-            Err(error) => crate::app_timing::AppBuilds::Failed { error },
-        },
-    }
-}
-
-/// What tells whether the records `dashboard_json_at` reads changed: in each
-/// store, by project, the last row of the app builds' runs (each run's other
-/// rows come in the same write). That table only ever takes new rows. Err when
-/// the stores cannot be listed or a database cannot be read.
-pub type DashboardMark = std::result::Result<Vec<(String, Option<i64>)>, String>;
-
-/// The `DashboardMark` of the stores now.
-pub fn dashboard_mark(places: &crate::places::Places) -> DashboardMark {
-    let stores = crate::lists::store::stores(places).map_err(|error| error.text())?;
-    stores
-        .iter()
-        .map(|store| {
-            let path = store.database();
-            let last = match open_for_reading(&path).map_err(|error| error.text())? {
-                None => None,
-                Some(conn) => conn
-                    .query_row("SELECT MAX(rowid) FROM app_build_runs", [], |row| {
-                        row.get(0)
-                    })
-                    .map_err(|error| format!("reading {}: {error}", path.display()))?,
-            };
-            Ok((store.project.clone(), last))
-        })
-        .collect()
-}
-
-/// The dashboard's app build figures for every project with a store, as JSON:
-/// `{"projects": [...]}`, or `{"error"}` when the stores' folder can't be
-/// listed, as of <now> (seconds since 1970): only runs that started in the 12
-/// hours before it count.
-pub fn dashboard_json_at(places: &crate::places::Places, now: i64) -> String {
-    let hooks = match crate::lists::store::stores(places) {
-        Ok(stores) => Hooks::Read {
-            projects: stores
-                .iter()
-                .zip(app_build_databases(&stores))
-                .map(|(store, app_builds)| project_json(&store.project, app_builds, now))
-                .collect(),
-        },
-        Err(error) => Hooks::Failed {
-            error: error.text(),
-        },
-    };
-    serde_json::to_string(&hooks).expect("the hooks serialize")
 }
 
 /// Every run recorded for <repo>, newest first, whether or not it passed: for

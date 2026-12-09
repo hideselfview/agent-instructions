@@ -25,8 +25,9 @@ pub enum Kind {
     /// A `builds cargo test` or `builds cargo nextest` run that no hook check
     /// started.
     TestRun,
-    /// An app build run's wait in its lane's queue.
-    AppBuildQueue,
+    /// The time an app build run took before its first step: its
+    /// placement, its tree and the commit gates.
+    AppBuildWait,
     /// A step of an app build run, its test lines and shots runs included.
     AppBuildStep,
 }
@@ -36,7 +37,7 @@ impl Kind {
         match self {
             Kind::Hook => "commit hook",
             Kind::TestRun => "test run",
-            Kind::AppBuildQueue => "app build queue",
+            Kind::AppBuildWait => "app build wait",
             Kind::AppBuildStep => "app build step",
         }
     }

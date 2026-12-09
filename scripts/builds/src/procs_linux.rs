@@ -241,32 +241,6 @@ pub fn tree_cpu(pid: i32) -> Option<f64> {
 /// /proc/<pid>/fd that leads to a path, not to a socket, pipe or other
 /// kernel object.
 pub fn open_files(pid: i32) -> Vec<PathBuf> {
-    files(pid, false)
-}
-
-/// The paths of the files <pid> holds a `flock` on: each descriptor whose
-/// /proc/<pid>/fdinfo entry lists a lock, which the kernel lists for the
-/// open file description that holds it, not for a process that waits.
-pub fn locked_files(pid: i32) -> Vec<PathBuf> {
-    files(pid, true)
-}
-
-/// <read>'s value, or None when the process or descriptor it reads has
-/// ended (`exited`); a failure for another reason says why on stderr.
-fn unless_ended<T>(read: std::io::Result<T>, what: &str) -> Option<T> {
-    match read {
-        Ok(value) => Some(value),
-        Err(error) if exited(&error) => None,
-        Err(error) => {
-            crate::output::note(format!("reading {what}: {error}"));
-            None
-        }
-    }
-}
-
-/// The paths of <pid>'s open files, only those that hold a lock when
-/// <locked>.
-fn files(pid: i32, locked: bool) -> Vec<PathBuf> {
     let Some(entries) = unless_ended(
         std::fs::read_dir(format!("/proc/{pid}/fd")),
         &format!("/proc/{pid}/fd"),
@@ -285,26 +259,24 @@ fn files(pid: i32, locked: bool) -> Vec<PathBuf> {
         ) else {
             continue;
         };
-        if !path.is_absolute() || !path.exists() {
-            continue;
+        if path.is_absolute() && path.exists() {
+            paths.push(path);
         }
-        if locked {
-            let Some(info) = unless_ended(
-                std::fs::read_to_string(format!("/proc/{pid}/fdinfo/{fd}")),
-                &format!("/proc/{pid}/fdinfo/{fd}"),
-            ) else {
-                continue;
-            };
-            if !info
-                .lines()
-                .any(|line| line.starts_with("lock:") && line.contains("FLOCK"))
-            {
-                continue;
-            }
-        }
-        paths.push(path);
     }
     paths
+}
+
+/// <read>'s value, or None when the process or descriptor it reads has
+/// ended (`exited`); a failure for another reason says why on stderr.
+fn unless_ended<T>(read: std::io::Result<T>, what: &str) -> Option<T> {
+    match read {
+        Ok(value) => Some(value),
+        Err(error) if exited(&error) => None,
+        Err(error) => {
+            crate::output::note(format!("reading {what}: {error}"));
+            None
+        }
+    }
 }
 
 pub fn output_paths(pid: i32) -> impl Iterator<Item = PathBuf> {

@@ -99,8 +99,6 @@ fn worktree_pids(tree: &WorktreeHealth) -> impl Iterator<Item = i32> + '_ {
         .map(|run| run.pid)
         .chain(tree.remote_runs.iter().map(|run| run.pid))
         .chain(tree.branch_runs().map(|(_, pid)| pid))
-        .chain(tree.app_build)
-        .chain(tree.in_line.iter().map(|run| run.pid))
 }
 
 /// Adds a node for each worktree of <health>: its own time, the time of the
@@ -156,7 +154,7 @@ fn command_kind(row: &Row) -> Option<&'static str> {
     let parsed = Command::of(&words)?;
     let command = parsed.command;
     match command {
-        AppBuild(_) | BuildApp | Lock => Some("app build"),
+        AppBuild(_) | BuildApp => Some("app build"),
         Land => Some("landing"),
         Install => Some("install"),
         Review(review::Wait) => Some("review wait"),
@@ -209,23 +207,7 @@ fn process_work(
     health: &Health,
     scanned: &Scanned,
 ) -> BTreeMap<String, Vec<Key>> {
-    let assigned: BTreeSet<_> = health
-        .worktrees
-        .iter()
-        .flat_map(worktree_pids)
-        .chain(
-            health
-                .locks
-                .iter()
-                .filter_map(|lock| lock.holder.as_ref().map(|h| h.pid)),
-        )
-        .chain(
-            health
-                .queues
-                .iter()
-                .flat_map(|q| q.queue.iter().map(|entry| entry.pid)),
-        )
-        .collect();
+    let assigned: BTreeSet<_> = health.worktrees.iter().flat_map(worktree_pids).collect();
     let mut owned: BTreeMap<String, Vec<Key>> = BTreeMap::new();
     for (host, scan) in &scanned.scans {
         let Ok(scan) = scan else { continue };
@@ -324,34 +306,6 @@ fn process_work(
     owned
 }
 
-/// Moves each app lock guard under its parent, and sets the time of a process
-/// that holds an app lock to the time its run moved.
-fn lock_holders(graph: &mut WorkGraph, health: &Health, scanned: &Scanned) {
-    if let Some((_, Ok(local))) = scanned.scans.iter().find(|(host, _)| host.target.is_none()) {
-        for row in &local.rows {
-            // The guard holds an app build's lock for the life of its parent
-            // and does nothing else, so it moves when its parent moves.
-            if program(row) == "builds"
-                && arguments(row) == [crate::app_lock_guard::COMMAND]
-                && let Some(work) = graph.get_mut(&Key::local(row.pid))
-            {
-                work.doing.insert(Key::local(row.ppid));
-                if let Some(parent) = graph.get_mut(&Key::local(row.ppid)) {
-                    parent.doing.remove(&Key::local(row.pid));
-                }
-            }
-        }
-    }
-    for lock in &health.locks {
-        if let Some(holder) = &lock.holder
-            && let Some(work) = graph.get_mut(&Key::local(holder.pid))
-            && let Some(run) = &holder.run
-        {
-            work.moved_at = work.moved_at.max(Some(run.moved_at));
-        }
-    }
-}
-
 /// Progress that the fixes read from the stores.
 #[derive(Default)]
 pub struct Progress(BTreeMap<String, std::result::Result<Arc<ProjectProgress>, String>>);
@@ -424,7 +378,6 @@ pub fn append(
     let has_progress = progress.as_ref().is_ok_and(Progress::complete);
     let progress = progress.as_ref().ok();
     let owned = process_work(&mut graph, health, scanned);
-    lock_holders(&mut graph, health, scanned);
     worktrees(&mut graph, health, &owned, progress);
     let times = graph.times();
     let local_scan = scanned

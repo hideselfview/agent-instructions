@@ -217,11 +217,7 @@ impl crate::command::Command {
             | Main(main_sync::Sync)
             | Cargo
             | Run
-            | Lock
             | Simulator
-            | Queue
-            | Takeover
-            | AppClone
             | Toolchain
             | Prune
             | Cleanup
@@ -254,7 +250,6 @@ impl crate::command::Command {
                 | shots::Checker,
             )
             | Web(web::Picture)
-            | AppCheckout(app_checkout::Add | app_checkout::Remove | app_checkout::Reset)
             | Host(
                 host::Add
                 | host::Setup

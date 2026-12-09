@@ -289,17 +289,13 @@ pub fn cmd_join(places: &crate::places::Places, args: &crate::args::Args) -> Res
     let Ok(started_ms) = started.parse() else {
         fail!("--started is {started:?}, not milliseconds since 1970");
     };
-    crate::lock::end_on_stop_signals();
+    crate::group_run::end_on_stop_signals();
     let joined = Joined::join(&places.token_pool, started_ms, args.require("what")?)?;
     let mut start = std::process::Command::new(&command[0]);
     start.args(&command[1..]).envs(joined.variables());
-    let ran = crate::lock::run_in_group(start, &command[0]);
+    let ran = crate::group_run::run_in_group(start, &command[0]);
     drop(joined);
-    match ran {
-        Ok(crate::lock::Ran::Finished) => Ok(()),
-        Ok(crate::lock::Ran::Stopped) => fail!("{} was stopped for a takeover", command[0]),
-        Err(error) => Err(error),
-    }
+    ran
 }
 
 #[cfg(test)]

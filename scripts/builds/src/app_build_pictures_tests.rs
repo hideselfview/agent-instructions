@@ -5,7 +5,7 @@ fn a_base_lane_holds_cached_pictures_before_and_between_comparisons() {
     let scratch = Scratch::new("base-lane-picture-lock");
     let places = scratch.places();
     let held = held_in(&scratch);
-    let top = scratch.dir.join("repo");
+    let top = places.home.join("dev/demo");
     shots_repo(&top);
     let checker = scratch.dir.join("checker");
     let config_text = format!(
@@ -21,6 +21,8 @@ fn a_base_lane_holds_cached_pictures_before_and_between_comparisons() {
     .unwrap();
     crate::testing::git(&top, &["add", CONFIG, ".gitignore", "app"]);
     crate::testing::git(&top, &["commit", "-qm", "Declare two shots"]);
+    // The merge base is on origin/main, as every merge base is.
+    crate::testing::git(&top, &["fetch", "-q", "origin"]);
     let base = resolve(&top, "HEAD").unwrap();
     crate::testing::git(&top, &["checkout", "-qb", "change"]);
     crate::testing::git(&top, &["commit", "--allow-empty", "-qm", "Branch change"]);
@@ -77,8 +79,13 @@ esac"#,
         .clone()
         .map(|prefix| Pick::Shots(Lane::MAC, prefix));
     let needs = ["macos".to_string()];
+    scratch.stand_in_xcode();
+    let ssh = scratch.ssh();
+    let changed = crate::roots::Changed::default();
     let build = LaneBuild {
         places: &places,
+        ssh: &ssh,
+        changed: &changed,
         repo: "demo",
         lane: Lane::MAC,
         request: LaneRequest {
@@ -95,7 +102,6 @@ esac"#,
             reused_shots: &[],
             needs_only: true,
             fresh: false,
-            owner: None,
         },
         programs: &programs,
         source: top.clone(),
@@ -110,12 +116,10 @@ esac"#,
         prefixes: prefixes.to_vec(),
         windowed: Vec::new(),
     };
-    let mut site = Site::Local(
-        top,
-        scratch.dir.join("no.xcconfig"),
-        held.checkout_lock(),
-        scratch.system(),
-    );
+    // The build's tree is this Mac's job worktree of the repo, which
+    // builds switches to the merge base.
+    crate::testing::host_builds(&places.home, "exit 0");
+    let mut site = Site::job_here(&places, &ssh, ("demo", &top), &head, &changed).unwrap();
     let mut timing = Timing::start();
 
     let (result, made) = build

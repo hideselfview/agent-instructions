@@ -6,7 +6,6 @@
 //! `.checkout` file names the checkout it belongs to; a root whose checkout is
 //! gone, or is no longer that worktree, is gone too and prune deletes it.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -14,7 +13,6 @@ use boards::{git, git_text};
 
 use crate::fail;
 use crate::fail::{Context, Result};
-use crate::lane::Lane;
 use crate::places::Places;
 use crate::text::sort_collated;
 
@@ -74,10 +72,6 @@ pub fn git_local_env_vars() -> Result<Vec<String>> {
     let listed = git_text(&mut command, "list its local variables")?;
     Ok(listed.split_whitespace().map(str::to_string).collect())
 }
-
-/// The name of the file in a host's app checkout's git dir that names its
-/// lane (`Checkout::app_lane_file`).
-pub const APP_LANE_FILE: &str = "builds-app-lane";
 
 /// A git checkout: the main checkout or one of its worktrees.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -216,47 +210,6 @@ impl Checkout {
         places.checkout_root(self.repo(), self.name())
     }
 
-    /// The file in a host's app checkout's own git dir that names the lane it
-    /// is an app checkout of (`app_lane`), so the mark goes when the worktree
-    /// does.
-    pub fn app_lane_file(&self) -> PathBuf {
-        self.git_dir.join(APP_LANE_FILE)
-    }
-
-    /// The lane this is its repo's app checkout of, if it is one (main keeps
-    /// its builds warm too, but is not one). This Mac's lanes' sets name its
-    /// app checkouts (`Places::app_lane_of`). A host has no sets: they stay on
-    /// the Mac that sends the host its builds, which names the host's
-    /// checkouts there as <host>:<name>. So the script that makes or switches
-    /// an app checkout on a host writes its lane to `app_lane_file`, and a
-    /// host reads that.
-    pub fn app_lane(&self, places: &Places) -> Result<Option<Lane>> {
-        AppLanes::new(places).of(self)
-    }
-
-    /// `app_lane` on a host, from `app_lane_file`.
-    fn app_lane_written(&self, places: &Places) -> Result<Option<Lane>> {
-        let file = self.app_lane_file();
-        match std::fs::read_to_string(&file) {
-            Ok(text) => match crate::repo_lanes::parse(places, &self.repo(), text.trim()) {
-                Ok(lane) => Ok(Some(lane)),
-                Err(error) => fail!("{} holds {text:?}: {}", file.display(), error.text()),
-            },
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(error) => fail!("reading {}: {error}", file.display()),
-        }
-    }
-
-    /// Does this checkout keep its builds warm, as main and the app checkouts
-    /// do? The person installs from main and tests agents' app builds in the
-    /// app checkouts. The free-space floor never deletes their folders (an
-    /// app checkout's folders of the other lane excepted, see
-    /// `BuildDir::is_app_in`), and `prune --idle` leaves them unless
-    /// --include-warm; the caps still apply to them.
-    pub fn keeps_warm(&self, places: &Places) -> Result<bool> {
-        Ok(self.is_main() || self.app_lane(places)?.is_some())
-    }
-
     /// A claim is a file in the worktree's own git dir, so it goes when the
     /// worktree does.
     pub fn claim_file(&self) -> PathBuf {
@@ -320,8 +273,7 @@ impl Checkout {
 }
 
 /// Is <name> a side worktree's: `side-N`? A checkout's name says which kind
-/// it is: no app checkout takes such a name
-/// (`lane::require_app_checkout_name`).
+/// it is.
 pub fn is_side_name(name: &str) -> bool {
     name.strip_prefix("side-")
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
@@ -415,79 +367,6 @@ impl Root {
 
     pub fn name(&self) -> String {
         file_name(&self.path)
-    }
-
-    /// Is this the root of a live checkout that keeps its builds warm
-    /// (`Checkout::keeps_warm`)? A gone checkout keeps nothing warm.
-    pub fn keeps_warm(&self, places: &Places) -> Result<bool> {
-        match &self.live {
-            Some(checkout) => checkout.keeps_warm(places),
-            None => Ok(false),
-        }
-    }
-
-    /// The lane this root's live checkout is an app checkout of
-    /// (`Checkout::app_lane`); None for a gone checkout.
-    pub fn app_lane(&self, places: &Places) -> Result<Option<Lane>> {
-        match &self.live {
-            Some(checkout) => checkout.app_lane(places),
-            None => Ok(None),
-        }
-    }
-
-    /// Is this an app checkout of either lane?
-    pub fn is_app_checkout(&self, places: &Places) -> Result<bool> {
-        Ok(self.app_lane(places)?.is_some())
-    }
-}
-
-/// The lanes of many checkouts (`Checkout::app_lane`), reading whether this
-/// is a host, and each repo's sets of app checkouts, once for all of them.
-pub struct AppLanes<'a> {
-    places: &'a Places,
-    host: Option<bool>,
-    /// Each repo's lanes with the app checkouts of each, by repo.
-    sets: HashMap<String, Vec<(Lane, Vec<String>)>>,
-}
-
-impl<'a> AppLanes<'a> {
-    pub fn new(places: &'a Places) -> AppLanes<'a> {
-        AppLanes {
-            places,
-            host: None,
-            sets: HashMap::new(),
-        }
-    }
-
-    /// The lane <checkout> is an app checkout of (`Checkout::app_lane`).
-    pub fn of(&mut self, checkout: &Checkout) -> Result<Option<Lane>> {
-        if checkout.is_main() {
-            return Ok(None);
-        }
-        let host = match self.host {
-            Some(host) => host,
-            None => *self.host.insert(self.places.is_host()?),
-        };
-        if host {
-            return checkout.app_lane_written(self.places);
-        }
-        self.in_sets(&checkout.repo(), &checkout.name())
-    }
-
-    /// The lane whose set of <repo>'s app checkouts on this Mac names
-    /// <entry> (`Places::app_lane_of`).
-    pub fn in_sets(&mut self, repo: &str, entry: &str) -> Result<Option<Lane>> {
-        if !self.sets.contains_key(repo) {
-            let mut sets = Vec::new();
-            for lane in crate::repo_lanes::with_files(self.places, repo)? {
-                sets.push((lane, self.places.app_checkouts_of(repo, lane)?));
-            }
-            self.sets.insert(repo.to_string(), sets);
-        }
-        Ok(self.sets[repo]
-            .iter()
-            .find(|(_, set)| set.iter().any(|name| name == entry))
-            .map(|(lane, _)| *lane))
     }
 }
 

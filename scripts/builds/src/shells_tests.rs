@@ -53,14 +53,7 @@ fn child(pid: i32, parent: &Entry, cpu: f64, argv: &[&str]) -> Entry {
 }
 
 fn judge_all(entries: &[Entry]) -> Shells {
-    judge(
-        entries,
-        NOW,
-        Path::new(HOME),
-        &places(),
-        &HashSet::new(),
-        &HashSet::new(),
-    )
+    judge(entries, NOW, Path::new(HOME), &places(), &HashSet::new())
 }
 
 fn reasons(shells: &Shells) -> Vec<(i32, Reason)> {
@@ -407,14 +400,7 @@ fn a_watch_that_a_live_session_waits_on_is_not_idle() {
     );
     let entries = [watch, gh];
     let live = HashSet::from([4000]);
-    let found = judge(
-        &entries,
-        NOW,
-        Path::new(HOME),
-        &places(),
-        &HashSet::new(),
-        &live,
-    );
+    let found = judge(&entries, NOW, Path::new(HOME), &places(), &live);
     assert!(found.junk.is_empty(), "{} junk", found.junk.len());
     assert_eq!(found.active, vec!["demo/side-1".to_string()]);
 }
@@ -432,52 +418,23 @@ fn the_same_watch_under_an_ended_session_is_idle() {
     let entries = [watch, gh];
     // Another session runs; the one that started the watch does not.
     let live = HashSet::from([4001]);
-    let found = judge(
-        &entries,
-        NOW,
-        Path::new(HOME),
-        &places(),
-        &HashSet::new(),
-        &live,
-    );
+    let found = judge(&entries, NOW, Path::new(HOME), &places(), &live);
     assert_eq!(found.junk.len(), 1);
     assert!(matches!(found.junk[0].reason, Reason::Idle { .. }));
 }
 
 #[test]
-fn a_wait_in_the_app_build_queue_is_not_idle() {
-    let queued = shell(1, 60, &side(1), "builds app-build demo work macos");
-    let queued_child = child(
-        11,
-        &queued,
-        0.05,
-        &["builds", "app-build", "demo", "work", "macos"],
-    );
-    let entries = [queued, queued_child];
-    let waiting = HashSet::from([11]);
-    let found = judge(
-        &entries,
-        NOW,
-        Path::new(HOME),
-        &places(),
-        &waiting,
-        &HashSet::new(),
-    );
-    assert!(found.junk.is_empty(), "{} junk", found.junk.len());
-}
-
-#[test]
-fn a_queued_app_build_the_queue_list_missed_is_not_idle_either() {
+fn an_app_build_that_waits_for_cores_is_not_idle() {
     // `builds fix` once judged this one idle at 0.2% of a core and
     // stopped it: it runs a build, so its CPU says nothing.
-    let queued = shell(1, 60, &side(1), "builds app-build demo work macos");
-    let queued_child = child(
+    let waiting = shell(1, 60, &side(1), "builds app-build demo work macos");
+    let waiting_child = child(
         11,
-        &queued,
+        &waiting,
         0.05,
         &["builds", "app-build", "demo", "work", "macos"],
     );
-    let found = judge_all(&[queued, queued_child]);
+    let found = judge_all(&[waiting, waiting_child]);
     assert!(found.junk.is_empty(), "{} junk", found.junk.len());
 }
 
@@ -716,7 +673,6 @@ fn judge_with_sessions(entries: &[Entry], sessions: &[i32]) -> Shells {
         NOW,
         Path::new(HOME),
         &places(),
-        &HashSet::new(),
         &sessions.iter().copied().collect(),
     )
 }

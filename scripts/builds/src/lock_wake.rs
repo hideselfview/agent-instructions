@@ -1,10 +1,10 @@
-//! A wait for a file lock that a signal can end, shared by the queue's wait
-//! for its turn (queue.rs, SIGUSR1) and the wait for a host's window lock
-//! (window_lock.rs, SIGUSR2). Threads blocked in `flock` report over a
-//! channel and write a byte to a pipe for each report, and the waiter sleeps
-//! in a kqueue that watches the pipe, the signal and the stop signals (lock.rs `STOP_SIGNALS`), which end every wait of a
-//! build. The kqueue counts the signals from `Wake::new` on, so a signal is
-//! seen whether or not the waiter is blocked at that moment.
+//! A wait for a file lock that a stop signal can end, such as the wait for a
+//! host's window lock (window_lock.rs). Threads blocked in `flock` report
+//! over a channel and write a byte to a pipe for each report, and the waiter
+//! sleeps in a kqueue that watches the pipe and the stop signals (group_run.rs
+//! `STOP_SIGNALS`), which end every wait of a build. The kqueue counts the
+//! signals from `Wake::new` on, so a signal is seen whether or not the waiter
+//! is blocked at that moment.
 
 use std::fs::File;
 use std::path::PathBuf;
@@ -49,10 +49,10 @@ pub struct Woke {
 }
 
 impl Wake {
-    /// Off macOS no queue waits: app builds, whose lanes the queue orders,
-    /// run only on a Mac.
+    /// Off macOS no wait that a signal ends runs: builds places every job
+    /// that waits on a Mac.
     #[cfg(not(target_os = "macos"))]
-    pub fn new(_signal: libc::c_int) -> Result<Wake> {
+    pub fn new() -> Result<Wake> {
         fail!("a wait that a signal can end uses macOS's kqueue, so it runs only on a Mac")
     }
 
@@ -61,14 +61,9 @@ impl Wake {
         unreachable!("Wake::new fails off macOS")
     }
 
-    #[cfg(not(target_os = "macos"))]
-    pub fn watch_folder(&self, _folder: &std::path::Path) -> Result<std::os::fd::OwnedFd> {
-        unreachable!("Wake::new fails off macOS")
-    }
-
-    /// Starts a wait for <signal> and the stop signals, counted from now on.
+    /// Starts a wait for the stop signals, counted from now on.
     #[cfg(target_os = "macos")]
-    pub fn new(signal: libc::c_int) -> Result<Wake> {
+    pub fn new() -> Result<Wake> {
         let mut ends = [0; 2];
         let kqueue =
             Queue::new().context(|| "Builds could not open the lock's event queue".to_string())?;
@@ -92,8 +87,8 @@ impl Wake {
             reports,
             reported,
         };
-        let mut changes: Vec<libc::kevent> = std::iter::once(signal)
-            .chain(crate::lock::STOP_SIGNALS)
+        let mut changes: Vec<libc::kevent> = crate::group_run::STOP_SIGNALS
+            .into_iter()
             .map(|signal| {
                 event(
                     signal as usize,
@@ -203,7 +198,7 @@ impl Wake {
             .context(|| "Builds could not wait for a lock event".to_string())?;
         for event in reported {
             if event.filter == libc::EVFILT_SIGNAL {
-                crate::lock::signal_reported(event.ident as libc::c_int);
+                crate::group_run::signal_reported(event.ident as libc::c_int);
             }
         }
         let ready = reported
@@ -256,7 +251,7 @@ impl Wake {
 
 /// Takes <how> on <file>, the file at <path>, once no other process holds a
 /// lock that keeps it out, or fails once this process gets a stop signal,
-/// saying the build stopped while it waited for the lock (lock.rs
+/// saying the build stopped while it waited for the lock (group_run.rs
 /// `refuse_when_stopped`). A thread blocks in `flock` on a copy of <file>'s
 /// descriptor, and the waiter sleeps in a kqueue that counts the stop
 /// signals, so a stop signal ends a wait whatever the signal handlers do
@@ -266,37 +261,28 @@ pub fn lock_until_stopped(file: &File, how: libc::c_int, path: &std::path::Path)
     wait_with(
         &[path.to_path_buf()],
         &format!("the lock on {}", path.display()),
-        &|| false,
         |wake, index, shared| wake.block_on_copy(file, index, how, shared),
     )
     .map(|_| ())
 }
 
 /// Waits for the exclusive lock on <file>, which exists, and returns the
-/// locked file (closed on exec), or None as soon as <stopped> says a takeover
-/// stopped this build. A thread blocks in `flock` and reports as `block_on`
-/// does, and the waiter sleeps in a kqueue that counts SIGUSR2 and the stop signals
-/// from the moment it exists, so a takeover or a stop signal is seen whether
-/// it came before or after. A stop signal fails the wait (lock.rs
+/// locked file (closed on exec). A thread blocks in `flock` and reports as
+/// `block_on` does, and the waiter sleeps in a kqueue that counts the stop
+/// signals from the moment it exists, so a stop signal is seen whether it
+/// came before or after. A stop signal fails the wait (group_run.rs
 /// `refuse_when_stopped`), saying the build <waiting_for>.
-pub fn wait_for_lock(
-    file: &std::path::Path,
-    waiting_for: &str,
-    stopped: &dyn Fn() -> bool,
-) -> Result<Option<File>> {
-    wait_for_lock_mode(file, waiting_for, stopped, libc::LOCK_EX)
+pub fn wait_for_lock(file: &std::path::Path, waiting_for: &str) -> Result<File> {
+    wait_for_lock_mode(file, waiting_for, libc::LOCK_EX)
 }
 
+/// `wait_for_lock`, for the lock in <mode>.
 pub fn wait_for_lock_mode(
     file: &std::path::Path,
     waiting_for: &str,
-    stopped: &dyn Fn() -> bool,
     mode: libc::c_int,
-) -> Result<Option<File>> {
-    Ok(
-        wait_for_any_lock(&[file.to_path_buf()], waiting_for, stopped, mode)?
-            .map(|(_, locked)| locked),
-    )
+) -> Result<File> {
+    Ok(wait_for_any_lock(&[file.to_path_buf()], waiting_for, mode)?.1)
 }
 
 /// Waits as `wait_for_lock_mode` does for the first of <files>, which
@@ -306,10 +292,9 @@ pub fn wait_for_lock_mode(
 pub fn wait_for_any_lock(
     files: &[PathBuf],
     waiting_for: &str,
-    stopped: &dyn Fn() -> bool,
     mode: libc::c_int,
-) -> Result<Option<(usize, File)>> {
-    wait_with(files, waiting_for, stopped, |wake, index, shared| {
+) -> Result<(usize, File)> {
+    wait_with(files, waiting_for, |wake, index, shared| {
         wake.block_on(files[index as usize].clone(), index, mode, shared)
     })
 }
@@ -320,10 +305,9 @@ pub fn wait_for_any_lock(
 fn wait_with(
     files: &[PathBuf],
     waiting_for: &str,
-    stopped: &dyn Fn() -> bool,
     start: impl Fn(&Wake, u64, Arc<Mutex<Shared>>) -> Result<()>,
-) -> Result<Option<(usize, File)>> {
-    let wake = Wake::new(libc::SIGUSR2)?;
+) -> Result<(usize, File)> {
+    let wake = Wake::new()?;
     // Each file's wait is numbered by its index in <files>.
     let shared = Arc::new(Mutex::new(Shared {
         current: (0..files.len() as u64).collect(),
@@ -332,18 +316,15 @@ fn wait_with(
     for index in 0..files.len() as u64 {
         start(&wake, index, shared.clone())?;
     }
-    let taken = (|| -> Result<Option<(usize, File)>> {
+    let taken = (|| -> Result<(usize, File)> {
         loop {
-            if stopped() {
-                return Ok(None);
-            }
-            crate::lock::refuse_when_stopped(&format!("waited for {waiting_for}"))?;
+            crate::group_run::refuse_when_stopped(&format!("waited for {waiting_for}"))?;
             if wake.wait()?.ready
                 && let Some((index, locked)) = wake.message()
             {
                 let index = index as usize;
                 return match locked {
-                    Ok(locked) => Ok(Some((index, locked))),
+                    Ok(locked) => Ok((index, locked)),
                     Err(error) => Err(crate::flock::failed(&files[index], error)),
                 };
             }
@@ -368,17 +349,12 @@ impl Change {
         &self,
         _exits: &[i32],
         _waiting_for: &str,
-        _stopped: &dyn Fn() -> bool,
         _deadline: Option<std::time::Instant>,
-    ) -> Result<bool> {
+    ) -> Result<()> {
         unreachable!("Change::start fails off macOS")
     }
 
     pub fn watch_lock(&self, _path: &std::path::Path, _mode: libc::c_int) -> Result<()> {
-        unreachable!("Change::start fails off macOS")
-    }
-
-    pub fn watch_folder(&mut self, _folder: &std::path::Path) -> Result<()> {
         unreachable!("Change::start fails off macOS")
     }
 }
@@ -403,21 +379,13 @@ impl Change {
     /// Starts watching <folder>, which exists, for entries added, removed or
     /// renamed in it.
     pub fn start(folder: &std::path::Path) -> Result<Change> {
-        let wake = Wake::new(libc::SIGUSR2)?;
+        let wake = Wake::new()?;
         let folder_fd = wake.watch_folder(folder)?;
         Ok(Change {
             wake,
             _folders: vec![folder_fd],
             watched: Arc::default(),
         })
-    }
-
-    /// Watches <folder>, which exists, as `start` watches its own, from now
-    /// on.
-    pub fn watch_folder(&mut self, folder: &std::path::Path) -> Result<()> {
-        let fd = self.wake.watch_folder(folder)?;
-        self._folders.push(fd);
-        Ok(())
     }
 
     /// Makes `wait` return once no other process holds a lock on <path>, a
@@ -488,41 +456,37 @@ impl Change {
 
     /// Blocks until the folder changed since `start` or since the last
     /// `wait`, a process of <exits> exits (one that has exited already
-    /// counts), a lock that `watch_lock` watches frees, or <deadline> passes,
-    /// and returns true; returns false as soon
-    /// as <stopped> says a takeover stopped this build. A stop signal fails
-    /// the wait (lock.rs `refuse_when_stopped`), saying the build
-    /// <waiting_for>.
+    /// counts), a lock that `watch_lock` watches frees, or <deadline> passes.
+    /// A stop signal fails the wait (group_run.rs `refuse_when_stopped`),
+    /// saying the build <waiting_for>.
     pub fn wait(
         &self,
         exits: &[i32],
         waiting_for: &str,
-        stopped: &dyn Fn() -> bool,
         deadline: Option<std::time::Instant>,
-    ) -> Result<bool> {
+    ) -> Result<()> {
         for pid in exits {
             match self.wake.kqueue.watch_exit(*pid) {
                 Ok(()) => {}
                 // The process is gone: what it held is free to read again.
-                Err(error) if error.raw_os_error() == Some(libc::ESRCH) => return Ok(true),
+                Err(error) if error.raw_os_error() == Some(libc::ESRCH) => return Ok(()),
                 Err(error) => fail!("watching process {pid} exit: {error}"),
             }
         }
         let mut events = [event(0, 0, 0, 0); 8];
         loop {
-            if stopped() {
-                return Ok(false);
-            }
-            crate::lock::refuse_when_stopped(&format!("waited for {waiting_for}"))?;
+            crate::group_run::refuse_when_stopped(&format!("waited for {waiting_for}"))?;
             let reported = match self.wake.kqueue.wait(&mut events, deadline) {
                 Ok(reported) => reported,
-                Err(error) if error.kind() == std::io::ErrorKind::TimedOut => return Ok(true),
+                Err(error) if error.kind() == std::io::ErrorKind::TimedOut => return Ok(()),
                 Err(error) => fail!("Builds could not wait for a change: {error}"),
             };
             let mut changed = false;
             for event in reported {
                 match event.filter {
-                    libc::EVFILT_SIGNAL => crate::lock::signal_reported(event.ident as libc::c_int),
+                    libc::EVFILT_SIGNAL => {
+                        crate::group_run::signal_reported(event.ident as libc::c_int)
+                    }
                     libc::EVFILT_VNODE | libc::EVFILT_PROC => changed = true,
                     libc::EVFILT_READ => {
                         // The pipe reports while a byte is in it, so the
@@ -540,7 +504,7 @@ impl Change {
                 }
             }
             if changed {
-                return Ok(true);
+                return Ok(());
             }
         }
     }

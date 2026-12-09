@@ -127,10 +127,12 @@ worktree, is the unit of work.
     - An agent that meets this refusal in a worktree it used before has lost
       that worktree to another agent: it works nothing there and gets its own
       from `builds item take --repo` or `builds new --for`.
-  - App checkouts keep the app builds built. Each lane (mac, ios, android)
-    has its own app checkouts and queue, and agents take turns in them
-    through `builds app-build`. builds adds and removes app checkouts as the queues
-    need, so nobody adds one by hand (`builds help`, APP BUILDS).
+  - An app build is a job of the host's token pool. On this Mac it runs in
+    the worktree you run `builds app-build` from, when that worktree is on
+    the commit it builds with nothing uncommitted, and builds into that
+    worktree's build folders; otherwise it runs in a job worktree of yours.
+    On the other Mac it runs in that Mac's job worktree of yours at the same
+    commit (`builds help`, APP BUILDS).
   - agent-instructions, which holds builds, works the same way, in side
     worktrees from `builds new ~/dev/agent-instructions --for <who> --project
     builds` (the opening of `builds help`).
@@ -334,7 +336,7 @@ WHAT AN IMPLEMENTING AGENT DOES
      again (decision #634 in project builds): after the comparison of the
      boards a design branch changes, and after the fixes of the review's confirmed
      findings. The review may run while the agent compares the boards.
-     - `builds app-build <repo> <branch>` picks the steps, lane and host
+     - `builds app-build <repo> <branch>` picks the steps, apps and host
        (BUILDS).
      - A shots check fails on a finding or a warning that the run of the
        commit the branch started from lacks, and compares against that run: read them with `builds shots findings`, never by building

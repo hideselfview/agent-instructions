@@ -102,15 +102,6 @@ impl SideGit {
             SideGit::Side(Err(_)) | SideGit::Main(_) => None,
         }
     }
-
-    /// HEAD's commit; None before the first commit and for a failed read.
-    pub fn head(&self) -> Option<&Commit> {
-        match self {
-            SideGit::Side(Ok(read)) => read.head.as_ref(),
-            SideGit::Main(Ok(head)) => head.as_ref(),
-            SideGit::Side(Err(_)) | SideGit::Main(Err(_)) => None,
-        }
-    }
 }
 
 impl SideRead {

@@ -350,7 +350,7 @@ fn a_landed_card_gives_every_second_to_one_kind() {
     );
     assert_eq!(seconds_of(&kinds, Kind::WaitingForSettle), 10, "{kinds:?}");
     assert_eq!(seconds_of(&kinds, Kind::Fixing), 40, "{kinds:?}");
-    assert_eq!(seconds_of(&kinds, Kind::AppBuildQueue), 20, "{kinds:?}");
+    assert_eq!(seconds_of(&kinds, Kind::AppBuildWait), 20, "{kinds:?}");
     assert_eq!(seconds_of(&kinds, Kind::AppBuildStep), 50, "{kinds:?}");
     // Ready to land from +471s to the landing at +600s, less the app build.
     assert_eq!(

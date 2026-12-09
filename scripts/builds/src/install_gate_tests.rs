@@ -351,7 +351,7 @@ fn a_stop_signal_ends_a_wait_at_a_closed_gate() {
     let (closer, install) = closing(&places);
     assert_eq!(next(&install), Event::Done(true));
     let closed = closer.join().unwrap();
-    crate::lock::end_on_stop_signals();
+    crate::group_run::end_on_stop_signals();
     let (events, waiter) = channel();
     let waiting = {
         let places = places.clone();

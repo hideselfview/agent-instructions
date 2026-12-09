@@ -1,36 +1,7 @@
 use super::*;
-use crate::host::tests::fake_ssh;
+use crate::host::{self, tests::fake_ssh};
 use crate::testing::{Scratch, git, host_builds};
 use std::os::unix::fs::PermissionsExt;
-
-#[test]
-fn an_entry_names_its_host_and_its_checkout() {
-    assert_eq!(entry_of("m1", "app-1"), "m1:app-1");
-    assert_eq!(split("m1:app-1"), Some(("m1", "app-1")));
-    assert_eq!(split("side-1"), None);
-}
-
-#[test]
-fn a_hosts_checkout_path_names_its_repo_and_its_name() {
-    assert_eq!(
-        name_in("/Users/dima/dev/bae-worktrees/app-1").unwrap(),
-        ("bae".to_string(), "app-1".to_string())
-    );
-    assert_eq!(
-        name_in("dev/coven-worktrees/droid_2").unwrap(),
-        ("coven".to_string(), "droid_2".to_string())
-    );
-    for refused in [
-        "app-1",
-        "/Users/dima/bae-worktrees/app-1",
-        "/Users/dima/dev/bae/app-1",
-        "/Users/dima/dev/-worktrees/app-1",
-        "/Users/dima/dev/bae-worktrees/remote-1",
-        "/Users/dima/dev/bae-worktrees/a b",
-    ] {
-        assert!(name_in(refused).is_err(), "{refused} is refused");
-    }
-}
 
 /// A source repo `demo` with a post-checkout hook, a Gradle project and a
 /// `.app-build`, a clone of it as the remote home's `dev/demo`, a recorded
@@ -44,7 +15,6 @@ struct Setup {
     home: PathBuf,
     places: Places,
     ssh: Ssh,
-    lock: std::fs::File,
     lane: Lane,
 }
 
@@ -103,14 +73,12 @@ esac"#,
     let ssh = fake_ssh(&scratch, &home);
     let places = scratch.places();
     host::add(&places, &ssh, "m1", "user@m1").unwrap();
-    let lock = crate::lock::take_unrecorded_checkout(&places, "demo", lane, "m1:app-1").unwrap();
     Setup {
         _scratch: scratch,
         source,
         home,
         places,
         ssh,
-        lock,
         lane,
     }
 }
@@ -125,49 +93,34 @@ fn head_of(dir: &Path) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_string()
 }
 
-fn remote_app(s: &Setup) -> RemoteApp<'_> {
-    RemoteApp::find(
+/// The claim of a job worktree on m1 for <s>'s lane's build of the source's
+/// commit.
+fn remote_app(s: &Setup) -> RemoteApp {
+    let host = host::named(&s.places, "m1").unwrap();
+    RemoteApp::claim(
         &s.places,
         &s.ssh,
-        "demo",
-        s.lane,
-        "m1:app-1",
-        CheckoutLock::new(&s.places.root, s.lock.as_fd(), None),
+        ("demo", s.lane),
+        &host,
+        (&s.source, &head_of(&s.source)),
     )
     .unwrap()
     .unwrap()
 }
 
-#[test]
-fn a_local_entry_is_no_remote_checkout() {
-    let s = setup("remote-app-local", Lane::ANDROID);
-    let checkout = CheckoutLock::new(&s.places.root, s.lock.as_fd(), None);
-    assert!(
-        RemoteApp::find(&s.places, &s.ssh, "demo", Lane::ANDROID, "side-1", checkout)
-            .unwrap()
-            .is_none()
-    );
-    let error = RemoteApp::find(
-        &s.places,
-        &s.ssh,
-        "demo",
-        Lane::ANDROID,
-        "gone:app-1",
-        checkout,
-    )
-    .expect_err("an unknown host fails");
-    let text = error.text();
-    assert!(text.contains("host gone"), "{text}");
+/// The job worktree `remote_app` claims first on m1.
+fn job_worktree(s: &Setup) -> PathBuf {
+    s.home.join("dev/demo-worktrees/remote-demo")
 }
 
 #[test]
-fn the_first_switch_makes_the_checkout_as_a_side_worktree_is_made() {
+fn a_claim_makes_the_job_worktree_as_a_side_worktree_is_made() {
     let s = setup("remote-app-make", Lane::ANDROID);
     let mut app = remote_app(&s);
     let sha = head_of(&s.source);
-    app.switch_to(&s.source, &sha).unwrap();
-    let wt = s.home.join("dev/demo-worktrees/app-1");
-    assert_eq!(head_of(&wt), sha, "the checkout is on the commit");
+    let wt = job_worktree(&s);
+    assert_eq!(app.locate(), wt.display().to_string());
+    assert_eq!(head_of(&wt), sha, "the worktree is on the commit");
     assert_eq!(app.head().unwrap(), sha);
     assert_eq!(
         std::fs::read_to_string(wt.join("hook-ran")).unwrap().trim(),
@@ -187,6 +140,7 @@ fn the_first_switch_makes_the_checkout_as_a_side_worktree_is_made() {
         format!("sdk.dir={}/Library/Android/sdk", s.home.display()),
         "Gradle finds the host's SDK"
     );
+    drop(app);
     let refs = Command::new("git")
         .arg("-C")
         .arg(s.home.join("dev/demo"))
@@ -199,31 +153,24 @@ fn the_first_switch_makes_the_checkout_as_a_side_worktree_is_made() {
 #[test]
 fn the_mac_lane_gets_no_local_properties() {
     let s = setup("remote-app-mac", Lane::MAC);
-    let mut app = remote_app(&s);
-    app.switch_to(&s.source, &head_of(&s.source)).unwrap();
-    assert!(
-        !s.home
-            .join("dev/demo-worktrees/app-1/droid/local.properties")
-            .exists()
-    );
+    let _app = remote_app(&s);
+    assert!(!job_worktree(&s).join("droid/local.properties").exists());
 }
 
 #[test]
-fn a_switch_has_the_host_hold_the_guard_of_the_checkout_it_made() {
+fn a_claim_has_the_host_hold_the_guard_of_the_worktree_it_claimed() {
     let s = setup("remote-app-guard", Lane::ANDROID);
-    let mut app = remote_app(&s);
-    app.switch_to(&s.source, &head_of(&s.source)).unwrap();
-    let wt = s.home.join("dev/demo-worktrees/app-1");
+    let _app = remote_app(&s);
+    let wt = job_worktree(&s);
     let guards = std::fs::read_to_string(s.home.join("guards.txt")).unwrap();
     assert_eq!(guards.trim(), wt.display().to_string());
 }
 
 #[test]
-fn a_later_switch_moves_the_checkout_and_keeps_its_files() {
+fn a_switch_moves_the_worktree_and_keeps_its_ignored_files() {
     let s = setup("remote-app-switch", Lane::ANDROID);
     let mut app = remote_app(&s);
-    app.switch_to(&s.source, &head_of(&s.source)).unwrap();
-    let wt = s.home.join("dev/demo-worktrees/app-1");
+    let wt = job_worktree(&s);
     std::fs::write(wt.join("kept"), "").unwrap();
     std::fs::write(s.source.join("version"), "two\n").unwrap();
     git(&s.source, &["commit", "-q", "-a", "-m", "Two"]);
@@ -234,69 +181,58 @@ fn a_later_switch_moves_the_checkout_and_keeps_its_files() {
         std::fs::read_to_string(wt.join("version")).unwrap(),
         "two\n"
     );
-    assert!(wt.join("kept").exists(), "ignored or untracked files stay");
+    assert!(wt.join("kept").exists(), "ignored files stay");
 }
 
 #[test]
-fn a_checkout_with_changes_is_not_switched() {
-    let s = setup("remote-app-dirty", Lane::ANDROID);
-    let mut app = remote_app(&s);
-    let one = head_of(&s.source);
-    app.switch_to(&s.source, &one).unwrap();
-    let wt = s.home.join("dev/demo-worktrees/app-1");
-    std::fs::write(wt.join("version"), "edited\n").unwrap();
-    std::fs::write(s.source.join("version"), "two\n").unwrap();
-    git(&s.source, &["commit", "-q", "-a", "-m", "Two"]);
-    let error = app
-        .switch_to(&s.source, &head_of(&s.source))
-        .expect_err("changes stop the switch");
-    let text = error.text();
-    assert!(text.contains("has changes"), "{text}");
-    assert_eq!(head_of(&wt), one, "the checkout did not move");
-}
-
-#[test]
-fn a_checkout_whose_setup_fails_is_removed() {
+fn a_claim_on_a_host_without_an_android_sdk_says_so() {
     let s = setup("remote-app-nosdk", Lane::ANDROID);
     std::fs::remove_dir_all(s.home.join("Library/Android/sdk")).unwrap();
-    let mut app = remote_app(&s);
-    let error = app
-        .switch_to(&s.source, &head_of(&s.source))
-        .expect_err("no SDK fails");
-    let text = error.text();
-    assert!(text.contains("no Android SDK"), "{text}");
-    assert!(
-        !s.home.join("dev/demo-worktrees/app-1").exists(),
-        "the next build sets it up again"
-    );
+    let host = host::named(&s.places, "m1").unwrap();
+    let Err(said) = RemoteApp::claim(
+        &s.places,
+        &s.ssh,
+        ("demo", Lane::ANDROID),
+        &host,
+        (&s.source, &head_of(&s.source)),
+    )
+    .unwrap() else {
+        panic!("no SDK fails");
+    };
+    assert!(said.contains("no Android SDK"), "{said}");
 }
 
 #[test]
 fn a_host_without_a_clone_says_so() {
     let s = setup("remote-app-noclone", Lane::MAC);
     std::fs::remove_dir_all(s.home.join("dev/demo")).unwrap();
-    let mut app = remote_app(&s);
-    let error = app
-        .switch_to(&s.source, &head_of(&s.source))
-        .expect_err("no clone fails");
+    let host = host::named(&s.places, "m1").unwrap();
+    let Err(said) = RemoteApp::claim(
+        &s.places,
+        &s.ssh,
+        ("demo", Lane::MAC),
+        &host,
+        (&s.source, &head_of(&s.source)),
+    )
+    .unwrap() else {
+        panic!("no clone fails");
+    };
     // The push to the missing clone fails first, naming the host.
-    let text = error.text();
-    assert!(text.contains("m1"), "{text}");
+    assert!(said.contains("m1"), "{said}");
 }
 
 #[test]
-fn results_come_back_to_the_checkouts_folder_on_this_mac() {
+fn results_come_back_to_the_trees_folder_on_this_mac() {
     let s = setup("remote-app-pull", Lane::ANDROID);
     let mut app = remote_app(&s);
-    app.switch_to(&s.source, &head_of(&s.source)).unwrap();
-    let wt = s.home.join("dev/demo-worktrees/app-1");
+    let wt = job_worktree(&s);
     // As in a real checkout, the results folder is a link into the builds
     // root.
-    let real = s.home.join("builds-root.noindex/demo/app-1/shots");
+    let real = s.home.join("builds-root.noindex/demo/remote-demo/shots");
     std::fs::create_dir_all(real.join("android")).unwrap();
     std::fs::write(real.join("android/a.png"), "pixels").unwrap();
     std::os::unix::fs::symlink(&real, wt.join("shots")).unwrap();
-    let local = s.places.root.join("demo/m1:app-1");
+    let local = app.local_folder();
     std::fs::create_dir_all(local.join("shots")).unwrap();
     std::fs::write(local.join("shots/stale"), "").unwrap();
     app.pull(&["shots".to_string(), "never-written".to_string()])
@@ -316,8 +252,7 @@ fn results_come_back_to_the_checkouts_folder_on_this_mac() {
 fn a_copy_of_built_folders_matches_the_hosts_folders() {
     let s = setup("remote-app-copy-folders", Lane::IOS);
     let mut app = remote_app(&s);
-    app.switch_to(&s.source, &head_of(&s.source)).unwrap();
-    let products = s.home.join("dev/demo-worktrees/app-1/out/Products");
+    let products = job_worktree(&s).join("out/Products");
     std::fs::create_dir_all(products.join("Demo.app")).unwrap();
     std::fs::write(products.join("Demo.app/Demo"), "code").unwrap();
     std::os::unix::fs::symlink("Demo", products.join("Demo.app/Current")).unwrap();
@@ -346,7 +281,6 @@ fn a_copy_of_built_folders_matches_the_hosts_folders() {
 fn a_copy_of_a_folder_the_host_lacks_fails_naming_it() {
     let s = setup("remote-app-copy-missing", Lane::IOS);
     let mut app = remote_app(&s);
-    app.switch_to(&s.source, &head_of(&s.source)).unwrap();
     let error = app
         .copy_folders(&["out/Products".to_string()], &s.places.root.join("copy"))
         .unwrap_err()
@@ -361,13 +295,12 @@ fn a_copy_of_a_folder_the_host_lacks_fails_naming_it() {
 fn a_built_app_comes_back_with_its_links_as_links() {
     let s = setup("remote-app-pull-bundle", Lane::MAC);
     let mut app = remote_app(&s);
-    app.switch_to(&s.source, &head_of(&s.source)).unwrap();
-    let wt = s.home.join("dev/demo-worktrees/app-1");
+    let wt = job_worktree(&s);
     let bundle = wt.join("out/Demo.app/Contents/Frameworks/F.framework/Versions");
     std::fs::create_dir_all(bundle.join("A")).unwrap();
     std::fs::write(bundle.join("A/F"), "code").unwrap();
     std::os::unix::fs::symlink("A", bundle.join("Current")).unwrap();
-    let local = s.places.root.join("demo/m1:app-1");
+    let local = app.local_folder();
     app.pull_bundle("out/Demo.app").unwrap();
     let copied = local.join("out/Demo.app/Contents/Frameworks/F.framework/Versions");
     assert_eq!(
@@ -376,84 +309,6 @@ fn a_built_app_comes_back_with_its_links_as_links() {
         "a link the bundle holds stays a link"
     );
     assert_eq!(std::fs::read_to_string(copied.join("A/F")).unwrap(), "code");
-}
-
-/// The lane a switch wrote in the checkout's git dir.
-fn lane_mark(wt: &Path) -> String {
-    let git_dir = crate::testing::git_out(wt, &["rev-parse", "--absolute-git-dir"]);
-    std::fs::read_to_string(Path::new(git_dir.trim()).join(crate::checkout::APP_LANE_FILE)).unwrap()
-}
-
-#[test]
-fn a_new_checkout_gets_its_lane_file_before_the_hosts_setup_runs() {
-    let s = setup("remote-app-lane", Lane::ANDROID);
-    // The host's builds says which lane the checkout's git dir names when
-    // its setup runs.
-    host_builds(
-        &s.home,
-        r#"case "$1" in
-__hold-guard) echo held; cat >/dev/null ;;
-*) echo "builds $* $(cat "$(git -C "$2" rev-parse --absolute-git-dir)/builds-app-lane")" >> "$HOME/runs.txt" ;;
-esac"#,
-    );
-    let mut app = remote_app(&s);
-    app.switch_to(&s.source, &head_of(&s.source)).unwrap();
-    let wt = s.home.join("dev/demo-worktrees/app-1");
-    assert_eq!(lane_mark(&wt), "android\n");
-    assert_eq!(
-        std::fs::read_to_string(s.home.join("runs.txt")).unwrap(),
-        format!("builds setup {wt} android\nhook {wt}\n", wt = wt.display())
-    );
-}
-
-#[test]
-fn marking_or_unmarking_a_checkout_git_cannot_read_fails() {
-    let s = setup("remote-app-badmark", Lane::ANDROID);
-    let app = remote_app(&s);
-    let wt = s.home.join("dev/demo-worktrees/app-1");
-    std::fs::create_dir_all(&wt).unwrap();
-    std::fs::write(wt.join(".git"), "gitdir: /nowhere\n").unwrap();
-    let marked = mark(&s.places, &s.ssh, "demo", Lane::ANDROID, "m1", "app-1")
-        .expect_err("a checkout git cannot read")
-        .text();
-    assert!(marked.contains("m1"), "{marked}");
-    let unmarked = app.unmark().expect_err("a checkout git cannot read").text();
-    assert!(unmarked.contains("m1"), "{unmarked}");
-}
-
-#[test]
-fn marking_says_whether_the_host_had_the_worktree() {
-    let s = setup("remote-app-marked", Lane::MAC);
-    let mark = || mark(&s.places, &s.ssh, "demo", Lane::MAC, "m1", "app-1");
-    assert!(!mark().unwrap(), "the host has no worktree yet");
-    let wt = s.home.join("dev/demo-worktrees/app-1");
-    git(
-        &s.home.join("dev/demo"),
-        &[
-            "worktree",
-            "add",
-            "-q",
-            "--detach",
-            &wt.display().to_string(),
-        ],
-    );
-    assert!(mark().unwrap());
-    assert!(mark().unwrap(), "marking again marks again");
-    assert_eq!(lane_mark(&wt), "mac\n");
-}
-
-#[test]
-fn marking_reads_only_the_hosts_two_answers() {
-    assert!(marked_in("lane-file=written\n").unwrap());
-    assert!(!marked_in("lane-file=no-worktree\n").unwrap());
-    assert!(
-        marked_in("motd from the host\nlane-file=written\n").unwrap(),
-        "the last answer counts"
-    );
-    for said in ["", "marked\n", "lane-file=\n", "lane-file=maybe\n"] {
-        let error = marked_in(said).expect_err("not an answer").text();
-        assert!(error.contains("lane file"), "{error}");
-    }
 }
 
 /// The folder where the host keeps the board pictures it was sent.
@@ -676,7 +531,7 @@ fn a_step_on_a_host_brings_back_its_cargo_rows() {
     )
     .unwrap();
     std::fs::set_permissions(there.join("builds"), std::fs::Permissions::from_mode(0o755)).unwrap();
-    let worktree = app.locate().unwrap();
+    let worktree = app.locate();
     std::fs::create_dir_all(format!("{worktree}.job")).unwrap();
     let database = crate::lists::store::Store::named(&s.places, "demo")
         .unwrap()

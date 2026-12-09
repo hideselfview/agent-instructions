@@ -1,8 +1,7 @@
 use super::*;
 use crate::app_config::parse_config;
-use crate::app_config::{check_out, run_git};
+use crate::app_config::run_git;
 use crate::testing::{Scratch, git, repo};
-use std::os::fd::AsFd;
 
 #[test]
 fn the_copy_replaces_the_test_app() {
@@ -21,13 +20,7 @@ fn the_copy_replaces_the_test_app() {
 
     let built = scratch.dir.join("built/out.app");
     std::fs::create_dir_all(built.join("new")).unwrap();
-    let lock = lock::take_unrecorded_checkout(&places, "demo", Lane::MAC, "side-1").unwrap();
-    let copied = copy_out(
-        &built,
-        &app,
-        CheckoutLock::new(&places.root, lock.as_fd(), None),
-    )
-    .unwrap();
+    let copied = copy_out(&built, &app).unwrap();
     assert!(
         app.join("old").exists(),
         "the test app stays until its replacement is ready"
@@ -86,15 +79,8 @@ fn finder_dates_the_test_app_when_it_was_copied_out() {
             .unwrap();
     }
 
-    let places = scratch.places();
-    let lock = lock::take_unrecorded_checkout(&places, "demo", Lane::MAC, "side-1").unwrap();
     let before = SystemTime::now();
-    let copied = copy_out(
-        &built,
-        &app,
-        CheckoutLock::new(&places.root, lock.as_fd(), None),
-    )
-    .unwrap();
+    let copied = copy_out(&built, &app).unwrap();
     replace(&app, copied).unwrap();
     let after = SystemTime::now();
 
@@ -169,7 +155,7 @@ fn no_ref_builds_the_origin_main_the_fetch_brought_not_a_stale_local_main() {
     git(&top, &["remote", "add", "origin", origin.to_str().unwrap()]);
     git(&top, &["push", "-q", "origin", "main"]);
 
-    // Another clone pushes a newer main; the app checkout's local main stays behind.
+    // Another clone pushes a newer main; the checkout's local main stays behind.
     let other = scratch.dir.join("other");
     git(
         &scratch.dir,
@@ -188,25 +174,16 @@ fn no_ref_builds_the_origin_main_the_fetch_brought_not_a_stale_local_main() {
     git(&other, &["push", "-q", "origin", "main"]);
     let newer = run_git(&other, &["rev-parse", "HEAD"]).unwrap();
 
-    let lock =
-        lock::take_unrecorded_checkout(&scratch.places(), "demo", Lane::MAC, "side-1").unwrap();
-    let volume = scratch.places().root;
-    let checkout = CheckoutLock::new(&volume, lock.as_fd(), None);
-    let config = check_out(&top, &scratch.system(), default, checkout)
-        .unwrap()
-        .config;
+    run_git(&top, &["fetch", "-q", "origin"]).unwrap();
+    let sha = crate::app_config::resolve(&top, default).unwrap();
+    crate::app_config::switch_to(&top, &sha).unwrap();
+    let config = crate::app_config::config_in(&top, &sha).unwrap();
     assert_eq!(
         run_git(&top, &["rev-parse", "HEAD"]).unwrap(),
         newer,
         "built the stale local main"
     );
-    run_command_with(
-        &top,
-        &config.test_app_of(Lane::MAC).unwrap().build,
-        checkout,
-        &[],
-    )
-    .unwrap();
+    run_command_with(&top, &config.test_app_of(Lane::MAC).unwrap().build, &[]).unwrap();
     assert!(top.join("out.app").is_dir() && top.join("newer").exists());
 }
 
@@ -262,8 +239,7 @@ fn assert_the_build_runs_in_its_steps_reservation(lane: Lane) {
     // the pool or any build.
     unsafe { std::env::remove_var(crate::token_pool_job::VARIABLE) };
     scratch.run_token_pool();
-    std::fs::create_dir_all(places.root.join("demo")).unwrap();
-    std::fs::write(places.app_checkouts_file("demo", lane), "app-1\n").unwrap();
+    scratch.stand_in_xcode();
     let ssh = scratch.ssh();
     let word = lane.word();
     let copied = if lane == Lane::MAC {
@@ -278,7 +254,7 @@ fn assert_the_build_runs_in_its_steps_reservation(lane: Lane) {
     let step = Target::of(lane).step(&config).unwrap();
     assert_eq!(step.name, "the-app");
     let top = scratch.dir.join("top");
-    std::fs::create_dir_all(&top).unwrap();
+    repo(&top, "out.app 1G\n");
     let ledger = crate::reservations::dir_of(&places);
     let seen = scratch.dir.join("seen");
     let script = top.join("build.sh");
@@ -293,25 +269,36 @@ fn assert_the_build_runs_in_its_steps_reservation(lane: Lane) {
     .unwrap();
     std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let need = crate::app_build::ask_of(step).things;
-    let mut held = lock::take_first(
+    let held = crate::app_job::AppJob::new(
         &places,
         &ssh,
-        "demo",
-        lane,
-        Where::Here,
-        crate::testing::bare_growth(&places),
-        need,
+        crate::app_job::For {
+            repo: "demo",
+            lane,
+            host: crate::host::Host::local(),
+            name: "top",
+            joined_at: 0,
+            worktree: None,
+            person: true,
+        },
+        crate::app_place::Takes {
+            allowed: Where::Here,
+            rule: crate::testing::live_rule(&places),
+            windows: Default::default(),
+            need,
+            floor_kib: 0,
+        },
     )
     .unwrap();
-    held.person = true;
-    let mut site = Site::Local(
-        top,
-        scratch.dir.join("settings"),
-        held.checkout_lock(),
-        scratch.system(),
-    );
+    let mut site = Site::own(
+        &places,
+        &ssh,
+        &crate::checkout::Checkout::find(&top.display().to_string()).unwrap(),
+        &crate::roots::Changed::default(),
+    )
+    .unwrap();
     let ran = run_build(&held, &mut site, step).unwrap();
-    assert!(matches!(ran, Within::Ran(lock::Ran::Finished)));
+    assert!(matches!(ran, Within::Finished));
     let seen = std::fs::read_to_string(&seen).unwrap();
     let mut lines = seen.lines();
     let (cores, fifo) = lines
@@ -337,7 +324,7 @@ fn assert_the_build_runs_in_its_steps_reservation(lane: Lane) {
         "the reservation ends with the run"
     );
     drop(site);
-    held.release();
+    drop(held);
 }
 
 #[test]

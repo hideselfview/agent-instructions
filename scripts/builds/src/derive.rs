@@ -1,6 +1,5 @@
 //! `builds app-build <repo> <ref> [--test <Class>]... [--shots <prefix>]...
-//! [--fresh]` with no step named: builds <ref> in the repo's app checkouts,
-//! choosing for itself what to build and where, so the caller names no step,
+//! [--fresh]` with no step named: builds <ref>, choosing for itself what to build and where, so the caller names no step,
 //! lane or host (`builds app-build <repo> <ref> <step>...` names steps).
 //!
 //! What to build comes from the branch's diff: the paths that differ between
@@ -33,8 +32,8 @@
 //! the `--test` picks (`path_picks`), each in the lane whose `sources` declare
 //! it.
 //!
-//! The lane's process (app_build.rs) then picks the checkout: one on a host
-//! with room for a step, `here`-only steps staying on this Mac (lock.rs).
+//! The app's process (app_build.rs) then picks the Mac: one with room for a
+//! step, `here`-only steps staying on this Mac (app_place.rs).
 
 use std::collections::HashSet;
 use std::path::Path;

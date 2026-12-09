@@ -150,6 +150,27 @@ impl Scratch {
         self.script(&format!("system/{name}"), body)
     }
 
+    /// Stand-ins for an Xcode older than the first whose builds map paths:
+    /// `xcodebuild -version` names it, and `xcrun` finds its clang in a
+    /// toolchain folder in the scratch folder. A tree of an app's build then
+    /// gets its Xcode settings file (xcode_cache.rs `settings_for`).
+    pub fn stand_in_xcode(&self) {
+        let clang = self.dir.join("toolchain/usr/bin/clang");
+        std::fs::create_dir_all(clang.parent().unwrap()).expect("the scratch folder is writable");
+        std::fs::write(&clang, "").expect("the scratch folder is writable");
+        self.stand_in(
+            "xcodebuild",
+            "echo 'Xcode 16.0'\necho 'Build version 16A242d'",
+        );
+        self.stand_in(
+            "xcrun",
+            &format!(
+                "echo {}",
+                crate::host::sh_quote(&clang.display().to_string())
+            ),
+        );
+    }
+
     /// The stand-in system with this Mac's lsof, for a test of what builds
     /// does with the files the processes it starts hold open: lsof only
     /// reads.
@@ -806,10 +827,4 @@ pub fn demo_with_a_side(scratch: &Scratch) -> (Tool, PathBuf) {
 /// The live rule of <places>, which a test reads at its start and passes down.
 pub fn live_rule(places: &Places) -> crate::reservations::Rule {
     crate::reservations::Rule::live(places).unwrap()
-}
-
-/// A growth under <places>' live rule that asks hosts alone, with no disk
-/// target.
-pub fn bare_growth(places: &Places) -> crate::lock::Growth<'static> {
-    crate::lock::Growth::bare(live_rule(places), 0)
 }

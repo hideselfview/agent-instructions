@@ -85,11 +85,11 @@ function rowView(lane, row) {
 
 // The shots run the dashboard started for a lane: where it is, and the end
 // of what it printed.
-const PHASES = {queued: "waits in the lane's queue", running: "runs", detached: "runs",
+const PHASES = {running: "runs", detached: "runs",
   succeeded: "ended", failed: "failed", stopped: "stopped", lost: "ended, and the dashboard did not see how"};
 function captureView(p) {
   const c = p.capture;
-  const ended = !["queued", "running", "detached"].includes(c.phase);
+  const ended = !["running", "detached"].includes(c.phase);
   const of = c.ref === data.commit ? "this commit" : "commit " + c.ref.slice(0, 7);
   const line = ended
     ? "builds took the shots of " + p.prefix + " for " + of + " at " + minute(c.started_at) + ", and the run " + PHASES[c.phase]
@@ -150,7 +150,7 @@ events.addEventListener("shots", e => {
   state = JSON.parse(e.data);
   render(state);
   if (state.error) return;
-  const running = p => p.capture && ["queued", "running", "detached"].includes(p.capture.phase);
+  const running = p => p.capture && ["running", "detached"].includes(p.capture.phase);
   // A run of another commit holds the lane's prefix: once it ends, the page
   // asks again.
   if (state.platforms.some(p => running(p) && p.capture.ref !== data.commit)) asked = false;

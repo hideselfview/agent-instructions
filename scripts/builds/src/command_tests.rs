@@ -180,7 +180,6 @@ fn the_commands_that_run_work_keep_this_mac_awake_and_the_rest_do_not() {
         "lake build",
         "app-build bae work",
         "build-app bae",
-        "lock bae --lane mac true",
         "remote run bae main -- true",
         "remote step m1 /w -- true",
         "review /w --kind code",
@@ -192,8 +191,6 @@ fn the_commands_that_run_work_keep_this_mac_awake_and_the_rest_do_not() {
         "item take 1 --repo bae --branch b",
         "new",
         "setup",
-        "app-checkout mac /w",
-        "app-clone mac /a /b",
         "prune",
         "install",
         "host setup-here",
@@ -213,7 +210,6 @@ fn the_commands_that_run_work_keep_this_mac_awake_and_the_rest_do_not() {
         "status",
         "item show 1",
         "next",
-        "queue demo",
         "checks list",
         "shots findings",
         "ack",
@@ -229,7 +225,6 @@ fn the_commands_that_start_build_work_make_a_run_folder() {
         "lake build",
         "app-build",
         "build-app",
-        "lock",
         "remote run",
         "remote step",
         "shots run",
@@ -258,15 +253,14 @@ fn a_command_reads_the_project_flag_by_its_words() {
         ("shots run", false),
         ("checks stats", true),
         ("checks run", false),
-        ("queue demo", false),
     ] {
         let words = words(line);
         assert_eq!(args_of(&words).reads_project(), reads, "{line}");
     }
 }
 
-/// The acknowledgement check passes `ack`, the rules hook, the storeless
-/// commands and `status --json --no-folders`, and covers the rest.
+/// The acknowledgement check passes `ack`, the rules hook and the storeless
+/// commands, and covers the rest.
 #[test]
 fn the_acknowledgement_check_covers_every_command_but_those_that_need_none() {
     for (line, needs) in [
@@ -275,7 +269,7 @@ fn the_acknowledgement_check_covers_every_command_but_those_that_need_none() {
         ("brief src/a.rs", false),
         ("agent start", false),
         ("install", false),
-        ("status --json --no-folders", false),
+        ("status --json --no-folders", true),
         ("status --json", true),
         ("status", true),
         ("item list", true),

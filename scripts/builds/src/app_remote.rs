@@ -1,52 +1,40 @@
-//! App checkouts on a host. A lane's app checkout can live on another Mac:
-//! `builds app-checkout android --host m1 <path>` records it as the entry
-//! `m1:<name>` in the lane's set, beside the entries of the checkouts on this
-//! Mac. The lock, the queue and the record of what the checkout last built
-//! stay on this Mac, under the entry's name, so the queue, takeovers, the
-//! dashboard and the fix pass treat a checkout on a host as any other.
-//!
-//! The checkout on the host is the worktree `~/dev/<repo>-worktrees/<name>` of
-//! the host's clone of the repo, set up as a side worktree is here: made with
-//! `git worktree add`, then the host's `builds setup` and the repo's
-//! `scripts/hooks/post-checkout`, with the host's builds root
-//! (`/Volumes/Builds` when the host has it, else `~/builds-root.noindex`) so
-//! the build folders live under `<root>/<repo>/<name>`, and, in the android
-//! lane, a `local.properties` pointing each Gradle project at the host's
-//! Android SDK.
-//! A build sends its commit to the host's clone as a job ref
-//! (`refs/builds/jobs/<id>`, never to GitHub), switches the checkout to it
-//! (the checkout must have no changes, as here) and deletes the ref; the
-//! checkout's detached HEAD keeps the commit.
+//! An app's build on another Mac. The build runs in that Mac's job worktree
+//! of the checkout the build was asked from (remote.rs `pinned_name`):
+//! `~/dev/<repo>-worktrees/remote-<name>` there, which a movable cargo run of
+//! the checkout uses too, claimed for the build's job and released when the
+//! build ends (`remote::claim_on`). The claim sends the commit to the host's
+//! clone as a job ref (`refs/builds/jobs/<id>`, never to GitHub), checks it
+//! out in the worktree over whatever an earlier job left there, and sets the
+//! worktree up as a side worktree is here: the host's `builds setup` and the
+//! repo's `scripts/hooks/post-checkout`, with the host's builds root
+//! (`/Volumes/Builds` when the host has it, else `~/builds-root.noindex`), so
+//! the build folders are under `<root>/<repo>/<name>`. An android build also
+//! points each Gradle project at the host's Android SDK in a
+//! `local.properties` (`ANDROID_SETUP`).
 //!
 //! Each step runs there through `builds remote step`, a process of this
-//! Mac that `lock::run_in_group_within` times and stops like a local step: its
-//! output comes back as the step prints it, and a time limit or a takeover
-//! stops the step on the host.
+//! Mac that `group_run::run_in_group_within` times and stops like a local step:
+//! its output comes back as the step prints it, and a time limit or a stop
+//! signal stops the step on the host.
 //!
-//! The repo's `results <lane> <path>` lines in `.app-build` name the folders
-//! of the checkout that agents read after a run of tests or screenshots; they
-//! are copied back to `<root>/<repo>/<entry>/<path>` on this Mac (the folder
-//! of the checkout's build output, where a local checkout's `<path>` links to).
+//! The repo's `results <app> <path>` lines in `.app-build` name the folders
+//! of the worktree that agents read after a run of tests or screenshots; they
+//! are copied back to `<root>/<repo>/<host>:<name>/<path>` on this Mac.
 
-use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::app_config::{app_checkout_top, run_git};
-use crate::app_lock_guard::CheckoutLock;
 use crate::awake::KeepAwake;
-use crate::checkout::{APP_LANE_FILE, Checkout};
+use crate::checkout::Checkout;
 use crate::fail;
 use crate::fail::{Context, Result};
-use crate::host::{self, Host, Ssh, clone_path, sh_quote};
+use crate::group_run::{Keep, Within};
+use crate::host::{Host, Ssh, clone_path, sh_quote};
 use crate::lane::Lane;
 use crate::output::note;
 use crate::places::Places;
-use crate::remote::{JOBS_REF, Transport, job_id, release_script, root_script, worktree_in};
+use crate::remote::{Transport, job_id, release_script};
 use boards::app_build::Platform;
-
-/// What separates the host from the checkout's name in a lane's entry.
-const SEPARATOR: char = ':';
 
 /// How long after its last change a step's picture folder on a host counts
 /// as left behind by a step that died: no step runs that long.
@@ -56,51 +44,8 @@ const CRASHED_MINUTES: u32 = 24 * 60;
 /// was sent.
 const HOST_PICTURES: &str = ".cache/builds-pictures";
 
-/// The host and the name in the entry <entry>, when it is a checkout on a
-/// host rather than on this Mac.
-pub fn split(entry: &str) -> Option<(&str, &str)> {
-    entry.split_once(SEPARATOR)
-}
-
-/// The host the app checkout <entry> is on: the host before the colon, or
-/// this Mac.
-pub fn host_of(entry: &str) -> &str {
-    split(entry).map_or(host::LOCAL, |(host, _)| host)
-}
-
-/// The entry for the checkout <name> on <host>.
-pub fn entry_of(host: &str, name: &str) -> String {
-    format!("{host}{SEPARATOR}{name}")
-}
-
-/// The host and the name that <path> (a folder on the host, as `builds
-/// app-checkout --host` is given it) names in <repo>'s worktrees folder there:
-/// `.../dev/<repo>-worktrees/<name>`.
-pub fn name_in(path: &str) -> Result<(String, String)> {
-    let parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
-    let [.., dev, folder, name] = parts[..] else {
-        fail!(
-            "{path:?} is not a folder of a host's app checkout; it is ~/dev/<repo>-worktrees/<name> there"
-        );
-    };
-    let Some(repo) = folder
-        .strip_suffix("-worktrees")
-        .filter(|repo| !repo.is_empty())
-    else {
-        fail!(
-            "{path:?} is not in a <repo>-worktrees folder; a host's app checkout is ~/dev/<repo>-worktrees/<name>"
-        );
-    };
-    if dev != "dev" {
-        fail!("{path:?} is not under dev/; a host's app checkout is ~/dev/<repo>-worktrees/<name>");
-    }
-    crate::lane::require_app_checkout_name(name)?;
-    Ok((repo.to_string(), name.to_string()))
-}
-
 /// Where a build reads its commits from on this Mac: the checkout it runs in
-/// when that is a checkout of <repo>, else the first of <repo>'s app
-/// checkouts here, else the clone `~/dev/<repo>`.
+/// when that is a checkout of <repo>, else the clone `~/dev/<repo>`.
 pub fn local_source(places: &Places, repo: &str) -> Result<PathBuf> {
     let here = std::env::current_dir().context(|| "reading the working directory".to_string())?;
     if let Some(checkout) = Checkout::at(&here)?
@@ -108,15 +53,10 @@ pub fn local_source(places: &Places, repo: &str) -> Result<PathBuf> {
     {
         return Ok(checkout.top);
     }
-    for entry in places.app_checkout_entries(repo)? {
-        if split(&entry).is_none() {
-            return app_checkout_top(places, repo, &entry);
-        }
-    }
     let clone = places.home.join(clone_path(repo));
     if !clone.join(".git").exists() {
         fail!(
-            "{repo} has no app checkout here and no clone at {} to read commits from",
+            "{repo} has no clone at {} to read commits from",
             clone.display()
         );
     }
@@ -127,7 +67,7 @@ pub fn local_source(places: &Places, repo: &str) -> Result<PathBuf> {
 /// commits origin has now.
 pub fn fetched_local_source(places: &Places, repo: &str) -> Result<PathBuf> {
     let source = local_source(places, repo)?;
-    run_git(&source, &["fetch", "-q", "origin"])?;
+    crate::app_config::run_git(&source, &["fetch", "-q", "origin"])?;
     Ok(source)
 }
 
@@ -140,11 +80,11 @@ pub fn shell_line(command: &[String]) -> String {
         .join(" ")
 }
 
-/// <command>, run under <system>'s `caffeinate -d -u` in the mac lane,
-/// which holds a display assertion on the host for as long as the command
-/// runs, so the host's display neither sleeps nor locks during a step that
-/// opens windows (host_display.rs). Another lane's <command> stays as it
-/// is.
+/// <command>, run under <system>'s `caffeinate -d -u` for an app that opens
+/// windows, which holds a display assertion on the host for as long as the
+/// command runs, so the host's display neither sleeps nor locks during a
+/// step that opens windows (host_display.rs). Another app's <command> stays
+/// as it is.
 pub fn keeping_display_on(
     system: &crate::system::System,
     lane: Lane,
@@ -161,34 +101,36 @@ pub fn keeping_display_on(
         .collect())
 }
 
-/// The commands that make, switch and read the checkout `<name>` of <repo> on
-/// a host. While a `RemoteApp` exists, this Mac stays awake (awake.rs): its
-/// steps and copies run over ssh, and a sleep here ends their connections.
+/// The job worktree on a host that one app's build claimed, and the commands
+/// that switch and read it. While a `RemoteApp` exists, this Mac stays awake
+/// (awake.rs): its steps and copies run over ssh, and a sleep here ends their
+/// connections. Its claim is released when it drops.
 #[derive(Debug)]
-pub struct RemoteApp<'a> {
+pub struct RemoteApp {
+    /// The connection that holds the worktree's build guard on the host
+    /// (host_guard.rs), declared first so it drops first.
+    guard: Option<crate::held_connection::HeldConnection>,
+    /// The connection that keeps the host awake for the whole build, between
+    /// steps as well as during them (awake.rs `keep_host_awake`).
+    _host_awake: crate::held_connection::HeldConnection,
     places: Places,
     ssh: Ssh,
     pub host: Host,
     repo: String,
-    name: String,
     lane: Lane,
-    /// The checkout's folder on the host, once `switch_to` or `locate` has
-    /// asked.
-    worktree: Option<String>,
-    checkout: CheckoutLock<'a>,
-    /// The connection that holds the checkout's build guard on the host,
-    /// from the switch that made the checkout there (`switch_to`) until this
-    /// value ends (`host_guard`). Declared before `_awake`, so it drops first.
-    guard: Option<crate::held_connection::HeldConnection>,
+    /// The worktree's folder on the host.
+    worktree: String,
+    /// The id of the job whose claim holds the worktree.
+    id: String,
     /// Whether the host keeps simulator devices (host.rs
-    /// `keeps_simulators`), read once when the build finds the checkout, so
+    /// `keeps_simulators`), read once when the build claims the worktree, so
     /// every step of the build runs where its first look placed it.
     keeps_simulators: bool,
     _awake: KeepAwake,
 }
 
 /// The files on a host that one step leaves for the build that runs it, in the
-/// checkout's job folder (`remote::run_script` makes it for the step).
+/// worktree's job folder (`remote::run_script` makes it for the step).
 #[derive(Debug)]
 pub struct StepFiles {
     /// The rows of the `builds cargo` runs the step starts, one line each
@@ -215,92 +157,64 @@ impl StepFiles {
     }
 }
 
-fn app_host(
-    places: &Places,
-    ssh: &Ssh,
-    repo: &str,
-    host_name: &str,
-    name: &str,
-) -> Result<(Host, KeepAwake)> {
-    let host = host::remote_named(places, &entry_of(host_name, name), host_name)?;
-    let awake = KeepAwake::for_host(
-        &ssh.system().power(),
-        &host,
-        &format!("{repo}'s app checkout {name}"),
-    )?;
-    Ok((host, awake))
-}
-
-/// Writes the lane to the checkout's lane file on the host when someone adds
-/// it to the lane. The first build writes the file if it makes the checkout.
-pub fn mark(
-    places: &Places,
-    ssh: &Ssh,
-    repo: &str,
-    lane: Lane,
-    host_name: &str,
-    name: &str,
-) -> Result<bool> {
-    let (host, _awake) = app_host(places, ssh, repo, host_name, name)?;
-    let transport = Transport {
-        places,
-        ssh,
-        host: &host,
-    };
-    marked_in(&transport.capture(
-        &lane_file_script(MARK, repo, name, lane),
-        "writing the app checkout's lane file",
-    )?)
-}
-
-fn lane_file_script(script: &str, repo: &str, name: &str, lane: Lane) -> String {
-    script
-        .replace("@MARK_LANE@", MARK_LANE)
-        .replace("@REPO@", repo)
-        .replace("@NAME@", name)
-        .replace("@LANE@", lane.word())
-        .replace("@LANE_FILE@", APP_LANE_FILE)
-}
-
-impl<'a> RemoteApp<'a> {
-    /// The checkout <entry> of <repo>'s <lane>, when it is on a host.
-    pub fn find(
+impl RemoteApp {
+    /// Claims, on <host>, the job worktree of the checkout <source> for
+    /// <lane>'s build of <repo> at <sha> (`remote::claim_on`), and sets an
+    /// android build's worktree up for Gradle (`ANDROID_SETUP`). The inner
+    /// error says what the host refused.
+    pub fn claim(
         places: &Places,
         ssh: &Ssh,
-        repo: &str,
-        lane: Lane,
-        entry: &str,
-        checkout: CheckoutLock<'a>,
-    ) -> Result<Option<Self>> {
-        let Some((host, name)) = split(entry) else {
-            return Ok(None);
+        (repo, lane): (&str, Lane),
+        host: &Host,
+        (source, sha): (&Path, &str),
+    ) -> Result<std::result::Result<Self, String>> {
+        let awake = KeepAwake::for_host(
+            &ssh.system().power(),
+            host,
+            &format!("the {} app build of {repo}", lane.word()),
+        )?;
+        let host_awake = crate::awake::keep_host_awake(
+            ssh,
+            host,
+            &format!("the {} app build of {repo}", lane.word()),
+        )?;
+        let claimed = match crate::remote::claim_on(
+            places,
+            ssh,
+            host,
+            source,
+            (repo, sha),
+            (crate::setup::Prepare::Yes, false),
+        )? {
+            Ok(claimed) => claimed,
+            Err(said) => return Ok(Err(said)),
         };
-        Self::for_host(places, ssh, repo, lane, host, name, checkout).map(Some)
-    }
-
-    pub fn for_host(
-        places: &Places,
-        ssh: &Ssh,
-        repo: &str,
-        lane: Lane,
-        host_name: &str,
-        name: &str,
-        checkout: CheckoutLock<'a>,
-    ) -> Result<Self> {
-        let (host, awake) = app_host(places, ssh, repo, host_name, name)?;
-        Ok(RemoteApp {
+        let mut remote = RemoteApp {
+            guard: None,
+            _host_awake: host_awake,
             places: places.clone(),
             ssh: ssh.clone(),
-            host,
+            host: host.clone(),
             repo: repo.to_string(),
-            name: name.to_string(),
             lane,
-            worktree: None,
-            checkout,
-            guard: None,
-            keeps_simulators: crate::host::keeps_simulators(places, host_name)?,
+            worktree: claimed.worktree,
+            id: claimed.id,
+            keeps_simulators: crate::host::keeps_simulators(places, &host.name)?,
             _awake: awake,
-        })
+        };
+        if lane.platform() == Platform::Android
+            && let Err(said) = remote.transport().ask(
+                &format!("cd {} && {ANDROID_SETUP}", sh_quote(&remote.worktree)),
+                "pointing Gradle at the host's Android SDK",
+            )?
+        {
+            return Ok(Err(said));
+        }
+        // The worktree and its build root exist now: from here no prune on
+        // the host empties it.
+        remote.guard = Some(crate::host_guard::start(ssh, host, &remote.worktree)?);
+        Ok(Ok(remote))
     }
 
     fn transport(&self) -> Transport<'_> {
@@ -312,46 +226,34 @@ impl<'a> RemoteApp<'a> {
     }
 
     fn capture(&self, script: &str, what: &str) -> Result<String> {
-        self.capture_with(None, script, what)
-    }
-
-    fn capture_with(
-        &self,
-        clone_source: Option<&crate::lane_size::CheckoutLock>,
-        script: &str,
-        what: &str,
-    ) -> Result<String> {
-        let checkout = clone_source.map_or(self.checkout, |source| {
-            self.checkout.with_clone_source(source.as_fd())
-        });
-        let transport = self.transport();
-        checkout.run(transport.command(script)?, |command| {
-            transport.capture_command(command, what)
-        })
+        self.transport().capture(script, what)
     }
 
     fn unpack(&self, script: &str, into: &Path, what: &str) -> Result<()> {
-        crate::remote::unpack_with(
-            self.transport().command(script)?,
-            into,
-            what,
-            |sender, tar, what| {
-                self.checkout.run(sender, |sender| {
-                    self.checkout
-                        .run(tar, |tar| crate::remote::pipe(sender, tar, what))
-                })
-            },
+        crate::remote::unpack(self.transport().command(script)?, into, what)
+    }
+
+    /// The tree as the build names it: `<host>:<worktree's folder name>`.
+    pub fn tree(&self) -> String {
+        format!(
+            "{}:{}",
+            self.host.name,
+            crate::checkout::file_name(Path::new(&self.worktree))
         )
     }
 
-    /// The folder on this Mac where the checkout's lock, its record of what it
-    /// built and the results copied back live.
-    pub fn local_folder(&self) -> PathBuf {
-        self.places
-            .checkout_root(&self.repo, entry_of(&self.host.name, &self.name))
+    /// The folder's name on the host.
+    pub fn name(&self) -> String {
+        crate::checkout::file_name(Path::new(&self.worktree))
     }
 
-    /// Installs <toolchain> on the checkout's host when it lacks it, before
+    /// The folder on this Mac where the build's record of what it built and
+    /// the results copied back are.
+    pub fn local_folder(&self) -> PathBuf {
+        self.places.checkout_root(&self.repo, self.tree())
+    }
+
+    /// Installs <toolchain> on the worktree's host when it lacks it, before
     /// the build's steps run cargo there.
     pub fn ensure_toolchain(&self, toolchain: &crate::rust_toolchain::Toolchain) -> Result<()> {
         match crate::rust_toolchain::ensure_on(&self.transport(), toolchain)? {
@@ -360,110 +262,31 @@ impl<'a> RemoteApp<'a> {
         }
     }
 
-    /// The checkout's folder on the host; it need not exist yet.
-    pub fn locate(&mut self) -> Result<String> {
-        if let Some(worktree) = &self.worktree {
-            return Ok(worktree.clone());
-        }
-        let said = self.capture(
-            &format!(
-                "echo \"worktree=$HOME/dev/{}-worktrees/{}\"",
-                self.repo, self.name
-            ),
-            "finding the app checkout",
-        )?;
-        let worktree = worktree_in(&said)?;
-        self.worktree = Some(worktree.clone());
-        Ok(worktree)
+    /// The worktree's folder on the host.
+    pub fn locate(&self) -> String {
+        self.worktree.clone()
     }
 
-    /// The commit the checkout is on, or "" when the host has none yet.
+    /// The commit the worktree is on.
     pub fn head(&mut self) -> Result<String> {
-        let worktree = self.locate()?;
         let said = self.capture(
-            &format!(
-                "git -C {} rev-parse HEAD 2>/dev/null || true",
-                sh_quote(&worktree)
-            ),
-            "reading the app checkout's commit",
+            &format!("git -C {} rev-parse HEAD", sh_quote(&self.worktree)),
+            "reading the worktree's commit",
         )?;
         Ok(said.trim().to_string())
     }
 
-    /// Sends <sha> from <source> to the host's clone, makes the checkout there
-    /// when it has none (set up as a side worktree is) and switches it to
-    /// <sha>. Fails, naming the host, when the checkout has changes.
+    /// Sends <sha> from <source> to the host's clone and checks it out in
+    /// the worktree, over whatever the build's steps left there.
     pub fn switch_to(&mut self, source: &Path, sha: &str) -> Result<()> {
-        // The switch runs `builds setup` there, which deletes a folder of an
-        // older layout and refuses one whose guard is held.
-        self.guard = None;
         let id = self.send(source, sha)?;
-        let made = self.capture(
-            &ensure_script(&self.host, &self.repo, &self.name, sha, self.lane),
-            "switching the app checkout",
-        );
+        let switched = self.git(None, &["checkout", "-q", "--detach", "--force", sha]);
+        let cleaned = switched.and_then(|_| self.git(None, &["clean", "-q", "-f", "-d"]));
         let dropped = self.unsend(&id);
-        let made = crate::fail::with_cleanup(made, dropped)?;
-        self.worktree = Some(worktree_in(&made)?);
-        if made.lines().any(|line| line == NEW_CHECKOUT) {
-            self.start_from_warmest()?;
-        }
-        // The checkout and its build root exist now, and the clone above
-        // has filled it: from here no prune on the host empties it.
-        let worktree = self.locate()?;
-        self.guard = Some(crate::host_guard::start(&self.ssh, &self.host, &worktree)?);
-        Ok(())
+        crate::fail::with_cleanup(cleaned, dropped).map(|_| ())
     }
 
-    /// Fills the build folders of the checkout that `ensure_script` just made
-    /// from the lane's warmest checkout on this host (`builds app-clone`, run
-    /// there), while this build holds that checkout's lock. A host with no
-    /// such checkout, or none that came free in time, leaves the first build
-    /// cold. When the clone fails, the new checkout is removed, so the next
-    /// build makes it and clones again rather than finding it half filled.
-    fn start_from_warmest(&mut self) -> Result<()> {
-        let at = crate::lane_size::RepoLane {
-            places: &self.places,
-            ssh: &self.ssh,
-            repo: &self.repo,
-            lane: self.lane,
-        };
-        let me = entry_of(&self.host.name, &self.name);
-        let Some(taken) = crate::app_clone::take_source(at, &self.host.name, &me)? else {
-            note(format!(
-                "{} has no warm {} checkout to clone into {me}; its first build is cold",
-                self.host.name,
-                self.lane.word()
-            ));
-            return Ok(());
-        };
-        let source_name = split(&taken.entry).map_or(taken.entry.as_str(), |(_, name)| name);
-        let script = CLONE
-            .replace("@ROOT@", &root_script(&self.host))
-            .replace("@REPO@", &self.repo)
-            .replace("@SOURCE@", source_name)
-            .replace("@NAME@", &self.name)
-            .replace("@LANE@", self.lane.word());
-        let cloned = self
-            .capture_with(
-                Some(&taken.lock),
-                &script,
-                "cloning the warmest app checkout",
-            )
-            .map(|_| ());
-        let removed = match &cloned {
-            Ok(()) => Ok(()),
-            Err(_) => self.remove().map_err(|said| {
-                crate::fail::Fail::Message(format!(
-                    "removing {me} on {} after its clone failed: {said}",
-                    self.host.name
-                ))
-            }),
-        };
-        crate::fail::with_cleanup(cloned, removed)
-    }
-
-    /// Runs git with <args> in the checkout on the host, with the index file
+    /// Runs git with <args> in the worktree on the host, with the index file
     /// <index> when given, and returns what it printed; a failure names the
     /// host and what git said.
     pub fn git(&mut self, index: Option<&str>, args: &[&str]) -> Result<String> {
@@ -477,11 +300,13 @@ impl<'a> RemoteApp<'a> {
         )
     }
 
-    /// Runs <script> with `sh` in the checkout's folder on the host and
+    /// Runs <script> with `sh` in the worktree's folder on the host and
     /// returns what it printed; a failure names the host and <what>.
     pub fn run_in(&mut self, script: &str, what: &str) -> Result<String> {
-        let worktree = self.locate()?;
-        self.capture(&format!("cd {} && {script}", sh_quote(&worktree)), what)
+        self.capture(
+            &format!("cd {} && {script}", sh_quote(&self.worktree)),
+            what,
+        )
     }
 
     /// The host's builds root, which keeps the data of its simulator devices
@@ -490,7 +315,7 @@ impl<'a> RemoteApp<'a> {
         crate::simulator::BuildsRoot::of(&self.places, &self.host)
     }
 
-    /// Runs <script> with `sh` on the host, in no checkout, and returns what
+    /// Runs <script> with `sh` on the host, in no worktree, and returns what
     /// it printed; a failure names the host and <what>.
     pub fn on_host(&self, script: &str, what: &str) -> Result<String> {
         self.capture(script, what)
@@ -499,45 +324,17 @@ impl<'a> RemoteApp<'a> {
     /// Sends <sha> from <source> to the host's clone as the ref of a new job,
     /// so that git there can read it, and returns the job's id; `unsend`
     /// deletes the ref.
-    pub fn send(&self, source: &Path, sha: &str) -> Result<String> {
+    fn send(&self, source: &Path, sha: &str) -> Result<String> {
         let id = job_id();
         self.transport().send(source, &self.repo, sha, &id)?;
         Ok(id)
     }
 
     /// Deletes the ref that `send` made for job <id>.
-    pub fn unsend(&self, id: &str) -> Result<()> {
+    fn unsend(&self, id: &str) -> Result<()> {
         self.capture(
             &release_script(&self.repo, None, id),
             "removing the job's ref",
-        )
-        .map(|_| ())
-    }
-
-    /// Removes the checkout from the host, with its build folders there, so
-    /// the host gets back the disk space they used. When the host has no such
-    /// checkout, `remove` succeeds and does nothing. The caller holds the
-    /// checkout's lock, so no build runs in it. A failure names the host and
-    /// what the removal printed there.
-    pub fn remove(&self) -> std::result::Result<(), String> {
-        let script = REMOVE
-            .replace("@ROOT@", &root_script(&self.host))
-            .replace("@CLONE@", &clone_path(&self.repo))
-            .replace("@REPO@", &self.repo)
-            .replace("@NAME@", &self.name);
-        self.capture(&script, "removing the app checkout")
-            .map(|_| ())
-            .map_err(|error| error.text())
-    }
-
-    /// Deletes the checkout's lane file on the host, so the host's builds
-    /// stops keeping the checkout's builds warm once it is no lane's. The
-    /// worktree stays. When the host has no such worktree, `unmark` does
-    /// nothing. A failure names the host, as `mark`'s does.
-    pub fn unmark(&self) -> Result<()> {
-        self.capture(
-            &lane_file_script(UNMARK, &self.repo, &self.name, self.lane),
-            "deleting the app checkout's lane file",
         )
         .map(|_| ())
     }
@@ -548,26 +345,25 @@ impl<'a> RemoteApp<'a> {
         keeping_display_on(self.ssh.system(), self.lane, command)
     }
 
-    /// Runs <command> on the host under the checkout's reservation, through
+    /// Runs <command> in the worktree on the host, through
     /// the local `builds remote step` process that relays stops to the host.
     pub fn run_step(
         &mut self,
         command: &[String],
         name: &str,
         limit: Option<std::time::Duration>,
-        keep: crate::lock::Keep<'_>,
-    ) -> Result<crate::lock::Within> {
-        let worktree = self.locate()?;
+        keep: Keep<'_>,
+    ) -> Result<Within> {
         let exe = crate::this_program()?;
         let mut start = Command::new(exe);
         start
-            .args(["remote", "step", &self.host.name, &worktree, "--"])
+            .args(["remote", "step", &self.host.name, &self.worktree, "--"])
             .args(command);
-        self.checkout.run_in_group(start, name, limit, keep)
+        crate::group_run::run_in_group_keeping(start, name, limit, keep)
     }
 
     /// What samples the processes of the step with <reservation> on the host,
-    /// for a run that stops the step as hung (`lock::Overrun`): it runs
+    /// for a run that stops the step as hung (`group_run::Overrun`): it runs
     /// `builds programs sample` there and says where the reports are, or why
     /// there are none.
     pub fn sampler(
@@ -576,7 +372,7 @@ impl<'a> RemoteApp<'a> {
         reservation: &str,
     ) -> Result<impl Fn() -> String + Send + Sync + use<>> {
         let there = self.programs_on_host(pinned)?;
-        let worktree = self.locate()?;
+        let worktree = self.locate();
         let (ssh, host) = (self.ssh().clone(), self.host.clone());
         // The host's shell sets its builds root, which holds the reports.
         let script = format!(
@@ -621,13 +417,13 @@ impl<'a> RemoteApp<'a> {
         command: &[String],
     ) -> Result<(Vec<String>, StepFiles)> {
         let there = self.programs_on_host(pinned)?;
-        let files = StepFiles::in_job_folder(&self.locate()?);
+        let files = StepFiles::in_job_folder(&self.worktree);
         Ok((crate::programs::held_by(&there, command), files))
     }
 
     /// The rows of the `builds cargo` runs of the step that wrote <files>,
     /// which the function records in the database at <database> (None for a
-    /// repo in no project) as runs on this checkout's host
+    /// repo in no project) as runs on the worktree's host
     /// (cargo_run_return.rs). The files are deleted.
     pub fn take_results(&mut self, files: &StepFiles, database: Option<&Path>) -> Result<()> {
         let runs = sh_quote(&files.cargo_runs);
@@ -997,7 +793,7 @@ cat .new"#,
         .map(|_| ())
     }
 
-    /// Copies the shots report in <dir> (a folder of the checkout on the
+    /// Copies the shots report in <dir> (a folder of the worktree on the
     /// host: its `index.html`, the files that page shows and its findings as
     /// records, when it has them) into the new folder <into> here.
     pub fn fetch_report(&mut self, dir: &str, into: &Path) -> Result<()> {
@@ -1014,16 +810,10 @@ cat .new"#,
         )
     }
 
-    /// Whether the checkout's host keeps simulator devices, as its record
-    /// said when the build found the checkout.
+    /// Whether the worktree's host keeps simulator devices, as its record
+    /// said when the build claimed the worktree.
     pub fn keeps_simulators(&self) -> bool {
         self.keeps_simulators
-    }
-
-    /// The lock of the checkout this build holds, which a step this build
-    /// runs on this Mac for the checkout holds too.
-    pub fn checkout_lock(&self) -> CheckoutLock<'a> {
-        self.checkout
     }
 
     /// How builds reaches the hosts, with the programs that act on this Mac
@@ -1033,53 +823,43 @@ cat .new"#,
     }
 
     /// The name of the job worktree of this Mac's clone that is the
-    /// checkout's copy here (app_build.rs `DeviceCopy`):
-    /// `remote-<host>-<name>`.
+    /// worktree's copy here (app_build.rs `DeviceCopy`): `<host>-<name>`,
+    /// whose name starts with the job worktrees' `remote-` as the name on the
+    /// host does.
     pub fn copy_name(&self) -> String {
-        format!(
-            "{}{}-{}",
-            crate::remote::JOB_WORKTREE_PREFIX,
-            self.host.name,
-            self.name
-        )
+        format!("{}-{}", self.name(), self.host.name)
     }
 
-    /// The repo the checkout is of.
+    /// The repo the worktree is of.
     pub fn repo(&self) -> &str {
         &self.repo
     }
 
-    /// Makes each of <paths> (folders of the checkout) in the folder <into>
+    /// Makes each of <paths> (folders of the worktree) in the folder <into>
     /// on this Mac the same as on the host, with rsync over the host's ssh
     /// connection: rsync sends only the files that differ, and deletes the
     /// files the host's folder lacks. Fails, naming the host and the folder,
-    /// when the checkout has not made one of them.
+    /// when the build has not made one of them.
     pub fn copy_folders(&mut self, paths: &[String], into: &Path) -> Result<()> {
-        let worktree = self.locate()?;
+        let worktree = self.locate();
         let Some(target) = self.host.target.clone() else {
-            fail!(
-                "{} is a checkout on this Mac, which has its folders",
-                self.name
-            );
+            fail!("{worktree} is a worktree on this Mac, which has its folders");
         };
         let ssh = self.ssh.git_command()?;
         for path in paths {
             let local = into.join(path);
             std::fs::create_dir_all(&local).context(|| format!("creating {}", local.display()))?;
             let started = std::time::Instant::now();
-            let output = self.checkout.run(Command::new("rsync"), |mut rsync| {
-                rsync
-                    .args(["-a", "--delete", "-e", &ssh])
-                    .arg(format!("{target}:{worktree}/{path}/"))
-                    .arg(format!("{}/", local.display()))
-                    .stdin(std::process::Stdio::null())
-                    .output()
-                    .context(|| "running rsync".to_string())
-            })?;
+            let output = Command::new("rsync")
+                .args(["-a", "--delete", "-e", &ssh])
+                .arg(format!("{target}:{worktree}/{path}/"))
+                .arg(format!("{}/", local.display()))
+                .stdin(std::process::Stdio::null())
+                .output()
+                .context(|| "running rsync".to_string())?;
             if !output.status.success() {
                 fail!(
-                    "copying {path} of {} from host {} failed ({}): {}",
-                    self.name,
+                    "copying {path} of {worktree} from host {} failed ({}): {}",
                     self.host.name,
                     output.status,
                     String::from_utf8_lossy(&output.stderr).trim()
@@ -1094,8 +874,8 @@ cat .new"#,
         Ok(())
     }
 
-    /// Copies each of <paths> (folders of the checkout) from the host to
-    /// `local_folder()/<path>`, replacing what is there; a path the checkout
+    /// Copies each of <paths> (folders of the worktree) from the host to
+    /// `local_folder()/<path>`, replacing what is there; a path the build
     /// has not made is left out.
     pub fn pull(&mut self, paths: &[String]) -> Result<()> {
         self.pull_with(paths, "-chf")
@@ -1109,7 +889,7 @@ cat .new"#,
     }
 
     fn pull_with(&mut self, paths: &[String], tar_flags: &str) -> Result<()> {
-        let worktree = self.locate()?;
+        let worktree = self.locate();
         let into = self.local_folder();
         let host = self.host.name.clone();
         replace_folders(&worktree, paths, &into, tar_flags, &mut |script, path| {
@@ -1197,151 +977,31 @@ impl Drop for ListFile {
     }
 }
 
-/// The script that makes the checkout <name> of <repo> on the host when it
-/// has none, set up as a side worktree is, or switches it to <sha> when it
-/// has no changes; it prints `worktree=<folder>`. A new checkout's setup
-/// writes <lane> to the checkout's lane file (`Checkout::app_lane_file`),
-/// which the host's builds reads to keep the checkout's builds warm (a
-/// checkout the host already had got the file when a person added it to the
-/// lane, `mark`), then runs the host's `builds setup`, which links
-/// the build folders into the host's builds root, and then the repo's
-/// post-checkout, as a job's worktree gets
-/// (remote.rs `claim_script`): a repo with no post-checkout would otherwise
-/// build into real folders in the checkout, outside the build volume and
-/// every cap. A checkout whose setup fails is removed, so the next build sets
-/// it up again rather than finding half of it.
-fn ensure_script(host: &Host, repo: &str, name: &str, sha: &str, lane: Lane) -> String {
-    let android = match lane.platform() {
-        Platform::Android => ANDROID_SETUP,
-        Platform::Mac | Platform::Ios | Platform::Web => "",
-    };
-    ENSURE
-        .replace("@MARK_LANE@", MARK_LANE)
-        .replace("@ROOT@", &root_script(host))
-        .replace("@CLONE@", &clone_path(repo))
-        .replace("@REPO@", repo)
-        .replace("@NAME@", name)
-        .replace("@SHA@", &sh_quote(sha))
-        .replace("@JOBS@", JOBS_REF)
-        .replace("@ANDROID@", android)
-        .replace("@LANE@", lane.word())
-        .replace("@LANE_FILE@", APP_LANE_FILE)
-        .replace("@NEW_CHECKOUT@", NEW_CHECKOUT)
-}
-
-/// What a lane's checkout needs besides the repo's post-checkout: in the
-/// android lane, Gradle's `local.properties` naming the host's SDK in each
-/// Gradle project (a folder with a `gradlew`, at the top or one folder down).
-const ANDROID_SETUP: &str = r#"  sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
-  if [ ! -d "$sdk" ]; then echo "no Android SDK at $sdk"; return 1; fi
-  for gradlew in gradlew */gradlew; do
-    [ -f "$gradlew" ] || continue
-    dir=$(dirname "$gradlew")
-    if [ ! -e "$dir/local.properties" ]; then
-      echo "sdk.dir=$sdk" > "$dir/local.properties" || return 1
-    fi
-  done
-"#;
-
-const ENSURE: &str = r#"@ROOT@set -e
-clone="$HOME/@CLONE@"
-if [ ! -e "$clone/.git" ]; then echo "no clone of @REPO@ at $clone" >&2; exit 90; fi
-wts="$HOME/dev/@REPO@-worktrees"
-wt="$wts/@NAME@"
-mkdir -p "$wts" "$wt.job"
-@MARK_LANE@
-setup() {
-  cd "$wt" || return 1
-  mark_lane || return 1
-  "$HOME/.local/bin/builds" setup "$wt" || return 1
-  if [ -x scripts/hooks/post-checkout ]; then
-    scripts/hooks/post-checkout 0000000000000000000000000000000000000000 @SHA@ 1 || return 1
+/// The script that points each Gradle project of the worktree it runs in
+/// (a folder with a `gradlew`, at the top or one folder down) at the host's
+/// Android SDK, in a `local.properties` that the project lacks.
+const ANDROID_SETUP: &str = r#"sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
+if [ ! -d "$sdk" ]; then echo "no Android SDK at $sdk" >&2; exit 1; fi
+for gradlew in gradlew */gradlew; do
+  [ -f "$gradlew" ] || continue
+  dir=$(dirname "$gradlew")
+  if [ ! -e "$dir/local.properties" ]; then
+    echo "sdk.dir=$sdk" > "$dir/local.properties" || exit 1
   fi
-@ANDROID@}
-# builds setup lists the build links in the clone's info/exclude, so git
-# ignores them at every commit.
-if [ -e "$wt/.git" ]; then
-  if [ -n "$(git -C "$wt" status --porcelain)" ]; then
-    echo "the app checkout $wt has changes, so nothing was built:" >&2
-    git -C "$wt" status --porcelain >&2
-    exit 94
-  fi
-  git -C "$wt" checkout -q --detach @SHA@
-else
-  git -C "$clone" worktree add -q --detach "$wt" @SHA@
-  if ! said=$(setup 2>&1); then
-    echo "setting up $wt failed: $said" >&2
-    git -C "$clone" worktree remove --force "$wt"
-    exit 93
-  fi
-  echo "@NEW_CHECKOUT@"
-fi
-echo "worktree=$wt""#;
+done"#;
 
-/// The line `ENSURE` prints when it made the checkout, before the
-/// `worktree=` line.
-const NEW_CHECKOUT: &str = "new-checkout=yes";
-
-/// The script that clones the build folders of the checkout <@SOURCE@> of
-/// <@REPO@> into the new checkout <@NAME@> on the host, with the host's
-/// `builds app-clone`.
-const CLONE: &str = r#"@ROOT@set -e
-src="$HOME/dev/@REPO@-worktrees/@SOURCE@"
-wt="$HOME/dev/@REPO@-worktrees/@NAME@"
-if [ ! -e "$src/.git" ]; then echo "no checkout @SOURCE@ to clone" >&2; exit 95; fi
-"$HOME/.local/bin/builds" app-clone @LANE@ "$src" "$wt""#;
-
-/// The shell function that writes @LANE@ to the lane file of the checkout
-/// "$wt"; it fails when git cannot name the checkout's git dir.
-const MARK_LANE: &str = r#"mark_lane() {
-  git_dir=$(git -C "$wt" rev-parse --absolute-git-dir) || return 1
-  printf '%s\n' @LANE@ > "$git_dir/@LANE_FILE@"
-}"#;
-
-/// The script that writes the lane file of the checkout <name> of <repo> on
-/// the host, when the host has the worktree, and says which it did
-/// (`marked_in`).
-const MARK: &str = r#"@MARK_LANE@
-wt="$HOME/dev/@REPO@-worktrees/@NAME@"
-if [ -e "$wt/.git" ]; then
-  mark_lane || exit 1
-  echo lane-file=written
-else
-  echo lane-file=no-worktree
-fi"#;
-
-/// Whether `MARK` wrote the lane file, from the last `lane-file=` line it
-/// printed: `written`, or `no-worktree` when the host has no such worktree.
-/// Fails on any other output.
-fn marked_in(output: &str) -> Result<bool> {
-    match output
-        .lines()
-        .rev()
-        .find_map(|line| line.strip_prefix("lane-file="))
-    {
-        Some("written") => Ok(true),
-        Some("no-worktree") => Ok(false),
-        _ => fail!("the host did not say whether it wrote the lane file: {output:?}"),
+impl Drop for RemoteApp {
+    /// Lets the worktree's build guard go, then releases the claim.
+    fn drop(&mut self) {
+        self.guard = None;
+        if let Err(error) = self.capture(
+            &release_script(&self.repo, Some(&self.worktree), &self.id),
+            "releasing the worktree",
+        ) {
+            note(error.text());
+        }
     }
 }
-
-/// The script that deletes the lane file of the checkout <name> of <repo> on
-/// the host, when the host has the worktree.
-const UNMARK: &str = r#"set -e
-wt="$HOME/dev/@REPO@-worktrees/@NAME@"
-if [ -e "$wt/.git" ]; then
-  git_dir=$(git -C "$wt" rev-parse --absolute-git-dir)
-  rm -f "$git_dir/@LANE_FILE@"
-fi"#;
-
-/// The script that removes the checkout <name> of <repo> on the host: the
-/// worktree from the host's clone, the folder `ENSURE` makes beside it, and
-/// its build folders under the host's builds root.
-const REMOVE: &str = r#"@ROOT@clone="$HOME/@CLONE@"
-wt="$HOME/dev/@REPO@-worktrees/@NAME@"
-if [ -e "$wt/.git" ]; then git -C "$clone" worktree remove --force "$wt" || exit 1; fi
-rm -rf "$wt" "$wt.job" "$BUILDS_ROOT/@REPO@/@NAME@" || exit 1
-if [ -e "$clone/.git" ]; then git -C "$clone" worktree prune; fi"#;
 
 #[cfg(test)]
 #[path = "app_remote_tests.rs"]

@@ -48,9 +48,8 @@ fn new(tool: &Tool, main: &Path, extra: &[&str]) {
     .unwrap();
 }
 
-/// A worktree of <main> that is no side worktree, recorded as its mac app
-/// checkout.
-fn app_checkout(tool: &Tool, scratch: &Scratch, main: &Path) -> std::path::PathBuf {
+/// A worktree of <main> that is no side worktree: its name is no side-N.
+fn other_worktree(scratch: &Scratch, main: &Path) -> std::path::PathBuf {
     let top = scratch.dir.join("demo-worktrees/mac-1");
     git(
         main,
@@ -62,20 +61,6 @@ fn app_checkout(tool: &Tool, scratch: &Scratch, main: &Path) -> std::path::PathB
             &top.display().to_string(),
             "origin/main",
         ],
-    );
-    crate::worktree::cmd_app_checkout(
-        tool,
-        &crate::testing::no_ssh(),
-        &crate::args::Args::of(
-            crate::command::Command::AppCheckout(crate::command::app_checkout::Add),
-            &["mac".to_string(), top.display().to_string()],
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    assert!(
-        top.join("target").is_symlink(),
-        "app-checkout did not set the worktree up"
     );
     top
 }
@@ -146,7 +131,8 @@ fn new_adds_a_worktree_when_none_is_free() {
         "agent B"
     );
 
-    // A dirty one is not free, and an app checkout is no side worktree.
+    // A dirty one is not free, and a worktree named otherwise is no side
+    // worktree.
     cmd_release(
         &scratch.places(),
         &crate::args::Args::of(
@@ -167,13 +153,13 @@ fn new_adds_a_worktree_when_none_is_free() {
     .unwrap();
     std::fs::write(side(&scratch, 1).join("stray"), "x").unwrap();
     std::fs::write(side(&scratch, 2).join("stray"), "x").unwrap();
-    let app = app_checkout(&tool, &scratch, &main);
+    let app = other_worktree(&scratch, &main);
     new(&tool, &main, &[]);
     assert!(side(&scratch, 3).exists());
     let checkout = Checkout::find(&app.display().to_string()).unwrap();
     assert!(
         Claim::read(&checkout.claim_file()).unwrap().is_none(),
-        "new handed out the app checkout"
+        "new handed out a worktree that is no side worktree"
     );
 }
 
@@ -426,7 +412,7 @@ fn a_free_worktree_is_retired_at_once_and_the_rest_stay() {
         release(&scratch, n);
     }
     // side-1 is the long-lived one and side-4 stays claimed.
-    let app = app_checkout(&tool, &scratch, &main);
+    let app = other_worktree(&scratch, &main);
     // Each was used a moment ago.
 
     retire_free(&tool, &tool.roots().unwrap(), Run::Dry).unwrap();
@@ -444,7 +430,10 @@ fn a_free_worktree_is_retired_at_once_and_the_rest_stay() {
     );
     assert!(tops[3].exists(), "a claimed worktree was retired");
     assert!(!tops[4].exists(), "a free worktree was kept");
-    assert!(app.exists(), "the app checkout was retired");
+    assert!(
+        app.exists(),
+        "a worktree that is no side worktree was retired"
+    );
     assert!(main.exists());
 }
 
@@ -525,32 +514,6 @@ fn new_without_for_still_claims() {
     );
 }
 
-/// A side worktree is what `new` and `item take` hand out, so no lane records
-/// one as an app checkout: a lane's build would detach the branch of the
-/// agent that works there.
-#[test]
-fn a_side_worktree_is_never_recorded_as_an_app_checkout() {
-    let scratch = Scratch::new("free-side-app");
-    let (tool, main) = demo(&scratch);
-    new(&tool, &main, &["--for", "agent"]);
-    release(&scratch, 1);
-
-    let result = crate::worktree::cmd_app_checkout(
-        &tool,
-        &crate::testing::no_ssh(),
-        &crate::args::Args::of(
-            crate::command::Command::AppCheckout(crate::command::app_checkout::Add),
-            &["mac".to_string(), side(&scratch, 1).display().to_string()],
-        )
-        .unwrap(),
-    );
-    assert!(
-        result.is_err(),
-        "a side worktree was recorded as an app checkout"
-    );
-    assert_eq!(tool.places.app_lane_of("demo", "side-1").unwrap(), None);
-}
-
 /// A worktree Claude Code's harness made inside the main checkout, set up the
 /// way a build tool would find it: with a build root.
 fn harness_worktree(tool: &Tool, main: &Path) -> std::path::PathBuf {
@@ -611,32 +574,6 @@ fn a_harness_worktree_is_never_retired() {
     assert!(
         harness.exists(),
         "retire removed a harness worktree: {error:?}"
-    );
-}
-
-#[test]
-fn a_harness_worktree_is_never_recorded_as_an_app_checkout() {
-    let scratch = Scratch::new("free-harness-app");
-    let (tool, main) = demo(&scratch);
-    let harness = harness_worktree(&tool, &main);
-    let result = crate::worktree::cmd_app_checkout(
-        &tool,
-        &crate::testing::no_ssh(),
-        &crate::args::Args::of(
-            crate::command::Command::AppCheckout(crate::command::app_checkout::Add),
-            &["mac".to_string(), harness.display().to_string()],
-        )
-        .unwrap(),
-    );
-    assert!(
-        result.is_err(),
-        "a harness worktree was recorded as the app checkout"
-    );
-    assert!(
-        tool.places
-            .app_lane_of("demo", "agent-abc123")
-            .unwrap()
-            .is_none()
     );
 }
 

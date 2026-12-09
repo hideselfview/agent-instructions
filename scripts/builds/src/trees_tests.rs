@@ -1,6 +1,5 @@
 use super::*;
 use crate::checkout::Checkout;
-use crate::lane::Lane;
 use crate::prune::prune_root;
 use crate::setup::setup;
 use crate::testing::{Scratch, age_all, fill, repo};
@@ -174,7 +173,7 @@ fn an_old_swiftpm_configuration_goes_and_its_link_target_alone() {
 }
 
 #[test]
-fn a_kept_tree_stays_in_main_and_the_app_checkout_but_not_in_another_worktree() {
+fn a_kept_tree_stays_in_main_but_not_in_a_worktree() {
     let scratch = Scratch::new("trees-kept");
     let tool = scratch.tool(0);
     let main = scratch.dir.join("demo");
@@ -201,12 +200,10 @@ fn a_kept_tree_stays_in_main_and_the_app_checkout_but_not_in_another_worktree() 
             &other.display().to_string(),
         ],
     );
-    std::fs::create_dir_all(tool.places.root.join("demo")).unwrap();
-    std::fs::write(tool.places.app_checkouts_file("demo", Lane::MAC), "app-1\n").unwrap();
 
     for (top, name, kept) in [
         (&main, "main", true),
-        (&side, "app-1", true),
+        (&side, "app-1", false),
         (&other, "side-2", false),
     ] {
         let checkout = Checkout::find(&top.display().to_string()).unwrap();

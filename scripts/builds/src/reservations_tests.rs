@@ -71,16 +71,12 @@ const WINDOWS_SHARED: Things = Things {
 };
 
 fn take(places: &Places, ask: &Ask) -> Reservation {
-    reserve(places, ask, &|_| {}, &|| false)
-        .unwrap()
-        .expect("nothing stopped the wait")
+    reserve(places, ask, &|_| {}).unwrap()
 }
 
 /// The reservation of <ask>, taken without a wait: a wait fails the test.
 fn take_at_once(places: &Places, ask: &Ask) -> Reservation {
-    reserve(places, ask, &|said| panic!("{said}"), &|| false)
-        .unwrap()
-        .expect("nothing stopped the wait")
+    reserve(places, ask, &|said| panic!("{said}")).unwrap()
 }
 
 /// Starts a thread that takes the reservation <asked> makes of <hosts> as
@@ -97,16 +93,10 @@ fn start_waiting(
     let (said, waits) = channel();
     let (got, started) = channel();
     let handle = std::thread::spawn(move || {
-        let held = reserve(
-            &places,
-            &standing(asked(&hosts), of),
-            &|_| {
-                said.send(()).ok();
-            },
-            &|| false,
-        )
-        .unwrap()
-        .expect("nothing stopped the wait");
+        let held = reserve(&places, &standing(asked(&hosts), of), &|_| {
+            said.send(()).ok();
+        })
+        .unwrap();
         got.send(Instant::now()).unwrap();
         held
     });
@@ -517,16 +507,10 @@ fn a_job_asked_while_builds_is_paused_waits_and_starts_after_resume() {
         let places = places.clone();
         std::thread::spawn(move || {
             let hosts = [capacity("mac", 8)];
-            reserve(
-                &places,
-                &ask(Job::Xcodebuild, &hosts, None),
-                &|words| {
-                    said.send(words).ok();
-                },
-                &|| false,
-            )
+            reserve(&places, &ask(Job::Xcodebuild, &hosts, None), &|words| {
+                said.send(words).ok();
+            })
             .unwrap()
-            .expect("nothing stopped the wait")
             .host
             .clone()
         })
@@ -837,47 +821,41 @@ fn a_run_job_starts_at_once_and_reads_back_as_a_run() {
     assert!(read(&places).unwrap().reserved.is_empty());
 }
 
-/// The default rule reads, a removed word of the booking fails, and the
-/// install's move takes the booking's words out of the live rule's file
-/// and keeps the others.
+/// The default rule reads, a word of a setting builds no longer has fails,
+/// and the install's move takes the app checkout counts out of the live
+/// rule's file and keeps the other words, or names the default rule when
+/// none is left.
 #[test]
-fn the_move_to_format_15_takes_the_bookings_words_out_of_the_live_rule() {
+fn the_move_to_format_16_takes_the_checkout_counts_out_of_the_live_rule() {
     assert_eq!(
         Rule::named(Rule::DEFAULT_NAME).unwrap(),
-        Rule {
-            devices_max: 1,
-            lane_checkouts: LaneCaps {
-                mac: 2,
-                ios: 2,
-                android: 2,
-                web: 4,
-            },
-        }
+        Rule { devices_max: 1 }
     );
     assert!(Rule::named("mem-50").is_err());
+    assert!(Rule::named("checkouts-mac-2").is_err());
     // Placement follows the token pools, so no word sets it.
     for word in ["apps-local", "apps-anywhere", "cargo-m1", "cargo-anywhere"] {
         assert!(Rule::named(word).is_err(), "{word}");
     }
     let scratch = Scratch::new("ledger-live-rule-move");
     let places = scratch.places();
-    drop_booking_words(&places).unwrap();
+    drop_checkout_words(&places).unwrap();
     assert!(!places.live_rule_file().exists(), "no file stays none");
     let file = places.live_rule_file();
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(
         &file,
-        "devices-2+never-shut+idle-2048m+checkouts-mac-2+p70+mem-50+job-max-4g\nset by hand\n",
+        "devices-2+checkouts-mac-2+checkouts-ios-1\nset by hand\n",
     )
     .unwrap();
     assert!(Rule::live(&places).is_err());
-    drop_booking_words(&places).unwrap();
+    drop_checkout_words(&places).unwrap();
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
-        "devices-2+checkouts-mac-2\nset by hand\n"
+        "devices-2\nset by hand\n"
     );
-    assert_eq!(
-        Rule::live(&places).unwrap(),
-        Rule::named("devices-2+checkouts-mac-2").unwrap()
-    );
+    assert_eq!(Rule::live(&places).unwrap(), Rule { devices_max: 2 });
+    std::fs::write(&file, "checkouts-mac-2\n").unwrap();
+    drop_checkout_words(&places).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "devices-1\n");
 }

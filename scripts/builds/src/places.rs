@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::fail;
 use crate::fail::{Context, Result};
-use crate::lane::{AppCheckout, Lane, Removed};
+use crate::lane::Lane;
 
 /// A file in a build folder written this recently may belong to a build
 /// between two of its steps, holding no lock or open file: the floor, the
@@ -24,7 +24,7 @@ pub const FLOOR_IDLE_MINUTES: u64 = 30;
 pub const BUILD_FOLDER_CAP_KIB: u64 = 20 * 1024 * 1024;
 /// Xcode's default DerivedData location (`install` sets it). 15G holds five
 /// one-off entries of about 3 GB, more than the checkouts that run one-offs at
-/// once (main, the app checkout, a side worktree or two); before it had a
+/// once (main and a side worktree or two); before it had a
 /// cap, nine entries had piled up to 27 GB, four from worktrees already
 /// removed.
 pub const DERIVED_DATA_CAP_KIB: u64 = 15 * 1024 * 1024;
@@ -76,26 +76,6 @@ pub const AGENTS_FOLDER: &str = "agents";
 
 /// The start of a folder the trash is renamed to while it is emptied.
 pub const EMPTYING_PREFIX: &str = ".trash-emptying.";
-
-/// The record of the build that holds <checkout>'s lock, in the lane's locks
-/// folder <locks_dir>.
-pub fn run_file_in(locks_dir: &std::path::Path, checkout: &str) -> PathBuf {
-    locks_dir.join(format!("{checkout}{RUN_SUFFIX}"))
-}
-
-/// What follows a checkout's name in the name of the record of its holder's
-/// run, in a lane's locks folder.
-const RUN_SUFFIX: &str = ".run";
-
-/// What follows a checkout's name in the name of the record of when its last
-/// holder let it go, in a lane's locks folder.
-const ENDED_SUFFIX: &str = ".ended";
-
-/// Whether <name>, an entry of a lane's locks folder, is a checkout's lock
-/// file, and not a record beside one.
-pub fn is_app_lock_file_name(name: &str) -> bool {
-    !name.ends_with(RUN_SUFFIX) && !name.ends_with(ENDED_SUFFIX)
-}
 
 #[derive(Clone, Debug)]
 pub struct Places {
@@ -289,26 +269,6 @@ impl Places {
         self.root.join(".sccache-tmp")
     }
 
-    /// The file naming <repo>'s app checkouts in <lane>, one per line
-    /// (lane.rs `AppCheckout`): the checkouts that keep that lane's app builds
-    /// warm beside main. `builds app-checkout` and lane_size.rs write it.
-    pub fn app_checkouts_file(&self, repo: &str, lane: Lane) -> PathBuf {
-        self.root.join(repo).join(lane.checkouts_file_name())
-    }
-
-    /// The record of the checkouts builds removed from <repo>'s <lane> lately
-    /// (lane.rs `Removed`), which lane_size.rs writes.
-    pub fn app_checkouts_removed_file(&self, repo: &str, lane: Lane) -> PathBuf {
-        self.root.join(repo).join(lane.removed_file_name())
-    }
-
-    /// The lock that every addition of an app checkout on <host> holds while
-    /// it counts the host's checkouts and adds one (lane_size.rs), across
-    /// repos and lanes.
-    pub fn app_host_guard_file(&self, host: &str) -> PathBuf {
-        self.root.join(".app-hosts").join(host)
-    }
-
     /// The lock on <host>'s display, which every step that opens windows on
     /// the host holds while it runs, across repos and lanes (window_lock.rs).
     pub fn app_window_lock_file(&self, host: &str) -> PathBuf {
@@ -346,144 +306,17 @@ impl Places {
             .join(format!("{host}.seen"))
     }
 
-    /// <lane>'s locks for <repo>: <root>/<repo>/app.locks for the mac lane.
-    pub fn app_locks_dir(&self, repo: &str, lane: Lane) -> PathBuf {
-        self.root.join(repo).join(lane.locks_dir_name())
+    /// What <lane>'s build last built in <repo>'s tree <tree> (app_build.rs
+    /// `Built`).
+    pub fn app_built_file(&self, repo: &str, tree: &str, lane: Lane) -> PathBuf {
+        self.checkout_root(repo, tree)
+            .join(format!(".last-app-build-{}", lane.word()))
     }
 
-    /// The lock of <repo>'s app checkout <checkout> in <lane>.
-    pub fn app_lock_file(&self, repo: &str, lane: Lane, checkout: &str) -> PathBuf {
-        self.app_locks_dir(repo, lane).join(checkout)
-    }
-
-    /// The record that the build holding <checkout>'s lock keeps of its run
-    /// (holder_run.rs).
-    pub fn app_lock_run_file(&self, repo: &str, lane: Lane, checkout: &str) -> PathBuf {
-        run_file_in(&self.app_locks_dir(repo, lane), checkout)
-    }
-
-    /// When the last build that held <checkout>'s lock let it go, in seconds
-    /// since 1970 (lock.rs `Held`).
-    pub fn app_lock_ended_file(&self, repo: &str, lane: Lane, checkout: &str) -> PathBuf {
-        self.app_locks_dir(repo, lane)
-            .join(format!("{checkout}{ENDED_SUFFIX}"))
-    }
-
-    /// What <repo>'s app checkout <checkout> last built (app_build.rs `Built`).
-    pub fn app_built_file(&self, repo: &str, checkout: &str) -> PathBuf {
-        self.checkout_root(repo, checkout).join(".last-app-build")
-    }
-
-    /// <repo>'s app checkouts in <lane>, with who added each, in the order
-    /// recorded; empty when none is.
-    pub fn app_checkouts_recorded(&self, repo: &str, lane: Lane) -> Result<Vec<AppCheckout>> {
-        let file = self.app_checkouts_file(repo, lane);
-        match std::fs::read_to_string(&file) {
-            Ok(text) => crate::lane::parse_set(&text),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(error) => fail!("reading {}: {error}", file.display()),
-        }
-    }
-
-    /// The entries (`<name>`, `<host>:<name>`) of <repo>'s app checkouts in
-    /// <lane>, in the order recorded; empty when none is.
-    pub fn app_checkouts_of(&self, repo: &str, lane: Lane) -> Result<Vec<String>> {
-        Ok(self
-            .app_checkouts_recorded(repo, lane)?
-            .into_iter()
-            .map(AppCheckout::into_entry)
-            .collect())
-    }
-
-    /// The names of the entries of <repo>'s folder on the volume, sorted;
-    /// none when the volume has no folder for the repo.
-    pub fn repo_entry_names(&self, repo: &str) -> Result<Vec<String>> {
-        let dir = self.root.join(repo);
-        let what = || format!("listing {}", dir.display());
-        let entries = match std::fs::read_dir(&dir) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => fail!("listing {}: {error}", dir.display()),
-        };
-        let mut names = Vec::new();
-        for entry in entries {
-            names.push(
-                entry
-                    .context(what)?
-                    .file_name()
-                    .to_string_lossy()
-                    .into_owned(),
-            );
-        }
-        names.sort();
-        Ok(names)
-    }
-
-    /// The entries of every app checkout set in <repo>'s folder, whatever the
-    /// lane: the files `app-<app>-checkouts`, in the order of their names.
-    pub fn app_checkout_entries(&self, repo: &str) -> Result<Vec<String>> {
-        let mut entries = Vec::new();
-        for name in self.repo_entry_names(repo)? {
-            if !(crate::lane::is_lane_file(&name) && name.ends_with("-checkouts")) {
-                continue;
-            }
-            let file = self.root.join(repo).join(&name);
-            let text =
-                std::fs::read_to_string(&file).context(|| format!("reading {}", file.display()))?;
-            entries.extend(
-                crate::lane::parse_set(&text)?
-                    .into_iter()
-                    .map(AppCheckout::into_entry),
-            );
-        }
-        Ok(entries)
-    }
-
-    /// Replaces <lane>'s set of app checkouts with <checkouts>, in one rename;
-    /// an empty set removes the file. Only a holder of the lane's queue guard
-    /// (queue.rs `Queue::guard`) writes it, so no two writes run at once and
-    /// no build takes a checkout the write removes.
-    pub fn write_app_checkouts(
-        &self,
-        repo: &str,
-        lane: Lane,
-        checkouts: &[AppCheckout],
-    ) -> Result<()> {
-        let file = self.app_checkouts_file(repo, lane);
-        if checkouts.is_empty() {
-            return match std::fs::remove_file(&file) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                    fail!("removing {}: {error}", file.display())
-                }
-                _ => Ok(()),
-            };
-        }
-        let dir = self.root.join(repo);
-        std::fs::create_dir_all(&dir).context(|| format!("creating {}", dir.display()))?;
-        let text: String = checkouts
-            .iter()
-            .map(|checkout| format!("{}\n", checkout.line()))
-            .collect();
-        crate::whole_file::write(&file, text)
-    }
-
-    /// The checkouts builds removed from <repo>'s <lane> lately, oldest first.
-    pub fn app_checkouts_removed(&self, repo: &str, lane: Lane) -> Result<Vec<Removed>> {
-        let file = self.app_checkouts_removed_file(repo, lane);
-        match std::fs::read_to_string(&file) {
-            Ok(text) => text
-                .lines()
-                .filter(|line| !line.is_empty())
-                .map(Removed::parse)
-                .collect(),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(error) => fail!("reading {}: {error}", file.display()),
-        }
-    }
-
-    /// The lane <checkout> is one of <repo>'s app checkouts of, if it is one.
-    pub fn app_lane_of(&self, repo: &str, checkout: &str) -> Result<Option<Lane>> {
-        crate::checkout::AppLanes::new(self).in_sets(repo, checkout)
+    /// The records of the apps' builds that run now, one for each tree of
+    /// each process (app_jobs.rs).
+    pub fn app_jobs_dir(&self) -> PathBuf {
+        self.root.join(".app-jobs")
     }
 
     /// Claude Code sessions' scratch folders: /private/tmp/claude-<uid>.

@@ -643,7 +643,6 @@ struct Candidate {
     command: String,
     junk: Option<Reason>,
     cpu_seconds: f64,
-    queued: bool,
     /// A live Claude Code session started the shell and waits on it. A
     /// command that waits for outside work, such as `gh run watch`, uses no
     /// CPU on purpose, so its CPU use says nothing.
@@ -655,14 +654,12 @@ struct Candidate {
     /// tree, so the shell's own CPU says nothing.
     compiling: bool,
     /// A `builds` command that builds runs in its tree (`runs_a_build`): one
-    /// waiting for a lock or an app lane's queue uses next to no CPU and is
+    /// waiting for a lock or a host's cores uses next to no CPU and is
     /// not idle. A bare cargo blocked on a build-directory lock still is.
     building: bool,
 }
 
 /// Judges every agent shell in <entries> at <now>: which are junk, and why.
-/// <queued> holds the pids of `builds` processes waiting in an app queue
-/// (`Queue::waiting`): a shell with one in its tree waits on purpose.
 /// <sessions> holds the pids of the running Claude Code processes
 /// (`claude_sessions::running`): a session waits on every shell it started, so a
 /// shell whose parent is one is never idle.
@@ -671,7 +668,6 @@ pub fn judge(
     now: i64,
     home: &Path,
     places: &[Place],
-    queued: &HashSet<i32>,
     sessions: &HashSet<i32>,
 ) -> Shells {
     let mut children: HashMap<i32, Vec<&Entry>> = HashMap::new();
@@ -756,7 +752,6 @@ pub fn judge(
             command: crate::text::one_line(rest),
             junk,
             cpu_seconds: tree.iter().map(|e| e.cpu_seconds).sum(),
-            queued: tree.iter().any(|e| queued.contains(&e.pid)),
             awaited: sessions.contains(&top.ppid),
             runs_session: tree.iter().any(|e| sessions.contains(&e.pid)),
             building: members.iter().any(|e| {
@@ -784,7 +779,6 @@ pub fn judge(
         let junk = if oldest.pid != this.pid && age >= COPY_SECONDS {
             Some(Reason::Duplicate { of: oldest.pid })
         } else if age >= IDLE_MINUTES * 60
-            && !this.queued
             && !this.awaited
             && !this.runs_session
             && !this.compiling

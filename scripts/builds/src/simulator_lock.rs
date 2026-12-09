@@ -82,7 +82,7 @@ pub fn holder(places: &Places, host: &str, device: &str) -> Result<Option<String
 /// what <rule> says, reaching it with <ssh>: the number of devices booted
 /// that the rule's `devices-N` gives (simulator_devices.rs), and the Gradle
 /// and Kotlin daemons of builds only when a build will use them
-/// (lane_demand.rs). The stop holds the devices and the daemons in the host's
+/// (app_demand.rs). The stop holds the devices and the daemons in the host's
 /// record while it acts (reservations.rs `hold_free`), which leaves the
 /// daemons while a step uses or waits for them. The stop of the devices and
 /// the stop of the daemons each run whether the other fails, and the errors
@@ -91,7 +91,7 @@ pub fn stop_unused(
     places: &Places,
     ssh: &crate::host::Ssh,
     host: &crate::host::Host,
-    (demand, rule): (crate::lane_demand::Demand, &crate::reservations::Rule),
+    (demand, rule): (crate::app_demand::Demand, &crate::reservations::Rule),
 ) -> Result<()> {
     let mut run = |script: &str, what: &str| {
         crate::host::output_at(ssh, host, script, what).map_err(crate::fail::Fail::Message)
@@ -118,13 +118,13 @@ fn stop_unused_daemons(
     host: &str,
     run: &mut dyn FnMut(&str, &str) -> Result<String>,
 ) -> Result<()> {
-    if !crate::lock::gradle_daemons_run(run)? {
+    if !crate::group_run::gradle_daemons_run(run)? {
         return Ok(());
     }
     let what = "the builds daemon's stop of unused Gradle daemons";
     let upkeep = crate::reservations::hold_free(places, host, what, &[], true)?;
     match upkeep.hold.gradle() {
-        Some(_) => crate::lock::stop_gradle_daemons(run),
+        Some(_) => crate::group_run::stop_gradle_daemons(run),
         None => Ok(()),
     }
 }

@@ -1,7 +1,7 @@
 use super::*;
 use crate::app_config::PickKind;
 use crate::app_config::parse_config;
-use crate::app_timing::{self, StepKind, StepResult};
+use crate::app_timing::{StepKind, StepResult};
 use crate::testing::Scratch;
 use std::time::Duration;
 
@@ -18,8 +18,6 @@ fn split_picks(words: &[String]) -> Result<(Vec<String>, Vec<Pick>)> {
     Ok((args.positional()[2..].to_vec(), picks))
 }
 
-/// A lock of an app lane in <scratch>'s places, held while a test runs steps,
-/// which record the step they run beside it.
 /// The folder of the stand-in `builds` of `write_holding_builds`.
 fn holding_folder() -> &'static Path {
     static FOLDER: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
@@ -35,7 +33,7 @@ fn holding_folder() -> &'static Path {
 #[allow(clippy::too_many_arguments)]
 fn run_steps(
     top: &Path,
-    held: &lock::Held,
+    held: &AppJob,
     steps: &[Step],
     log: &mut Vec<StepRecord>,
     shots: &ShotsCache,
@@ -56,17 +54,32 @@ fn run_steps(
     )
 }
 
-fn held_in(scratch: &Scratch) -> lock::Held {
+/// The build of the mac app of `steps` in the tree app-1 on this Mac, with
+/// <scratch>'s token pool running, which a test runs steps in.
+fn held_in(scratch: &Scratch) -> AppJob {
     scratch.run_token_pool();
     let places = scratch.places();
-    places
-        .write_app_checkouts(
-            "steps",
-            Lane::MAC,
-            &[crate::lane::AppCheckout::by_person("app-1").unwrap()],
-        )
-        .unwrap();
-    lock::take(&places, &crate::testing::no_ssh(), "steps", Lane::MAC).unwrap()
+    AppJob::new(
+        &places,
+        &crate::testing::no_ssh(),
+        crate::app_job::For {
+            repo: "steps",
+            lane: Lane::MAC,
+            host: crate::host::Host::local(),
+            name: "app-1",
+            joined_at: crate::app_timing::now(),
+            worktree: None,
+            person: false,
+        },
+        app_place::Takes {
+            allowed: app_place::Where::Anywhere,
+            rule: crate::testing::live_rule(&places),
+            windows: Default::default(),
+            need: crate::reservations::Things::default(),
+            floor_kib: 0,
+        },
+    )
+    .unwrap()
 }
 
 fn config() -> Config {
@@ -150,8 +163,8 @@ fn a_ci_only_step_named_is_refused_naming_the_rule_and_left_out_of_every_step() 
 }
 
 #[test]
-fn a_marker_line_names_the_checkout_in_the_prefix_and_other_lines_do_not() {
-    let marker = format!("{CHECKOUT_MARKER}app-9\n");
+fn a_marker_line_names_the_tree_in_the_prefix_and_other_lines_do_not() {
+    let marker = format!("{TREE_MARKER}app-9\n");
     assert_eq!(
         prefix_from_marker("android", marker.as_bytes()).as_deref(),
         Some("[android app-9] ")
@@ -173,7 +186,7 @@ fn steps_stop_at_the_first_failure() {
         command: command.iter().map(|w| w.to_string()).collect(),
         limit: None,
         scenes: None,
-        place: lock::Where::Anywhere,
+        place: app_place::Where::Anywhere,
         window: None,
         ci_only: false,
         simulator: None,
@@ -280,12 +293,12 @@ impl StepRunner for KeptOutputs {
         _simulator: Option<&str>,
         _step_job: (&crate::reservations::Reservation, (i64, &str)),
         _fault: Option<&Found>,
-        _read: &lock::EachLine,
-        _overrun: &lock::OverrunWatch,
+        _read: &group_run::EachLine,
+        _overrun: &group_run::OverrunWatch,
     ) -> Result<Within> {
         self.ran.push(step.name.clone());
         self.events.push(format!("run {}", step.name));
-        Ok(Within::Ran(Ran::Finished))
+        Ok(Within::Finished)
     }
 }
 
@@ -299,7 +312,7 @@ fn a_stored_step_with_kept_outputs_reserves_nothing_and_a_step_without_is_admitt
         command: vec!["true".to_string()],
         limit: None,
         scenes: None,
-        place: lock::Where::Anywhere,
+        place: app_place::Where::Anywhere,
         window: None,
         ci_only: false,
         simulator: None,
@@ -385,8 +398,8 @@ impl StepRunner for OnThisMac {
         _simulator: Option<&str>,
         _step_job: (&crate::reservations::Reservation, (i64, &str)),
         _fault: Option<&Found>,
-        _read: &lock::EachLine,
-        _overrun: &lock::OverrunWatch,
+        _read: &group_run::EachLine,
+        _overrun: &group_run::OverrunWatch,
     ) -> Result<Within> {
         unreachable!("the device was unusable")
     }
@@ -402,7 +415,7 @@ fn a_step_in_the_simulator_on_another_mac_copies_its_checkout_before_it_leases_a
         command: vec!["true".to_string()],
         limit: None,
         scenes: None,
-        place: lock::Where::Anywhere,
+        place: app_place::Where::Anywhere,
         window: None,
         ci_only: false,
         simulator: Some("iPhone".to_string()),
@@ -428,7 +441,7 @@ fn a_build_whose_steps_all_have_kept_outputs_prepares_nothing() {
         command: vec!["true".to_string()],
         limit: None,
         scenes: None,
-        place: lock::Where::Anywhere,
+        place: app_place::Where::Anywhere,
         window: None,
         ci_only: false,
         simulator: None,
@@ -460,7 +473,7 @@ fn a_step_that_fails_after_xcodebuild_said_it_cannot_start_is_the_hosts_failure(
         command: vec!["sh".to_string(), "-c".to_string(), script],
         limit: None,
         scenes: None,
-        place: lock::Where::Anywhere,
+        place: app_place::Where::Anywhere,
         window: None,
         ci_only: false,
         simulator: None,
@@ -539,7 +552,7 @@ fn a_step_past_its_limit_is_killed_with_what_it_started_and_fails_the_build() {
             .to_vec(),
         limit: Some(Duration::from_millis(500)),
         scenes: None,
-        place: lock::Where::Anywhere,
+        place: app_place::Where::Anywhere,
         window: None,
         ci_only: false,
         simulator: None,
@@ -551,7 +564,7 @@ fn a_step_past_its_limit_is_killed_with_what_it_started_and_fails_the_build() {
         command: vec!["touch".to_string(), "after".to_string()],
         limit: None,
         scenes: None,
-        place: lock::Where::Anywhere,
+        place: app_place::Where::Anywhere,
         window: None,
         ci_only: false,
         simulator: None,
@@ -1326,7 +1339,7 @@ fn a_test_run_that_opens_windows_may_take_any_checkout_and_holds_the_window_lock
     .unwrap();
     assert!(steps[1].window.is_some());
     assert!(steps[2].window.is_none(), "a unit test class opens none");
-    assert_eq!(place_of(&steps), lock::Where::Anywhere);
+    assert_eq!(place_of(&steps), app_place::Where::Anywhere);
     let signed = lane_steps(
         &config,
         Lane::MAC,
@@ -1336,7 +1349,7 @@ fn a_test_run_that_opens_windows_may_take_any_checkout_and_holds_the_window_lock
         &program_of,
     )
     .unwrap();
-    assert_eq!(place_of(&signed), lock::Where::Here);
+    assert_eq!(place_of(&signed), app_place::Where::Here);
     let both = lane_steps(
         &config,
         Lane::MAC,
@@ -1348,7 +1361,7 @@ fn a_test_run_that_opens_windows_may_take_any_checkout_and_holds_the_window_lock
     .unwrap();
     assert_eq!(
         place_of(&both),
-        lock::Where::Here,
+        app_place::Where::Here,
         "the signed app and a window run share this Mac's checkout"
     );
 }
@@ -1375,7 +1388,7 @@ fn a_shots_run_holds_the_window_lock_for_each_prefix_that_selects_a_scene_shown_
         component[0].window.is_none(),
         "a component run draws no window"
     );
-    assert_eq!(place_of(&component), lock::Where::Anywhere);
+    assert_eq!(place_of(&component), app_place::Where::Anywhere);
 }
 
 #[test]
@@ -1440,7 +1453,7 @@ fn a_class_run_with_no_finished_build_or_a_moved_checkout_is_refused() {
 fn what_was_built_is_kept_in_a_file_and_cleared_by_the_next_run() {
     let scratch = crate::testing::Scratch::new("app-built");
     let places = scratch.places();
-    let file = places.app_built_file("demo", "app-1");
+    let file = places.app_built_file("demo", "app-1", Lane::MAC);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     assert_eq!(Built::read(&file).unwrap(), None);
     let last = built("abc123", &["macos", "macos-tests"]);
@@ -1458,7 +1471,7 @@ fn fake(name: &str, command: &[&str], limit: Option<Duration>) -> Step {
         command: command.iter().map(|w| w.to_string()).collect(),
         limit,
         scenes: None,
-        place: lock::Where::Anywhere,
+        place: app_place::Where::Anywhere,
         window: None,
         ci_only: false,
         simulator: None,
@@ -1691,15 +1704,16 @@ fn a_failed_step_keeps_what_its_output_said() {
     );
 }
 
-/// Each step names itself in the record beside the lock as it starts: the
-/// second step reads the record and finds its own name there.
+/// Each step names itself in the build's record as it starts: the second
+/// step reads the record and finds its own name there.
 #[test]
-fn each_step_is_recorded_beside_the_lock_as_the_step_that_runs() {
+fn each_step_is_recorded_in_the_builds_record_as_the_step_that_runs() {
     let scratch = Scratch::new("timing-running-step");
     let held = held_in(&scratch);
     let record = scratch
         .places()
-        .app_lock_run_file("steps", Lane::MAC, &held.checkout);
+        .app_jobs_dir()
+        .join(format!("{}-app-1", std::process::id()));
     let names = format!("grep -q '\"name\":\"macos-tests\"' {}", record.display());
     run_steps(
         &scratch.dir,
@@ -1715,13 +1729,9 @@ fn each_step_is_recorded_beside_the_lock_as_the_step_that_runs() {
         &scratch.system(),
     )
     .unwrap();
-    let run = crate::holder_run::HolderRun::read(&record)
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        (run.joined_at, run.waited_ms),
-        (held.joined_at, held.waited.as_millis() as u64)
-    );
+    let run: crate::app_jobs::Running =
+        serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
+    assert_eq!((run.repo.as_str(), run.tree.as_str()), ("steps", "app-1"));
     assert_eq!(run.step.unwrap().name, "macos-tests");
 }
 
@@ -1761,7 +1771,7 @@ fn a_fake_step_records_its_time_and_one_past_its_limit_records_a_timeout() {
 }
 
 #[test]
-fn a_finished_lane_run_writes_its_wait_steps_and_checkout_to_its_projects_store() {
+fn a_finished_lane_run_writes_its_wait_steps_and_tree_to_its_projects_store() {
     let scratch = crate::testing::Scratch::new("timing-lane-run");
     let held = held_in(&scratch);
     let places = scratch.places();
@@ -1825,15 +1835,14 @@ fn a_finished_lane_run_writes_its_wait_steps_and_checkout_to_its_projects_store(
             20.0
         )
     );
-    let repo = &app_timing::stats(&demo_runs(&path), 0).unwrap()[0];
-    assert_eq!(repo.repo, "demo");
-    let names: Vec<&str> = repo.lanes[0]
-        .steps
-        .iter()
-        .map(|s| s.name.as_str())
-        .collect();
-    assert_eq!(names.len(), 2);
-    assert!(names.contains(&"build") && names.contains(&"Foo"));
+    let names: Vec<String> = conn
+        .prepare("SELECT name FROM app_build_steps ORDER BY position")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<std::result::Result<_, _>>()
+        .unwrap();
+    assert_eq!(names, ["build", "test Foo"]);
 }
 
 /// A request to build the branch `my-branch` of demo.
@@ -1852,31 +1861,22 @@ fn my_branch() -> LaneRequest<'static> {
         reused_shots: &[],
         needs_only: false,
         fresh: false,
-        owner: None,
     }
 }
 
-/// demo's runs in the one database at <path>.
-fn demo_runs(path: &Path) -> [app_timing::RepoDatabases; 1] {
-    [app_timing::RepoDatabases {
-        repo: "demo".to_string(),
-        paths: vec![path.to_path_buf()],
-    }]
-}
-
 #[test]
-fn a_run_that_never_took_a_checkout_writes_nothing() {
+fn a_run_that_never_took_a_tree_writes_nothing() {
     let scratch = crate::testing::Scratch::new("timing-no-checkout");
     let places = scratch.places();
     let store = crate::lists::fixtures::make_store(&places, &["demo"]);
     Timing::start()
         .record(&places, "demo", Lane::MAC, my_branch(), RunEnd::Failed)
         .unwrap();
-    assert!(
-        app_timing::stats(&demo_runs(&store.database()), 0)
-            .unwrap()
-            .is_empty()
-    );
+    let runs: i64 = rusqlite::Connection::open(store.dir.join(crate::db::DATABASE))
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM app_build_runs", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(runs, 0);
 }
 
 /// A build of a branch starts each lane's process with the commit it checks
@@ -2107,18 +2107,8 @@ fn app_build_returns_a_cached_failure_and_takes_no_lane_without_a_project() {
     let scratch = crate::testing::Scratch::new("shots-serve");
     let held = held_in(&scratch);
     let places = scratch.places();
-    let top = scratch.dir.join("repo");
+    let top = places.home.join("dev/demo");
     let cached = shots_cache(&top, &places);
-    places
-        .write_app_checkouts(
-            "demo",
-            Lane::MAC,
-            &[crate::lane::AppCheckout::by_person("app-1").unwrap()],
-        )
-        .unwrap();
-    let marker = places.root.join("demo/app-1");
-    std::fs::create_dir_all(&marker).unwrap();
-    std::fs::write(marker.join(".checkout"), top.display().to_string()).unwrap();
     let step = fake("shots mac.a.", &["sh", "-c", FINDINGS_RUN], None);
     let _ = run_steps(
         &top,
@@ -2190,18 +2180,8 @@ fn a_build_that_reuses_a_cached_run_leaves_the_passing_build_that_land_counts() 
     let scratch = crate::testing::Scratch::new("shots-serve-covers");
     let held = held_in(&scratch);
     let places = scratch.places();
-    let top = scratch.dir.join("repo");
+    let top = places.home.join("dev/demo");
     let cached = shots_cache(&top, &places);
-    places
-        .write_app_checkouts(
-            "demo",
-            Lane::MAC,
-            &[crate::lane::AppCheckout::by_person("app-1").unwrap()],
-        )
-        .unwrap();
-    let marker = places.root.join("demo/app-1");
-    std::fs::create_dir_all(&marker).unwrap();
-    std::fs::write(marker.join(".checkout"), top.display().to_string()).unwrap();
     let step = fake("shots mac.a.", &["sh", "-c", FINDINGS_RUN], None);
     let _ = run_steps(
         &top,
@@ -2559,7 +2539,7 @@ fn a_prefix_that_starts_no_shot_declared_at_the_merge_base_compares_with_no_run(
         command: vec!["builds".to_string(), "shots".to_string(), "run".to_string()],
         limit: None,
         scenes: None,
-        place: lock::Where::Anywhere,
+        place: app_place::Where::Anywhere,
         window: None,
         ci_only: false,
         simulator: None,
@@ -2585,7 +2565,7 @@ fn a_merge_base_that_does_not_build_counts_each_of_its_scenes_as_never_rendered(
     let scratch = Scratch::new("base-does-not-build");
     let places = scratch.places();
     let held = held_in(&scratch);
-    let top = scratch.dir.join("repo");
+    let top = places.home.join("dev/demo");
     shots_repo(&top);
     let config_text = "step mac macos sh -c 'echo error: Bridge.kt >&2; exit 1'\nshots mac true {select}\nshots-declared mac app/shots\n";
     std::fs::write(top.join(CONFIG), config_text).unwrap();
@@ -2606,8 +2586,13 @@ fn a_merge_base_that_does_not_build_counts_each_of_its_scenes_as_never_rendered(
     crate::testing::write_holding_builds(&programs.builds());
     let picks = a_screens();
     let needs = ["macos".to_string()];
+    scratch.stand_in_xcode();
+    let ssh = scratch.ssh();
+    let changed = crate::roots::Changed::default();
     let build = LaneBuild {
         places: &places,
+        ssh: &ssh,
+        changed: &changed,
         repo: "demo",
         lane: Lane::MAC,
         request: LaneRequest {
@@ -2624,7 +2609,6 @@ fn a_merge_base_that_does_not_build_counts_each_of_its_scenes_as_never_rendered(
             reused_shots: &[],
             needs_only: true,
             fresh: false,
-            owner: None,
         },
         programs: &programs,
         source: top.clone(),
@@ -2640,12 +2624,10 @@ fn a_merge_base_that_does_not_build_counts_each_of_its_scenes_as_never_rendered(
         prefixes: vec![a],
         windowed: Vec::new(),
     };
-    let mut site = Site::Local(
-        top.clone(),
-        scratch.dir.join("no.xcconfig"),
-        held.checkout_lock(),
-        scratch.system(),
-    );
+    // The build's tree is this Mac's job worktree of the repo, which
+    // builds switches to the merge base.
+    crate::testing::host_builds(&places.home, "exit 0");
+    let mut site = Site::job_here(&places, &ssh, ("demo", &top), &head, &changed).unwrap();
     let mut timing = Timing::start();
     let (ended, made) = build
         .ensure_base(
@@ -2793,18 +2775,8 @@ fn a_merge_base_that_declares_no_shot_of_the_lane_compares_with_an_empty_run() {
 fn a_cached_run_made_in_another_environment_is_a_commits_own_run_and_is_printed() {
     let scratch = crate::testing::Scratch::new("shots-serve-environment");
     let places = scratch.places();
-    let top = scratch.dir.join("repo");
+    let top = places.home.join("dev/demo");
     shots_repo(&top);
-    places
-        .write_app_checkouts(
-            "demo",
-            Lane::MAC,
-            &[crate::lane::AppCheckout::by_person("app-1").unwrap()],
-        )
-        .unwrap();
-    let marker = places.root.join("demo/app-1");
-    std::fs::create_dir_all(&marker).unwrap();
-    std::fs::write(marker.join(".checkout"), top.display().to_string()).unwrap();
     let commit = resolve(&top, "HEAD").unwrap();
     let program = Path::new("/nonexistent/builds");
     let serve = || {
@@ -2917,7 +2889,7 @@ fn a_lanes_process_names_its_repo_and_commit() {
         .is_some_and(|read| read.is_err())
     );
     assert_eq!(
-        read(lane_requested(&argv(&["builds", "lock", "bae"]))),
+        read(lane_requested(&argv(&["builds", "cargo", "bae"]))),
         None
     );
 }
@@ -3160,18 +3132,8 @@ mod pictures;
 fn an_explicit_step_plan_pins_the_commit_its_ref_named() {
     let scratch = crate::testing::Scratch::new("explicit-plan");
     let places = scratch.places();
-    let top = scratch.dir.join("repo");
+    let top = places.home.join("dev/demo");
     shots_repo(&top);
-    places
-        .write_app_checkouts(
-            "demo",
-            Lane::MAC,
-            &[crate::lane::AppCheckout::by_person("app-1").unwrap()],
-        )
-        .unwrap();
-    let marker = places.root.join("demo/app-1");
-    std::fs::create_dir_all(&marker).unwrap();
-    std::fs::write(marker.join(".checkout"), top.display().to_string()).unwrap();
     crate::testing::git(&top, &["branch", "work"]);
     let plan = explicit_plan(&places, "demo", "work", &["macos".to_string()], Vec::new()).unwrap();
     assert_eq!(plan.commit, resolve(&top, "work").unwrap());
@@ -3314,20 +3276,20 @@ fn a_chosen_host_sets_where_the_steps_run_unless_a_step_stays_on_this_mac() {
             .collect::<Vec<_>>()
     };
     let build = steps("build");
-    assert_eq!(place_for(&build, None).unwrap(), lock::Where::Anywhere);
+    assert_eq!(place_for(&build, None).unwrap(), app_place::Where::Anywhere);
     assert_eq!(
         place_for(&build, Some("m1")).unwrap(),
-        lock::Where::On("m1".to_string())
+        app_place::Where::On("m1".to_string())
     );
     assert_eq!(
         place_for(&build, Some(crate::host::LOCAL)).unwrap(),
-        lock::Where::Here
+        app_place::Where::Here
     );
     let signed = steps("signed");
-    assert_eq!(place_for(&signed, None).unwrap(), lock::Where::Here);
+    assert_eq!(place_for(&signed, None).unwrap(), app_place::Where::Here);
     assert_eq!(
         place_for(&signed, Some(crate::host::LOCAL)).unwrap(),
-        lock::Where::Here
+        app_place::Where::Here
     );
     let error = place_for(&signed, Some("m1")).unwrap_err().text();
     assert!(error.contains("--host m1 cannot run signed"), "{error}");
@@ -3351,20 +3313,20 @@ fn an_ios_build_runs_only_on_this_mac_and_android_and_mac_steps_on_either() {
             .collect::<Vec<_>>()
     };
     let ios = of(Lane::IOS);
-    assert_eq!(place_for(&ios, None).unwrap(), lock::Where::Here);
+    assert_eq!(place_for(&ios, None).unwrap(), app_place::Where::Here);
     assert_eq!(
         place_for(&ios, Some(crate::host::LOCAL)).unwrap(),
-        lock::Where::Here
+        app_place::Where::Here
     );
     let error = place_for(&ios, Some("m1")).unwrap_err().text();
     assert!(error.contains("--host m1 cannot run ios-tests"), "{error}");
     assert_eq!(
         place_for(&of(Lane::ANDROID), None).unwrap(),
-        lock::Where::Anywhere
+        app_place::Where::Anywhere
     );
     assert_eq!(
         place_for(&of(Lane::MAC), None).unwrap(),
-        lock::Where::Anywhere
+        app_place::Where::Anywhere
     );
 }
 

@@ -1,23 +1,23 @@
-//! `builds build-app <repo> <app> [<ref>]`: builds the person's test app
-//! in an app checkout of the platform's lane (lane.rs), whose build stays
-//! warm, taking turns on that lane's app lock. Nothing is opened. The Mac
-//! build takes a checkout on this Mac or on a host, as `builds app-build`
-//! does, except when its command is a step that a `here` line names, which
-//! takes only a checkout on this Mac, and a build on a host copies the built app back here. The Mac app is
-//! copied out to `~/Applications/<repo>-test`, since the next build there
-//! replaces it, in place of the copy there, the running one quit first.
-//! Finder shows the time of that copy as the installed app's Date Created,
-//! Date Modified and Date Added. The
-//! Android build is the repo's own script, which installs the app where it
-//! should go, so it takes only a checkout on this Mac.
+//! `builds build-app <repo> <app> [<ref>]`: builds the person's test app as
+//! a job of the Mac it runs on, in that Mac's job worktree of the repo's
+//! checkout (`~/dev/<repo>`), whose build folders stay as its last build left
+//! them. Nothing is opened. The Mac build goes to a Mac as `builds
+//! app-build` places a build (app_place.rs), except when its command is a
+//! step that a `here` line names, which runs only on this Mac, and a build on
+//! another Mac copies the built app back here. The Mac app is copied out to
+//! `~/Applications/<repo>-test`, since the next build replaces it, in place
+//! of the copy there, the running one quit first. Finder shows the time of
+//! that copy as the installed app's Date Created, Date Modified and Date
+//! Added. The Android build is the repo's own script, which installs the app
+//! where it should go, so it runs only on this Mac. The person waits on the
+//! build, so its step stands first in line for its Mac's cores.
 //!
 //! A stop signal (SIGTERM, SIGINT or SIGHUP) ends the command from the moment
-//! it starts (lock.rs `end_on_stop_signals`): it ends the wait for the lane's
-//! lock, the build that runs (on the host too) and the wait for the running
-//! app to quit, starts nothing after it, and fails, naming the signal. The
-//! lane's lock goes as the command ends. It then exits with the status a
-//! shell gives a program that the signal ended (128 plus the signal), which
-//! the dashboard reads as stopped (daemon/runs.rs).
+//! it starts (group_run.rs `end_on_stop_signals`): it ends the build that
+//! runs (on the other Mac too) and the wait for the running app to quit,
+//! starts nothing after it, and fails, naming the signal. It then exits with
+//! the status a shell gives a program that the signal ended (128 plus the
+//! signal).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -26,14 +26,16 @@ use std::time::{Duration, SystemTime};
 
 use crate::app_build::{config_at, place_of};
 use crate::app_config::{CONFIG, Config, CopiedApp, Step, run_command_with};
-use crate::app_lock_guard::CheckoutLock;
+use crate::app_job::AppJob;
+use crate::app_place::Where;
 use crate::app_platform::{self, Install};
+use crate::app_remote::RemoteApp;
 use crate::app_site::Site;
 use crate::fail;
 use crate::fail::{Context, Result};
 use crate::finder_dates;
+use crate::group_run::{self, Within};
 use crate::lane::Lane;
-use crate::lock::{self, Where, Within};
 use crate::output::note;
 use crate::places::Places;
 use crate::system::{Program, System};
@@ -67,8 +69,7 @@ impl Target {
         self.lane
     }
 
-    /// Which of the lane's checkouts the build may take: the Mac build, on
-    /// any host's too, since the build copies its app back here, unless its command is
+    /// Where the build may run: the Mac build, on any Mac, since the build copies its app back here, unless its command is
     /// one a `here` line names (a step only this Mac can run, such
     /// as the signed app); the Android build installs the app on the device
     /// of the Mac it runs on.
@@ -150,7 +151,7 @@ fn with_new(app: &Path) -> PathBuf {
 
 /// Copies the built app beside the test app, as `<app>.new`, and returns
 /// when the copy was made.
-fn copy_out(built: &Path, app: &Path, checkout: CheckoutLock<'_>) -> Result<SystemTime> {
+fn copy_out(built: &Path, app: &Path) -> Result<SystemTime> {
     let folder = app.parent().expect("the test app has a folder");
     std::fs::create_dir_all(folder).context(|| format!("creating {}", folder.display()))?;
     let copy = with_new(app);
@@ -159,9 +160,7 @@ fn copy_out(built: &Path, app: &Path, checkout: CheckoutLock<'_>) -> Result<Syst
     }
     let mut command = Command::new("ditto");
     command.arg(built).arg(&copy);
-    let status = checkout.run(command, |mut command| {
-        command.status().context(|| "running ditto".to_string())
-    })?;
+    let status = command.status().context(|| "running ditto".to_string())?;
     if !status.success() {
         fail!("copying {} to {} failed", built.display(), copy.display());
     }
@@ -216,7 +215,7 @@ fn quit(system: &System, bundle: &str, app: &Path) -> Result<()> {
         );
     }
     for _ in 0..QUIT_CHECKS {
-        lock::refuse_when_stopped(&format!(
+        group_run::refuse_when_stopped(&format!(
             "waited for {bundle} to quit; the new app is at {}",
             with_new(app).display()
         ))?;
@@ -232,7 +231,7 @@ fn quit(system: &System, bundle: &str, app: &Path) -> Result<()> {
 }
 
 /// What a build with no ref builds: origin's main as the fetch left it. The
-/// app checkout's own `main` can lag behind it.
+/// repo's checkout's own `main` can lag behind it.
 const DEFAULT_REF: &str = "origin/main";
 
 fn parse_args(args: &crate::args::Args) -> Result<(&String, &str, &str)> {
@@ -243,40 +242,37 @@ fn parse_args(args: &crate::args::Args) -> Result<(&String, &str, &str)> {
     }
 }
 
-/// Runs the command of <step>, the lane's build, in <site>, with no time
-/// limit: here, or on the host through `builds remote step`. It reserves the
-/// things of the step on the checkout's host first, as the person's own job
-/// (`--person` runs the same way), and runs with the reservation's variables
-/// (`BUILDS_CORES`, its host's cores, among them), which the build passes on
-/// to its build tool (xcodebuild's `-jobs`, Gradle's `--max-workers`) and to
-/// its `builds cargo` runs. The step joins the token pool of the host it
-/// runs on (token_pool.rs), whose FIFO its processes take their cores from.
-/// It ends when a takeover stops it while it waits for the host
-/// (`Ran::Stopped`).
-fn run_build(held: &lock::Held, site: &mut Site, step: &Step) -> Result<Within> {
-    let Some(reservation) = held.take(crate::app_build::ask_of(step))? else {
-        return Ok(Within::Ran(lock::Ran::Stopped));
-    };
+/// Runs the command of <step>, the app's build, in <site>, with no time
+/// limit: here, or on the other Mac through `builds remote step`. It
+/// reserves the things of the step on the tree's Mac first, as the person's
+/// own job, and runs with the reservation's variables (`BUILDS_CORES`, its
+/// Mac's cores, among them), which the build passes on to its build tool
+/// (xcodebuild's `-jobs`, Gradle's `--max-workers`) and to its `builds
+/// cargo` runs. The step joins the token pool of the Mac it runs on
+/// (token_pool.rs), whose FIFO its processes take their cores from.
+fn run_build(job: &AppJob, site: &mut Site, step: &Step) -> Result<Within> {
+    let reservation = job.take(crate::app_build::ask_of(step))?;
     let mut variables = reservation.variables().to_vec();
     let command = &step.command;
-    let (started_ms, what) = held.pool_job(&step.name);
+    let (started_ms, what) = job.pool_job(&step.name);
+    job.runs(&step.name)?;
     match site {
-        Site::Local(top, _, checkout, _) => {
+        Site::Local(tree) => {
             let tokens = crate::token_pool_job::Tokens::of_env(
-                held.pool_root(),
+                job.pool_root(),
                 &|name| std::env::var_os(name),
                 started_ms,
                 &what,
             )?;
             variables.extend(tokens.variables());
-            run_command_with(top, command, *checkout, &variables)
+            run_command_with(&tree.top, command, &variables)
         }
         Site::Remote(remote) => {
             let started = reservation.niced(crate::app_build::with_variables(
                 crate::token_pool_job::joined_there(started_ms, &what, command.clone()),
                 &variables,
             ));
-            remote.run_step(&started, &command[0], None, lock::Keep::default())
+            remote.run_step(&started, &command[0], None, group_run::Keep::default())
         }
     }
 }
@@ -286,7 +282,7 @@ fn run_build(held: &lock::Held, site: &mut Site, step: &Step) -> Result<Within> 
 /// copied to.
 fn built_app(site: &mut Site, built: &CopiedApp) -> Result<PathBuf> {
     match site {
-        Site::Local(top, ..) => Ok(top.join(&built.app)),
+        Site::Local(tree) => Ok(tree.top.join(&built.app)),
         Site::Remote(remote) => {
             remote.pull_bundle(&built.app)?;
             Ok(remote.local_folder().join(&built.app))
@@ -295,7 +291,7 @@ fn built_app(site: &mut Site, built: &CopiedApp) -> Result<PathBuf> {
 }
 
 pub fn cmd_build_app(tool: &Tool, args: &crate::args::Args) -> Result<()> {
-    ended(build_app(tool, args), lock::stop_signal())
+    ended(build_app(tool, args), group_run::stop_signal())
 }
 
 /// What <result> exits with, given the stop <signal> the command got, if
@@ -319,89 +315,85 @@ fn ended(result: Result<()>, signal: Option<libc::c_int>) -> Result<()> {
 
 fn build_app(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     let (repo, word, commit) = parse_args(args)?;
-    lock::end_on_stop_signals();
+    group_run::end_on_stop_signals();
     let places = &tool.places;
     let ssh = tool.ssh();
-    let first_config = config_at(places, repo, commit)?;
+    let source = crate::app_remote::fetched_local_source(places, repo)?;
+    let sha = crate::app_config::resolve(&source, commit)?;
+    let first_config = config_at(places, repo, &sha)?;
     let platform = Target::parse(&first_config, word)?;
-
-    note(format!(
-        "waiting for {repo}'s {} app lock, then building {commit}'s {} app",
-        platform.word(),
-        platform.word()
-    ));
-    let rule = crate::reservations::Rule::live(places)?;
-    let allowed = platform.allowed(&first_config)?;
-    // The build goes to a host where its step starts.
-    let need = crate::app_build::ask_of(platform.step(&first_config)?).things;
-    if allowed == Where::Here {
-        crate::worktree::ensure_local_app_checkout(tool, &ssh, (repo, platform.lane()), &rule)?;
-    }
-    let target_kib = tool.rules.floor_target_kib();
-    let here = |reason: &str, cleaning| {
-        crate::lane_size::place_on_this_mac(
-            tool,
-            &ssh,
-            (repo, platform.lane()),
-            (&rule, target_kib),
-            (reason, cleaning),
-        )
+    let lane = platform.lane();
+    // The build goes to a Mac where its step starts.
+    let takes = crate::app_place::Takes {
+        allowed: platform.allowed(&first_config)?,
+        rule: crate::reservations::Rule::live(places)?,
+        windows: crate::host_display::Windows::default(),
+        need: crate::app_build::ask_of(platform.step(&first_config)?).things,
+        floor_kib: tool.rules.floor_target_kib(),
     };
-    let growth = lock::Growth {
-        rule,
-        target_kib,
-        here: Some(&here),
-    };
-    // The person waits on this build, so it goes before every agent's build.
-    let mut held = lock::take_first(places, &ssh, repo, platform.lane(), allowed, growth, need)?;
-    held.person = true;
-    // A takeover stops the build; it runs again from a checkout, behind the
-    // build that took over.
-    let (bundle, app, copied) = loop {
-        let mut site = Site::of(
-            places,
-            &ssh,
-            repo,
-            platform.lane(),
-            &held.checkout,
-            held.checkout_lock(),
-            &tool.changed,
-        )?;
-        note(format!("building in {}", held.checkout));
-        let config = site.check_out(places, repo, commit, &held)?.config;
-        let ran = run_build(&held, &mut site, platform.step(&config)?);
-        lock::refuse_when_stopped(&format!("built {commit}'s {} app", platform.word()))?;
-        match ran? {
-            Within::Ran(lock::Ran::Finished) => {
-                crate::lane_size::end_booking(places, repo, platform.lane(), &held.checkout)?;
-                if platform.install != Install::CopiedApp {
-                    drop(site);
-                    held.release();
-                    return Ok(());
-                }
-                let built = copied_app(&config, platform.lane())?;
-                let app = copy_path(places, repo, platform.lane(), built)?;
-                let copied = copy_out(&built_app(&mut site, built)?, &app, held.checkout_lock())?;
-                break (built.bundle.clone(), app, copied);
-            }
-            // Only a takeover stops it; an install never stops it.
-            Within::Ran(lock::Ran::Stopped) => {
+    let joined_at = crate::app_timing::now();
+    let mut hosts = crate::app_place::Hosts::new(places, &ssh, lane, &takes);
+    let mut left: Vec<String> = Vec::new();
+    let (mut site, host) = loop {
+        let (name, passed_over) = hosts.pick(&left)?;
+        for line in passed_over {
+            note(format!("passed over {line}"));
+        }
+        let host = crate::host::named(places, &name)?;
+        if host.target.is_none() {
+            let site = Site::job_here(places, &ssh, (repo, &source), &sha, &tool.changed)?;
+            break (site, host);
+        }
+        match RemoteApp::claim(places, &ssh, (repo, lane), &host, (&source, &sha))? {
+            Ok(remote) => break (Site::Remote(remote), host),
+            Err(said) => {
                 note(format!(
-                    "the build was stopped for a takeover; building {commit} again after it"
+                    "host {name} took no job worktree for the build: {said}"
                 ));
-                drop(site);
-                held = held.requeue()?;
+                left.push(name);
             }
-            Within::TimedOut => unreachable!("build-app sets no time limit"),
         }
     };
-    lock::refuse_when_stopped(&format!(
+    let job = AppJob::new(
+        places,
+        &ssh,
+        crate::app_job::For {
+            repo,
+            lane,
+            host,
+            name: &site.name(),
+            joined_at,
+            worktree: None,
+            person: true,
+        },
+        takes,
+    )?;
+    note(format!(
+        "building {commit}'s {} app in {}",
+        platform.word(),
+        site.shown()
+    ));
+    let config = site.check_out(places, repo, &sha, &job)?.config;
+    let ran = run_build(&job, &mut site, platform.step(&config)?);
+    group_run::refuse_when_stopped(&format!("built {commit}'s {} app", platform.word()))?;
+    match ran? {
+        Within::Finished => {}
+        Within::TimedOut => unreachable!("build-app sets no time limit"),
+    }
+    if platform.install != Install::CopiedApp {
+        return Ok(());
+    }
+    let built = copied_app(&config, lane)?;
+    let app = copy_path(places, repo, lane, built)?;
+    let copied = copy_out(&built_app(&mut site, built)?, &app)?;
+    let bundle = built.bundle.clone();
+    group_run::refuse_when_stopped(&format!(
         "copied the built app to {}",
         with_new(&app).display()
     ))?;
-    // The build and the copy are done: the next build can start.
-    held.release();
-
+    // The build and the copy are done: the next build can use the tree.
+    drop(job);
+    drop(site);
     quit(&tool.system, &bundle, &app)?;
     replace(&app, copied)?;
     note(format!("built {}", app.display()));

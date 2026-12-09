@@ -208,8 +208,7 @@ pub fn shots(
             |cached| read_run(cached, component, lane, &prefix).map(Some),
         )?;
         let capture = capture(lane, &prefix).filter(|run| {
-            run.reference.as_deref() == Some(commit)
-                || matches!(run.phase, Phase::Queued | Phase::Running | Phase::Detached)
+            run.commit == commit || matches!(run.phase, Phase::Running | Phase::Detached)
         });
         platforms.push(Platform {
             lane: lane.word().to_string(),

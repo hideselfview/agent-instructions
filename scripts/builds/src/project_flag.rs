@@ -156,12 +156,8 @@ impl Args {
             | Release
             | Retire
             | BuildApp
-            | Lock
             | Simulator
             | Programs
-            | Queue
-            | Takeover
-            | AppClone
             | Toolchain
             | Prune
             | Cleanup
@@ -175,7 +171,6 @@ impl Args {
             | Run
             | Shots(shots::Findings | shots::WarningCalls | shots::CheckProgram | shots::Checker)
             | Web(web::Picture)
-            | AppCheckout(app_checkout::Add | app_checkout::Remove | app_checkout::Reset)
             | Host(
                 host::Add
                 | host::Setup

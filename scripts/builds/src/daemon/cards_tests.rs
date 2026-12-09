@@ -15,8 +15,6 @@ fn card(
         live: true,
         main: false,
         branch: Some("branch".into()),
-        app_checkout: false,
-        app_lane: None,
         claim,
         git: uncommitted.map(|uncommitted| {
             SideGit::Side(Ok(SideRead {
@@ -38,7 +36,7 @@ fn card(
 }
 
 /// The card state that the page group <word> names in these tests: in-review
-/// stands for Needs review, and queued for Waiting on Mac.
+/// stands for Needs review.
 fn st(word: &str) -> CardState {
     match word {
         "working" => CardState::Working,
@@ -47,7 +45,6 @@ fn st(word: &str) -> CardState {
         "winding-down" => CardState::WindingDown,
         "waiting-on-you" => CardState::WaitingOnYou,
         "free" => CardState::Free,
-        "queued" => CardState::Queued(Lane::MAC),
         "waits-unread" => CardState::WaitsUnread,
         "in-review" => CardState::InReview(ReviewWait::NotRun),
         other => panic!("no card state for {other}"),
@@ -392,54 +389,8 @@ fn ranked_waits_come_once_each_in_rank_order() {
 }
 
 #[test]
-fn a_branch_with_an_app_build_waits_on_it_and_is_not_ready_to_land() {
-    let card = words(
-        &card(Some("working"), claim(None), Some(0)),
-        st("working"),
-        &[],
-        &[ItemWait::AppBuild {
-            lane: Lane::MAC,
-            running: false,
-            how: "place 2 in the queue".into(),
-            queued: None,
-        }],
-    );
-    assert_eq!(card.chip, Some("Working".to_string()));
-    assert_eq!(card.pill, None, "the build has not started");
-    assert_eq!(
-        card.note.as_deref(),
-        Some("Waits on the Mac app build: place 2 in the queue")
-    );
-}
-
-#[test]
-fn a_branch_whose_app_build_runs_names_the_lane_in_the_pill() {
-    let card = waiting(
-        "working",
-        ItemWait::AppBuild {
-            lane: Lane::ANDROID,
-            running: true,
-            how: "builds in side-1 for 1 minute".into(),
-            queued: None,
-        },
-    );
-    assert_eq!(
-        card.pill,
-        pill(
-            "Android build",
-            "Android app build: builds in side-1 for 1 minute"
-        )
-    );
-}
-
-#[test]
 fn ready_to_land_needs_no_active_shell_no_app_build_and_no_waiting_item() {
-    let build = ItemWait::AppBuild {
-        lane: Lane::MAC,
-        running: true,
-        how: "builds in side-1 for 1 minute".into(),
-        queued: None,
-    };
+    let build = ItemWait::Run(crate::health::BranchRun::AppBuild);
     let item = ItemWait::Item {
         id: 1,
         title: "Other".into(),
@@ -516,10 +467,6 @@ fn a_worktree_whose_waits_the_daemon_read_takes_its_state_from_the_first() {
         CardState::InReview(ReviewWait::ToSettle(2, Settler::Judge))
     );
     assert_eq!(
-        state(CardState::Working, &[queued_wait(false)]),
-        CardState::Queued(Lane::MAC)
-    );
-    assert_eq!(
         state(CardState::Working, &[answer, item]),
         CardState::WaitingOnYou
     );
@@ -540,56 +487,6 @@ fn a_worktree_an_item_keeps_takes_its_state_from_the_items_waits() {
         card_state(CardState::Free, false, Some(&[]), Some(Err(()))),
         CardState::WaitsUnread
     );
-}
-
-fn queued_wait(running: bool) -> ItemWait {
-    ItemWait::AppBuild {
-        lane: Lane::MAC,
-        running,
-        how: "place 1 in the queue".into(),
-        queued: (!running).then(|| QueuedBuild {
-            place: 1,
-            of: 4,
-            line: "Its agent asked 8m ago to run macos macos-tests.".into(),
-            steps: Some("macos macos-tests".into()),
-        }),
-    }
-}
-
-#[test]
-fn a_worktree_whose_app_build_has_not_started_is_queued_and_one_whose_build_runs_is_working() {
-    assert_eq!(
-        waits_in_queue(CardState::Working, Some(&queued_wait(false))),
-        Some(Lane::MAC)
-    );
-    assert_eq!(
-        waits_in_queue(CardState::Working, Some(&queued_wait(true))),
-        None
-    );
-    assert_eq!(
-        waits_in_queue(CardState::WaitingOnYou, Some(&queued_wait(false))),
-        None
-    );
-    assert_eq!(waits_in_queue(CardState::Working, None), None);
-}
-
-#[test]
-fn a_queued_card_names_the_lane_and_carries_its_place_and_what_it_asked() {
-    let card = words(
-        &card(Some("queued"), claim(None), Some(0)),
-        st("queued"),
-        &[],
-        &[queued_wait(false)],
-    );
-    assert_eq!(card.chip, Some("Waiting on Mac".to_string()));
-    assert_eq!(card.pill, None, "the chip says it");
-    assert_eq!(
-        card.note.as_deref(),
-        Some("Its agent asked 8m ago to run macos macos-tests.")
-    );
-    let queued = card.queued.unwrap();
-    assert_eq!((queued.place, queued.of), (1, 4));
-    assert_eq!(queued.steps.as_deref(), Some("macos macos-tests"));
 }
 
 #[test]

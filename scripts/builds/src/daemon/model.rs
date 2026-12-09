@@ -1,5 +1,5 @@
 //! The daemon's live picture of every checkout, kept current from events:
-//! the volume's (sizes, roots, app checkouts), the checkouts' own (git state,
+//! the volume's (sizes, roots), the checkouts' own (git state,
 //! claims, manifests), and, while a page watches, the processes'. Each part
 //! is read again only when something it depends on changed, and every change
 //! moves `version`, which the page's streams wait on.
@@ -17,12 +17,12 @@ use serde::{Deserialize, Serialize};
 use super::cards::{CardState, ItemWait, KeptCard, ReviewWait, RunningItem};
 use super::fsevents::{Stream, flags};
 use super::lists::{Feed, compose, running_worktrees};
-use super::runs::{RunPage, Runs};
+use super::runs::Runs;
 use crate::checkout::{Checkout, Root, absolute_link_target, all_roots, parallel_map};
 use crate::claim::Claim;
 use crate::claude_sessions::Running;
 use crate::fail::Context;
-use crate::health::{Claimed, Health, Machine, Unclaimed, assess, locks_of, places_of, sample};
+use crate::health::{Claimed, Health, Machine, Unclaimed, assess, places_of, sample};
 use crate::lists::design_paths::Globs;
 use crate::lists::view::ClaimFacts;
 use crate::manifest::{BuildDir, build_dirs};
@@ -255,7 +255,7 @@ pub struct Model {
     review_queries: crate::review::verdicts::Queries,
     /// Git and verdict reads shared by the review worker and health.
     review_reads: crate::review::verdicts::Reads,
-    /// The build-app runs the page starts.
+    /// The shots runs the component page starts (runs.rs).
     pub runs: Arc<Runs>,
     /// The lists JSON last built and what it was built from.
     served: Mutex<Option<(ServedKey, Arc<String>)>>,
@@ -711,7 +711,6 @@ impl Model {
                 .map(|f| f.manifest.clone());
             let (folders, gone_kib) = match (&root.live, manifest) {
                 (Some(checkout), Some(manifest)) => {
-                    let lane = root.app_lane(&self.places)?;
                     let keys: Vec<String> = manifest.iter().map(|e| e.path.clone()).collect();
                     let answers = crate::sizes::known(&self.places, root, &keys)?;
                     let folders = manifest
@@ -720,7 +719,6 @@ impl Model {
                         .map(|(entry, answer)| {
                             folder_facts(
                                 entry,
-                                entry.is_app_in(lane),
                                 &root.path.join(&entry.path),
                                 &checkout.top.join(&entry.path),
                                 answer,
@@ -830,7 +828,7 @@ impl Model {
             let warm_stop_errors = match crate::host::all(&self.places).and_then(|hosts| {
                 Ok((
                     hosts,
-                    crate::lane_demand::read(&self.places)?,
+                    crate::app_demand::read(&self.places)?,
                     crate::reservations::Rule::live(&self.places)?,
                 ))
             }) {
@@ -1049,11 +1047,11 @@ impl Model {
         ))
     }
 
-    /// Tells the person of each dialog that covers a host's apps while
-    /// <health> shows a step held there, and closes the question of each
-    /// dialog the last reading of the hosts shows gone (host_dialog.rs). A
-    /// failure goes to the daemon's log.
-    fn watch_dialogs(&self, health: &Health) {
+    /// Tells the person of each dialog that covers a host's apps while the
+    /// record of an app's build (app_jobs.rs) shows a step held there, and
+    /// closes the question of each dialog the last reading of the hosts shows
+    /// gone (host_dialog.rs). A failure goes to the daemon's log.
+    fn watch_dialogs(&self) {
         let scan = self
             .state
             .lock()
@@ -1064,21 +1062,23 @@ impl Model {
         let observed = scan
             .map(|scanned| crate::host_dialog::observations_of(&scanned.scans))
             .unwrap_or_default();
-        let held = crate::host_dialog::held_in(health);
-        // Read after the held steps, as `judge` reads them.
-        let (_, kept) = self.lists.current();
-        let done = crate::lists::store::load_all_after(&self.places, &kept)
-            .map_err(crate::fail::Fail::Message)
-            .and_then(|loaded| {
-                crate::host_dialog::reconcile(
-                    &self.places,
-                    &loaded,
-                    &observed,
-                    crate::host_dialog::Held::Every(&held),
-                    now_seconds(),
-                    &|notice| crate::host_dialog::post(&self.system, notice),
-                )
-            });
+        let done = crate::app_jobs::running(&self.places).and_then(|running| {
+            let held = crate::host_dialog::held_in(&running);
+            // Read after the held steps, as `judge` reads them.
+            let (_, kept) = self.lists.current();
+            crate::lists::store::load_all_after(&self.places, &kept)
+                .map_err(crate::fail::Fail::Message)
+                .and_then(|loaded| {
+                    crate::host_dialog::reconcile(
+                        &self.places,
+                        &loaded,
+                        &observed,
+                        crate::host_dialog::Held::Every(&held),
+                        now_seconds(),
+                        &|notice| crate::host_dialog::post(&self.system, notice),
+                    )
+                })
+        });
         if let Err(error) = done {
             crate::output::note(format!(
                 "builds could not tell you of a dialog over a host's apps, or close its question: {}",
@@ -1093,8 +1093,8 @@ impl Model {
             let inputs = HealthInputs::of(&self.state.lock().expect("no panic holding it"));
             self.judge(inputs, now, sample).map_err(Arc::new)
         });
-        if let Ok(health) = &health {
-            self.watch_dialogs(health);
+        if health.is_ok() {
+            self.watch_dialogs();
         }
         let mut state = self.state.lock().expect("no panic holding it");
         let (reading, result) = match health {
@@ -1115,15 +1115,6 @@ impl Model {
         state.page.health = Some(reading);
         self.changes.advance();
         result
-    }
-
-    /// Reads the processes after an action changes the queue. The next
-    /// health reading judges the worktrees separately.
-    pub fn refresh_processes(&self) -> crate::fail::Result<()> {
-        let _sampling = self.sampling.lock().expect("no panic holding it");
-        self.read_processes()
-            .map(|_| ())
-            .map_err(|error| crate::fail::Fail::Message(error.to_string()))
     }
 
     fn read_processes(&self) -> std::result::Result<(i64, Sample), Arc<crate::fail::Fail>> {
@@ -1147,13 +1138,7 @@ impl Model {
             .roots
             .clone();
         let places = places_of(&roots);
-        let machine = sample(
-            &places,
-            &crate::host::all(&self.places)?,
-            &locks_of(&self.places, &roots)?,
-            &self.places,
-            now,
-        )?;
+        let machine = sample(&places, &crate::host::all(&self.places)?, &self.places, now)?;
         let read_at = Moment::now();
         let sample = Sample { machine, places };
         let mut state = self.state.lock().expect("no panic holding it");
@@ -1244,12 +1229,6 @@ impl Model {
     /// a store changed.
     pub fn lists_version(&self) -> u64 {
         self.lists.current().0
-    }
-
-    /// The app build figures' JSON the page reads; the same `Arc` comes back until
-    /// the runs change.
-    pub fn hooks_json(&self) -> Arc<String> {
-        self.lists.hooks()
     }
 
     /// The main checkout of the repo that holds project <project>'s design
@@ -1507,7 +1486,6 @@ impl Model {
         let machine = state.sample.as_ref().map(|sample| &sample.machine);
         let last_health = state.health.as_ref().and_then(HealthReading::last);
         let mut repos: Vec<RepoPage> = Vec::new();
-        let mut app_lanes = crate::checkout::AppLanes::new(&self.places);
         for root in &state.roots {
             let repo_name = root
                 .path
@@ -1516,25 +1494,7 @@ impl Model {
                 .unwrap_or_default();
             if !repos.iter().any(|r| r.name == repo_name) {
                 repos.push(RepoPage {
-                    lanes: crate::status::lanes_of(&self.places, &repo_name)?,
-                    locks: machine
-                        .map(|m| repo_locks(m, &repo_name))
-                        .unwrap_or_default(),
-                    queues: machine
-                        .map(|m| repo_queues(m, &repo_name))
-                        .unwrap_or_default(),
-                    runs: self.runs.pages(&repo_name, &|lane| {
-                        machine
-                            .and_then(|m| {
-                                m.queues
-                                    .iter()
-                                    .find(|q| q.repo == repo_name && q.lane == lane)
-                            })
-                            .map(|q| q.queue.iter().map(|waiting| waiting.pid).collect())
-                            .unwrap_or_default()
-                    }),
                     name: repo_name.clone(),
-                    app_builds: Vec::new(),
                     checkouts: Vec::new(),
                 });
             }
@@ -1562,7 +1522,6 @@ impl Model {
             };
             let mut checkout = match &root.live {
                 Some(live) => {
-                    let app_lane = app_lanes.of(live)?;
                     let total = facts.folders.as_ref().map(|folders| {
                         folders
                             .iter()
@@ -1577,8 +1536,6 @@ impl Model {
                         live: true,
                         main: live.is_main(),
                         branch: facts.branch.clone(),
-                        app_checkout: app_lane.is_some(),
-                        app_lane: app_lane.map(|lane| lane.word().to_string()),
                         // The card's state, which `judge_card` gives below.
                         state: None,
                         claim: facts.claim.clone(),
@@ -1603,8 +1560,6 @@ impl Model {
                     live: false,
                     main: false,
                     branch: None,
-                    app_checkout: false,
-                    app_lane: None,
                     state: None,
                     claim: None,
                     git: None,
@@ -1624,7 +1579,7 @@ impl Model {
                 Some(live) if live.is_main() => {
                     checkout.words = super::cards::main_words(&checkout);
                 }
-                Some(live) if !checkout.app_checkout => {
+                Some(live) => {
                     let seen = Seen {
                         live,
                         name: &checkout.name,
@@ -1638,8 +1593,6 @@ impl Model {
                         &snapshot,
                         &seen,
                         worked,
-                        &repo.locks,
-                        &repo.queues,
                         machine.map(|machine| &machine.shells),
                     );
                     checkout.landings = worked.map(|w| w.landings.clone());
@@ -1657,30 +1610,13 @@ impl Model {
                         ),
                     };
                 }
-                // A gone root and an app checkout have no card.
+                // A gone root has no card.
                 _ => {}
             }
             repo.checkouts.push(checkout);
         }
-        let (_, loaded) = self.lists.current();
-        let running = super::core_jobs::running_items(&loaded)?;
         let ledger = crate::reservations::read(&self.places)?;
-        let core_jobs = super::core_jobs::jobs(&ledger, &running, crate::job_claim::now_nanos());
         let simulator = crate::simulator_devices::figures(&self.places, &ledger)?;
-        let folders: std::collections::HashMap<String, String> = state
-            .sample
-            .iter()
-            .flat_map(|sample| &sample.places)
-            .map(|place| (place.label.clone(), place.top.display().to_string()))
-            .collect();
-        let cores = super::app_builds::Cores {
-            folders: &folders,
-            jobs: &core_jobs,
-            running: &running,
-        };
-        for repo in &mut repos {
-            repo.app_builds = super::app_builds::build(repo, &cores)?;
-        }
         let repo_of_path: std::collections::HashMap<String, String> = repos
             .iter()
             .flat_map(|repo| {
@@ -1758,8 +1694,7 @@ impl Model {
 }
 
 impl Model {
-    /// The cards of the live side worktrees that are not app checkouts, as
-    /// the dashboard judges them now (`judge_card`): each with the project whose
+    /// The cards of the live side worktrees, as the dashboard judges them now (`judge_card`): each with the project whose
     /// lists it shows under; None before the daemon's first reading of the
     /// processes, which says where agent shells are active and which app
     /// builds run. The recorder of the cards' states (card_recorder.rs)
@@ -1784,10 +1719,9 @@ impl Model {
             )
         };
         let mut cards = Vec::new();
-        let mut app_lanes = crate::checkout::AppLanes::new(&self.places);
         for root in &roots {
             let Some(live) = &root.live else { continue };
-            if live.is_main() || app_lanes.of(live)?.is_some() {
+            if live.is_main() {
                 continue;
             }
             let Some(facts) = facts.get(&root.path) else {
@@ -1801,8 +1735,6 @@ impl Model {
                 continue;
             };
             let repo = live.repo();
-            let locks = repo_locks(&machine, &repo);
-            let queues = repo_queues(&machine, &repo);
             let name = root.name();
             let seen = Seen {
                 live,
@@ -1814,14 +1746,7 @@ impl Model {
             };
             let path = live.top.display().to_string();
             let worked = health.as_ref().and_then(|health| health.worktree(&path));
-            let judged = self.judge_card(
-                &snapshot,
-                &seen,
-                worked,
-                &locks,
-                &queues,
-                Some(&machine.shells),
-            );
+            let judged = self.judge_card(&snapshot, &seen, worked, Some(&machine.shells));
             cards.push(CardNow {
                 worktree: live.top.display().to_string(),
                 lists: judged.lists,
@@ -1836,9 +1761,8 @@ impl Model {
     }
 
     /// Judges the card of the live side worktree <seen>, whose runs <worked>
-    /// holds as the last health reading placed them and whose repo's app
-    /// build lanes have <locks> and <queues>, from the lists in <snapshot>
-    /// and the last process reading's <shells>. The dashboard draws its card
+    /// holds as the last health reading placed them, from the lists in
+    /// <snapshot> and the last process reading's <shells>. The dashboard draws its card
     /// from what this returns, and the recorder of the cards' states records
     /// its state, so the two never disagree.
     fn judge_card(
@@ -1846,8 +1770,6 @@ impl Model {
         snapshot: &std::result::Result<Vec<crate::lists::store::Loaded>, String>,
         seen: &Seen,
         worked: Option<&crate::health::WorktreeHealth>,
-        locks: &[crate::health::LockHealth],
-        queues: &[crate::health::LaneQueue],
         shells: Option<&crate::shells::Shells>,
     ) -> Judged {
         let mut errors = Vec::new();
@@ -1899,17 +1821,10 @@ impl Model {
             }
             None => None,
         };
-        let build = worked
-            .and_then(crate::health::WorktreeHealth::branch_at_work)
-            .or(seen.branch)
-            .and_then(|branch| super::app_builds::build_for(locks, queues, branch));
-        // An app build that a lane's lock or queue shows says more than the
-        // request that waits on it.
         let runs: Vec<ItemWait> = worked
             .into_iter()
             .flat_map(crate::health::WorktreeHealth::branch_runs)
             .map(|(run, _)| run)
-            .filter(|run| build.is_none() || *run != crate::health::BranchRun::AppBuild)
             .map(ItemWait::Run)
             .collect();
         let shell = shells.is_some_and(|shells| {
@@ -1925,7 +1840,6 @@ impl Model {
                 running
                     .unwrap_or_default()
                     .into_iter()
-                    .chain(build)
                     .chain(runs)
                     .chain(review),
             )),
@@ -2058,35 +1972,7 @@ fn scratch_json(
     })
 }
 
-/// The app checkouts' locks of repo <repo> in <machine>, as the page and the
-/// recorder of the cards' states read them.
-fn repo_locks(machine: &Machine, repo: &str) -> Vec<crate::health::LockHealth> {
-    machine
-        .locks
-        .iter()
-        .filter(|lock| lock.repo == repo)
-        .cloned()
-        .collect()
-}
-
-/// The app build lanes' queues of repo <repo> in <machine>, as the page and
-/// the recorder of the cards' states read them.
-fn repo_queues(machine: &Machine, repo: &str) -> Vec<crate::health::LaneQueue> {
-    machine
-        .queues
-        .iter()
-        .filter(|queue| queue.repo == repo)
-        .cloned()
-        .collect()
-}
-
-fn folder_facts(
-    entry: &BuildDir,
-    app: bool,
-    folder: &Path,
-    link: &Path,
-    answer: Measure,
-) -> FolderFacts {
+fn folder_facts(entry: &BuildDir, folder: &Path, link: &Path, answer: Measure) -> FolderFacts {
     let exists = folder.is_dir();
     let link_state = if link.is_symlink() {
         if absolute_link_target(link).is_ok_and(|target| target == folder) {
@@ -2099,7 +1985,7 @@ fn folder_facts(
     };
     FolderFacts {
         path: entry.path.clone(),
-        cap_kib: entry.cap_kib(app),
+        cap_kib: entry.cap_kib(),
         exists,
         kib: if exists { answer.kib } else { 0 },
         last_write: answer.newest,
@@ -2169,9 +2055,7 @@ fn claimed_of(
 
 /// The unclaimed side worktrees of <roots>, leaving out the worktrees in
 /// <kept>, which open items keep. No other worktree holds an agent's work:
-/// builds names neither an app checkout nor a job worktree, such as the copy
-/// of a host's app checkout that a step runs in on this Mac, as a side
-/// worktree (lane.rs `require_app_checkout_name`). When <kept> is why builds
+/// builds names no job worktree as a side worktree. When <kept> is why builds
 /// cannot read the stores, each worktree carries that reason.
 fn unclaimed_of(
     roots: &[Root],
@@ -2302,15 +2186,6 @@ pub struct LoadPage {
 #[derive(Serialize, Deserialize)]
 pub struct RepoPage {
     pub name: String,
-    pub lanes: Vec<crate::status::LaneJson>,
-    /// Each app checkout's lock: its holder.
-    pub locks: Vec<crate::health::LockHealth>,
-    /// Each lane's one queue, for whichever of its locks frees first.
-    pub queues: Vec<crate::health::LaneQueue>,
-    /// The latest build-app run the page started in each lane.
-    pub runs: Vec<RunPage>,
-    /// The app checkouts as build lanes (app_builds.rs).
-    pub app_builds: Vec<super::app_builds::AppLane>,
     pub checkouts: Vec<CheckoutPage>,
 }
 
@@ -2322,8 +2197,6 @@ pub struct CheckoutPage {
     pub live: bool,
     pub main: bool,
     pub branch: Option<String>,
-    pub app_checkout: bool,
-    pub app_lane: Option<String>,
     pub claim: Option<Claim>,
     pub git: Option<SideGit>,
     pub state: Option<String>,
@@ -2334,8 +2207,8 @@ pub struct CheckoutPage {
     /// walking a folder.
     pub total_kib: Option<u64>,
     pub activity: Activity,
-    /// The words of the worktree's card (cards.rs); empty for a gone root
-    /// and an app checkout, which have no card.
+    /// The words of the worktree's card (cards.rs); empty for a gone root,
+    /// which has no card.
     pub words: super::cards::Words,
     /// The `builds land` processes that land in it, running or waiting for
     /// another landing (health.rs); the card shows them. None until health

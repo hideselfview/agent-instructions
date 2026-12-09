@@ -161,22 +161,22 @@ fn a_run_of_another_commit_or_shots_version_shows_no_run() {
 fn a_shots_run_shows_while_it_runs_and_once_it_ended_for_the_page_s_commit_only() {
     let scratch = Scratch::new("component-shots-capture");
     let places = scratch.places();
-    let page = |reference: &str, phase| RunPage {
+    let page = |commit: &str, phase| RunPage {
         lane: "mac".to_string(),
-        reference: Some(reference.to_string()),
+        commit: commit.to_string(),
         phase,
         pid: 7,
         started_at: 100,
         ended_at: None,
         exit_code: None,
         signal: None,
-        output: "waiting for a mac app checkout\n".to_string(),
+        output: "waiting for cores\n".to_string(),
         output_cut: false,
         output_stale: None,
     };
     let other = "f".repeat(40);
-    let shown = |reference: &str, phase| {
-        let capture = |_: Lane, _: &str| Some(page(reference, phase));
+    let shown = |commit: &str, phase| {
+        let capture = |_: Lane, _: &str| Some(page(commit, phase));
         shots(&places, "demo", COMMIT, "MacCheckbox", &LANES, &capture)
             .unwrap()
             .platforms[0]

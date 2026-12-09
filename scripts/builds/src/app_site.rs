@@ -1,13 +1,19 @@
-//! Where one of a repo's app checkouts is: a worktree on this Mac, or a
-//! checkout on a host (app_remote.rs), whose git runs there over ssh. A build
-//! runs its steps in it (app_build.rs) and a reset puts it on origin's main
-//! (app_reset.rs).
+//! The tree one app's build runs in (app_build.rs). On this Mac it is the
+//! worktree the build was asked from, when that worktree is a side worktree
+//! of the repo on the commit with nothing changed: the steps build into its
+//! own build folders on /Volumes/Builds, and builds never switches it or
+//! changes its files. Otherwise, and for the runs of the merge base that the
+//! shots compare with, it is this Mac's job worktree of that checkout
+//! (remote.rs `claim_here`): `~/dev/<repo>-worktrees/remote-<name>`, which
+//! builds checks the commit out in. On another Mac it is that Mac's job
+//! worktree of the checkout, whose git runs there over ssh (app_remote.rs).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use crate::app_config::{app_checkout_top, checkout_git, resolve_checkout, switch_to};
-use crate::app_lock_guard::CheckoutLock;
+use crate::app_config::{run_git, switch_to};
 use crate::app_remote::{RemoteApp, fetched_local_source};
+use crate::checkout::Checkout;
+use crate::fail;
 use crate::fail::Result;
 use crate::host::{Ssh, output_of};
 use crate::lane::Lane;
@@ -16,68 +22,165 @@ use crate::roots::Changed;
 use crate::side_git::{UNCOMMITTED_STATUS, paths_in_status};
 use crate::system::System;
 
-/// One of a repo's app checkouts, on this Mac or on a host.
-pub enum Site<'a> {
-    /// The checkout's folder here, the file Xcode reads its settings from
-    /// for builds in it (xcode_cache.rs), and the programs that act on this
-    /// Mac (system.rs).
-    Local(PathBuf, PathBuf, CheckoutLock<'a>, System),
-    Remote(Box<RemoteApp<'a>>),
+/// A tree on this Mac that an app's build runs in.
+pub struct LocalTree {
+    pub top: PathBuf,
+    /// The file Xcode reads its settings from for builds in the tree
+    /// (xcode_cache.rs).
+    pub settings: PathBuf,
+    /// The programs that act on this Mac (system.rs).
+    pub system: System,
+    /// The claim on a job worktree, which builds switches; None for the
+    /// worktree the build was asked from, which it never switches.
+    claim: Option<LocalClaim>,
 }
 
-impl<'a> Site<'a> {
-    /// The checkout <entry> of <repo>'s <lane>, which the caller checks a
-    /// commit out in: a checkout on this Mac adds its build root to
-    /// <changed>.
-    pub fn of(
-        places: &Places,
-        ssh: &Ssh,
-        repo: &str,
-        lane: Lane,
-        entry: &str,
-        checkout: CheckoutLock<'a>,
-        changed: &Changed,
-    ) -> Result<Self> {
-        Ok(
-            match RemoteApp::find(places, ssh, repo, lane, entry, checkout)? {
-                Some(remote) => Site::Remote(Box::new(remote)),
-                None => {
-                    changed.add(places.checkout_root(repo, entry));
-                    let top = app_checkout_top(places, repo, entry)?;
-                    let settings = crate::xcode_cache::settings_for(places, ssh.system(), &top)?;
-                    Site::Local(top, settings, checkout, ssh.system().clone())
-                }
-            },
-        )
+/// The claim on this Mac's job worktree, released when it drops.
+struct LocalClaim {
+    places: Places,
+    ssh: Ssh,
+    repo: String,
+    id: String,
+    top: String,
+}
+
+impl Drop for LocalClaim {
+    fn drop(&mut self) {
+        if let Err(error) =
+            crate::remote::release_here(&self.places, &self.ssh, &self.repo, &self.top, &self.id)
+        {
+            crate::output::note(error.text());
+        }
+    }
+}
+
+/// The tree an app's build runs in, on this Mac or on another.
+pub enum Site {
+    Local(LocalTree),
+    Remote(RemoteApp),
+}
+
+/// Why the worktree the build was asked from cannot be the tree of a build
+/// of <sha>, or None when it can: it is a side worktree of <repo> on <sha>
+/// with no change git sees. The person's main checkout is never one.
+pub fn why_not_own(checkout: &Checkout, repo: &str, sha: &str) -> Result<Option<String>> {
+    if checkout.repo() != repo {
+        return Ok(Some(format!("it is a checkout of {}", checkout.repo())));
+    }
+    if checkout.is_main() {
+        return Ok(Some(
+            "it is the main checkout, where no agent builds".to_string(),
+        ));
+    }
+    let head = run_git(&checkout.top, &["rev-parse", "HEAD"])?;
+    if head.trim() != sha {
+        return Ok(Some(format!("it is on {}, not on {sha}", head.trim())));
+    }
+    let changed = paths_in_status(&run_git(&checkout.top, &UNCOMMITTED_STATUS)?);
+    if !changed.is_empty() {
+        return Ok(Some(format!(
+            "it has changes that no commit holds: {}",
+            changed.into_iter().collect::<Vec<_>>().join(", ")
+        )));
+    }
+    Ok(None)
+}
+
+impl Site {
+    /// The worktree <checkout> the build was asked from, which `why_not_own`
+    /// let through; its build root goes in <changed>.
+    pub fn own(places: &Places, ssh: &Ssh, checkout: &Checkout, changed: &Changed) -> Result<Self> {
+        changed.add(checkout.build_root(places));
+        let settings = crate::xcode_cache::settings_for(places, ssh.system(), &checkout.top)?;
+        Ok(Site::Local(LocalTree {
+            top: checkout.top.clone(),
+            settings,
+            system: ssh.system().clone(),
+            claim: None,
+        }))
     }
 
-    /// The folder on this Mac that holds the checkout's commits, after a
-    /// fetch from origin: the checkout itself here, or `local_source` for a
-    /// checkout on a host, whose clone gets commits only from this Mac.
+    /// This Mac's job worktree of the checkout <source> of <repo>, claimed
+    /// with <sha> checked out and prepared (remote.rs `claim_here`); its build
+    /// root goes in <changed>.
+    pub fn job_here(
+        places: &Places,
+        ssh: &Ssh,
+        (repo, source): (&str, &Path),
+        sha: &str,
+        changed: &Changed,
+    ) -> Result<Self> {
+        let pinned = crate::remote::pinned_name(source)?;
+        let (top, id) = crate::remote::claim_here(
+            places,
+            ssh,
+            (repo, &pinned),
+            sha,
+            crate::setup::Prepare::Yes,
+        )?;
+        // Made before the settings, so that a failure releases the claim.
+        let claim = LocalClaim {
+            places: places.clone(),
+            ssh: ssh.clone(),
+            repo: repo.to_string(),
+            id,
+            top: top.clone(),
+        };
+        let top = PathBuf::from(top);
+        changed.add(places.checkout_root(repo, crate::checkout::file_name(&top)));
+        let settings = crate::xcode_cache::settings_for(places, ssh.system(), &top)?;
+        Ok(Site::Local(LocalTree {
+            top,
+            settings,
+            system: ssh.system().clone(),
+            claim: Some(claim),
+        }))
+    }
+
+    /// The tree's folder name on its Mac.
+    pub fn name(&self) -> String {
+        match self {
+            Site::Local(tree) => crate::checkout::file_name(&tree.top),
+            Site::Remote(remote) => remote.name(),
+        }
+    }
+
+    /// Whether builds switches the tree to the commits it builds: a job
+    /// worktree, not the worktree the build was asked from.
+    pub fn switches(&self) -> bool {
+        match self {
+            Site::Local(tree) => tree.claim.is_some(),
+            Site::Remote(_) => true,
+        }
+    }
+
+    /// The folder on this Mac that holds the repo's commits, after a fetch
+    /// from origin: the tree itself here, or `local_source` for a tree on a
+    /// host, whose clone gets commits only from this Mac.
     pub fn fetched_source(&self, places: &Places, repo: &str) -> Result<PathBuf> {
         match self {
-            Site::Local(top, _, checkout, _) => {
-                checkout_git(top, None, &["fetch", "-q", "origin"], *checkout)?;
-                Ok(top.clone())
+            Site::Local(tree) => {
+                run_git(&tree.top, &["fetch", "-q", "origin"])?;
+                Ok(tree.top.clone())
             }
             Site::Remote(_) => fetched_local_source(places, repo),
         }
     }
 
-    /// What <script> printed, run with `sh` on the checkout's host (in no
-    /// checkout); a failure says <what> and what the script wrote to stderr.
+    /// What <script> printed, run with `sh` on the tree's host (in no
+    /// tree); a failure says <what> and what the script wrote to stderr.
     fn print_of(&self, script: &str, what: &str) -> Result<String> {
         match self {
-            Site::Local(.., system) => crate::host::output_here(system, script, what),
+            Site::Local(tree) => crate::host::output_here(&tree.system, script, what),
             Site::Remote(remote) => remote.on_host(script, what),
         }
     }
 
     /// The environment <lane>'s shots are drawn in (app_platform.rs), read
     /// now from the host that takes them, or why that host cannot build the
-    /// lane: the checkout's host, or this Mac for a lane in the simulator of
-    /// a checkout on a host that keeps no simulator devices, whose steps in
-    /// the simulator run here (app_build.rs `DeviceCopy`).
+    /// app: the tree's host, or this Mac for an app in the simulator of a
+    /// tree on a host that keeps no simulator devices, whose steps in the
+    /// simulator run here (app_build.rs `DeviceCopy`).
     pub fn environment(&self, lane: Lane) -> Result<crate::app_platform::Reading> {
         let platform = crate::app_platform::of(lane);
         match self {
@@ -90,8 +193,8 @@ impl<'a> Site<'a> {
         }
     }
 
-    /// Starts Chrome on the checkout's host with the build's programs
-    /// (`builds shots chrome`, host_chrome.rs) and says how it came out.
+    /// Starts Chrome on the tree's host with the build's programs (`builds
+    /// shots chrome`, host_chrome.rs) and says how it came out.
     pub fn chrome_start(
         &mut self,
         programs: &crate::programs::Pinned,
@@ -109,32 +212,29 @@ impl<'a> Site<'a> {
         crate::host_chrome::parse(&said)
     }
 
-    /// The commit the checkout is on.
+    /// The commit the tree is on.
     pub fn head(&mut self) -> Result<String> {
+        Ok(self.git(None, &["rev-parse", "HEAD"])?.trim().to_string())
+    }
+
+    /// The tree's folder, as a message shows it.
+    pub fn shown(&self) -> String {
         match self {
-            Site::Local(top, _, checkout, _) => resolve_checkout(top, "HEAD", *checkout),
-            Site::Remote(remote) => remote.head(),
+            Site::Local(tree) => tree.top.display().to_string(),
+            Site::Remote(remote) => format!("{} on host {}", remote.locate(), remote.host.name),
         }
     }
 
-    /// The checkout's folder, as a message shows it.
-    pub fn shown(&mut self) -> Result<String> {
-        Ok(match self {
-            Site::Local(top, ..) => top.display().to_string(),
-            Site::Remote(remote) => format!("{} on host {}", remote.locate()?, remote.host.name),
-        })
-    }
-
-    /// What `git <args>` printed in the checkout, run with the index file
+    /// What `git <args>` printed in the tree, run with the index file
     /// <index> when given.
     pub fn git(&mut self, index: Option<&str>, args: &[&str]) -> Result<String> {
         match self {
-            Site::Local(top, _, checkout, _) => checkout_git(top, index, args, *checkout),
+            Site::Local(tree) => crate::app_config::git_in(&tree.top, index, args),
             Site::Remote(remote) => remote.git(index, args),
         }
     }
 
-    /// The paths `git status` names in the checkout: changed, staged and
+    /// The paths `git status` names in the tree: changed, staged and
     /// untracked files alike.
     pub fn changes(&mut self) -> Result<Vec<String>> {
         Ok(paths_in_status(&self.git(None, &UNCOMMITTED_STATUS)?)
@@ -142,21 +242,23 @@ impl<'a> Site<'a> {
             .collect())
     }
 
-    /// Detaches the checkout at <commit> over its local changes. On this Mac
-    /// the switch holds out against every signal but SIGKILL (`switch_to`).
-    pub fn force_to(&mut self, commit: &str) -> Result<()> {
-        match self {
-            Site::Local(top, _, checkout, _) => switch_to(top, commit, true, *checkout),
-            Site::Remote(remote) => remote
-                .git(None, &["checkout", "-q", "--detach", "--force", commit])
-                .map(|_| ()),
-        }
-    }
-
-    /// Puts the checkout back on its commit: the commit's files over every
-    /// change, and no file that git neither tracks nor ignores.
+    /// Puts a job worktree back on its commit: the commit's files over every
+    /// change, and no file that git neither tracks nor ignores. The worktree
+    /// the build was asked from is never put back: its changes may be its
+    /// agent's.
     pub fn put_back(&mut self) -> Result<()> {
-        self.force_to("HEAD")?;
-        self.git(None, &["clean", "-q", "-f", "-d"]).map(|_| ())
+        match self {
+            Site::Local(LocalTree {
+                claim: None, top, ..
+            }) => fail!(
+                "builds never puts back {}, the worktree the build was asked from",
+                top.display()
+            ),
+            Site::Local(tree) => switch_to(&tree.top, "HEAD"),
+            Site::Remote(remote) => {
+                remote.git(None, &["checkout", "-q", "--detach", "--force", "HEAD"])?;
+                remote.git(None, &["clean", "-q", "-f", "-d"]).map(|_| ())
+            }
+        }
     }
 }

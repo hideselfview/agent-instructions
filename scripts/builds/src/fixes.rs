@@ -87,7 +87,7 @@ pub fn stop_orphans(
 
 /// Releases each claim that health would tell the coordinator to release
 /// (`kept::idle_claim`, the check health uses for its finding): on a side
-/// worktree that is not an app checkout's, not held and not waiting for its
+/// worktree that is not held and not waiting for its
 /// item, where no item runs, no commit origin/main lacks waits, no file is
 /// uncommitted and no `git commit` runs. Returns one line for each worktree it
 /// released.

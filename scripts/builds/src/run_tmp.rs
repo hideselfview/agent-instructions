@@ -231,7 +231,6 @@ impl crate::command::Command {
             | Lake
             | AppBuild(app_build::Build | app_build::LandingCoverage | app_build::DropShots)
             | BuildApp
-            | Lock
             | Simulator
             | Remote(remote::Run | remote::Step)
             | Shots(shots::Checker)
@@ -249,9 +248,6 @@ impl crate::command::Command {
             | Discard
             | Main(main_sync::Sync)
             | Programs
-            | Queue
-            | Takeover
-            | AppClone
             | Toolchain
             | Prune
             | Cleanup
@@ -283,7 +279,6 @@ impl crate::command::Command {
                 | shots::Picture
                 | shots::CheckProgram,
             )
-            | AppCheckout(app_checkout::Add | app_checkout::Remove | app_checkout::Reset)
             | Host(
                 host::Add
                 | host::Setup

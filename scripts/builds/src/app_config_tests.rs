@@ -1,10 +1,5 @@
 use super::*;
 use crate::testing::{Scratch, git, repo};
-use std::os::fd::AsFd;
-
-fn checkout_lock(scratch: &Scratch) -> std::fs::File {
-    lock::take_unrecorded_checkout(&scratch.places(), "demo", Lane::MAC, "side-1").unwrap()
-}
 
 const CONFIG_TEXT: &str =
     "mac build mkdir out.app\nmac app out.app\nmac bundle demo.test\nandroid build ./a.sh --x\n";
@@ -85,65 +80,15 @@ fn the_commit_named_is_checked_out_and_built_in_the_checkout() {
     let scratch = Scratch::new("app-config-build");
     let top = checkout(&scratch, "demo");
     let commit = run_git(&top, &["rev-parse", "HEAD"]).unwrap();
-    let lock = checkout_lock(&scratch);
-    let volume = scratch.places().root;
-    let checkout = CheckoutLock::new(&volume, lock.as_fd(), None);
-    let config = check_out(&top, &scratch.system(), commit.trim(), checkout)
-        .unwrap()
-        .config;
+    switch_to(&top, commit.trim()).unwrap();
+    let config = config_in(&top, commit.trim()).unwrap();
     assert_eq!(run_git(&top, &["rev-parse", "HEAD"]).unwrap(), commit);
     assert!(
         run_git(&top, &["symbolic-ref", "-q", "HEAD"]).is_err(),
         "the checkout is detached"
     );
-    run_command_with(
-        &top,
-        &config.test_app_of(Lane::MAC).unwrap().build,
-        checkout,
-        &[],
-    )
-    .unwrap();
+    run_command_with(&top, &config.test_app_of(Lane::MAC).unwrap().build, &[]).unwrap();
     assert!(top.join("out.app").is_dir());
-}
-
-#[test]
-fn a_checkout_with_changes_builds_nothing() {
-    let scratch = Scratch::new("app-config-dirty");
-    let top = checkout(&scratch, "demo");
-    std::fs::write(top.join("unsaved"), "").unwrap();
-    let lock = checkout_lock(&scratch);
-    assert!(
-        check_out(
-            &top,
-            &scratch.system(),
-            "origin/main",
-            CheckoutLock::new(&scratch.places().root, lock.as_fd(), None)
-        )
-        .is_err()
-    );
-}
-
-#[test]
-fn a_git_lock_that_no_process_holds_stops_the_build_with_a_line_that_names_it() {
-    let scratch = Scratch::new("app-config-git-lock");
-    let top = checkout(&scratch, "demo");
-    let lock = checkout_lock(&scratch);
-    let index_lock = top.join(".git/index.lock");
-    std::fs::write(&index_lock, "").unwrap();
-    let error = check_out(
-        &top,
-        &scratch.system(),
-        "origin/main",
-        CheckoutLock::new(&scratch.places().root, lock.as_fd(), None),
-    )
-    .err()
-    .expect("the lock stops the build")
-    .text();
-    assert!(
-        error.contains(&index_lock.display().to_string()) && error.contains("no process holds"),
-        "{error}"
-    );
-    assert!(index_lock.exists(), "the build deletes nothing");
 }
 
 #[test]
@@ -310,66 +255,6 @@ fn the_word_that_holds_the_class_appears_once_for_each_class() {
     assert_eq!(
         test.command_for(&["FooTest", "BarTest"]),
         words("./g.sh --tests *FooTest *BarTest --continue")
-    );
-}
-
-/// A checkout on the commit before a new one that holds a file under a filter
-/// whose smudge step sleeps and records its process group: switching to the new
-/// commit stops in the middle of writing the tree. Returns the checkout, the
-/// new commit and the file that holds the group.
-fn checkout_mid_switch(scratch: &Scratch) -> (PathBuf, String, PathBuf) {
-    let top = checkout(scratch, "demo");
-    let group_file = scratch.dir.join("group");
-    std::fs::write(top.join(".gitattributes"), "*.slow filter=slow\n").unwrap();
-    git(&top, &["add", ".gitattributes"]);
-    git(&top, &["commit", "-q", "-m", "Attributes"]);
-    std::fs::write(top.join("a.slow"), "new\n").unwrap();
-    git(&top, &["add", "a.slow"]);
-    git(&top, &["commit", "-q", "-m", "Slow file"]);
-    let new = run_git(&top, &["rev-parse", "HEAD"])
-        .unwrap()
-        .trim()
-        .to_string();
-    git(&top, &["checkout", "-q", "--detach", "HEAD~1"]);
-    let smudge = format!("ps -o pgid= -p $$ > {}; sleep 1; cat", group_file.display());
-    git(&top, &["config", "filter.slow.smudge", &smudge]);
-    (top, new, group_file)
-}
-
-#[test]
-fn a_switch_stopped_by_a_signal_to_its_group_still_ends_on_the_new_commit() {
-    let scratch = Scratch::new("app-config-switch-signal");
-    let (top, new, group_file) = checkout_mid_switch(&scratch);
-    let switching = std::thread::spawn({
-        let (top, new) = (top.clone(), new.clone());
-        let lock = checkout_lock(&scratch);
-        let volume = scratch.places().root;
-        move || {
-            let checkout = CheckoutLock::new(&volume, lock.as_fd(), None);
-            switch_to(&top, &new, false, checkout)
-        }
-    });
-    let group = loop {
-        if let Ok(text) = std::fs::read_to_string(&group_file)
-            && let Ok(group) = text.trim().parse::<i32>()
-        {
-            break group;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    };
-    for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP, libc::SIGUSR2] {
-        unsafe { libc::killpg(group, signal) };
-    }
-    switching.join().unwrap().unwrap();
-    assert_eq!(run_git(&top, &["rev-parse", "HEAD"]).unwrap().trim(), new);
-    assert_eq!(
-        run_git(&top, &["status", "--porcelain"]).unwrap(),
-        "",
-        "the tree is the new commit's whole"
-    );
-    assert_eq!(
-        std::fs::read_to_string(top.join("a.slow")).unwrap(),
-        "new\n"
     );
 }
 

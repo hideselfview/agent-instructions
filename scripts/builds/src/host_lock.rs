@@ -101,15 +101,8 @@ impl HostLock<'_> {
 
     /// Takes the lock with <access> for the step <what> describes. While
     /// another run holds it, `take` gives <announce> the words that name that
-    /// run, then waits for the lock to free. Returns None when <stopped> says
-    /// a takeover stopped this build while it waited.
-    pub fn take(
-        &self,
-        what: &str,
-        access: Access,
-        announce: &dyn Fn(&str),
-        stopped: &dyn Fn() -> bool,
-    ) -> Result<Option<Held>> {
+    /// run, then waits for the lock to free.
+    pub fn take(&self, what: &str, access: Access, announce: &dyn Fn(&str)) -> Result<Held> {
         let file = &self.file;
         create_folder_of(file)?;
         let mode = access.mode();
@@ -118,13 +111,10 @@ impl HostLock<'_> {
             Some(lock) => lock,
             None => {
                 self.announce_holder(&held_by, announce)?;
-                match crate::lock_wake::wait_for_lock_mode(file, &held_by, stopped, mode)? {
-                    Some(lock) => lock,
-                    None => return Ok(None),
-                }
+                crate::lock_wake::wait_for_lock_mode(file, &held_by, mode)?
             }
         };
-        hold(file, lock, what, (access, self.descriptor)).map(Some)
+        hold(file, lock, what, (access, self.descriptor))
     }
 
     /// Tells <announce> which run holds the lock.

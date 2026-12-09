@@ -32,7 +32,7 @@ fn build() -> HeldBuild {
         host: "m1".to_string(),
         repo: "bae".to_string(),
         lane: "mac".to_string(),
-        checkout: "side-3".to_string(),
+        tree: "side-3".to_string(),
         step: "test".to_string(),
         worktree: Some(WORKTREE.to_string()),
     }
@@ -248,7 +248,7 @@ fn a_reading_that_changes_nothing_writes_nothing() {
 fn a_builds_own_reading_leaves_the_question_of_every_held_build() {
     let (demo, store, _) = Demo::new("dialog-own-reading");
     let other = HeldBuild {
-        checkout: "side-4".to_string(),
+        tree: "side-4".to_string(),
         worktree: None,
         ..build()
     };

@@ -1,7 +1,8 @@
 use super::*;
+use crate::app_job::{AppJob, For};
+use crate::app_place::{StepAsk, Takes, Where};
 use crate::host::Ssh;
 use crate::lane::Lane;
-use crate::lock::{Where, take_where};
 use crate::places::Places;
 use crate::reservations::{Job, Reservation, Things};
 use crate::testing::Scratch;
@@ -15,22 +16,58 @@ fn idle_ssh(dir: &std::path::Path) -> Ssh {
     crate::testing::ssh_program(dir, &crate::testing::probe_answer("0.00"))
 }
 
-/// Places whose android lane has <entries> as app checkouts, with the hosts
-/// m1 and m2.
-fn places_with(scratch: &Scratch, entries: &str) -> (Places, Ssh) {
+/// Places with the hosts m1 and m2.
+fn places_with(scratch: &Scratch) -> (Places, Ssh) {
     let places = scratch.places();
     std::fs::create_dir_all(places.root.join("demo")).unwrap();
     std::fs::create_dir_all(&places.home).unwrap();
-    std::fs::write(places.app_checkouts_file("demo", Lane::ANDROID), entries).unwrap();
     let ssh = idle_ssh(&scratch.dir.join("ssh"));
     crate::host::add(&places, &ssh, "m1", "user@m1").unwrap();
     crate::host::add(&places, &ssh, "m2", "user@m2").unwrap();
     (places, ssh)
 }
 
-fn held_on(places: &Places, ssh: &Ssh) -> crate::lock::Held {
-    take_where(places, ssh, "demo", Lane::ANDROID, Where::Anywhere, 0).unwrap()
+/// The build of <lane> of `demo` in the tree <name> on <host> (`local` for
+/// this Mac), which may run on any Mac and whose steps open windows as
+/// <windows> says.
+fn job_on(
+    (places, ssh): (&Places, &Ssh),
+    (lane, host, name): (Lane, &str, &str),
+    windows: crate::host_display::Windows,
+) -> AppJob {
+    let host = if host == crate::host::LOCAL {
+        crate::host::Host::local()
+    } else {
+        crate::host::named(places, host).unwrap()
+    };
+    AppJob::new(
+        places,
+        ssh,
+        For {
+            repo: "demo",
+            lane,
+            host,
+            name,
+            joined_at: 0,
+            worktree: None,
+            person: false,
+        },
+        Takes {
+            allowed: Where::Anywhere,
+            rule: crate::testing::live_rule(places),
+            windows,
+            need: Things::default(),
+            floor_kib: 0,
+        },
+    )
+    .unwrap()
 }
+
+/// What a mac build whose steps drive the app's interface asks of its Mac.
+const DRIVES_UI: crate::host_display::Windows = crate::host_display::Windows {
+    draws: false,
+    drives_ui: true,
+};
 
 /// What runs with <host>'s window lock alone, as its holder record says.
 fn window_holder(places: &Places, host: &str) -> Option<String> {
@@ -46,15 +83,13 @@ fn window_holder(places: &Places, host: &str) -> Option<String> {
 
 /// The reservation of a job <what> that uses <host>'s windows with
 /// <access>, waiting in line while it lacks them:
-/// <announce> hears each line that says it waits. None when <stopped> says a
-/// takeover stopped it.
+/// <announce> hears each line that says it waits.
 fn window(
     places: &Places,
     host: &str,
     (what, access): (&str, Access),
     announce: &dyn Fn(String),
-    stopped: &dyn Fn() -> bool,
-) -> Option<Reservation> {
+) -> Reservation {
     crate::reservations::reserve(
         places,
         &crate::reservations::Ask {
@@ -79,14 +114,13 @@ fn window(
                 .unwrap(),
         },
         announce,
-        stopped,
     )
     .unwrap()
 }
 
 /// The step <step> of <held>'s build, which uses the windows alone.
-fn window_step(held: &crate::lock::Held, step: &str) -> Reservation {
-    held.take(crate::lock::StepAsk {
+fn window_step(held: &AppJob, step: &str) -> Reservation {
+    held.take(StepAsk {
         step,
         job: Job::Xcodebuild,
         things: Things {
@@ -95,45 +129,41 @@ fn window_step(held: &crate::lock::Held, step: &str) -> Reservation {
         },
     })
     .unwrap()
-    .unwrap()
 }
 
 #[test]
 fn a_second_window_run_on_one_host_waits_for_the_first_and_names_it() {
     let scratch = Scratch::new("window-one-host");
-    let (places, ssh) = places_with(&scratch, "m1:app-1\nm1:app-2\n");
-    let first_held = held_on(&places, &ssh);
-    let second_held = held_on(&places, &ssh);
-    assert_eq!(host_of_checkout(&first_held), "m1");
-    assert_eq!(host_of_checkout(&second_held), "m1");
+    let (places, ssh) = places_with(&scratch);
+    let first_held = job_on(
+        (&places, &ssh),
+        (Lane::ANDROID, "m1", "remote-a"),
+        DRIVES_UI,
+    );
     let first = window_step(&first_held, "test one");
     assert_eq!(
         window_holder(&places, "m1").unwrap(),
-        format!("demo's {}, step test one", first_held.checkout)
+        "demo's m1:remote-a, step test one"
     );
 
     let (said, heard) = channel();
     let (announced, waiting) = channel();
-    let host = host_of_checkout(&second_held).to_string();
     let waiter_places = places.clone();
     let waiter = std::thread::spawn(move || {
         let taken = window(
             &waiter_places,
-            &host,
+            "m1",
             ("demo's second, step test two", Access::Exclusive),
             &|words| announced.send(words).unwrap(),
-            &|| false,
-        )
-        .unwrap();
+        );
         said.send(()).unwrap();
         drop(taken);
-        second_held.release();
     });
     let words = waiting
         .recv_timeout(Duration::from_secs(10))
         .expect("the second run never found the display held");
     assert!(
-        words.contains(&format!("demo's {}, step test one", first_held.checkout)),
+        words.contains("demo's m1:remote-a, step test one"),
         "{words}"
     );
     assert!(
@@ -144,7 +174,6 @@ fn a_second_window_run_on_one_host_waits_for_the_first_and_names_it() {
     heard.recv_timeout(Duration::from_secs(10)).unwrap();
     waiter.join().unwrap();
     assert_eq!(window_holder(&places, "m1"), None);
-    first_held.release();
 }
 
 #[test]
@@ -152,14 +181,9 @@ fn two_shot_captures_share_a_host_and_a_focus_run_waits_for_both() {
     let scratch = Scratch::new("window-shared-display");
     let places = scratch.places();
     let shared = || {
-        window(
-            &places,
-            "m1",
-            ("window shots", Access::Shared),
-            &|said| panic!("{said}"),
-            &|| false,
-        )
-        .expect("window shots can join another capture on the shared display")
+        window(&places, "m1", ("window shots", Access::Shared), &|said| {
+            panic!("{said}")
+        })
     };
     let first = shared();
     let second = shared();
@@ -167,14 +191,9 @@ fn two_shot_captures_share_a_host_and_a_focus_run_waits_for_both() {
     let (acquired, held) = channel();
     std::thread::scope(|scope| {
         scope.spawn(|| {
-            let _focus = window(
-                &places,
-                "m1",
-                ("focus shots", Access::Exclusive),
-                &|_| waiting.send(()).unwrap(),
-                &|| false,
-            )
-            .unwrap();
+            let _focus = window(&places, "m1", ("focus shots", Access::Exclusive), &|_| {
+                waiting.send(()).unwrap()
+            });
             acquired.send(()).unwrap();
         });
         announced.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -195,7 +214,7 @@ fn two_shot_captures_share_a_host_and_a_focus_run_waits_for_both() {
 fn runs_take_the_display_in_the_order_they_began_to_wait(host: &str) {
     let scratch = Scratch::new("window-order");
     let places = scratch.places();
-    let first = window(&places, host, ("shots", Access::Shared), &|_| (), &|| false).unwrap();
+    let first = window(&places, host, ("shots", Access::Shared), &|_| ());
     let (taken, order) = channel();
     std::thread::scope(|scope| {
         for (name, access) in [("ui tests", Access::Exclusive), ("shots", Access::Shared)] {
@@ -203,14 +222,9 @@ fn runs_take_the_display_in_the_order_they_began_to_wait(host: &str) {
             let taken = taken.clone();
             let places = &places;
             scope.spawn(move || {
-                let held = window(
-                    places,
-                    host,
-                    (name, access),
-                    &|_| announced.send(()).unwrap(),
-                    &|| false,
-                )
-                .unwrap();
+                let held = window(places, host, (name, access), &|_| {
+                    announced.send(()).unwrap()
+                });
                 taken.send(name).unwrap();
                 drop(held);
             });
@@ -247,68 +261,30 @@ fn runs_take_this_macs_display_in_the_order_they_began_to_wait() {
 #[test]
 fn window_runs_on_two_hosts_run_at_once() {
     let scratch = Scratch::new("window-two-hosts");
-    let (places, ssh) = places_with(&scratch, "m1:app-1\nm2:app-1\n");
-    let one = held_on(&places, &ssh);
-    let two = held_on(&places, &ssh);
-    assert_ne!(host_of_checkout(&one), host_of_checkout(&two));
+    let (places, ssh) = places_with(&scratch);
+    let one = job_on(
+        (&places, &ssh),
+        (Lane::ANDROID, "m1", "remote-a"),
+        DRIVES_UI,
+    );
+    let two = job_on(
+        (&places, &ssh),
+        (Lane::ANDROID, "m2", "remote-a"),
+        DRIVES_UI,
+    );
     let first = window_step(&one, "test one");
     let (said, heard) = channel();
     let other = std::thread::spawn(move || {
         let taken = window_step(&two, "test two");
         said.send(()).unwrap();
         drop(taken);
-        two.release();
+        drop(two);
     });
     heard
         .recv_timeout(Duration::from_secs(10))
         .expect("the run on the other host waited");
     other.join().unwrap();
     drop(first);
-    one.release();
-}
-
-#[test]
-fn a_takeover_ends_the_wait_for_the_display() {
-    let scratch = Scratch::new("window-takeover");
-    let places = scratch.places();
-    let held = window(
-        &places,
-        "m1",
-        ("test one", Access::Exclusive),
-        &|_| (),
-        &|| false,
-    )
-    .unwrap();
-    // The signal reaches the wait's kqueue even when the process ignores it.
-    unsafe { libc::signal(libc::SIGUSR2, libc::SIG_IGN) };
-    let (announced, waiting) = channel();
-    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let waiter_stop = stop.clone();
-    let waiter_places = places.clone();
-    let waiter = std::thread::spawn(move || {
-        window(
-            &waiter_places,
-            "m1",
-            ("test two", Access::Exclusive),
-            &|_| announced.send(()).unwrap(),
-            &|| waiter_stop.load(std::sync::atomic::Ordering::SeqCst),
-        )
-        .is_none()
-    });
-    waiting.recv_timeout(Duration::from_secs(10)).unwrap();
-    // What a takeover does: it sets the flag and signals the process. The
-    // wait sees it whether it has started to sleep yet or not.
-    stop.store(true, std::sync::atomic::Ordering::SeqCst);
-    unsafe { libc::kill(libc::getpid(), libc::SIGUSR2) };
-    assert!(
-        waiter.join().unwrap(),
-        "the wait went on after the takeover"
-    );
-    drop(held);
-}
-
-fn host_of_checkout(held: &crate::lock::Held) -> &str {
-    held.checkout.split_once(':').unwrap().0
 }
 
 /// A program in place of ssh that answers a host probe with no load and, to
@@ -333,10 +309,9 @@ fn the_mac_lane_holds_a_window_step_while_the_hosts_screen_is_locked() {
     let places = scratch.places();
     std::fs::create_dir_all(places.root.join("demo")).unwrap();
     std::fs::create_dir_all(&places.home).unwrap();
-    std::fs::write(places.app_checkouts_file("demo", Lane::MAC), "m1:mac-1\n").unwrap();
     let ssh = locked_ssh(&scratch.dir.join("ssh"), 2);
     crate::host::add(&places, &ssh, "m1", "user@m1").unwrap();
-    let held = take_where(&places, &ssh, "demo", Lane::MAC, Where::Anywhere, 0).unwrap();
+    let held = job_on((&places, &ssh), (Lane::MAC, "m1", "remote-a"), DRIVES_UI);
     assert_eq!(
         held.hold_display("shots").unwrap(),
         crate::host_display::Outcome::Shows,
@@ -354,7 +329,6 @@ fn the_mac_lane_holds_a_window_step_while_the_hosts_screen_is_locked() {
         2,
         "the lane waited on the host's unlock between readings"
     );
-    held.release();
 }
 
 /// This Mac is a host like any other: the mac lane waits while its own screen
@@ -379,14 +353,13 @@ fn the_mac_lane_holds_a_window_step_while_this_macs_screen_is_locked() {
             read = scratch.dir.join("readings").display()
         ),
     );
-    places
-        .write_app_checkouts(
-            "demo",
-            Lane::MAC,
-            &[crate::lane::AppCheckout::by_person("app-1").unwrap()],
-        )
-        .unwrap();
-    let held = crate::lock::take(&places, &scratch.ssh(), "demo", Lane::MAC).unwrap();
+    std::fs::create_dir_all(&places.home).unwrap();
+    let ssh = scratch.ssh();
+    let held = job_on(
+        (&places, &ssh),
+        (Lane::MAC, crate::host::LOCAL, "remote-a"),
+        DRIVES_UI,
+    );
     assert_eq!(
         held.hold_display("shots").unwrap(),
         crate::host_display::Outcome::Shows,
@@ -398,7 +371,6 @@ fn the_mac_lane_holds_a_window_step_while_this_macs_screen_is_locked() {
         3,
         "the lane's reading, the wait's and the lane's next one"
     );
-    held.release();
 }
 
 /// A program in place of ssh that answers a host probe with no load and, to
@@ -428,44 +400,15 @@ fn a_window_step_leaves_a_host_that_cannot_show_windows_for_one_that_can() {
     let places = scratch.places();
     std::fs::create_dir_all(places.root.join("demo")).unwrap();
     std::fs::create_dir_all(&places.home).unwrap();
-    std::fs::write(places.app_checkouts_file("demo", Lane::MAC), "m1:mac-1\n").unwrap();
     let ssh = two_hosts_ssh(&scratch.dir.join("ssh"), 100, false);
     crate::host::add(&places, &ssh, "m1", "user@m1").unwrap();
     crate::host::add(&places, &ssh, "m2", "user@m2").unwrap();
-    let held = crate::lock::take_windows_owning(
-        &places,
-        &ssh,
-        "demo",
-        Lane::MAC,
-        Where::Anywhere,
-        crate::testing::bare_growth(&places),
-        (
-            None,
-            crate::reservations::Things::default(),
-            crate::host_display::Windows {
-                drives_ui: true,
-                ..Default::default()
-            },
-        ),
-    )
-    .unwrap();
-    assert_eq!(held.checkout, "m1:mac-1");
-    std::fs::write(
-        places.app_checkouts_file("demo", Lane::MAC),
-        "m1:mac-1\nm2:mac-2\n",
-    )
-    .unwrap();
+    let held = job_on((&places, &ssh), (Lane::MAC, "m1", "remote-a"), DRIVES_UI);
     assert_eq!(
         held.hold_display("shots").unwrap(),
         crate::host_display::Outcome::Leaves,
         "the step left the host that cannot show windows"
     );
-    let moved = held.requeue().unwrap();
-    assert_eq!(
-        moved.checkout, "m2:mac-2",
-        "the build runs on the host that can"
-    );
-    moved.release();
 }
 
 /// With no other host that can show windows, the step waits on its host.
@@ -475,86 +418,15 @@ fn a_window_step_stays_when_no_other_host_can_show_windows() {
     let places = scratch.places();
     std::fs::create_dir_all(places.root.join("demo")).unwrap();
     std::fs::create_dir_all(&places.home).unwrap();
-    std::fs::write(places.app_checkouts_file("demo", Lane::MAC), "m1:mac-1\n").unwrap();
     let ssh = two_hosts_ssh(&scratch.dir.join("ssh"), 2, true);
     crate::host::add(&places, &ssh, "m1", "user@m1").unwrap();
     crate::host::add(&places, &ssh, "m2", "user@m2").unwrap();
-    let held = crate::lock::take_windows_owning(
-        &places,
-        &ssh,
-        "demo",
-        Lane::MAC,
-        Where::Anywhere,
-        crate::testing::bare_growth(&places),
-        (
-            None,
-            crate::reservations::Things::default(),
-            crate::host_display::Windows {
-                drives_ui: true,
-                ..Default::default()
-            },
-        ),
-    )
-    .unwrap();
-    std::fs::write(
-        places.app_checkouts_file("demo", Lane::MAC),
-        "m1:mac-1\nm2:mac-2\n",
-    )
-    .unwrap();
+    let held = job_on((&places, &ssh), (Lane::MAC, "m1", "remote-a"), DRIVES_UI);
     assert_eq!(
         held.hold_display("shots").unwrap(),
         crate::host_display::Outcome::Shows,
         "the step waited on m1 until its screen unlocked"
     );
-    held.release();
-}
-
-/// A host that can show windows but has no free checkout of the lane is no
-/// place to leave for: the build would wait there for another build to end.
-#[test]
-fn a_window_step_stays_when_the_other_host_has_no_free_checkout() {
-    let scratch = Scratch::new("window-stays-busy");
-    let places = scratch.places();
-    std::fs::create_dir_all(places.root.join("demo")).unwrap();
-    std::fs::create_dir_all(&places.home).unwrap();
-    std::fs::write(places.app_checkouts_file("demo", Lane::MAC), "m1:mac-1\n").unwrap();
-    let ssh = two_hosts_ssh(&scratch.dir.join("ssh"), 2, false);
-    crate::host::add(&places, &ssh, "m1", "user@m1").unwrap();
-    crate::host::add(&places, &ssh, "m2", "user@m2").unwrap();
-    let held = crate::lock::take_windows_owning(
-        &places,
-        &ssh,
-        "demo",
-        Lane::MAC,
-        Where::Anywhere,
-        crate::testing::bare_growth(&places),
-        (
-            None,
-            crate::reservations::Things::default(),
-            crate::host_display::Windows {
-                drives_ui: true,
-                ..Default::default()
-            },
-        ),
-    )
-    .unwrap();
-    std::fs::write(
-        places.app_checkouts_file("demo", Lane::MAC),
-        "m1:mac-1\nm2:mac-2\n",
-    )
-    .unwrap();
-    let _busy = crate::flock::try_lock_creating(
-        &places.app_lock_file("demo", Lane::MAC, "m2:mac-2"),
-        libc::LOCK_EX,
-    )
-    .unwrap()
-    .expect("m2's checkout is free to lock");
-    assert_eq!(
-        held.hold_display("shots").unwrap(),
-        crate::host_display::Outcome::Shows,
-        "the step waited on m1 until its screen unlocked"
-    );
-    held.release();
 }
 
 /// A program in place of ssh that answers a host probe with no load and, to
@@ -576,8 +448,8 @@ fn lid_stays_closed_ssh(dir: &std::path::Path, waiting: &std::path::Path) -> Ssh
 }
 
 /// An install that changes the format waits for every app build but one whose
-/// lane holds a window step for a person: it wakes the app build, whose held
-/// lane ends its wait for the display, fails and lets its checkout go, so the
+/// app's build holds a window step for a person: it wakes the app build,
+/// whose held build ends its wait for the display and fails, so the
 /// install's wait ends without the person.
 #[test]
 fn a_build_that_waits_for_windows_ends_for_an_install_that_changes_the_format() {
@@ -587,7 +459,6 @@ fn a_build_that_waits_for_windows_ends_for_an_install_that_changes_the_format() 
     std::fs::create_dir_all(&places.home).unwrap();
     std::fs::create_dir_all(places.install_dir()).unwrap();
     crate::install_gate::stamp_this_format(&places).unwrap();
-    std::fs::write(places.app_checkouts_file("demo", Lane::MAC), "m1:mac-1\n").unwrap();
     let waiting = scratch.dir.join("waiting");
     let fifo = std::ffi::CString::new(waiting.display().to_string()).unwrap();
     assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
@@ -603,24 +474,15 @@ fn a_build_that_waits_for_windows_ends_for_an_install_that_changes_the_format() 
             crate::install_gate::Entered::Start(crate::install_gate::StateEntry::Use(held)) => held,
             _ => panic!("the app builds gate is open and no process covers this one"),
         };
-    let held = crate::lock::take_windows_owning(
-        &places,
-        &ssh,
-        "demo",
-        Lane::MAC,
-        Where::Anywhere,
-        crate::testing::bare_growth(&places),
-        (
-            None,
-            crate::reservations::Things::default(),
-            crate::host_display::Windows {
-                draws: true,
-                ..Default::default()
-            },
-        ),
-    )
-    .unwrap();
-    let lock = places.app_lock_file("demo", Lane::MAC, "m1:mac-1");
+    crate::group_run::wake_on_install().unwrap();
+    let held = job_on(
+        (&places, &ssh),
+        (Lane::MAC, "m1", "remote-a"),
+        crate::host_display::Windows {
+            draws: true,
+            ..Default::default()
+        },
+    );
     std::thread::scope(|scope| {
         // The lane, which ends with the app build when its step fails.
         let step = scope.spawn(move || {
@@ -650,12 +512,8 @@ fn a_build_that_waits_for_windows_ends_for_an_install_that_changes_the_format() 
         let failed = step.join().unwrap();
         assert_eq!(
             failed,
-            "builds install waits for every app build of the earlier builds to end before it moves the stores or the stored state, and this build waits for host m1 to show windows, which only a person can fix, so it ends and lets m1:mac-1 go. Run `builds app-build` again once the host shows windows, or once the install ends, which runs the installed builds"
+            "builds install waits for every app build of the earlier builds to end before it moves the stores or the stored state, and this build waits for host m1 to show windows, which only a person can fix, so it ends and leaves m1:remote-a. Run `builds app-build` again once the host shows windows, or once the install ends, which runs the installed builds"
         );
         install.join().unwrap();
-        assert!(
-            !crate::flock::is_held(&lock).unwrap(),
-            "the lane let its checkout go"
-        );
     });
 }

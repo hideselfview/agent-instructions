@@ -1,8 +1,8 @@
 //! Build copies that no recent `builds cargo` run of a worktree used.
 //!
-//! A worktree that is no app checkout has no builds to count (room.rs), so
-//! its window is its runs of cargo, one record for each kind of run (`check`,
-//! `clippy`, `test`, `nextest-run`): each kind keeps the starts of its last
+//! A worktree's window is its runs of cargo, an app build's own included, one
+//! record for each kind of run (`check`, `clippy`, `test`, `nextest-run`):
+//! each kind keeps the starts of its last
 //! `GROWTHS_KEPT` runs in the build root's `RECORD`. A `check` run reads none
 //! of the copies a `clippy` run does, so one window over every run would
 //! delete the copies of a kind that has not run lately.

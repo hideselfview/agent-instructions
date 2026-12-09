@@ -309,7 +309,7 @@ fn the_lane_holds_a_step_while_the_host_gives_a_reason_the_person_fixes() {
         },
         &|| {
             waits.set(waits.get() + 1);
-            Ok(Ran::Finished)
+            Ok(())
         },
     )
     .unwrap();
@@ -364,25 +364,10 @@ fn a_host_that_can_show_windows_holds_nothing() {
     assert!(said.borrow().is_empty());
 }
 
-/// A takeover that stops the build ends the hold, and a host that cannot say
-/// fails it.
+/// A host that cannot say fails the hold.
 #[test]
-fn a_takeover_ends_the_hold_and_a_failed_reading_fails_it() {
-    let locked = || Ok(vec![WaitReason::ScreenLocked]);
+fn a_failed_reading_fails_the_hold() {
     let m1 = host("m1");
-    assert_eq!(
-        wait_until_ready_or_leave(
-            &m1,
-            &locked,
-            &|| Ok(None),
-            &|_| Ok(()),
-            &|_| {},
-            &|_| Ok(()),
-            &|| Ok(Ran::Stopped)
-        )
-        .unwrap(),
-        Outcome::Stopped
-    );
     let error = wait_until_ready_or_leave(
         &m1,
         &|| Err("ssh failed".to_string()),
@@ -390,7 +375,7 @@ fn a_takeover_ends_the_hold_and_a_failed_reading_fails_it() {
         &|_| Ok(()),
         &|_| {},
         &|_| Ok(()),
-        &|| Ok(Ran::Finished),
+        &|| Ok(()),
     )
     .unwrap_err();
     assert!(error.text().contains("ssh failed"));
@@ -409,7 +394,7 @@ fn a_waiter_that_a_signal_ended_makes_the_lane_read_the_display_again() {
         ]
         .into_iter(),
     );
-    let waits = RefCell::new(vec![Err(Fail::Exit(143)), Ok(Ran::Finished)].into_iter());
+    let waits = RefCell::new(vec![Err(Fail::Exit(143)), Ok(())].into_iter());
     let said = RefCell::new(Vec::new());
     let ready = wait_until_ready_or_leave(
         &host("m1"),
@@ -667,7 +652,7 @@ fn a_hold_ends_when_another_host_can_run_the_step() {
             recorded.borrow_mut().push(holds);
             Ok(())
         },
-        &|| Ok(Ran::Finished),
+        &|| Ok(()),
     )
     .unwrap();
     assert_eq!(ended, Outcome::Leaves);

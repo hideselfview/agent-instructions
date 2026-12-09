@@ -22,12 +22,24 @@ fn a_pool_has_the_tokens_no_job_holds_and_counts_the_jobs_that_wait() {
         total: 14,
         jobs: vec![job(10, false), job(0, true), job(0, true), job(2, false)],
     };
-    assert_eq!(Spare::of(&now), Spare { free: 2, waiting: 2 });
+    assert_eq!(
+        Spare::of(&now),
+        Spare {
+            free: 2,
+            waiting: 2
+        }
+    );
     let idle = PoolNow {
         total: 10,
         jobs: Vec::new(),
     };
-    assert_eq!(Spare::of(&idle), Spare { free: 10, waiting: 0 });
+    assert_eq!(
+        Spare::of(&idle),
+        Spare {
+            free: 10,
+            waiting: 0
+        }
+    );
 }
 
 /// The host with the most free tokens ranks first.

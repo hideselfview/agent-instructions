@@ -1,7 +1,7 @@
 //! How many core tokens a host's token pool has to give a new job, which
 //! decides where a job that may run on more than one Mac starts: a cargo run
 //! of a side worktree (cargo_place.rs) and the steps of an app build that
-//! any Mac with a free app checkout can run (lock.rs).
+//! any Mac can run (app_place.rs).
 //!
 //! A job goes to the Mac with the most spare tokens when it starts: the
 //! tokens its pool holds free, less the tokens that hungry jobs there already

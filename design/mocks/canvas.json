@@ -34,30 +34,6 @@
    "w": 760,
    "h": 1000
   },
-  "web.dashboard.lane-stats.dc.html": {
-   "page": "dashboard",
-   "title": "A lane's stats",
-   "x": 2960,
-   "y": 0,
-   "w": 760,
-   "h": 333
-  },
-  "web.dashboard.lane-build.dc.html": {
-   "page": "dashboard",
-   "title": "A lane's build form",
-   "x": 2960,
-   "y": 527,
-   "w": 760,
-   "h": 270
-  },
-  "web.dashboard.lane-scale-logs.dc.html": {
-   "page": "dashboard",
-   "title": "A lane's scale logs",
-   "x": 2960,
-   "y": 997,
-   "w": 760,
-   "h": 230
-  },
   "web.dashboard.designs.dc.html": {
    "page": "dashboard",
    "title": "A project's designs",

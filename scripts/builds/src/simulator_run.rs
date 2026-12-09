@@ -15,7 +15,7 @@ use std::process::Command;
 
 use crate::fail;
 use crate::fail::{Context, Result};
-use crate::lock::{Ran, end_on_stop_signals, refuse_when_stopped, run_in_group};
+use crate::group_run::{end_on_stop_signals, refuse_when_stopped, run_in_group};
 use crate::output::note;
 use crate::places::Places;
 
@@ -41,7 +41,7 @@ pub fn cmd_simulator(
     let mut run = |script: &str, what: &str| crate::host::output_here(system, script, what);
     let log = crate::simulator_log::Log::new(places, crate::host::LOCAL, &what);
     let local = crate::host::Host::local();
-    let Some(reservation) = crate::reservations::reserve(
+    let reservation = crate::reservations::reserve(
         places,
         &crate::reservations::Ask {
             request: crate::reservations::Request {
@@ -64,12 +64,7 @@ pub fn cmd_simulator(
             rule: crate::reservations::Rule::live(places)?,
         },
         &|words| note(words),
-        // Only a takeover stops a wait early, and nothing takes this run over.
-        &|| false,
-    )?
-    else {
-        fail!("the wait for this Mac's simulator devices ended with no lease");
-    };
+    )?;
     let device = reservation
         .device()
         .expect("a run in the simulator asks for a device");
@@ -109,12 +104,10 @@ pub fn cmd_simulator(
         ));
     }
     refuse_when_stopped(&format!("ran {command}"))?;
-    match ran? {
-        Ran::Finished => ended.context(|| {
-            format!("{command} finished, and builds could not end and uninstall the apps in the simulator device {device}")
-        }),
-        Ran::Stopped => fail!("{command} was stopped for a takeover"),
-    }
+    ran?;
+    ended.context(|| {
+        format!("{command} finished, and builds could not end and uninstall the apps in the simulator device {device}")
+    })
 }
 
 /// The device type that the `.app-build` of the repo at <here> names in its

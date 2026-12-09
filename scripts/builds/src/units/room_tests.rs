@@ -42,7 +42,7 @@ fn a_folder_over_its_cap_loses_its_least_used_copies_until_a_build_fits() {
         emptied: false,
         growths_kib: Vec::new(),
     };
-    let (said, booking) = make_room(&place, Some(booking), None).unwrap();
+    let (said, booking) = make_room(&place, Some(booking)).unwrap();
     let grows = booking.grows_kib();
     assert!((4 * MIB..5 * MIB).contains(&grows), "{booking:?}");
     assert!(said.starts_with("deleted 2 build copies"), "{said}");
@@ -55,62 +55,10 @@ fn a_folder_over_its_cap_loses_its_least_used_copies_until_a_build_fits() {
     );
 
     // Nothing grew it since: the folder and its booking fit.
-    let (said, booking) = make_room(&place, Some(booking), None).unwrap();
+    let (said, booking) = make_room(&place, Some(booking)).unwrap();
     assert_eq!(said, "");
     assert!(newer.exists());
     assert_eq!(booking.growths_kib.len(), 2, "{booking:?}");
-}
-
-/// A folder under its cap still loses the copies that none of its last
-/// `GROWTHS_KEPT` builds used, and keeps the ones the oldest of those builds
-/// or a later one used. A record that has fewer builds deletes none.
-#[test]
-fn copies_none_of_the_last_builds_used_go_though_the_folder_fits() {
-    let scratch = crate::testing::Scratch::new("room-unread");
-    let root = scratch.dir.join("root");
-    let folder = root.join("target");
-    let profile = folder.join("debug");
-    let superseded = unit(&profile, "dep", 'a', 1, 100);
-    let read_by_the_oldest = unit(&profile, "dep", 'b', 1, 1_000);
-    let read_lately = unit(&profile, "dep", 'c', 1, 2_500);
-    let folders = [Folder {
-        key: "target".to_string(),
-        path: folder.clone(),
-        cap_kib: 100 * MIB,
-    }];
-    // Nine builds began at 1000, 1100 and so on; with a build that makes room
-    // again, each is counted once.
-    for n in 0..GROWTHS_KEPT as i64 - 1 {
-        let now = 1_000 + n * 100;
-        assert!(
-            make_room_in(&root, &folders, now, Counts::Build)
-                .unwrap()
-                .is_empty()
-        );
-        assert!(
-            make_room_in(&root, &folders, now + 1, Counts::SameBuild)
-                .unwrap()
-                .is_empty()
-        );
-    }
-    assert!(
-        superseded.exists(),
-        "nothing is judged unread before ten builds"
-    );
-
-    // The tenth build: the oldest of the last ten began at 1000.
-    let said = make_room_in(&root, &folders, 1_900, Counts::Build).unwrap();
-    assert_eq!(said.len(), 1, "{said:?}");
-    assert!(said[0].contains("deleted 1 build copy"), "{said:?}");
-    assert!(
-        said[0].contains("none of its last 10 builds used"),
-        "{said:?}"
-    );
-    assert!(!superseded.exists());
-    assert!(read_by_the_oldest.exists() && read_lately.exists());
-    let starts: Vec<i64> = crate::readings_file::read_value(&root.join(BUILDS)).unwrap();
-    assert_eq!(starts.len(), GROWTHS_KEPT);
-    assert_eq!(starts.last(), Some(&1_900));
 }
 
 /// A booking keeps the growths of the last `GROWTHS_KEPT` builds, so an old
@@ -149,11 +97,7 @@ fn a_first_measure_and_the_refill_of_an_emptied_folder_book_no_growth() {
         cap_kib: 2 * MIB,
     }];
     crate::testing::fill(&folder.join("runApp/app"), MIB as usize);
-    assert!(
-        make_room_in(&root, &folders, 1_000, Counts::Build)
-            .unwrap()
-            .is_empty()
-    );
+    assert!(make_room_in(&root, &folders).unwrap().is_empty());
     let record = || -> Booking {
         let bookings: Bookings = crate::readings_file::read_value(&root.join(RECORD)).unwrap();
         bookings["bae-macos/bae/.build"].clone()
@@ -162,7 +106,7 @@ fn a_first_measure_and_the_refill_of_an_emptied_folder_book_no_growth() {
 
     // A build grew it past its cap: the folder goes whole.
     crate::testing::fill(&folder.join("runApp/more"), 1536);
-    let said = make_room_in(&root, &folders, 1_000, Counts::Build).unwrap();
+    let said = make_room_in(&root, &folders).unwrap();
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(said[0].contains("whole"), "{said:?}");
     assert!(folder.is_dir() && !folder.join("runApp").exists());
@@ -172,11 +116,7 @@ fn a_first_measure_and_the_refill_of_an_emptied_folder_book_no_growth() {
     // The next build refilled it: its growth is not booked, and the folder
     // and the growth of the build that passed the cap fit.
     crate::testing::fill(&folder.join("runApp/app"), 400);
-    assert!(
-        make_room_in(&root, &folders, 1_000, Counts::Build)
-            .unwrap()
-            .is_empty()
-    );
+    assert!(make_room_in(&root, &folders).unwrap().is_empty());
     let refilled = record().growths_kib;
     assert_eq!(refilled[..refilled.len() - 1], emptied.growths_kib[..]);
     assert_eq!(refilled.last(), Some(&None));
@@ -194,12 +134,6 @@ fn the_room_step_on_a_host_makes_room_under_the_builds_hold_of_its_guard() {
     let top = scratch.dir.join("demo-worktrees/app-1");
     let top_arg = top.display().to_string();
     crate::testing::git(&main, &["worktree", "add", "-q", "--detach", &top_arg]);
-    std::fs::create_dir_all(places.root.join("demo")).unwrap();
-    std::fs::write(
-        places.app_checkouts_file("demo", crate::lane::Lane::MAC),
-        "app-1\n",
-    )
-    .unwrap();
     let root = places.root.join("demo").join("app-1");
     std::fs::create_dir_all(&root).unwrap();
     crate::checkout::Root::mark(&root, &top).unwrap();

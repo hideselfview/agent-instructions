@@ -1,15 +1,14 @@
-//! A build's hold on its app checkout's build guard on a host. A prune, the
-//! floor and a relief leave the build files of a checkout alone while a
-//! process holds the guard of its build root shared (`units::hold_guard`). A
-//! build in an app checkout on a host runs its steps through separate ssh
-//! commands, so between them nothing holds the guard there: the build keeps
+//! An app build's hold on its tree's build guard on a host. A prune and the
+//! floor leave the build files of a checkout alone while a process holds the
+//! guard of its build root shared (`units::hold_guard`). An app build in a
+//! job worktree on a host runs its steps through separate ssh commands, so between them nothing holds the guard there: the build keeps
 //! one ssh connection to the host that runs `builds __hold-guard <folder>`,
 //! which holds the guard of the checkout in <folder> until the connection
 //! ends, however it ends.
 //!
-//! The connection starts once the build has made the checkout on the host
-//! and switched it to the build's commit (`RemoteApp::switch_to`): a new
-//! checkout has no folder, no git checkout and no build root before.
+//! The connection starts once the build has claimed the job worktree on the
+//! host (`RemoteApp::claim`), whose claim runs the host's `builds setup` in
+//! it: a new worktree has no build root before that setup makes it.
 
 use std::path::Path;
 

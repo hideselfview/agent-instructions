@@ -7,31 +7,22 @@
 //! incremental folders nothing wrote to for FLOOR_INCREMENTAL_IDLE_MINUTES in
 //! every checkout, then whole idle folders of the side worktrees no agent
 //! claims and of a host's job worktrees no job claims, least recently written
-//! first, never main's or an app checkout's own lane's, whose builds stay warm
-//! on purpose. Then it deletes what the shared caches hold that nothing wrote
-//! to lately, except sccache's, and last, in prune only, it removes the app checkouts no build
-//! holds, the one no build used for longest first, keeping each lane's last:
-//! a removed checkout is lane capacity that builds adds again only on a host
-//! with room. It goes on until the volume has the floor plus its margin
+//! first, never main's, whose builds stay warm on purpose. Then it deletes
+//! what the shared caches hold that nothing wrote to lately, except
+//! sccache's. It goes on until the volume has the floor plus its margin
 //! free, so the next build's writes don't take the volume under the floor
 //! again at once. If it can't reach the floor it warns, naming the biggest
-//! folders and the next app checkout it would remove and why it did not,
-//! and the build goes on. Only under the hard floor does setup fail, rather
+//! folders, and the build goes on. Only under the hard floor does setup fail, rather
 //! than let the build run out of space halfway.
 //!
 //! The target and the checkouts' sizes, measured on 2026-12-08 on this Mac's
 //! 460 GiB APFS container (the build volume shares it with the system and the
-//! person's data): the target is 30 GiB of floor plus 20 GiB of margin. The
-//! lanes use at most 3 Mac checkouts (about 30, 28 and 29 GiB without the
-//! host `target` that the build copy rule deletes), 1 iOS checkout (26 GiB)
-//! and 1 Android checkout (19 GiB): about 132 GiB once warm, beside the
-//! caches (sccache 31, xcode-cas 8, gradle 3 GiB). Side worktrees' folders
-//! (5-17 GiB each) go before any app checkout, so the target holds without
-//! removing a checkout while the side worktrees and caches cover what it
-//! lacks. When they do not, the floor removes only a checkout no build used
-//! in the last day (`lane_size::WARM_SECONDS`) and otherwise warns, so the
-//! person frees disk or the lanes shrink: a larger target would only delete
-//! more sooner.
+//! person's data): the target is 30 GiB of floor plus 20 GiB of margin,
+//! beside the caches (sccache 31, xcode-cas 8, gradle 3 GiB). A side
+//! worktree's folders take 5-17 GiB, and one that has built every app about
+//! 30 GiB without the host `target` that the build copy rule deletes; the
+//! floor deletes the idle ones, and when everything left is in use it warns,
+//! so the person frees disk: a larger target would only delete more sooner.
 //!
 //! The caps and the target are set together: before a build, a folder gets
 //! room for the most one of its last 10 builds grew it (units/room.rs), so a
@@ -69,22 +60,15 @@ fn deletable(checkout: &Checkout) -> bool {
 }
 
 /// The build folders the floor may delete, least recently written first:
-/// every side worktree's and unclaimed job worktree's (`deletable`), and every app
-/// checkout's but those its lane builds into.
+/// every side worktree's and unclaimed job worktree's (`deletable`).
 fn floor_candidates(tool: &Tool, roots: &[Root]) -> Result<Vec<Candidate>> {
     let mut paths = Vec::new();
     for root in roots {
         let Some(checkout) = &root.live else { continue };
-        let lane = root.app_lane(&tool.places)?;
-        if lane.is_none() && !deletable(checkout) {
+        if !deletable(checkout) {
             continue;
         }
         for entry in build_dirs(&checkout.top)? {
-            // An app checkout's folders of the other lane are not warm: nothing
-            // builds into them there.
-            if entry.is_app_in(lane) {
-                continue;
-            }
             let folder = root.path.join(&entry.path);
             if folder.is_dir() {
                 paths.push(folder);
@@ -199,92 +183,26 @@ fn shrink_caches(tool: &Tool, free: &mut Free, target: u64) -> Result<()> {
     Ok(())
 }
 
-/// Removes the app checkouts on this Mac that no build holds until the volume
-/// has <target> free (`lane_size::relieve`, which keeps each lane's last
-/// checkout). Returns why it kept the first checkout it kept while the volume
-/// was still under the target, which the warning names.
-fn remove_app_checkouts(tool: &Tool, free: &mut Free, target: u64) -> Result<Option<String>> {
-    let here = |entry: &str| crate::app_remote::split(entry).is_none();
-    let disk = crate::lane_size::Disk {
-        place: "the build volume",
-        target_kib: target,
-        read: &|| tool.free_kib().map_err(|fault| fault.text()),
-    };
-    let mut kept: Option<String> = None;
-    let removed = crate::lane_size::relieve(
-        (&tool.places, &tool.ssh()),
-        &here,
-        &disk,
-        (tool.now, free.run),
-        &mut |line| match line {
-            Ok(line) => note(line),
-            Err(line) => {
-                note(&line);
-                kept.get_or_insert(line);
-            }
-        },
-    )?;
-    // A dry run deleted nothing: it counts what the removals would free.
-    let would_free = match removed {
-        Some(checkout) if free.run.dry() => {
-            let root = tool.places.checkout_root(&checkout.repo, &checkout.entry);
-            tool.measure_all(&[root])?.iter().map(|m| m.kib).sum()
-        }
-        _ => 0,
-    };
-    free.freed(would_free)?;
-    Ok(kept)
-}
-
-/// Removes the worktree of <repo>'s app checkout <entry> on this Mac, its
-/// build root's marker naming it (`app_config::app_checkout_top`).
-pub fn remove_worktree(
-    places: &crate::places::Places,
-    repo: &str,
-    entry: &str,
-) -> std::result::Result<(), String> {
-    let top =
-        crate::app_config::app_checkout_top(places, repo, entry).map_err(|fault| fault.text())?;
-    let checkout = Checkout::find(&top.display().to_string()).map_err(|fault| fault.text())?;
-    let output = boards::git(&checkout.main)
-        .args(["worktree", "remove", "--force"])
-        .arg(&top)
-        .output()
-        .map_err(|error| format!("git did not start: {error}"))?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        Err(format!(
-            "git could not remove its worktree: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ))
-    }
-}
-
 /// Brings the volume's free space up to the target, the floor plus its
-/// margin or <room_kib> when that is more (a new app checkout's room, lane_size.rs
-/// `grow_here`), once it is under the target, waiting for each deletion so the
+/// margin, once it is under the target, waiting for each deletion so the
 /// next free-space reading counts it: the trash, the roots of checkouts that
 /// are gone, DerivedData's entries, then whole build folders of the
 /// checkouts, then the shared caches' idle contents (`shrink_caches`), each
 /// least recently written first and only when nothing is using it or wrote
-/// to it lately, and last the app checkouts no build holds
-/// (`remove_app_checkouts`). Says what it deleted and the free space
+/// to it lately. Says what it deleted and the free space
 /// after. When everything left is in use, freshly written or kept and the
 /// volume is still under the floor, it warns, naming the biggest folders.
 /// Only the cleanup service calls this (cleanup.rs). A dry <run> deletes
 /// nothing and says what it would delete.
-pub fn keep_floor(tool: &Tool, roots: &[Root], run: Run, room_kib: u64) -> Result<()> {
+pub fn keep_floor(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
     let floor = tool.rules.floor_kib;
-    let target = tool.rules.floor_target_kib().max(room_kib);
+    let target = tool.rules.floor_target_kib();
     let start = tool.free_kib()?;
     if start >= target {
         return Ok(());
     }
     let under = if start < floor {
         format!("the {} floor", human(floor))
-    } else if room_kib > tool.rules.floor_target_kib() {
-        format!("the {} a new app checkout needs", human(room_kib))
     } else {
         format!(
             "the {} floor plus its {} margin",
@@ -297,9 +215,8 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], run: Run, room_kib: u64) -> Resul
     } else {
         "deleting"
     };
-    let last = ", then the app checkouts no build holds, those no agent owns first and then the ones an agent that runs owns, the one no build used for longest first, keeping each lane's last";
     note(format!(
-        "the build volume has {} free, under {under}; {doing} idle DerivedData entries, then whole idle build folders of the side worktrees and unclaimed job worktrees, least recently written first, then what the shared caches hold that nothing wrote to in {FLOOR_IDLE_MINUTES}m{last}, until it has {} free",
+        "the build volume has {} free, under {under}; {doing} idle DerivedData entries, then whole idle build folders of the side worktrees and unclaimed job worktrees, least recently written first, then what the shared caches hold that nothing wrote to in {FLOOR_IDLE_MINUTES}m, until it has {} free",
         human(start),
         human(target)
     ));
@@ -370,11 +287,6 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], run: Run, room_kib: u64) -> Resul
     if free.kib < target {
         shrink_caches(tool, &mut free, target)?;
     }
-    let kept_app = if free.kib < target {
-        remove_app_checkouts(tool, &mut free, target)?
-    } else {
-        None
-    };
     let free = free.kib;
     note(format!(
         "{} {}; the build volume {} {} free, against a target of {}",
@@ -399,7 +311,7 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], run: Run, room_kib: u64) -> Resul
         human(tool.rules.hard_floor_kib)
     )];
     lines.push(format!(
-        "Every build folder and DerivedData entry left is in use, was written in the last {FLOOR_IDLE_MINUTES}m, is main's or an app checkout's own lane's, which stay warm. The biggest the floor may delete:"
+        "Every build folder and DerivedData entry left is in use, was written in the last {FLOOR_IDLE_MINUTES}m, or is main's, which stays warm. The biggest the floor may delete:"
     ));
     let mut biggest = floor_candidates(tool, roots)?;
     biggest.sort_by(|a, b| {
@@ -418,7 +330,7 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], run: Run, room_kib: u64) -> Resul
     let derived = tool.places.derived_data();
     let mut warm = Vec::new();
     for root in roots {
-        if root.live.is_some() && root.keeps_warm(&tool.places)? {
+        if root.live.as_ref().is_some_and(Checkout::is_main) {
             warm.push(root.path.clone());
         }
     }
@@ -458,11 +370,6 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], run: Run, room_kib: u64) -> Resul
             "    {}  {}",
             human(kib.next().expect("measured")),
             dir.display()
-        ));
-    }
-    if let Some(kept) = kept_app {
-        lines.push(format!(
-            "The next app checkout prune would remove, and why it did not: {kept}."
         ));
     }
     lines.push(

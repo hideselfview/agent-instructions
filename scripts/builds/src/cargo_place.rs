@@ -971,7 +971,7 @@ pub fn reserve_among(
             cores: *cores,
         })
         .collect();
-    let reserved = reservations::reserve(
+    reservations::reserve(
         places,
         &reservations::Ask {
             request: reservations::Request {
@@ -986,12 +986,7 @@ pub fn reserve_among(
             rule,
         },
         say,
-        &crate::lock::takeover_stopped,
-    )?;
-    match reserved {
-        Some(reserved) => Ok(reserved),
-        None => fail!("stopped while waiting for a host"),
-    }
+    )
 }
 
 /// Where a command may run.

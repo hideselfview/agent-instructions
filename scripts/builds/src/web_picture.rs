@@ -91,14 +91,13 @@ pub fn draw(folders: &boards::Folders, page: &WebPage) -> Result<WebPicture> {
             })
         },
         &|words| note(words),
-        // No lane's lock records the wait.
+        // No app build records the wait.
         &|_| Ok(()),
-        &crate::lock::pause_before_trying_again,
+        &crate::group_run::pause_before_trying_again,
     )?;
     match drawn {
-        Some(Ok(picture)) => Ok(picture),
-        Some(Err(why)) => fail!("cannot picture {why}"),
-        None => fail!("a signal stopped the wait for Chrome to start"),
+        Ok(picture) => Ok(picture),
+        Err(why) => fail!("cannot picture {why}"),
     }
 }
 
@@ -130,18 +129,16 @@ pub fn cmd(places: &Places, system: &System, args: &Args) -> Result<()> {
     places.require_volume()?;
     let host = Host::local();
     // This Mac's lid holds no step: builds counts this Mac as one that can
-    // always draw (lock.rs `Takes`).
-    let ready = crate::host_display::hold(
+    // always draw (app_job.rs `AppJob::hold_display`). The hold never
+    // leaves, so it ends once the display shows windows.
+    crate::host_display::hold(
         &system.ssh(&places.root),
         &host,
         crate::host_display::Windows::default(),
         &|| Ok(None),
         &|_| Ok(()),
         &|_| Ok(()),
-    )? == crate::host_display::Outcome::Shows;
-    if !ready {
-        fail!("a signal stopped the wait for this Mac's display");
-    }
+    )?;
     let picture = draw(&crate::shots_program::folders(places), &page)?;
     if !picture.settled {
         note(format!(

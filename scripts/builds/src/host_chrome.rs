@@ -21,7 +21,6 @@ use crate::fail::Result;
 use crate::host::{Host, place};
 use crate::host_display::{Wait, WaitReason};
 use crate::host_hold::Hold;
-use crate::lock::Ran;
 
 /// The step the held build records while it waits for Chrome.
 pub const STEP: &str = "start Chrome";
@@ -58,17 +57,16 @@ pub fn parse(said: &str) -> std::result::Result<Start, String> {
 /// the host and <record> the hold (`WaitReason::ChromeCannotStart`) with the
 /// time it began, and <pause> waits before the next try; when Chrome starts,
 /// <record> gets None, so that the build's record names no step until the
-/// next one starts. It returns None as soon as <pause> says a takeover
-/// stopped the build, and fails when Chrome fails to start for another
-/// reason or <start> cannot ask. The end of a hold gives <announce> one line
+/// next one starts. It fails when Chrome fails to start for another reason or
+/// <start> cannot ask. The end of a hold gives <announce> one line
 /// more.
 pub fn wait_until_starts<T>(
     host: &Host,
     start: &dyn Fn() -> std::result::Result<Start<T>, String>,
     announce: &dyn Fn(&str),
     record: &dyn Fn(Option<Hold<Wait>>) -> Result<()>,
-    pause: &dyn Fn() -> Result<Ran>,
-) -> Result<Option<T>> {
+    pause: &dyn Fn() -> Result<()>,
+) -> Result<T> {
     let name = &host.name;
     crate::host_hold::hold_until_ready(
         &format!("Chrome to start on {name}"),

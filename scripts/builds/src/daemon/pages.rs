@@ -2,8 +2,8 @@
 //! (http.rs) serves the daemon's live data and, for a shot, a fixture:
 //!
 //! - `Model` answers from the checkouts and the stores as they are now.
-//! - `Fixture` answers from a file that holds the state, the lists, the hooks
-//!   and the Designs data of one shot. `builds dashboard stage` serves it
+//! - `Fixture` answers from a file that holds the state, the lists and the
+//!   Designs data of one shot. `builds dashboard stage` serves it
 //!   (stage.rs).
 //!
 //! A fixture also states the time its page shows (`now`), which stands still
@@ -25,10 +25,9 @@ use super::lists::Served;
 use super::model::{Model, Page};
 use crate::fail;
 use crate::fail::{Context, Result};
-use crate::hook_stats::Hooks;
 
-/// The data behind the routes `/`, `/api/state`, `/api/lists`, `/api/hooks`,
-/// `/events` and `/designs/...`.
+/// The data behind the routes `/`, `/api/state`, `/api/lists`, `/events` and
+/// `/designs/...`.
 pub trait Pages: Send + Sync {
     /// The dashboard's page, which `/` answers.
     fn page(&self) -> &str;
@@ -37,8 +36,6 @@ pub trait Pages: Send + Sync {
     fn state(&self) -> Result<Page>;
     /// The lists JSON. The same `Arc` comes back until the lists change.
     fn lists(&self) -> Result<Arc<String>>;
-    /// The app build figures' JSON. The same `Arc` comes back until the runs change.
-    fn hooks(&self) -> Arc<String>;
     /// The page or frame that a `/designs/...` route names, drawn now, for an
     /// asker that is <here> on this Mac or not; None when it names nothing.
     fn designs(&self, route: &DesignsRoute, here: bool) -> Option<Result<String>>;
@@ -60,10 +57,6 @@ impl Pages for Model {
 
     fn lists(&self) -> Result<Arc<String>> {
         self.lists_json()
-    }
-
-    fn hooks(&self) -> Arc<String> {
-        self.hooks_json()
     }
 
     fn designs(&self, route: &DesignsRoute, here: bool) -> Option<Result<String>> {
@@ -112,13 +105,12 @@ struct Answers {
     now: i64,
     state: Page,
     lists: Served,
-    hooks: Hooks,
     /// The Designs page's data; a fixture of a page with no Designs page
     /// gives none.
     designs: Option<DesignsData>,
 }
 
-/// One shot's answers. The page's state, lists and hooks are the typed
+/// One shot's answers. The page's state and lists are the typed
 /// answers, held as the text the page gets, because the routes send them
 /// again on every request.
 pub struct Fixture {
@@ -126,7 +118,6 @@ pub struct Fixture {
     page: String,
     state: String,
     lists: Arc<String>,
-    hooks: Arc<String>,
     designs: Option<DesignsData>,
 }
 
@@ -157,7 +148,6 @@ impl Fixture {
             now,
             state,
             lists,
-            hooks,
             designs,
         } = answers;
         Ok(Fixture {
@@ -165,7 +155,6 @@ impl Fixture {
             page: at_time(&PAGE, now),
             state: serde_json::to_string(&state).expect("the state serializes"),
             lists: Arc::new(serde_json::to_string(&lists).expect("the lists serialize")),
-            hooks: Arc::new(serde_json::to_string(&hooks).expect("the hooks serialize")),
             designs,
         })
     }
@@ -230,10 +219,6 @@ impl Pages for Fixture {
 
     fn lists(&self) -> Result<Arc<String>> {
         Ok(self.lists.clone())
-    }
-
-    fn hooks(&self) -> Arc<String> {
-        self.hooks.clone()
     }
 
     fn designs(&self, route: &DesignsRoute, _here: bool) -> Option<Result<String>> {

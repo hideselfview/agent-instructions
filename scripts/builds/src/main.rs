@@ -31,15 +31,15 @@ mod app_build_step_failure;
 mod app_build_step_shots;
 mod app_build_step_swift;
 mod app_build_step_usage;
-mod app_clone;
 mod app_config;
+mod app_demand;
 mod app_design_shots;
+mod app_job;
+mod app_jobs;
 mod app_landing;
-mod app_lock_guard;
-mod app_owner;
+mod app_place;
 mod app_platform;
 mod app_remote;
-mod app_reset;
 mod app_shots_drop;
 mod app_site;
 mod app_timing;
@@ -119,10 +119,10 @@ mod fsevents_log;
 mod git;
 mod glob;
 mod gradle_tokens;
+mod group_run;
 mod health;
 mod held_connection;
 mod help;
-mod holder_run;
 mod hook_check_failure;
 mod hook_check_starts;
 mod hook_impact;
@@ -158,14 +158,11 @@ mod land;
 mod land_run;
 mod land_turns;
 mod lane;
-mod lane_demand;
-mod lane_size;
 mod lean;
 mod linker;
 mod links;
 mod listener;
 mod lists;
-mod lock;
 mod lock_diff;
 mod lock_wait;
 mod lock_wake;
@@ -190,7 +187,6 @@ mod programs;
 mod project_flag;
 mod prune;
 mod python;
-mod queue;
 mod readings_file;
 mod remote;
 mod remote_worktrees;
@@ -311,13 +307,6 @@ fn run_program() -> ExitCode {
     // set_var writes it.
     unsafe { std::env::set_var(rust_toolchain::AUTO_INSTALL_VARIABLE, "0") };
     let system = system::System::from_env();
-    #[cfg(target_os = "macos")]
-    if args.len() == 1 && args[0] == app_lock_guard::COMMAND {
-        return match app_lock_guard::watch() {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => exit_code_after(app_lock_guard::COMMAND, error),
-        };
-    }
     if let [word, pid, what] = args.as_slice()
         && word == awake::HOLD_COMMAND
     {
@@ -568,14 +557,13 @@ fn enter_stores(command: Command, args: &[String]) -> Result<Held> {
     }
     let pid = std::process::id();
     let (what, since) = (args.join(" "), text::clock());
-    // An app build, its waits in the queue included, holds an app build's
-    // use, which an install that changes the format waits for with only the
-    // app builds gate closed; its lanes run under it, as does every builds
-    // command its steps run. `builds lock` and the person's `builds
-    // build-app` wait in the same queues and hold one too.
+    // An app build holds an app build's use, which an install that changes
+    // the format waits for with only the app builds gate closed; its apps'
+    // builds run under it, as does every builds command its steps run. The
+    // person's `builds build-app` holds one too.
     let app_build = matches!(
         command,
-        Command::AppBuild(command::app_build::Build) | Command::Lock | Command::BuildApp
+        Command::AppBuild(command::app_build::Build) | Command::BuildApp
     );
     let state = if (command.reads_state() || app_build)
         && std::env::var_os(install_gate::STATE_VARIABLE).is_none()
@@ -736,7 +724,6 @@ fn run(
         ),
         Waits => waits::cmd_waits(args),
         InstallHook => install_hook::cmd_install_hook(args),
-        Lock => lock::cmd_lock(&Places::from_env()?, system, args),
         Simulator => simulator_run::cmd_simulator(&Places::from_env()?, system, args),
         AppBuild(app_build::Build) => crate::app_build::cmd_app_build(&as_called(session)?, args),
         AppBuild(app_build::LandingCoverage) => {
@@ -759,8 +746,6 @@ fn run(
             &Places::from_env()?,
             &crate::review::default_rules_root()?,
         ),
-        Queue => queue::cmd_queue(&Places::from_env()?, args),
-        Takeover => queue::cmd_takeover(&Places::from_env()?, args),
         Help => match help::lookup(args.positional()) {
             Ok(text) => {
                 output::answer(text);
@@ -786,16 +771,6 @@ fn run(
             claim::cmd_note(&tool.places, args, tool.now)
         }
         Release => claim::cmd_release(&tool(session)?.places, args),
-        AppCheckout(app_checkout::Add) => with_ssh(session, &|tool, ssh| {
-            worktree::cmd_app_checkout(tool, ssh, args)
-        }),
-        AppCheckout(app_checkout::Remove) => with_ssh(session, &|tool, ssh| {
-            worktree::cmd_app_checkout_remove(tool, ssh, args)
-        }),
-        AppCheckout(app_checkout::Reset) => with_ssh(session, &|tool, ssh| {
-            worktree::cmd_app_checkout_reset(tool, ssh, args)
-        }),
-        AppClone => warm::cmd_app_clone(&tool(session)?, args),
         BuildApp => build_app::cmd_build_app(&tool(session)?, args),
         Status => {
             let mut tool = tool(session)?;

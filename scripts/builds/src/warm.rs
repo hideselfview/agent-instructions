@@ -6,9 +6,7 @@
 //! hook clippy against 12.9 s warm). The build volume is APFS, so
 //! `clonefile(2)` copies another checkout's `target` in one call, sharing
 //! blocks until either side writes. `builds new` does that for the host
-//! `target` of the worktree it hands out. A new app checkout of a lane clones
-//! its lane's cargo folders from the lane's warmest checkout by the same
-//! means (`clone_lane`).
+//! `target` of the worktree it hands out.
 //!
 //! Source choice: among the repo's other checkouts (main's `target` is only
 //! read) whose `target` holds a built debug profile and fits the new
@@ -61,8 +59,7 @@ use crate::evict::cargo_locks;
 use crate::fail;
 use crate::fail::{Context, Result};
 use crate::git::resolve_revision;
-use crate::lane::Lane;
-use crate::manifest::{BuildDir, build_dirs};
+use crate::manifest::build_dirs;
 use crate::output::note;
 use crate::tool::Tool;
 use crate::units::other_checkouts::OtherCheckouts;
@@ -152,15 +149,6 @@ fn hold_folders(guard: Guard, folders: &[PathBuf]) -> Result<Option<Hold>> {
         _guard: guard,
         _locks: locks,
     }))
-}
-
-/// The guard of the checkout whose build root is <root> and the cargo locks of
-/// each of <folders>, taken without waiting; None when a build holds any.
-pub(crate) fn try_hold_folders(root: &Path, folders: &[PathBuf]) -> Result<Option<Hold>> {
-    match lock_guard_creating(root)? {
-        Guard::Busy => Ok(None),
-        guard => hold_folders(guard, folders),
-    }
 }
 
 /// Clones <from> to <to>, an empty folder, as one step: the clone is made
@@ -382,7 +370,7 @@ pub fn fill(tool: &Tool, checkout: &Checkout) -> Result<()> {
     if !dest.is_dir() || !is_empty_dir(&dest)? {
         return Ok(());
     }
-    let mut ranked = candidates(tool, checkout, entry.cap_kib(false))?;
+    let mut ranked = candidates(tool, checkout, entry.cap_kib())?;
     rank(&mut ranked);
     let Some(held) = acquire(&ranked)? else {
         note(format!(
@@ -403,129 +391,6 @@ pub fn fill(tool: &Tool, checkout: &Checkout) -> Result<()> {
         source.display(),
         dest.display()
     ));
-    Ok(())
-}
-
-/// `builds app-clone <app> <source> <dest>`: `clone_lane` for two
-/// checkouts of this machine, which a host runs for the new app checkout that
-/// this Mac's build makes there (app_remote.rs).
-pub fn cmd_app_clone(tool: &Tool, args: &crate::args::Args) -> Result<()> {
-    let [lane, source, dest] = args.positional() else {
-        fail!("{}", crate::command::Command::AppClone.usage_text())
-    };
-    let (source, dest) = (Checkout::find(source)?, Checkout::find(dest)?);
-    let lane = crate::repo_lanes::parse(&tool.places, &source.repo(), lane)?;
-    tool.places.require_volume()?;
-    clone_lane(tool, lane, &source, &dest)
-}
-
-/// The folders of <dest_root> that a new checkout of <lane> starts from a clone
-/// of <source_root>'s: the build folders the lane's builds write that hold a
-/// cargo build in the source (a built debug profile) and are empty in the
-/// destination. A cargo build survives a move to another checkout path (see
-/// `clone_lane`); Xcode's trees and Gradle's build folders do not, so no other
-/// folder is cloned.
-pub fn cloned_folders(
-    dirs: &[BuildDir],
-    lane: Lane,
-    source_root: &Path,
-    dest_root: &Path,
-) -> Result<Vec<BuildDir>> {
-    let mut folders = Vec::new();
-    for dir in dirs {
-        if !dir.is_app_in(Some(lane)) {
-            continue;
-        }
-        let dest = dest_root.join(&dir.path);
-        if !is_profile_dir(&source_root.join(&dir.path).join("debug"))?
-            || !dest.is_dir()
-            || !is_empty_dir(&dest)?
-        {
-            continue;
-        }
-        folders.push(dir.clone());
-    }
-    Ok(folders)
-}
-
-/// Fills the empty cargo build folders of <dest>, a new app checkout of
-/// <lane>, with copy-on-write clones of <source>'s, the lane's warmest
-/// checkout on this host. The caller holds <source>'s lane lock, so no app
-/// build runs there; this function also holds its guard and cargo locks, as
-/// `fill` does, and ends without cloning when a build holds them.
-///
-/// Only cargo's folders are cloned. Cargo names a unit by a hash that leaves
-/// out where the workspace is, and the mtimes that `match_times` copies make
-/// its fingerprints read as fresh, which is what lets `fill` clone a host
-/// `target`. Xcode's trees are named by their own real path and hold the
-/// checkout's path in the build description (XCBuildData's manifest) and in
-/// every compile command, so a moved tree recompiles everything; SwiftPM's
-/// SourcePackages holds the checkout's path in workspace-state.json and in
-/// each checkout's git alternates, so a clone would point into the source and
-/// break when builds removes it. Gradle keeps each task's recorded outputs by
-/// absolute path, so a moved build folder reruns its tasks.
-pub fn clone_lane(tool: &Tool, lane: Lane, source: &Checkout, dest: &Checkout) -> Result<()> {
-    let source_root = source.build_root(&tool.places);
-    let dest_root = dest.build_root(&tool.places);
-    let dirs = build_dirs(&dest.top)?;
-    let candidates = cloned_folders(&dirs, lane, &source_root, &dest_root)?;
-    if candidates.is_empty() {
-        note(format!(
-            "{} has no cargo build to clone into {}; its first build is cold",
-            source.top.display(),
-            dest.top.display()
-        ));
-        return Ok(());
-    }
-    let paths: Vec<PathBuf> = candidates
-        .iter()
-        .map(|dir| source_root.join(&dir.path))
-        .collect();
-    let sizes = tool.measure_all(&paths)?;
-    // A clone over the cap would be deleted whole by the next prune.
-    let mut folders = Vec::new();
-    for (dir, size) in candidates.into_iter().zip(&sizes) {
-        if size.kib <= dir.cap_kib(true) {
-            folders.push(dir);
-        } else {
-            note(format!(
-                "{} is {} in {}, over the {} that {} may hold, so it is not cloned",
-                dir.path,
-                crate::text::human(size.kib),
-                source.top.display(),
-                crate::text::human(dir.cap_kib(true)),
-                dest.top.display()
-            ));
-        }
-    }
-    if folders.is_empty() {
-        return Ok(());
-    }
-    let paths: Vec<PathBuf> = folders
-        .iter()
-        .map(|dir| source_root.join(&dir.path))
-        .collect();
-    let Some(held) = try_hold_folders(&source_root, &paths)? else {
-        note(format!(
-            "cargo runs in {}, so nothing is cloned from it; {}'s first build is cold",
-            source.top.display(),
-            dest.top.display()
-        ));
-        return Ok(());
-    };
-    let others = OtherCheckouts::of(&tool.places, dest);
-    tool.changed.add(dest_root.clone());
-    let mut cloned = Vec::new();
-    for dir in &folders {
-        let (from, to) = (source_root.join(&dir.path), dest_root.join(&dir.path));
-        clone_into_place(&from, &to, &others)?;
-        note(format!("cloned {} into {}", from.display(), to.display()));
-        cloned.push(to);
-    }
-    // The source's files are read while its guard is held: no build there
-    // writes them, so their mtimes are what its fingerprints were made from.
-    match_times(&source.top, &dest.top)?;
-    drop(held);
     Ok(())
 }
 

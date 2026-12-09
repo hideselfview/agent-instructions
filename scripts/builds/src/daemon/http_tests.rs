@@ -1,14 +1,12 @@
 use super::*;
-use crate::daemon::runs::{Phase, RunPage, Runs};
+use crate::daemon::runs::Runs;
 use crate::testing::Scratch;
 use std::net::TcpListener;
 
 #[path = "http_coverage_tests.rs"]
 mod coverage;
 
-/// A daemon's page server on a port of its own, over a scratch volume whose
-/// `demo` repo has a mac app checkout. Its build-app is a shell script that
-/// waits for the `gate` file, then ends with status 3.
+/// A daemon's page server on a port of its own, over a scratch volume.
 struct Server {
     scratch: Scratch,
     port: u16,
@@ -22,8 +20,6 @@ impl Drop for Server {
     }
 }
 
-const WAIT_THEN_FAIL: &str = "while [ ! -e \"$0\" ]; do sleep 0.05; done; echo \"ran: $*\"; exit 3";
-
 fn server(name: &str) -> Server {
     server_with(name, |_, _| {})
 }
@@ -35,16 +31,7 @@ fn server_with(name: &str, prepare: impl FnOnce(&Scratch, &mut crate::places::Pl
     let tool = scratch.tool(0);
     let mut places = tool.places.clone();
     prepare(&scratch, &mut places);
-    std::fs::create_dir_all(places.root.join("demo")).unwrap();
-    std::fs::write(places.root.join("demo/app-mac-checkouts"), "app-1\n").unwrap();
-    let gate = scratch.dir.join("gate");
-    let program = vec![
-        "/bin/sh".to_string(),
-        "-c".to_string(),
-        WAIT_THEN_FAIL.to_string(),
-        gate.to_string_lossy().into_owned(),
-    ];
-    let runs = Runs::start(places.clone(), program).unwrap();
+    let runs = Runs::start(places.clone(), vec!["/bin/false".to_string()]).unwrap();
     let model = Model::start(places, tool.system.clone(), tool.rules.clone(), runs).unwrap();
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -64,23 +51,6 @@ fn server_with(name: &str, prepare: impl FnOnce(&Scratch, &mut crate::places::Pl
 }
 
 impl Server {
-    /// The status code and body of a POST to /api/build-app.
-    fn post(&self, host: &str, origin: Option<&str>, body: &str) -> (u16, String) {
-        let origin = origin
-            .map(|o| format!("Origin: {o}\r\n"))
-            .unwrap_or_default();
-        let request = format!(
-            "POST /api/build-app HTTP/1.1\r\nHost: {host}\r\n{origin}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
-            body.len()
-        );
-        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
-        stream.write_all(request.as_bytes()).unwrap();
-        let mut reply = String::new();
-        stream.read_to_string(&mut reply).unwrap();
-        let status = reply.split_whitespace().nth(1).unwrap().parse().unwrap();
-        (status, reply.split_once("\r\n\r\n").unwrap().1.to_string())
-    }
-
     /// The status code and body of a POST of <body> to <path>.
     fn post_to(&self, path: &str, host: &str, origin: Option<&str>, body: &str) -> (u16, String) {
         let origin = origin
@@ -100,22 +70,10 @@ impl Server {
         let status = reply.split_whitespace().nth(1).unwrap().parse().unwrap();
         (status, reply.split_once("\r\n\r\n").unwrap().1.to_string())
     }
-
-    fn own(&self, body: &str) -> (u16, String) {
-        let origin = format!("http://127.0.0.1:{}", self.port);
-        self.post(&format!("127.0.0.1:{}", self.port), Some(&origin), body)
-    }
-
-    fn run(&self) -> Option<RunPage> {
-        self.model
-            .runs
-            .pages("demo", &|_| Vec::new())
-            .into_iter()
-            .next()
-    }
 }
 
-const MAC: &str = r#"{"repo":"demo","lane":"mac","ref":"my-branch"}"#;
+/// The route that changes state these tests send to.
+const EFFECT: &str = "/api/question-effect";
 
 /// The other address the test server answers for, as `--listen` gives one.
 const ALSO: &str = "192.0.2.7";
@@ -129,29 +87,26 @@ fn the_page_at_an_address_it_also_listens_on_changes_nothing() {
     let local_origin = format!("http://{local}");
     // Every route that changes state is only on this Mac: the other address's
     // own host and origin pass the header checks and are still refused.
-    for (path, body) in [("/api/build-app", MAC), ("/api/queue", "{}")] {
-        for (host, origin) in [
-            (also.as_str(), Some(origin.as_str())),
-            (also.as_str(), Some(local_origin.as_str())),
-            (local.as_str(), Some(origin.as_str())),
-            (&format!("192.0.2.8:{}", s.port), Some(origin.as_str())),
-        ] {
-            let (status, reply) = s.post_to(path, host, origin, body);
-            assert_eq!(status, 403, "{path} {host} {origin:?}");
-            if host == also || host == local {
-                assert!(reply.contains("only on this Mac"), "{reply}");
-            }
+    for (host, origin) in [
+        (also.as_str(), Some(origin.as_str())),
+        (also.as_str(), Some(local_origin.as_str())),
+        (local.as_str(), Some(origin.as_str())),
+        (&format!("192.0.2.8:{}", s.port), Some(origin.as_str())),
+    ] {
+        let (status, reply) = s.post_to(EFFECT, host, origin, "{}");
+        assert_eq!(status, 403, "{host} {origin:?}");
+        if host == also || host == local {
+            assert!(reply.contains("only on this Mac"), "{reply}");
         }
     }
-    assert!(s.run().is_none(), "no build started");
-    // From this Mac the same routes get past the check (a bad queue request
-    // is then its own error).
-    let (status, reply) = s.post_to("/api/queue", &local, Some(&local_origin), "{}");
+    // From this Mac the same route gets past the check (a bad request is
+    // then its own error).
+    let (status, reply) = s.post_to(EFFECT, &local, Some(&local_origin), "{}");
     assert_ne!(status, 403, "{reply}");
     assert!(reply.contains("the request"), "{reply}");
     let localhost = format!("localhost:{}", s.port);
     let (status, _) = s.post_to(
-        "/api/queue",
+        EFFECT,
         &localhost,
         Some(&format!("http://{localhost}")),
         "{}",
@@ -160,68 +115,27 @@ fn the_page_at_an_address_it_also_listens_on_changes_nothing() {
 }
 
 #[test]
-fn a_cross_site_post_starts_no_build() {
+fn a_cross_site_post_changes_nothing() {
     let s = server("http-cross-site");
     let host = format!("127.0.0.1:{}", s.port);
+    let post = |host: &str, origin: Option<&str>| s.post_to(EFFECT, host, origin, "{}").0;
     assert_eq!(
-        s.post(&host, Some("https://evil.example"), MAC).0,
+        post(&host, Some("https://evil.example")),
         403,
         "another site's origin"
     );
+    assert_eq!(post(&host, Some("null")), 403, "a sandboxed page's origin");
     assert_eq!(
-        s.post(&host, Some("null"), MAC).0,
-        403,
-        "a sandboxed page's origin"
-    );
-    assert_eq!(
-        s.post(
-            &host,
-            Some(&format!("http://127.0.0.1:{}", s.port + 1)),
-            MAC
-        )
-        .0,
+        post(&host, Some(&format!("http://127.0.0.1:{}", s.port + 1))),
         403,
         "another local port"
     );
-    assert_eq!(s.post(&host, None, MAC).0, 403, "no origin at all");
+    assert_eq!(post(&host, None), 403, "no origin at all");
     let origin = format!("http://127.0.0.1:{}", s.port);
     assert_eq!(
-        s.post("evil.example", Some(&origin), MAC).0,
+        post("evil.example", Some(&origin)),
         403,
         "a name that resolves here"
-    );
-    assert!(s.run().is_none(), "none of them started a build");
-}
-
-#[test]
-fn the_page_starts_one_build_per_lane_and_a_failed_one_shows_failed_with_its_output() {
-    let s = server("http-start");
-    let (status, body) = s.own(MAC);
-    assert_eq!((status, body.as_str()), (200, "{}"));
-    let (status, body) = s.own(MAC);
-    assert_eq!(status, 409, "{body}");
-    assert!(body.contains("already queued or running"), "{body}");
-    assert_eq!(s.own(r#"{"repo":"demo","lane":"tv"}"#).0, 400);
-    assert_eq!(s.own("not json").0, 400);
-
-    std::fs::write(s.scratch.dir.join("gate"), "").unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    let failed = loop {
-        let run = s.run().unwrap();
-        if run.phase == Phase::Failed {
-            break run;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the run ended in time"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    };
-    assert_eq!(failed.exit_code, Some(3));
-    assert!(
-        failed.output.contains("ran: build-app demo mac my-branch"),
-        "{}",
-        failed.output
     );
 }
 
@@ -331,17 +245,6 @@ fn a_board_names_the_sf_mono_files_and_the_daemon_serves_them_and_only_them() {
 /// Project `demo`, with a store and no app builds.
 fn demo_store(places: &crate::places::Places) {
     crate::lists::fixtures::make_store(places, &["demo"]);
-}
-
-#[test]
-fn the_daemon_serves_each_projects_app_build_figures() {
-    let s = server_with("http-hooks", |_, places| demo_store(places));
-    let (status, kind, body) = s.get("/api/hooks");
-    assert_eq!((status, kind.as_str()), (200, "application/json"));
-    let hooks: serde_json::Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(hooks["projects"][0]["project"], "demo");
-    assert!(hooks["projects"][0]["app_builds"].is_object(), "{hooks}");
-    assert_eq!(s.get("/api/hooks/impact?project=demo").0, 404);
 }
 
 impl Server {}
@@ -584,7 +487,7 @@ fn next_event(reader: &mut BufReader<TcpStream>, name: &str) -> String {
 }
 
 #[test]
-fn the_dashboard_stream_sends_lists_and_hooks_when_the_volume_is_gone() {
+fn the_dashboard_stream_sends_lists_when_the_volume_is_gone() {
     let s = server_with("http-stream-without-volume", |_, places| demo_store(places));
     std::fs::rename(&s.model.places.root, s.scratch.dir.join("other-volume")).unwrap();
 
@@ -599,8 +502,6 @@ fn the_dashboard_stream_sends_lists_and_hooks_when_the_volume_is_gone() {
     assert!(error.contains("reading the free space"), "{error}");
     let lists: serde_json::Value = serde_json::from_str(&next_event(&mut events, "lists")).unwrap();
     assert_eq!(lists["projects"][0]["project"], "demo");
-    let hooks: serde_json::Value = serde_json::from_str(&next_event(&mut events, "hooks")).unwrap();
-    assert_eq!(hooks["projects"][0]["project"], "demo");
 }
 
 #[test]

@@ -207,8 +207,8 @@ fn a_write_to_the_store_moves_the_version_the_feed_reports() {
     assert!(fault.contains("not a database"), "{fault}");
 }
 
-/// The feed's own reads of a store (the loads, the integrity checks, the
-/// hook runs' figures) commit nothing and leave its database as it was, so
+/// The feed's own reads of a store (the loads and the integrity checks)
+/// commit nothing and leave its database as it was, so
 /// the feed's next look finds no database changed; a write is found.
 #[test]
 fn the_feeds_own_reads_change_no_database_and_a_write_does() {
@@ -224,7 +224,6 @@ fn the_feeds_own_reads_change_no_database_and_a_write_does() {
     let paths = database_paths(&places).unwrap();
     assert!(!reload(&places, &paths, &loaded).1);
     assert_eq!(store.integrity(), Vec::<String>::new());
-    crate::hook_stats::dashboard_json_at(&places, NOON);
     assert_eq!(
         scan_databases(&places, &mut watches).unwrap().moved,
         Vec::<PathBuf>::new()
@@ -234,40 +233,6 @@ fn the_feeds_own_reads_change_no_database_and_a_write_does() {
         scan_databases(&places, &mut watches).unwrap().moved,
         vec![store.database()]
     );
-}
-
-/// A write to a store that records no app build run leaves the mark of the
-/// figures as it was, so the feed builds them again only for a new run.
-#[test]
-fn a_write_that_records_no_app_build_run_leaves_the_figures_mark() {
-    use crate::app_timing::{RunRecord, record};
-    let scratch = Scratch::new("daemon-hooks-mark");
-    let places = scratch.places();
-    let store = make_store(&places, &["bae"]);
-    let before = crate::hook_stats::dashboard_mark(&places);
-    assert!(before.is_ok(), "{before:?}");
-    store.write(&stamp(NOON), "touch", |_| Ok(())).unwrap();
-    assert_eq!(crate::hook_stats::dashboard_mark(&places), before);
-    record(
-        &store.dir.join(crate::db::DATABASE),
-        &RunRecord {
-            purpose: crate::app_build_purpose::Purpose::Check,
-            started_at: NOON,
-            repo: "bae".into(),
-            lane: crate::lane::Lane::MAC,
-            checkout: "side-4".into(),
-            built_ref: "branch".into(),
-            requested_commit: None,
-            built_commit: None,
-            who: None,
-            wait_ms: 1,
-            outcome: crate::run_end::RunEnd::Passed,
-            load: None,
-            steps: vec![],
-        },
-    )
-    .unwrap();
-    assert_ne!(crate::hook_stats::dashboard_mark(&places), before);
 }
 
 #[test]

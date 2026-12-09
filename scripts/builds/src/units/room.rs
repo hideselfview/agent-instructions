@@ -1,20 +1,21 @@
-//! Room in an app checkout's build folders for its next build. Once a build
-//! has checked out the commit it builds (app_build.rs `Site::check_out`),
+//! Room in a tree's build folders for its next app build. Once an app build
+//! has the tree on the commit it builds (app_build.rs `Site::check_out`),
 //! before any step runs, builds reads the caps from that commit's
-//! `.build-dirs` in the checkout, measures each folder of the
-//! checkout's manifest and books the most one of the last builds grew it: when the
+//! `.build-dirs` in the tree, measures each folder of the tree's manifest
+//! and books the most one of the last room-makings saw it grow: when the
 //! folder and that growth pass the folder's cap, builds deletes cargo's build
 //! copies in it, the one no build used for longest first, until they fit, and
 //! deletes the folder whole when the copies it may delete are not enough. The
 //! build then refills what it needs, mostly from sccache, and the folder ends
-//! the build within its cap whenever the build grows it no more than one of
-//! the last builds did.
+//! the build within its cap whenever it grows no more than the booking.
+//! Copies that no recent run used go by the record of each kind of `builds
+//! cargo` run (runs.rs), the app build's own runs included.
 //!
 //! The booking is the root's record (`RECORD`): for each folder, its size
 //! when the last room-making ended, whether that room-making emptied it, and
-//! what each of the last `GROWTHS_KEPT` builds grew it. The next room-making
-//! reads the folder's growth as its size now less that size, since only
-//! builds write an app checkout's folders. A build that refilled a folder
+//! what it grew between each of the last `GROWTHS_KEPT` room-makings. The
+//! next room-making reads the folder's growth as its size now less that size,
+//! which counts what other builds in the tree wrote too. A build that refilled a folder
 //! room-making emptied grew it by a whole cold build, which one build's
 //! changes never take, so its growth is not booked; nor is a folder's first
 //! measure, which follows no recorded size.
@@ -31,28 +32,9 @@ use crate::text::human;
 /// folders.
 pub const RECORD: &str = ".builds-room.json";
 
-/// The file in a checkout's build root that holds when each of its last
-/// builds began (`count_build`).
-pub const BUILDS: &str = ".builds-builds.json";
-
 /// How many of the last builds' growths a booking keeps: the most of them is
 /// what it books, so a growth older than these stops counting.
 pub const GROWTHS_KEPT: usize = 10;
-
-/// Records in <root>'s `BUILDS` the start <now> of a build, when <counts> says
-/// this room-making starts one, and returns the time before which no copy was
-/// used by any of the last `GROWTHS_KEPT` builds: the start of the oldest of
-/// them, once the record holds all of them. A copy last used before it was
-/// read by none of them.
-pub fn count_build(root: &Path, now: i64, counts: Counts) -> Result<Option<i64>> {
-    let file = root.join(BUILDS);
-    let mut starts: Vec<i64> = crate::readings_file::read_value(&file)?;
-    if counts == Counts::Build {
-        keep_start(&mut starts, now);
-        crate::readings_file::write_value(&file, &starts)?;
-    }
-    Ok(window_start(&starts))
-}
 
 /// Adds the start <start> of a build or run to <starts>, which keeps the last
 /// `GROWTHS_KEPT`.
@@ -60,19 +42,6 @@ pub(super) fn keep_start(starts: &mut Vec<i64>, start: i64) {
     starts.push(start);
     let over = starts.len().saturating_sub(GROWTHS_KEPT);
     starts.drain(..over);
-}
-
-/// The start of the oldest of <starts>, once it holds all `GROWTHS_KEPT`.
-pub(super) fn window_start(starts: &[i64]) -> Option<i64> {
-    (starts.len() >= GROWTHS_KEPT).then(|| starts[0])
-}
-
-/// Whether a room-making starts a build that the record counts, or is
-/// another one of a build already counted.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Counts {
-    Build,
-    SameBuild,
 }
 
 /// One build folder's booking.
@@ -221,15 +190,11 @@ pub(super) fn deleted_copies(count: usize, kib: u64) -> String {
 
 /// Makes room in <folder> for one build, by <booking>, the folder's record
 /// (None for a folder with none yet, whose growth is not known), and says
-/// what it did, nothing when it deleted nothing. It first deletes the copies
-/// last used before <unread_before> (`count_build`), if any. Returns the record brought up to date. The caller's build holds the
+/// what it did, nothing when it deleted nothing. Returns the record brought
+/// up to date. The caller's build holds the
 /// checkout's lock and its guard, so no other build and no deletion uses the
 /// folder meanwhile.
-pub fn make_room(
-    folder: &Folder,
-    booking: Option<Booking>,
-    unread_before: Option<i64>,
-) -> Result<(String, Booking)> {
+pub fn make_room(folder: &Folder, booking: Option<Booking>) -> Result<(String, Booking)> {
     let measure = |path: &Path| -> Result<u64> {
         Ok(crate::usage::measure_many(&[path.to_path_buf()])?[0].kib)
     };
@@ -245,15 +210,6 @@ pub fn make_room(
             growths_kib: Vec::new(),
         },
     };
-    // The copies none of the last builds in this checkout used are ones no
-    // later build reads: a dependency bump or a branch switch superseded
-    // them, or the folder's steps no longer run. They go whether or not the
-    // folder is over its cap.
-    let (unread, unread_kib) = match unread_before {
-        Some(before) => delete_copies(&folder.path, |copy, _| copy.used < before)?,
-        None => (0, 0),
-    };
-    let size = size.saturating_sub(unread_kib);
     let grows = booking.grows_kib();
     let fits = |size: u64| size + grows <= folder.cap_kib;
     let mut left = size;
@@ -275,13 +231,6 @@ pub fn make_room(
     booking.left_kib = left;
     booking.emptied = made == Made::Whole;
     let mut said = Vec::new();
-    if unread > 0 {
-        said.push(format!(
-            "{} from {}, which none of its last {GROWTHS_KEPT} builds used",
-            deleted_copies(unread, unread_kib),
-            folder.path.display()
-        ));
-    }
     match made {
         Made::Fits => {}
         Made::Copies(count, freed) => said.push(format!(
@@ -307,13 +256,7 @@ pub fn make_room(
 /// Makes room in each of <folders>, the capped folders of the build root
 /// <root>, with the bookings in the root's record, and writes the record.
 /// Returns what it said of each folder it deleted in.
-pub fn make_room_in(
-    root: &Path,
-    folders: &[Folder],
-    now: i64,
-    counts: Counts,
-) -> Result<Vec<String>> {
-    let unread_before = count_build(root, now, counts)?;
+pub fn make_room_in(root: &Path, folders: &[Folder]) -> Result<Vec<String>> {
     let file = root.join(RECORD);
     let mut bookings: Bookings = crate::readings_file::read_value(&file)?;
     let mut said = Vec::new();
@@ -321,7 +264,7 @@ pub fn make_room_in(
         if !folder.path.is_dir() {
             continue;
         }
-        let (line, booking) = make_room(folder, bookings.remove(&folder.key), unread_before)?;
+        let (line, booking) = make_room(folder, bookings.remove(&folder.key))?;
         bookings.insert(folder.key.clone(), booking);
         if !line.is_empty() {
             said.push(line);
@@ -331,59 +274,48 @@ pub fn make_room_in(
     Ok(said)
 }
 
-/// The capped folders of the app checkout whose build root is <root>, with
-/// the cap each takes there (`BuildDir::cap_in`). Fails when the root names
-/// no checkout that is there: a build holds the checkout's lock, so its
-/// checkout is there.
+/// The capped folders of the tree whose build root is <root>, with the cap
+/// each takes there (`BuildDir::cap`). Fails when the root names no tree that
+/// is there: an app build holds its tree, so the tree is there.
 pub fn folders_of(places: &crate::places::Places, root: &Path) -> Result<Vec<Folder>> {
     let read = crate::checkout::Root::read(places, root)?;
     let Some(checkout) = read.as_ref().and_then(|read| read.live.as_ref()) else {
         crate::fail!(
-            "{} names no checkout that is there, though a build holds its checkout's lock",
+            "{} names no tree that is there, though an app build holds its tree",
             root.display()
         );
     };
-    let lane = checkout.app_lane(places)?;
     Ok(crate::manifest::build_dirs(&checkout.top)?
         .into_iter()
         .map(|entry| Folder {
             path: root.join(&entry.path),
-            cap_kib: entry.cap_in(lane),
+            cap_kib: entry.cap(),
             key: entry.path,
         })
         .collect())
 }
 
-/// Makes room in the build folders of <repo>'s app checkout <name> on this
-/// Mac or host for the build that holds the checkout's lock and its guard
-/// shared. Returns what room-making said. The build's hold is all the
-/// room-making needs: the checkout's lock keeps every other build out of its
-/// folders, and a deletion (a prune, the floor, a relief) takes the guard
-/// only when nothing holds it. Room-making never takes the guard
-/// exclusively, since on a host the build holds it from another process
-/// (host_guard.rs) that waits on this one.
+/// Makes room in the build folders of <repo>'s tree <name> on this Mac or
+/// host for the app build that holds the tree and its guard shared. Returns
+/// what room-making said. The build's hold is all the room-making needs: a
+/// deletion (a prune, the floor, a relief) takes the guard only when nothing
+/// holds it. Room-making never takes the guard exclusively, since on a host
+/// the build holds it from another process (host_guard.rs) that waits on
+/// this one.
 pub fn make_room_holding(
     places: &crate::places::Places,
     repo: &str,
     name: &str,
-    counts: Counts,
 ) -> Result<Vec<String>> {
     let root = places.checkout_root(repo, name);
-    make_room_in(
-        &root,
-        &folders_of(places, &root)?,
-        crate::clock::now_seconds(),
-        counts,
-    )
+    make_room_in(&root, &folders_of(places, &root)?)
 }
 
-/// `builds units room <repo> <checkout> [--same-build]`: `make_room_holding` on this host
-/// for a build on this Mac that holds the checkout's lock, holds its guard
-/// here with `builds __hold-guard`, and has checked out the commit it builds
-/// there, printing what it said; nothing for a checkout with no build root.
-/// Takes the guard shared too, which waits only for a deletion. --same-build
-/// says the build already made room once in this checkout, so the record
-/// does not count another build.
+/// `builds units room <repo> <checkout>`: `make_room_holding` on this host
+/// for an app build on another Mac that holds the tree, holds its guard here
+/// with `builds __hold-guard`, and has checked out the commit it builds
+/// there, printing what it said; nothing for a tree with no build root.
+/// Takes the guard shared too, which waits only for a deletion.
 pub fn cmd_room(places: &crate::places::Places, args: &crate::args::Args) -> Result<()> {
     let [repo, name] = args.positional() else {
         crate::fail!(
@@ -394,12 +326,7 @@ pub fn cmd_room(places: &crate::places::Places, args: &crate::args::Args) -> Res
     let Some(_guard) = super::hold_guard_of(places, repo, name)? else {
         return Ok(());
     };
-    let counts = if args.switch("same-build") {
-        Counts::SameBuild
-    } else {
-        Counts::Build
-    };
-    for line in make_room_holding(places, repo, name, counts)? {
+    for line in make_room_holding(places, repo, name)? {
         crate::output::note(line);
     }
     Ok(())

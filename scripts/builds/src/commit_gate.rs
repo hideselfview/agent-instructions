@@ -1,10 +1,10 @@
-//! One app build of a branch, and one of a commit, at a time in a lane. A
-//! second `builds app-build` of a branch that another app build builds in the
-//! same lane, at the same commit or another, or of a commit that another app
-//! build builds there, waits for that build to end, holding no checkout and
-//! no place in the lane's queue, and then builds its own commit. A build of
-//! the same commit finds the checkout built and the shots cached for what the
-//! first build ran, and runs the rest. Each build keeps its own steps, record
+//! One app build of a branch, and one of a commit, at a time for each app. A
+//! second `builds app-build` of a branch that another app build builds for
+//! the same app, at the same commit or another, or of a commit that another
+//! app build builds for it, waits for that build to end, holding nothing, and
+//! then builds its own commit. A build of the same commit finds the stored
+//! steps kept and the shots cached for what the first build ran, and runs
+//! the rest. Each build keeps its own steps, record
 //! and reports, so a branch's coverage (which prefixes and classes a passing
 //! build ran) stays one record per build.
 //!
@@ -79,11 +79,9 @@ impl Of<'_> {
     }
 }
 
-/// Takes <repo>'s gate on <of> in <lane> for the build <what> names,
+/// Takes <repo>'s gate on <of> for <lane> for the build <what> names,
 /// waiting while another build holds it: <announce> gets the words that
-/// name that build, if it still lives. A build waits before it joins the
-/// lane's queue, where a takeover cannot reach it (lock.rs `stop`), so
-/// nothing stops the wait.
+/// name that build, if it still lives.
 pub fn take(
     places: &Places,
     repo: &str,
@@ -101,14 +99,9 @@ pub fn take(
         resource: &resource,
         descriptor: Descriptor::Closed,
     };
-    let gate = lock
-        .take(
-            what,
-            Access::Exclusive,
-            &|words| announce(&format!("{words}, {}", of.then())),
-            &|| false,
-        )?
-        .expect("a wait that nothing stops ends with the lock");
+    let gate = lock.take(what, Access::Exclusive, &|words| {
+        announce(&format!("{words}, {}", of.then()))
+    })?;
     let now = SystemTime::now();
     File::options()
         .write(true)

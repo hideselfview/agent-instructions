@@ -19,7 +19,7 @@ use crate::app_timing::StepRecord;
 use crate::db::Sql;
 use crate::fail;
 use crate::fail::Result;
-use crate::lock::EachLine;
+use crate::group_run::EachLine;
 use crate::shots_cache::MissCause;
 
 /// Whether the run of the merge base that a shots step compares with was

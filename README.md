@@ -39,9 +39,8 @@ them into `~/.claude/` and `~/.codex/`, so both tools read the same files.
 - `scripts/hooks/` holds the Claude Code hooks that `claude/settings.json` runs
   before each Bash command.
   - They refuse full local test suites, polling loops and other waits on a
-    process or a time (such as `caffeinate -w`), moves in an app checkout
-    without its lock, and every `git stash` that changes the stash list, which
-    all worktrees of a repo share.
+    process or a time (such as `caffeinate -w`), and every `git stash` that
+    changes the stash list, which all worktrees of a repo share.
 - `.githooks/` holds this repo's git hooks.
   - `pre-commit` runs `builds checks run`, which runs the checks `.checks` lists
     on the staged files.

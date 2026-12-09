@@ -7,7 +7,6 @@
 use super::model::CheckoutPage;
 use crate::design_run::DesignCommand;
 use crate::health::BranchRun;
-use crate::lane::Lane;
 use crate::lists::Ender;
 
 /// What a running item waits on that is not met.
@@ -15,15 +14,6 @@ use crate::lists::Ender;
 pub enum ItemWait {
     /// An open question for the person.
     Answer { id: u32, title: String },
-    /// An app build of the branch runs or waits in <lane>: `running` says
-    /// whether it builds now and `how` says how far it is.
-    AppBuild {
-        lane: Lane,
-        running: bool,
-        how: String,
-        /// Its place in the lane's queue, when it has not started.
-        queued: Option<QueuedBuild>,
-    },
     /// Another item.
     Item {
         id: u32,
@@ -141,30 +131,6 @@ fn run_title(run: BranchRun) -> &'static str {
     }
 }
 
-/// <lane>'s name as a card writes it.
-fn lane_title(lane: Lane) -> String {
-    match lane {
-        Lane::MAC => "Mac".to_string(),
-        Lane::IOS => "iOS".to_string(),
-        Lane::ANDROID => "Android".to_string(),
-        Lane::WEB => "Web".to_string(),
-        other => other.word().to_string(),
-    }
-}
-
-/// A build that waits in a lane's queue.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct QueuedBuild {
-    /// Its place, 1 for the next build to start.
-    pub place: usize,
-    /// How many builds wait in the lane.
-    pub of: usize,
-    /// "Its agent asked 8m ago to run macos macos-tests."
-    pub line: String,
-    /// The steps in `line`, which the page draws in the mono face.
-    pub steps: Option<String>,
-}
-
 impl ItemWait {
     /// What the person has to do comes before another item. A condition comes
     /// after every other wait: the daemon sets a card's state from its first
@@ -172,7 +138,7 @@ impl ItemWait {
     pub fn rank(&self) -> u8 {
         match self {
             ItemWait::Answer { .. } => 0,
-            ItemWait::AppBuild { .. } | ItemWait::Run(_) => 2,
+            ItemWait::Run(_) => 2,
             ItemWait::Item { .. } | ItemWait::ForeignItem(_) => 3,
             ItemWait::RulesReview(_) => 4,
             ItemWait::Condition { .. } => 5,
@@ -184,18 +150,12 @@ impl ItemWait {
         matches!(self, ItemWait::Answer { .. })
     }
 
-    /// The pill in the card's bar; None for an app build that has not
-    /// started and a rules review that has no findings yet, which the chip
-    /// names, and for a condition, whose words are a sentence.
+    /// The pill in the card's bar; None for a rules review that has no
+    /// findings yet, which the chip names, and for a condition, whose words
+    /// are a sentence.
     fn pill(&self) -> Option<Pill> {
         let text = match self {
             ItemWait::Answer { id, .. } => format!("Answer #{id}"),
-            ItemWait::AppBuild {
-                lane,
-                running: true,
-                ..
-            } => format!("{} build", lane_title(*lane)),
-            ItemWait::AppBuild { running: false, .. } => return None,
             ItemWait::Item { id, .. } => format!("After #{id}"),
             ItemWait::ForeignItem(found) => format!("After {} #{}", found.project, found.id),
             ItemWait::RulesReview(review) => return review.pill(),
@@ -212,15 +172,6 @@ impl ItemWait {
     fn sentence(&self) -> String {
         match self {
             ItemWait::Answer { id, title } => format!("Waits on your answer to #{id}: {title}"),
-            ItemWait::AppBuild {
-                lane,
-                running: true,
-                how,
-                ..
-            } => format!("{} app build: {how}", lane_title(*lane)),
-            ItemWait::AppBuild { lane, how, .. } => {
-                format!("Waits on the {} app build: {how}", lane_title(*lane))
-            }
             ItemWait::Item { id, title, state } => {
                 format!("Waits on #{id} ({state}): {title}")
             }
@@ -276,8 +227,6 @@ pub enum CardState {
     /// Its claim note says winding-down: the agent's last item, then its
     /// handoff.
     WindingDown,
-    /// A running item's app build waits in this lane's queue.
-    Queued(Lane),
     /// The claim note says so, or the first wait is one only the person ends.
     WaitingOnYou,
     /// The claim note says held: kept on purpose with no work running.
@@ -304,7 +253,6 @@ impl CardState {
             CardState::Free => "free",
             CardState::Working => "working",
             CardState::WindingDown => "winding-down",
-            CardState::Queued(_) => "queued",
             CardState::WaitingOnYou => "waiting-on-you",
             CardState::Paused => "held",
             CardState::ReadyToLand => "ready-to-land",
@@ -319,7 +267,6 @@ impl CardState {
     /// counts left out.
     pub fn name(self) -> String {
         match self {
-            CardState::Queued(lane) => format!("waiting-on-{}", lane.word()),
             CardState::Paused => "paused".to_string(),
             CardState::InReview(ReviewWait::NotRun) => "needs-review".to_string(),
             CardState::InReview(ReviewWait::Running | ReviewWait::Checking) => {
@@ -337,7 +284,6 @@ impl CardState {
         Some(match self {
             CardState::Free => return None,
             CardState::Working | CardState::WindingDown => "Working".to_string(),
-            CardState::Queued(lane) => format!("Waiting on {}", lane_title(lane)),
             CardState::WaitingOnYou => "Waiting on you".to_string(),
             CardState::Paused => "Paused".to_string(),
             CardState::ReadyToLand => "Ready to land".to_string(),
@@ -387,9 +333,6 @@ pub fn card_state(
     if let (CardState::ReadyToLand, Some(ItemWait::RulesReview(review))) = (state, wait) {
         state = CardState::InReview(*review);
     }
-    if let Some(lane) = waits_in_queue(state, wait) {
-        state = CardState::Queued(lane);
-    }
     state
 }
 
@@ -403,30 +346,8 @@ fn keeps_working(state: CardState, shell: bool, wait: Option<&ItemWait>) -> bool
         && (shell
             || matches!(
                 wait,
-                Some(
-                    ItemWait::AppBuild { .. }
-                        | ItemWait::Run(_)
-                        | ItemWait::Item { .. }
-                        | ItemWait::ForeignItem(_)
-                )
+                Some(ItemWait::Run(_) | ItemWait::Item { .. } | ItemWait::ForeignItem(_))
             ))
-}
-
-/// The lane a Working card in <state> waits on, when its running item's app
-/// build waits in that lane's queue and has not started; the card says so in
-/// place of Working.
-fn waits_in_queue(state: CardState, wait: Option<&ItemWait>) -> Option<Lane> {
-    match (state, wait) {
-        (
-            CardState::Working,
-            Some(ItemWait::AppBuild {
-                running: false,
-                lane,
-                ..
-            }),
-        ) => Some(*lane),
-        _ => None,
-    }
 }
 
 /// A running item, as its card lists it.
@@ -463,9 +384,6 @@ pub struct Words {
     /// The uncommitted files; None for a clean tree, or when the daemon did
     /// not read git here.
     pub uncommitted: Option<Uncommitted>,
-    /// The place in a lane's queue of a worktree that waits for its app
-    /// build to start.
-    pub queued: Option<QueuedBuild>,
 }
 
 /// A worktree's uncommitted files, as its card's footer counts them, with
@@ -527,7 +445,6 @@ pub fn kept_words(checkout: &CheckoutPage, item: RunningItem, card: &KeptCard) -
         items: vec![item],
         note,
         uncommitted: uncommitted(checkout),
-        queued: None,
     }
 }
 
@@ -539,12 +456,11 @@ pub fn main_words(checkout: &CheckoutPage) -> Words {
         items: Vec::new(),
         note: Some("Your checkout. No agent works or builds here.".into()),
         uncommitted: uncommitted(checkout),
-        queued: None,
     }
 }
 
-/// The words of <checkout>, a live side worktree that is not an app checkout
-/// and that no item keeps without an agent: <state> is its card's state
+/// The words of <checkout>, a live side worktree that no item keeps without
+/// an agent: <state> is its card's state
 /// (`card_state`), <items> are its running items and <waits> is what the
 /// worktree waits on, as `ranked` orders it.
 pub fn words(
@@ -560,27 +476,10 @@ pub fn words(
         .as_ref()
         .and_then(|claim| claim.note_text().map(str::to_string))
         .filter(|note| !note.is_empty());
-    let queued = match (state, wait) {
-        (
-            CardState::Queued(_),
-            Some(ItemWait::AppBuild {
-                queued: Some(queued),
-                ..
-            }),
-        ) => Some(queued.clone()),
-        _ => None,
-    };
     // <said> is the sentence the card falls back on when no item runs, the
     // agent left no note and the card has no pill, whose title holds its own
     // sentence.
     let (pill, said) = match state {
-        CardState::Queued(_) => (
-            None,
-            queued
-                .as_ref()
-                .map(|queued| queued.line.clone())
-                .unwrap_or_default(),
-        ),
         CardState::WaitingOnYou if wait.is_some_and(ItemWait::needs_person) => {
             (wait.and_then(ItemWait::pill), String::new())
         }
@@ -619,7 +518,6 @@ pub fn words(
                 items: items.to_vec(),
                 note: Some(note),
                 uncommitted,
-                queued: None,
             };
         }
         CardState::WindingDown => (None, "Finishing its last item.".to_string()),
@@ -639,7 +537,6 @@ pub fn words(
         items: items.to_vec(),
         note,
         uncommitted,
-        queued,
     }
 }
 

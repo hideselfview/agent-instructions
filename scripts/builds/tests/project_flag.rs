@@ -136,25 +136,11 @@ fn each_command_on_a_two_project_repo_takes_project_or_the_claims() {
     acknowledge(&dir, &unclaimed, &["--project", "two"]);
 
     let commands: &[&[&str]] = &[
-        &["queue", "demo"],
-        &["queue", "demo", "top", "1"],
-        &["takeover", "demo"],
-        &["lock", "demo", "--lane", "mac", "true"],
         &["build-app", "demo", "mac", "no-such-ref"],
         &["shots", "findings", "demo", "HEAD", "mac", "mac.a."],
         &["shots", "check-program", "demo", "HEAD", "mac", "mac.a."],
         &["app-build", "demo", "--list"],
         &["app-build", "--landing-coverage", &other, "HEAD", "HEAD"],
-        &["app-checkout", "reset", "demo", "side-9"],
-        &["app-checkout", "remove", "mac", &other],
-        &[
-            "app-checkout",
-            "remove",
-            "mac",
-            "--host",
-            "none",
-            "/a/dev/demo-worktrees/side-9",
-        ],
         &["remote", "run", "demo", "no-such-ref", "--", "true"],
         &["install-hook", &other],
         &["checks", "list", &other],
@@ -163,10 +149,8 @@ fn each_command_on_a_two_project_repo_takes_project_or_the_claims() {
         &["release", &other],
     ];
     for words in commands {
-        // `lock`'s own flags go before the command it runs, and `remote
-        // run`'s before `--`.
+        // `remote run`'s own flags go before `--`.
         let at = match words[0] {
-            "lock" => 4,
             "remote" => 4,
             _ => words.len(),
         };
@@ -207,7 +191,11 @@ fn each_command_on_a_two_project_repo_takes_project_or_the_claims() {
     for refusal in ["two projects", "acknowledg"] {
         assert!(!hosts.contains(refusal), "host list: {hosts}");
     }
-    let missing = builds(&dir, None, &["queue", "demo", "--project", "three"]);
+    let missing = builds(
+        &dir,
+        None,
+        &["app-build", "demo", "--list", "--project", "three"],
+    );
     assert!(
         said(&missing).contains("there are no lists for project three"),
         "{missing:?}"

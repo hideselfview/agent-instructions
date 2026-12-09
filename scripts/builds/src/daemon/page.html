@@ -10,7 +10,6 @@
 <link rel="stylesheet" media="print" onload="this.media = 'all'" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
 <style>
 @@PALETTE@@
-@@CONTROLS@@
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 var(--sans); }
 .mono { font-family: var(--mono); }
@@ -48,7 +47,7 @@ h1 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
 .fig .v small { font: 400 12px var(--sans); color: var(--muted-2); margin-left: 4px; }
 .fig .row { display: flex; align-items: flex-end; gap: 12px; }
 .fig.bad .v, .fig .h.bad { color: var(--bad); }
-.fig svg .b-ok, .lane-head .b-ok { fill: var(--muted-2); opacity: .55; }
+.fig svg .b-ok { fill: var(--muted-2); opacity: .55; }
 .fig .spark { fill: none; stroke: var(--accent); stroke-width: 1.5; }
 .fig .cores { stroke: var(--muted-2); stroke-width: 1; stroke-dasharray: 2 2; }
 .fig .row svg[aria-label] { width: 64px; }
@@ -89,23 +88,6 @@ h1 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
 .attn-row .k { font-size: 13px; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 
-.lanes { align-items: start; }
-/* A lane's checkouts, each with what builds there, and the queue they share. */
-.lane-co + .lane-co { border-top: 1px solid color-mix(in srgb, var(--working) 25%, transparent); }
-.lane-co .co { display: flex; justify-content: space-between; align-items: baseline; }
-.lane-co .co .br { font: 500 12px var(--mono); }
-.lane-co .co .disk { font: 500 13px var(--mono); }
-.lane-why { font-size: 12px; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
-
-/* A lane's wait figure and the times it opens: its steps, costliest first. */
-.wait-open .wp-steps { width: 100%; }
-.wait-open .wp-steps .wp-kind { color: var(--muted); font-size: 12px; width: 60px; }
-.wait-open .wp-steps .wp-name { font: 12px var(--mono); color: var(--text-2); }
-.wait-open .wp-total { width: 40%; position: relative; }
-.wait-open .wp-bar { display: inline-block; height: 8px; border-radius: 2px; background: var(--accent); opacity: .55; vertical-align: middle; margin-right: 8px; }
-.wait-open .wp-tv { font: 500 12px var(--mono); color: var(--text); vertical-align: middle; }
-.wait-open .wp-steps .wp-more td { color: var(--muted); font-size: 12px; border-top: 1px solid var(--line-soft); padding-top: 6px; cursor: pointer; }
-.wait-open .wp-steps .wp-more td:hover { color: var(--text); }
 
 /* The checkouts, grouped by repo. */
 #findings:empty, #errors:empty, #jobs:empty { display: none; }
@@ -113,9 +95,7 @@ h1 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
 .group { display: flex; flex-direction: column; gap: 8px; }
 .group h2 { margin: 0; font-size: 13px; font-weight: 700; color: var(--muted); }
 .group-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.lanes, .wts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr)); gap: 10px; }
-.lanes { margin-bottom: 14px; }
-.lanes[hidden] { display: none; }
+.wts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr)); gap: 10px; }
 .wts > .more-wts { align-self: start; }
 .more-wts { border: 1px dashed var(--line); border-radius: 12px; background: transparent; color: var(--muted); font: 600 14px var(--sans); padding: 12px 16px; display: flex; align-items: center; cursor: pointer; text-align: left; min-height: 48px; }
 .more-wts:hover { border-color: var(--muted-2); color: var(--text-2); }
@@ -157,13 +137,9 @@ h1 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
 .bar.building { background: var(--working-bg); color: var(--working); }
 .bar.ready { background: var(--ready-bg); color: var(--ready); }
 .bar.you { background: var(--you-bg); color: var(--you); }
-/* A worktree whose branch waits in an app build lane's queue. */
-.bar.queued { background: var(--winding-bg); color: var(--winding); }
 /* A worktree whose commits wait on their rules review before they can land,
    a paused one and one whose waits the daemon can't read. */
 .bar.inreview { background: var(--winding-bg); color: var(--winding); }
-.wt-card .steps { font: 12px var(--mono); }
-.bar .qplace { font: 500 12px var(--mono); margin-left: 4px; }
 .bar .grp { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
 /* What the card waits on, at the bar's right: one or two words, the whole sentence on hover. */
 .bar .pill { font-weight: 500; font-size: 12px; font-variant-numeric: tabular-nums; padding: 2px 9px; border-radius: 999px; background: color-mix(in srgb, currentColor 14%, transparent); }
@@ -181,34 +157,6 @@ h1 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
 .land summary .tog { font-size: 12px; color: var(--muted); }
 .land summary:hover .tog { color: var(--text-2); }
 
-/* An app build lane: one card wide, green all over while it builds. */
-.lane { border: 1px solid var(--line); border-radius: 12px; background: transparent; display: flex; flex-direction: column; overflow: hidden; min-width: 0; }
-.lane.building { background: var(--working-bg); border-color: color-mix(in srgb, var(--working) 35%, transparent); color: var(--working); }
-.lane.building .lane-head, .lane.building .lane-open { border-color: color-mix(in srgb, var(--working) 25%, transparent); }
-.lane.building .lane-head b { color: var(--working); }
-.lane.building .lane-head .br, .lane.building .lane-head .disk { color: color-mix(in srgb, var(--working) 80%, transparent); }
-.lane-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
-.lane-head > span:first-child { min-width: 0; overflow-wrap: anywhere; }
-.lane-head b { font-size: 15px; font-weight: 700; }
-.lane-head .br { font: 400 12px var(--mono); color: var(--muted); margin-left: 4px; white-space: nowrap; }
-/* A lane's top: how many builds wait, which opens the queue's controls, and the
-   menu that holds the lane's other views: Stats…, Build… and Scale logs…. */
-.lane-top { flex: none; display: flex; align-items: center; gap: 8px; }
-.lane-n { font: 600 12px var(--sans); color: var(--text); background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; cursor: pointer; }
-.lane-n.on { border-color: var(--accent); }
-.lane-menu { position: relative; display: inline-flex; }
-.lane-more { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 22px; color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 0; cursor: pointer; }
-.lane-more[aria-expanded="true"] { color: var(--text); background: var(--pinned); }
-.lane-menu-pop { position: absolute; top: calc(100% + 4px); right: 0; z-index: 5; min-width: 140px; display: flex; flex-direction: column; padding: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0, 0, 0, .25); }
-.lane-menu-item { font: 400 13px var(--sans); color: var(--text); text-align: start; padding: 5px 10px; border: 0; border-radius: 5px; background: transparent; cursor: pointer; white-space: nowrap; }
-.lane-menu-item:hover:not(:disabled) { background: var(--line-soft); }
-.lane-menu-item:disabled { color: var(--muted); cursor: default; }
-.lane-n:focus-visible, .lane-more:focus-visible, .lane-menu-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.lane.building .lane-n { color: var(--working); border-color: color-mix(in srgb, var(--working) 35%, transparent); }
-.lane-head .disk { font: 500 13px var(--mono); color: var(--muted); }
-.lane-now { flex: 1; padding: 12px 16px; display: flex; flex-direction: column; gap: 6px; }
-.lane-now .who { font-weight: 600; }
-.lane-now .use { font: 12px var(--mono); }
 /* The jobs table: each job joined to a host's token pool, under its project's heading. */
 .jobs-box { display: flex; flex-direction: column; gap: 6px; }
 .jobs-box h2, .section-head { margin: 0; font-size: 15px; font-weight: 600; }
@@ -230,25 +178,6 @@ table.jobs { border-collapse: collapse; width: 100%; font-size: 12.5px; }
 .jobs .st { font-size: 11.5px; font-weight: 600; padding: 2px 7px; border-radius: 6px; background: var(--line-soft); }
 .jobs .st.run { color: var(--accent); }
 .jobs .st.wait { color: var(--muted); }
-.lane-now .procs { font: 12px var(--mono); overflow-wrap: anywhere; }
-.lane-now .step { font: 500 12px var(--mono); overflow-wrap: anywhere; }
-.lane-now .waited { font-size: 12px; color: var(--muted); }
-.lane-now .procs .ic { display: inline; font: inherit; }
-.lane-now .procs .ic svg { vertical-align: -2px; margin-right: 5px; }
-.lane-now.stuck .who { color: var(--text); }
-.procs-plain { font: 12px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
-.lane-open { padding: 10px 16px; display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); font-size: 13px; }
-.lane-open .label { font-size: 12px; font-weight: 600; }
-.qrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-.qrow .queued { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
-.lane.building .qbtn { color: var(--working); border-color: color-mix(in srgb, var(--working) 35%, transparent); }
-.lm-body h3 { margin: 0 0 6px; font-size: 13px; }
-.lm-body table { border-collapse: collapse; width: 100%; font-size: 12px; }
-.lm-body th { text-align: left; font-weight: 600; color: var(--muted); padding: 3px 10px 3px 0; }
-.lm-body td { padding: 3px 10px 3px 0; border-top: 1px solid var(--line-soft); }
-.lm-body .n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.boutput { margin: 0; font: 11px/1.4 var(--mono); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
-.boutput[hidden] { display: none; }
 
 @media (max-width: 600px) {
   .page { padding: 0 16px 40px; gap: 16px; }
@@ -385,27 +314,14 @@ a.l-ref:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; b
   <div class="l-body" id="l-body"><div class="l-empty">Reading the lists</div></div>
 </aside>
 </div>
-<dialog class="lane-dlg" id="lane-modal" aria-labelledby="lm-title">
-  <div class="lm-head" id="lm-head"></div>
-  <div class="lm-body" id="lm-body"></div>
-</dialog>
-<script>
-@@CONTROLS_JS@@
-</script>
 <script>
 "use strict";
 // The groups of the states the daemon gives each side worktree (CardState::word in
 // cards.rs), in the order the cards sort.
-const ORDER = ["waiting-on-you", "waits-unread", "ready-to-land", "in-review", "queued", "winding-down", "working", "held", "kept-waiting", "kept", "free"];
+const ORDER = ["waiting-on-you", "waits-unread", "ready-to-land", "in-review", "winding-down", "working", "held", "kept-waiting", "kept", "free"];
 const LISTS_HIDDEN_KEY = "builds-dashboard-lists-hidden";
 let state = null, streamError = "", connectionDown = false;
-let hooks = null, hooksError = "";
 const showFree = new Set();    // repos whose free worktrees are open
-const openQueue = new Set();   // "repo lane" of each lane whose queue is open
-let openMenu = null;           // "repo lane" of the lane whose ⋯ menu is open
-let laneModal = null;          // the modal a lane's menu opened: {kind: "stats" | "build" | "logs", repo, lane}
-const dismissedRuns = new Map(); // "repo lane" -> the run whose result the person dismissed
-const moreOf = new Set();      // which "N more" lines of a lane's times are open
 
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
@@ -484,30 +400,16 @@ function built(c) {
 }
 
 
-// An app lane has one queue for all its checkouts: who waits for whichever
-// lock frees first.
-function queueOf(repo, lane) {
-  const q = repo.queues.find(x => x.lane === lane);
-  return q ? q.queue : [];
-}
-// What holds the app lock, as its script's file name.
-function shortCommand(command) {
-  const words = command.split(/\s+/).filter(Boolean);
-  const script = words.find((w, i) => i > 0 && /\.(sh|py|rb|js)$/.test(w));
-  const name = (script || words[0] || command).split("/").pop();
-  return {name, rest: script ? "" : words.slice(1, 3).join(" ")};
-}
 function detachedAt(c) {
   if (c.branch) return c.branch;
   return c.git && c.git.head ? "detached at " + c.git.head.sha : "detached";
 }
 
-// A repo's app checkouts (mac lane first) and its other live side worktrees,
-// in the order the cards sort. The main checkout has no card.
+// A repo's live side worktrees, in the order the cards sort. The main
+// checkout has no card.
 function split(repo) {
-  const sides = repo.checkouts.filter(c => c.live && !c.main && !c.app_checkout);
-  const place = c => c.words.queued ? c.words.queued.place : 0;
-  sides.sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || place(a) - place(b) || byActivity(a, b));
+  const sides = repo.checkouts.filter(c => c.live && !c.main);
+  sides.sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || byActivity(a, b));
   return {sides};
 }
 
@@ -515,131 +417,6 @@ function split(repo) {
 // localhost on this Mac: the daemon refuses them from any other address, so
 // another address shows them as only on this Mac.
 const here = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
-const ONLY_HERE = "Only on this Mac";
-// Who waits for the app lock, next first, each with the buttons that move it.
-function queuedName(q) {
-  return q.command.includes("build-app") ? "Your test app" : (q.started_from || "?").split("/").pop();
-}
-async function queueAction(action, lock, q) {
-  try {
-    const reply = await fetch("/api/queue", {method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({action, repo: lock.repo, pid: q.pid})});
-    if (!reply.ok) {
-      const body = await reply.json().catch(() => ({}));
-      throw new Error(body.error || reply.status);
-    }
-    streamError = "";
-  } catch (e) {
-    streamError = "queue: " + e.message;
-  }
-  render();
-}
-// With every lock of the lane held, a takeover stops the build that joined
-// last of the holders (queue.rs); with a lock free it only moves the waiter up.
-function takeOver(holders, free, lock, q) {
-  if (!free) {
-    const names = holders.map(l => shortCommand(l.holder.command).name +
-      (l.holder.run ? " (building " + l.holder.run.building_minutes + "m)" : " (started " + l.holder.minutes + "m ago)")).join(", ");
-    if (!confirm("Every lock is held (" + names + "). Stop the one that started last so " + queuedName(q) +
-      " builds now? The stopped build goes straight behind it and runs again by itself.")) return;
-  }
-  queueAction("takeover", lock, q);
-}
-// A lane's waiting builds, each with the buttons that move it.
-function queueList(repo, lane) {
-  const queue = queueOf(repo, lane);
-  const lock = {repo: repo.name, holder: null};
-  const locks = repo.locks.filter(l => l.lane === lane);
-  const holders = locks.filter(l => l.holder);
-  const free = holders.length < locks.length;
-  return h("div", {class: "lane-open"},
-    h("span", {class: "label"}, "Waiting for whichever " + lane + " checkout frees first"),
-    queue.length ? queue.map((q, i) => h("div", {class: "qrow"},
-      h("span", {class: "queued", title: q.command}, (i + 1) + ". " + queuedName(q) + (q.minutes ? " · " + q.minutes + "m" : "")),
-      here ? [
-        i > 0 ? h("button", {type: "button", class: "qbtn", onclick: () => queueAction("top", lock, q)}, "Move to top") : null,
-        h("button", {type: "button", class: "qbtn danger", onclick: () => takeOver(holders, free, lock, q)}, "Take over")]
-        : h("span", {class: "queued"}, ONLY_HERE)))
-      : h("span", {}, "Nothing waiting"));
-}
-
-// build-app: runs `builds build-app <repo> <lane> [<ref>]` in the daemon, and
-// shows the run it started under its lane: queued or running, its output as
-// it goes, how it ended. Each lane's panel is made once and updated in place,
-// so the ref being typed survives the page's redraws.
-const buildPanels = new Map();
-const PHASES = {
-  queued: "Queued: waiting for an app lock",
-  running: "Running",
-  succeeded: "Finished",
-  failed: "Failed",
-  stopped: "Stopped",
-  detached: "Started before the daemon restarted and still running: the dashboard can't see how it ends",
-  lost: "The daemon restarted while this ran and the build is gone: how it ended is unknown",
-};
-function phaseLine(run) {
-  let text = PHASES[run.phase] || run.phase;
-  if (run.phase === "failed") {
-    text += run.signal ? " (signal " + run.signal + ")" : run.exit_code === null ? "" : " (exit " + run.exit_code + ")";
-  }
-  const at = run.ended_at || run.started_at;
-  return text + " · " + (run.ended_at ? "ended " : "started ") + when(new Date(at * 1000)) + (run.ref ? " · " + run.ref : "");
-}
-async function startBuild(repo, lane, ref) {
-  try {
-    const reply = await fetch("/api/build-app", {method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({repo: repo.name, lane, ref: ref || null})});
-    if (!reply.ok) {
-      const body = await reply.json().catch(() => ({}));
-      throw new Error(body.error || reply.status);
-    }
-    streamError = "";
-  } catch (e) {
-    streamError = "build-app: " + e.message;
-  }
-  render();
-}
-function buildPanel(repo, lane) {
-  const ref = h("input", {type: "text", placeholder: "ref (default origin/main)", "aria-label": "Ref", spellcheck: "false"});
-  const button = h("button", {type: "button", class: "qbtn"}, "Build");
-  const status = h("div", {class: "bstatus"});
-  const dismiss = dismissButton(() => { dismissedRuns.set(repo.name + " " + lane, runId(panel.run)); render(); });
-  const result = h("div", {class: "bresult"}, status, dismiss);
-  const output = h("pre", {class: "boutput"});
-  const el = h("div", {class: "bpanel"}, h("div", {class: "bform"}, ref, button), result, output);
-  const panel = {el, ref, button, status, dismiss, result, output, repo, lane, run: null};
-  button.addEventListener("click", () => startBuild(panel.repo, lane, ref.value.trim()));
-  return panel;
-}
-// A run is one start of the lane's build: its pid and start time tell it from the next.
-function runId(run) { return run.pid + " " + run.started_at; }
-function updateBuildPanel(panel, repo, lane) {
-  panel.repo = repo;
-  const run = repo.runs.find(r => r.lane === lane);
-  panel.run = run || null;
-  const active = run && ["queued", "running", "detached"].includes(run.phase);
-  const shown = run && dismissedRuns.get(repo.name + " " + lane) !== runId(run);
-  panel.button.disabled = !!active;
-  panel.result.hidden = !shown;
-  panel.dismiss.hidden = !!active;
-  panel.output.hidden = !shown;
-  panel.status.textContent = shown ? phaseLine(run) : "";
-  panel.status.className = "bstatus" + (shown && (run.phase === "failed" || run.phase === "lost") ? " failed" : "");
-  const text = shown ? (run.output_stale ? "(this output no longer updates: " + run.output_stale + ")\n" : "") + (run.output_cut ? "…\n" : "") + run.output : "";
-  if (panel.output.textContent !== text) {
-    const atEnd = panel.output.scrollTop + panel.output.clientHeight >= panel.output.scrollHeight - 4;
-    panel.output.textContent = text;
-    if (atEnd) panel.output.scrollTop = panel.output.scrollHeight;
-  }
-}
-function buildPanelOf(repo, lane) {
-  const key = repo.name + " " + lane;
-  if (!buildPanels.has(key)) buildPanels.set(key, buildPanel(repo, lane));
-  const panel = buildPanels.get(key);
-  updateBuildPanel(panel, repo, lane);
-  return panel;
-}
-
 // An item's icons, each with its explanation on hover.
 const ICONS = {
   commit: ["Last commit", "Last commit: time since the newest commit on this checkout's branch.", '<circle cx="8" cy="8" r="2.75"/><path d="M1 8h4.25M10.75 8H15"/>'],
@@ -732,13 +509,6 @@ function commitBox(ahead) {
       h("span", {class: "tog"}, moreOrFewer("+" + (ahead.length - 1)))),
     ahead.slice(1).map(x => h("div", {class: "c"}, commitCells(x)))));
 }
-// The note, with the steps a queued build asked for in the mono face.
-function queuedNote(words) {
-  const steps = words.queued && words.queued.steps;
-  const at = steps ? words.note.indexOf(steps) : -1;
-  if (at < 0) return words.note;
-  return [words.note.slice(0, at), h("span", {class: "steps"}, steps), words.note.slice(at + steps.length)];
-}
 // A worktree's card, one layout for every card: a bar with its state at the
 // left and what it waits on at the right (green for Working, blue for Ready
 // to land, grey for a branch whose rules review is not finished and a
@@ -748,62 +518,20 @@ function queuedNote(words) {
 // the state, the pill, the note and the uncommitted files (cards.rs).
 function worktreeCard(c) {
   const g = c.git, a = c.activity, building = a.processes.length > 0;
-  const words = c.words, chip = words.chip, queued = words.queued;
-  const tone = queued ? " queued" : ["in-review", "held", "kept", "kept-waiting", "waits-unread"].includes(c.state) ? " inreview" : chip === "Ready to land" ? " ready" : chip === "Waiting on you" ? " you" : chip ? " building" : "";
+  const words = c.words, chip = words.chip;
+  const tone = ["in-review", "held", "kept", "kept-waiting", "waits-unread"].includes(c.state) ? " inreview" : chip === "Ready to land" ? " ready" : chip === "Waiting on you" ? " you" : chip ? " building" : "";
   return h("article", {class: "wt-card"},
     h("div", {class: "bar" + tone},
-      h("span", {class: "grp"}, chip ? h("span", queued ? {class: "state", title: queued.line} : {class: "state"}, chip,
-        queued ? [" ", h("span", {class: "qplace"}, queued.place + "/" + queued.of)] : null) : null,
+      h("span", {class: "grp"}, chip ? h("span", {class: "state"}, chip) : null,
         building ? h("span", {}, Math.round(a.cpu) + "% CPU · " + bytes(a.memory)) : null),
       words.pill ? pillSpan(words.pill) : null,
       building ? h("span", {class: "bar-procs"}, icon("build", a.started), " · " + programs(programCounts(a.processes))) : null),
     words.items.length ? itemList(words.items) : null,
-    words.note ? h("div", {class: "note", title: words.note}, queuedNote(words)) : null,
+    words.note ? h("div", {class: "note", title: words.note}, words.note) : null,
     g && g.error ? h("div", {class: "error"}, g.error) : null,
     c.errors.map(error => h("div", {class: "error"}, error)),
     commitBox(g && !g.error ? g.ahead : []),
     cardFoot(c));
-}
-function hours(minutes) {
-  return minutes >= 120 ? Math.round(minutes / 60) + " hours" : minutes === 1 ? "1 minute" : minutes + " minutes";
-}
-// What builds in one app checkout of a lane: who, the step it runs and for
-// how long, how long it has built and the programs, how long it waited for a
-// checkout, then CPU and memory. The times come from the record the build
-// keeps beside its lock (holder_run.rs); a build that keeps none shows none.
-// A checkout on another Mac shows no CPU and memory: the daemon on this Mac
-// reads only its lock.
-// Who a core-ledger job is for: its item's title, worktree and branch.
-function builderWords(builder, none) {
-  if (!builder) return none;
-  const item = builder.item;
-  return [item ? item.title : null, builder.worktree, item ? item.branch : null].filter(Boolean).join(" · ");
-}
-// What a waiting job waits for on one host, as its latest look found it
-// (reservations.rs `WaitReason`).
-const waitPhrases = {
-  Paused: () => "until builds resumes",
-  Windows: () => "for the windows",
-  Gradle: () => "for the Gradle lock",
-  Device: () => "for a simulator device",
-  Line: () => "behind a job ahead of it",
-  Lock: () => "for a lock outside builds",
-};
-function waitPhrase(look) { return waitPhrases[look.reason](); }
-// Where a job stands in the ledger: for a waiting job, what it waits for, in
-// one phrase for all its hosts when the phrase is the same on each, else host
-// by host.
-function stepWords(step) {
-  if (step.state === "running") return "runs on " + step.host;
-  const waits = "waits " + step.minutes + "m";
-  const looks = step.looks;
-  if (!looks.length) return waits + " for its first look at " + step.hosts.join(" or ");
-  const phrases = looks.map(waitPhrase);
-  if (phrases.some(phrase => phrase !== phrases[0])) {
-    return waits + ": " + looks.map((look, at) => look.host + " " + phrases[at]).join(", ");
-  }
-  if (looks[0].reason === "Paused") return waits + " " + phrases[0];
-  return waits + " " + phrases[0] + " on " + looks.map(look => look.host).join(" or ");
 }
 // The jobs table: each job joined to a host's token pool (state.jobs), in one
 // table with its project in a column, each project's rows together in the pool's order, with one line above it that
@@ -830,117 +558,6 @@ function jobsView() {
     ...jobs.projects.flatMap(p => p.jobs.map(job => row(p.project, job))))) : null;
   box.replaceChildren(h("div", {class: "jobs-head"}, h("h2", {}, "Jobs"), shown ? sumLine : null), ...jobs.errors.map(e => h("div", {class: "error"}, "Token pool of " + e)), table);
 }
-function checkoutNow(ab) {
-  const now = ab.now, run = now.run;
-  if (now.state === "building") {
-    return [
-      h("div", {class: "who"}, builderWords(now.builder, "A build") + (now.step ? " " + stepWords(now.step) : " is building")),
-      run && run.step ? h("div", {class: "step"}, run.step.name + ", " + run.step.minutes + "m") : null,
-      h("div", {class: "procs"}, run ? [icon("build", 0, run.building_minutes + "m"), " · " + programs(now.programs)] : programs(now.programs)),
-      run ? h("div", {class: "waited"}, "Waited " + run.waited_minutes + "m for a checkout") : null,
-      ab.remote ? null : h("div", {class: "use"}, Math.round(now.cpu) + "% CPU · " + bytes(now.memory))];
-  }
-  if (now.state === "stuck") {
-    return [
-      h("div", {class: "who"}, "Lock held " + hours(now.minutes) + " by a build that no longer runs"),
-      now.running.length ? h("div", {class: "procs-plain"}, now.running.join(", ")) : null];
-  }
-  return [h("div", {class: "who"}, "Nobody is building here.")];
-}
-function capitalWord(word) { return word.charAt(0).toUpperCase() + word.slice(1); }
-// A lane's top: how many builds wait, which opens the queue's controls, and
-// the ⋯ menu with the lane's other views, each of which opens a modal.
-function laneTop(repo, al) {
-  const key = repo.name + " " + al.lane;
-  const menuOpen = openMenu === key;
-  const toggleQueue = () => { if (!openQueue.delete(key)) openQueue.add(key); render(); };
-  const openModal = kind => () => { laneModal = {kind, repo: repo.name, lane: al.lane}; openMenu = null; render(); };
-  const item = (text, kind, enabled, title) => {
-    const el = h("button", {type: "button", role: "menuitem", class: "lane-menu-item", title, onclick: openModal(kind)}, text);
-    el.disabled = !enabled;
-    return el;
-  };
-  const more = h("button", {type: "button", class: "lane-more", "aria-label": "More", "aria-haspopup": "menu", "aria-expanded": String(menuOpen),
-    onclick: () => { openMenu = menuOpen ? null : key; render(); }});
-  more.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.25"/><circle cx="8" cy="8" r="1.25"/><circle cx="12.5" cy="8" r="1.25"/></svg>';
-  return h("span", {class: "lane-top"},
-    h("button", {type: "button", class: "lane-n" + (openQueue.has(key) ? " on" : ""), "aria-expanded": String(openQueue.has(key)),
-      title: "Click to reorder or take out a waiting build", onclick: toggleQueue}, al.waiting.length + " waiting"),
-    h("span", {class: "lane-menu"}, more,
-      menuOpen ? h("div", {class: "lane-menu-pop", role: "menu"},
-        item("Stats…", "stats", true, "The lane's wait times"),
-        al.build_app ? item("Build…", "build", here, here ? "builds build-app " + repo.name + " " + al.lane + " [ref]: build a ref here, default origin/main" : "Build: " + ONLY_HERE.toLowerCase()) : null,
-        item("Scale logs…", "logs", true, "When and why builds added or removed a checkout")) : null));
-}
-// When and why builds added or removed a checkout of a lane, as a sentence:
-// "builds added side-3 at 14:32 because 2 builds waited".
-function laneChange(did, change) {
-  return "builds " + did + " at " + when(new Date(change.at * 1000)) + " because " + change.why;
-}
-// An app build lane: nobody owns its checkouts and builds take turns, so it
-// shows, for each checkout, who builds now and what runs. Its top holds how
-// many builds wait, which opens the queue under the checkouts, and a menu of
-// modals: the lane's wait times, its build form, and when and why builds added
-// or removed a checkout. The daemon decides whether a held lock still belongs
-// to a running build (app_builds.rs).
-function laneCard(repo, al) {
-  const lane = capitalWord(al.lane);
-  const building = al.checkouts.some(c => c.now.state === "building");
-  const cls = "lane" + (building ? " building" : "");
-  return h("article", {class: cls},
-    h("div", {class: "lane-head"}, h("span", {}, h("b", {}, lane + " app builds"), " ", h("span", {class: "br"}, al.checkouts.length + (al.checkouts.length === 1 ? " checkout" : " checkouts"))),
-      laneTop(repo, al)),
-    al.checkouts.map(ab => h("div", {class: "lane-now lane-co" + (ab.now.state === "stuck" ? " stuck" : "")},
-      h("div", {class: "co"}, h("span", {class: "br", title: ab.now.state === "building" && ab.now.branch ? ab.now.branch : ab.checked_out}, ab.checkout),
-        ab.remote ? null : h("span", {class: "disk"}, ab.disk_kib === null ? "…" : size(ab.disk_kib))),
-      checkoutNow(ab))),
-    openQueue.has(repo.name + " " + al.lane) ? queueList(repo, al.lane) : null);
-}
-// The lane modal's body and head for each kind of view.
-function laneLogs(al) {
-  const changes = [
-    ...al.checkouts.filter(ab => ab.added_by_builds).map(ab => ({did: "added " + ab.checkout, change: ab.added_by_builds})),
-    ...al.removed_by_builds.map(r => ({did: "removed " + r.checkout, change: r}))];
-  changes.sort((a, b) => b.change.at - a.change.at);
-  return changes.length ? changes.map(c => h("div", {class: "lane-why"}, laneChange(c.did, c.change)))
-    : h("div", {class: "lane-why"}, "builds added or removed no checkout of this lane lately.");
-}
-function laneModalView() {
-  const dlg = document.getElementById("lane-modal");
-  const repo = laneModal && state.repos.find(r => r.name === laneModal.repo);
-  const al = repo && repo.app_builds.find(a => a.lane === laneModal.lane);
-  if (!al) { laneModal = null; if (dlg.open) dlg.close(); return; }
-  const lane = capitalWord(al.lane), key = repo.name + " " + al.lane;
-  const close = h("button", {type: "button", onclick: closeLaneModal}, "Close");
-  const body = document.getElementById("lm-body");
-  let title, sub = null, content;
-  if (laneModal.kind === "stats") {
-    const w = waitLanes().find(x => x.key === key);
-    title = lane + " app builds: stats";
-    sub = w && w.figures ? statsSummary(w) : null;
-    content = [statsBody(w)];
-  } else if (laneModal.kind === "build") {
-    title = "Build " + repo.name + " on " + lane;
-    content = [buildPanelOf(repo, al.lane).el];
-  } else {
-    title = lane + " app builds: scale logs";
-    sub = "Newest first";
-    content = laneLogs(al);
-  }
-  document.getElementById("lm-head").replaceChildren(h("span", {class: "lm-title", id: "lm-title"}, title), h("span", {class: "lm-sub"}, sub || ""), close);
-  // The build form stays the same element, so the ref being typed keeps its focus.
-  if (!(content.length === 1 && body.firstChild === content[0] && body.childNodes.length === 1)) body.replaceChildren(...content);
-  if (!dlg.open) dlg.showModal();
-}
-function closeLaneModal() { laneModal = null; render(); }
-{
-  const dlg = document.getElementById("lane-modal");
-  dlg.addEventListener("cancel", e => { e.preventDefault(); closeLaneModal(); });
-  dlg.addEventListener("click", e => { if (e.target === dlg) closeLaneModal(); });
-  // A click outside the open ⋯ menu closes it.
-  document.addEventListener("click", e => { if (openMenu && !e.target.closest(".lane-menu")) { openMenu = null; render(); } });
-}
-
 // Puts <items> ({key, data, make}) in <parent> in order, keeping each
 // existing element whose key and data are unchanged and replacing only the
 // rest, so an open disclosure or a selection in an unchanged card stays.
@@ -981,30 +598,24 @@ function freeTile(repo, n, open) {
     onclick: () => { if (!showFree.delete(repo.name)) showFree.add(repo.name); render(); }},
     open ? "Hide " + n + " free " + word : "+" + n + " free " + word);
 }
-// Each repo's group: a heading row (the repo's name), its app build lanes, its
-// worktree cards, then one tile that opens its free worktrees. A repo with no
-// app lane and no claimed, unlanded or changed worktree has no group. The
-// builds repo (agent-instructions) is the last group.
+// Each repo's group: a heading row (the repo's name), its worktree cards, then
+// one tile that opens its free worktrees. A repo with no claimed, unlanded or
+// changed worktree has no group. The builds repo (agent-instructions) is the
+// last group.
 function reposView(root) {
   const last = r => r.name === "agent-instructions" ? 1 : 0;
   const shown = [...state.repos].sort((a, b) => last(a) - last(b)).map(repo => {
     const {sides} = split(repo);
     const quiet = c => c.state === "free" && !(c.git && c.git.uncommitted);
     return {repo, busy: sides.filter(c => !quiet(c)), free: sides.filter(quiet)};
-  }).filter(g => g.busy.length > 0 || g.repo.app_builds.length > 0);
+  }).filter(g => g.busy.length > 0);
   const groups = shown.map(({repo, busy, free}) => {
     const group = slot(root, "repo:" + repo.name, () => h("section", {class: "group"},
-      h("div", {class: "group-head"}, h("h2", {})), h("div", {class: "lanes"}), h("div", {class: "wts"})));
+      h("div", {class: "group-head"}, h("h2", {})), h("div", {class: "wts"})));
     const head = group.querySelector(".group-head");
     head.replaceChildren(h("h2", {}, repoDisplayName(repo.name)));
-    const hasCards = busy.length > 0 || repo.app_builds.length > 0;
+    const hasCards = busy.length > 0;
     const open = hasCards && showFree.has(repo.name) && free.length > 0;
-    const lanes = group.querySelector(".lanes");
-    lanes.hidden = repo.app_builds.length === 0;
-    patch(lanes, repo.app_builds.map(al => ({key: "lane " + al.lane,
-      data: [al, queueOf(repo, al.lane), openQueue.has(repo.name + " " + al.lane), openMenu === repo.name + " " + al.lane,
-        openQueue.has(repo.name + " " + al.lane) ? repo.locks.filter(l => l.lane === al.lane) : null],
-      make: () => laneCard(repo, al)})));
     const cards = [...busy, ...(open ? free : [])].map(c => ({key: c.name, data: c, make: () => worktreeCard(c)}));
     if (hasCards && free.length) cards.push({key: "free-tile", data: [free.length, open], make: () => freeTile(repo, free.length, open)});
     patch(group.querySelector(".wts"), cards);
@@ -1112,11 +723,6 @@ function hostFigure(name, load, host, rates, memory, volume, simulator) {
       "iOS simulator devices booted on " + name + ", and the steps that wait for one now and that " + name + " can take. `builds simulator devices <count>` sets how many stay booted.") : null);
 }
 
-// ---- The app build wait figures: per lane, the median queue wait and a bar
-// per build, then the lane's times under the figures (app_timing.rs, in each
-// project's `app_builds` of the hooks JSON; the daemon computes every figure).
-const STEPS_SHOWN = 10;
-const KIND_WORD = {step: "Build", shots: "Shots", test: "Test"};
 // 12m 26s, 2h 05m, 45s: the time a person reads, in minutes and seconds.
 function span(ms) {
   const total = Math.round(ms / 1000), s = total % 60, m = Math.floor(total / 60) % 60, hrs = Math.floor(total / 3600);
@@ -1124,67 +730,6 @@ function span(ms) {
   if (hrs > 0) return hrs + "h " + two(m) + "m";
   if (m > 0) return m + "m " + two(s) + "s";
   return s + "s";
-}
-// "4 minutes" for the line under the tenth step: whole minutes, seconds under one.
-function wholeTime(ms) {
-  const total = Math.floor(ms / 1000), m = Math.floor(total / 60);
-  return m > 0 ? plural(m, "minute", "minutes") : plural(total, "second", "seconds");
-}
-function capital(word) { return word.charAt(0).toUpperCase() + word.slice(1); }
-// The app build lanes of each repo, mac first: [{repo, lane, figures, error}].
-function waitLanes() {
-  const out = [];
-  if (!state) return out;
-  for (const r of state.repos) {
-    const lanes = [...new Set(r.app_builds.map(a => a.lane))];
-    if (!lanes.length) continue;
-    let repo = null, error = null;
-    if (hooks && !hooks.error) {
-      for (const p of hooks.projects) {
-        const a = p.app_builds;
-        if (!a) continue;
-        if (a.error) { error = p.project + ": " + a.error; continue; }
-        const found = a.repos.find(x => x.repo === r.name);
-        if (found) repo = {window: a.window_seconds, ...found};
-      }
-    }
-    for (const lane of lanes) {
-      out.push({repo: r.name, lane, key: r.name + " " + lane, error,
-        window: repo && repo.window, figures: repo && repo.lanes.find(l => l.lane === lane)});
-    }
-  }
-  return out;
-}
-function stepRow(s, top) {
-  const width = Math.max(1, Math.round(s.total_ms / top * 75));
-  return h("tr", {}, h("td", {class: "wp-kind"}, KIND_WORD[s.kind]), h("td", {}, h("span", {class: "wp-name"}, s.name)),
-    h("td", {class: "wp-total"}, h("span", {class: "wp-bar", style: "width:" + width + "%"}), h("span", {class: "wp-tv"}, span(s.total_ms))),
-    h("td", {class: "n"}, String(s.ran)), h("td", {class: "n"}, span(s.median_ms)), h("td", {class: "n"}, span(s.slowest_ms)));
-}
-// The lane's times: "54 builds in 12 hours · 12m 26s median wait".
-function statsSummary(w) {
-  const f = w.figures;
-  return plural(f.runs, "build", "builds") + " in " + plural(w.window / 3600, "hour", "hours") + " · " + span(f.median_wait_ms) + " median wait";
-}
-// Where the time goes: the lane's steps, costliest first. The box under the
-// figures and the lane's Stats… modal both show it.
-function statsBody(w) {
-  if (!w || !w.figures) return h("div", {class: "lane-why"}, "builds ran nothing in this lane in the last 12 hours.");
-  const f = w.figures;
-  const key = "steps " + w.key;
-  const all = moreOf.has(key);
-  const steps = all ? f.steps : f.steps.slice(0, STEPS_SHOWN);
-  const hidden = f.steps.length - STEPS_SHOWN;
-  const top = f.steps.length ? Math.max(1, f.steps[0].total_ms) : 1;
-  const more = hidden > 0
-    ? h("tr", {class: "wp-more"}, h("td", {colspan: "6", onclick: () => { if (!moreOf.delete(key)) moreOf.add(key); render(); }},
-        all ? "Fewer steps" : plural(hidden, "more step", "more steps") + ", each under " + wholeTime(f.steps[STEPS_SHOWN - 1].total_ms) + " in all"))
-    : null;
-  return h("div", {class: "wait-open"}, h("h3", {}, "Where the time goes"),
-    h("table", {class: "wp-steps"},
-      h("tr", {}, h("th", {}, "Kind"), h("th", {}, "Step"), h("th", {}, "Time in all"), h("th", {class: "n"}, "Runs"),
-        h("th", {class: "n"}, "Median"), h("th", {class: "n"}, "Slowest")),
-      steps.map(s => stepRow(s, top)), more));
 }
 // The Needs attention box draws the Dashboard board's two lists. Leftover
 // work is each piece of work with commits waiting to land and no claim
@@ -1232,7 +777,7 @@ function tick() {
 function render() {
   document.getElementById("conn").hidden = !connectionDown;
   // While builds is paused, its line comes first.
-  const errors = [state?.health?.paused, streamError, hooksError, state?.health_error, state?.fix_error].filter(Boolean);
+  const errors = [state?.health?.paused, streamError, state?.health_error, state?.fix_error].filter(Boolean);
   document.getElementById("errors").replaceChildren(...errors.map(e => h("div", {class: "error"}, e)));
   if (!state) return;
   const rateOf = name => state.compile_cache.find(r => r.host === name);
@@ -1243,7 +788,6 @@ function render() {
     ...state.warm_stop_errors.map(([host, why]) => figure("bad line", why, h("div", {class: "row"}, h("span", {class: "h"}, host), h("span", {class: "v"}, "cannot stop unused devices or daemons")))),
     ...(state.compile_cache_error ? [figure("bad line", state.compile_cache_error, h("div", {class: "row"}, h("span", {class: "h"}, "cache"), h("span", {class: "v"}, "history not readable")))] : []));
   jobsView();
-  laneModalView();
   findingsView();
   const root = document.getElementById("view");
   if (root.firstElementChild && !root.firstElementChild.dataset.key) root.replaceChildren();
@@ -1940,14 +1484,6 @@ document.getElementById("l-body").addEventListener("click", e => {
 });
 events.addEventListener("lists", e => setLists(JSON.parse(e.data)));
 
-// ---- The lane wait figures read the app builds of each project, from the
-// `hooks` event (hook_stats.rs). ----
-function setHooks(next) {
-  hooks = next;
-  hooksError = hooks.error ? "The app build times: " + hooks.error : "";
-  render();
-}
-events.addEventListener("hooks", e => setHooks(JSON.parse(e.data)));
 // The top bar stays in view and gets a hairline once the page has scrolled.
 const topBar = document.querySelector(".hdr");
 addEventListener("scroll", () => topBar.classList.toggle("stuck", scrollY > 0), {passive: true});

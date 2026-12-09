@@ -14,7 +14,6 @@ use crate::fail;
 use crate::fail::Result;
 use crate::host::{Host, Ssh};
 use crate::install::sccache_config_holds;
-use crate::lane::{AddedBy, is_lane_file};
 use crate::manifest::{SHARED_CACHES, build_dirs, kept_builds};
 use crate::places::{DERIVED_DATA_CAP_KIB, DiskSpace, FLOOR_IDLE_MINUTES, MACOS_ENTRIES, Places};
 use crate::prune::derived_data;
@@ -54,8 +53,7 @@ pub struct Repo {
     pub entries: Vec<RepoEntry>,
 }
 
-/// Is <dir> a repo's folder: checkout roots, its app checkout's name or
-/// lock?
+/// Is <dir> a repo's folder: does it hold checkout roots?
 fn is_repo_dir(dir: &Path) -> Result<bool> {
     if !dir.is_dir() || dir.is_symlink() {
         return Ok(false);
@@ -72,9 +70,6 @@ fn is_repo_dir(dir: &Path) -> Result<bool> {
         Err(error) => return Err(error),
     };
     for name in names {
-        if crate::lane::is_lane_file(&name.to_string_lossy()) {
-            return Ok(true);
-        }
         if name.as_encoded_bytes().first() != Some(&b'.') && Root::is_at(&dir.join(&name)) {
             return Ok(true);
         }
@@ -112,9 +107,6 @@ pub fn repos(places: &Places) -> Result<Vec<Repo>> {
         let mut paths = Vec::new();
         for entry in glob_names(&dir)? {
             let path = dir.join(&entry);
-            if is_lane_file(&entry.to_string_lossy()) {
-                continue;
-            }
             if is_root_dir(&path) {
                 root_paths.push(path.clone());
             }
@@ -207,9 +199,6 @@ fn root_lines(tool: &Tool, root: &Root, out: &mut Vec<String>) -> Result<()> {
         return Ok(());
     };
     let mut state = checkout.branch()?.unwrap_or_else(|| "detached".to_string());
-    if let Some(lane) = root.app_lane(&tool.places)? {
-        state += &format!(", {} app checkout", lane.word());
-    }
     let claim = Claim::read(&checkout.claim_file())?;
     if let Some(claim) = &claim {
         state += &format!(
@@ -235,7 +224,7 @@ fn root_lines(tool: &Tool, root: &Root, out: &mut Vec<String>) -> Result<()> {
         }
     }
     let mut total = 0;
-    let kept: Vec<PathBuf> = if root.keeps_warm(&tool.places)? {
+    let kept: Vec<PathBuf> = if checkout.is_main() {
         kept_builds(&root.top)?
             .iter()
             .map(|path| root.path.join(path))
@@ -243,9 +232,8 @@ fn root_lines(tool: &Tool, root: &Root, out: &mut Vec<String>) -> Result<()> {
     } else {
         Vec::new()
     };
-    let lane = root.app_lane(&tool.places)?;
     for entry in build_dirs(&root.top)? {
-        let (path, cap_kib) = (&entry.path, entry.cap_kib(entry.is_app_in(lane)));
+        let (path, cap_kib) = (&entry.path, entry.cap_kib());
         let folder = root.path.join(path);
         if !folder.is_dir() {
             out.push(format!(
@@ -533,7 +521,7 @@ fn volume_line(root: &Path) -> Result<String> {
 /// Whether <args>, the arguments of `builds status`, ask for the JSON
 /// listing without folder sizes: it lists the checkouts, their app lanes and
 /// their locks, and reads no folder.
-pub fn is_folderless_json(args: &crate::args::Args) -> bool {
+fn is_folderless_json(args: &crate::args::Args) -> bool {
     args.switch("no-folders")
 }
 
@@ -675,35 +663,7 @@ pub struct VolumeJson {
 #[derive(Serialize)]
 pub struct RepoJson {
     pub name: String,
-    /// Each app lane that has a checkout recorded or a lock.
-    pub lanes: Vec<LaneJson>,
     pub checkouts: Vec<CheckoutJson>,
-}
-
-#[derive(Serialize, serde::Deserialize)]
-pub struct LaneJson {
-    pub lane: String,
-    /// The lane's app checkouts (side-N), in the order recorded.
-    pub app_checkouts: Vec<String>,
-    /// The lane's locks that exist, one per app checkout.
-    pub app_locks: Vec<String>,
-    /// Each of the lane's checkouts that builds added (lane_size.rs): when
-    /// and why.
-    pub added_by_builds: Vec<LaneChange>,
-    /// The checkouts builds removed from the lane lately, oldest first.
-    pub removed_by_builds: Vec<LaneChange>,
-    /// Whether the lane's platform has a build-app (app_platform.rs
-    /// `Install`), the person's own build of the lane's app.
-    pub build_app: bool,
-}
-
-/// A checkout builds added to a lane or removed from it, when (seconds since
-/// 1970) and why.
-#[derive(Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
-pub struct LaneChange {
-    pub checkout: String,
-    pub at: i64,
-    pub why: String,
 }
 
 #[derive(Serialize)]
@@ -716,9 +676,6 @@ pub enum CheckoutJson {
         live: bool,
         main: bool,
         branch: Option<String>,
-        app_checkout: bool,
-        /// The lane it is the app checkout of.
-        app_lane: Option<String>,
         claim: Option<Claim>,
         folders: Option<Vec<FolderJson>>,
         total_kib: Option<u64>,
@@ -785,9 +742,8 @@ fn checkout_json(tool: &Tool, root: &Root, with_folders: bool) -> Result<Checkou
     if with_folders {
         let mut list = Vec::new();
         let mut total = 0;
-        let lane = root.app_lane(&tool.places)?;
         for entry in build_dirs(&root.top)? {
-            let cap_kib = entry.cap_kib(entry.is_app_in(lane));
+            let cap_kib = entry.cap_kib();
             let path = entry.path;
             let folder = root.path.join(&path);
             if !folder.is_dir() {
@@ -845,64 +801,10 @@ fn checkout_json(tool: &Tool, root: &Root, with_folders: bool) -> Result<Checkou
         live: true,
         main: name == "main",
         branch: checkout.branch()?,
-        app_checkout: root.is_app_checkout(&tool.places)?,
-        app_lane: root
-            .app_lane(&tool.places)?
-            .map(|lane| lane.word().to_string()),
         claim: Claim::read(&checkout.claim_file())?,
         folders,
         total_kib,
     })
-}
-
-/// <repo>'s lanes that have an app checkout recorded or a lock.
-pub fn lanes_of(places: &Places, repo: &str) -> Result<Vec<LaneJson>> {
-    let mut lanes = Vec::new();
-    for lane in crate::repo_lanes::with_files(places, repo)? {
-        let recorded = places.app_checkouts_recorded(repo, lane)?;
-        let added_by_builds = recorded
-            .iter()
-            .filter_map(|checkout| match &checkout.added_by {
-                AddedBy::Builds { at, why, .. } => Some(LaneChange {
-                    checkout: checkout.entry().to_string(),
-                    at: *at,
-                    why: why.clone(),
-                }),
-                AddedBy::Person => None,
-            })
-            .collect();
-        let removed_by_builds = places
-            .app_checkouts_removed(repo, lane)?
-            .into_iter()
-            .map(|removed| LaneChange {
-                checkout: removed.entry,
-                at: removed.at,
-                why: removed.why,
-            })
-            .collect();
-        let app_checkouts: Vec<String> = recorded
-            .into_iter()
-            .map(crate::lane::AppCheckout::into_entry)
-            .collect();
-        let app_locks: Vec<String> = app_checkouts
-            .iter()
-            .map(|checkout| places.app_lock_file(repo, lane, checkout))
-            .filter(|lock| lock.is_file())
-            .map(|lock| lock.display().to_string())
-            .collect();
-        if !app_checkouts.is_empty() || !app_locks.is_empty() {
-            lanes.push(LaneJson {
-                lane: lane.word().to_string(),
-                app_checkouts,
-                app_locks,
-                added_by_builds,
-                removed_by_builds,
-                build_app: crate::app_platform::of(lane).install()
-                    != crate::app_platform::Install::None,
-            });
-        }
-    }
-    Ok(lanes)
 }
 
 /// The repos on the volume, each with its checkouts in the order status
@@ -928,7 +830,6 @@ pub fn status_json(tool: &mut Tool, with_folders: bool) -> Result<StatusJson> {
         let checkouts = parallel_map(&roots, |root| checkout_json(tool, root, with_folders));
         list.push(RepoJson {
             name: repo.name.clone(),
-            lanes: lanes_of(&tool.places, &repo.name)?,
             checkouts: checkouts.into_iter().collect::<Result<_>>()?,
         });
     }

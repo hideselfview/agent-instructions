@@ -1,4 +1,4 @@
-//! The page's server: a few GET routes on 127.0.0.1, four POST routes, and one
+//! The page's server: a few GET routes on 127.0.0.1, three POST routes, and one
 //! stream of server-sent events per open page. A request whose Host isn't
 //! this server's own address is refused, so a page from elsewhere that
 //! resolves its name to 127.0.0.1 can't read these; a POST whose Origin isn't
@@ -11,29 +11,19 @@
 //! address, where the page is only to look at.
 //!
 //! The routes that read the page's data (`/`, `/api/state`, `/api/lists`,
-//! `/api/hooks`, `/events` and `/designs/...`) read it through `Pages`
+//! `/events` and `/designs/...`) read it through `Pages`
 //! (pages.rs), so `builds dashboard stage` serves them from a fixture
 //! (`serve_staged`, GET only).
 //!
 //!     /             the page (page.html, built into the binary)
 //!     /api/state    the whole state as JSON
 //!     /api/health   health, judged now
-//!     POST /api/queue  `{"action": "top"|"takeover", "repo", "pid"}`: the
-//!                   same as `builds queue <repo> top <pid>` and
-//!                   `builds takeover <repo> <pid>`
-//!     POST /api/build-app  `{"repo", "lane": "mac"|"android", "ref"?}`: starts
-//!                   `builds build-app <repo> <lane> [<ref>]` as a child of
-//!                   the daemon (runs.rs), 409 when the lane has a build
-//!                   queued or running; the runs are in `/api/state` and its
-//!                   events, with their output
 //!     POST /api/question-effect  `{"project", "id", "effect"}`: the same as
 //!                   `builds question edit <id> --effect <effect>` in that
 //!                   project, and the daemon records the edit as the
 //!                   person's; only from this Mac (effect.rs)
 //!     /api/lists    the lists JSON (lists/view.rs, plus each running item's
 //!                   claim facts), as the `lists` event carries it
-//!     /api/hooks    the app build figures (hook_stats.rs),
-//!                   as the `hooks` event carries them
 //!     /fonts/sf-mono/<file>
 //!                   a file of the SF Mono family from Terminal.app, which the
 //!                   boards' pages load (`boards::fonts`)
@@ -79,9 +69,9 @@
 //!     /designs/<project>/<commit>/shot/<lane>/<shot>/board.png and /shot.png
 //!                   a pair's pictures in the cached run of the commit
 //!     /events       `state` events give the whole state, at most four times
-//!                   a second. `lists` and `hooks` events give those readings
-//!                   on connect and when they change, including when the
-//!                   checkout reading fails.
+//!                   a second. `lists` events give the lists on connect and
+//!                   when they change, including when the checkout reading
+//!                   fails.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -96,11 +86,7 @@ use super::pages::Pages;
 pub(super) static PAGE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     crate::design_render::fill(
         include_str!("page.html"),
-        &[
-            ("PALETTE", super::designs::PALETTE),
-            ("CONTROLS", super::designs::CONTROLS),
-            ("CONTROLS_JS", super::designs::CONTROLS_JS),
-        ],
+        &[("PALETTE", super::designs::PALETTE)],
     )
 });
 /// The most a POST's body may hold.
@@ -305,9 +291,7 @@ fn handle(mut stream: TcpStream, names: &[String], model: &Model) -> std::io::Re
     if !allowed(method, &asker) {
         return refuse_not_here(&mut stream);
     }
-    if method == "POST"
-        && (path == "/api/queue" || path == "/api/build-app" || path == "/api/question-effect")
-    {
+    if method == "POST" && path == "/api/question-effect" {
         if length > MAX_BODY {
             return respond(
                 &mut stream,
@@ -316,18 +300,9 @@ fn handle(mut stream: TcpStream, names: &[String], model: &Model) -> std::io::Re
                 b"too large\n",
             );
         }
-        if path == "/api/build-app" {
-            return build_app(&mut stream, model, &body);
-        }
-        if path == "/api/question-effect" {
-            return json(
-                &mut stream,
-                question_effect(model, &body).map(|()| b"{}".to_vec()),
-            );
-        }
         return json(
             &mut stream,
-            queue_action(model, &body).map(|()| b"{}".to_vec()),
+            question_effect(model, &body).map(|()| b"{}".to_vec()),
         );
     }
     if method == "GET"
@@ -379,7 +354,7 @@ fn handle(mut stream: TcpStream, names: &[String], model: &Model) -> std::io::Re
             &mut stream,
             "405 Method Not Allowed",
             "text/plain; charset=utf-8",
-            b"GET only, and POST /api/queue, /api/build-app, /api/question-effect, /designs/PROJECT/publish and /designs/PROJECT/COMMIT/shots/COMPONENT/capture\n",
+            b"GET only, and POST /api/question-effect, /designs/PROJECT/publish and /designs/PROJECT/COMMIT/shots/COMPONENT/capture\n",
         );
     }
     if let Some(route) = super::scratch_view::route(path) {
@@ -431,7 +406,7 @@ fn handle(mut stream: TcpStream, names: &[String], model: &Model) -> std::io::Re
 }
 
 /// Answers a GET of the routes that read their data from <pages>: the page,
-/// its state, lists and hooks, its event stream, and the Designs page with
+/// its state and lists, its event stream, and the Designs page with
 /// its frames. <here> says whether the asker is on this Mac.
 fn pages_route(
     mut stream: TcpStream,
@@ -456,12 +431,6 @@ fn pages_route(
             Ok(lists) => respond(&mut stream, "200 OK", "application/json", lists.as_bytes()),
             Err(error) => json(&mut stream, Err(error)),
         },
-        "/api/hooks" => respond(
-            &mut stream,
-            "200 OK",
-            "application/json",
-            pages.hooks().as_bytes(),
-        ),
         "/events" => events(stream, pages),
         _ if path.starts_with("/designs/") => {
             let drawn = designs_route(&path["/designs/".len()..])
@@ -817,79 +786,6 @@ fn refuse_not_here(stream: &mut TcpStream) -> std::io::Result<()> {
 }
 
 #[derive(serde::Deserialize)]
-struct BuildRequest {
-    repo: String,
-    lane: String,
-    #[serde(rename = "ref")]
-    reference: Option<String>,
-}
-
-/// Starts a build-app run, as `builds build-app` (runs.rs). 400 for a
-/// request that names no such thing, 409 for a lane that is already building,
-/// 500 for a build that could not be started.
-fn build_app(stream: &mut TcpStream, model: &Model, body: &[u8]) -> std::io::Result<()> {
-    use super::runs::StartError;
-    let request: BuildRequest = match serde_json::from_slice(body) {
-        Ok(request) => request,
-        Err(error) => {
-            let message =
-                serde_json::json!({ "error": format!("the request: {error}") }).to_string();
-            return respond(
-                stream,
-                "400 Bad Request",
-                "application/json",
-                message.as_bytes(),
-            );
-        }
-    };
-    match model
-        .runs
-        .start_build(&request.repo, &request.lane, request.reference.as_deref())
-    {
-        Ok(()) => respond(stream, "200 OK", "application/json", b"{}"),
-        Err(error) => {
-            let status = match error {
-                StartError::Invalid(_) => "400 Bad Request",
-                StartError::Busy(_) => "409 Conflict",
-                StartError::Failed(_) => "500 Internal Server Error",
-            };
-            respond(
-                stream,
-                status,
-                "application/json",
-                serde_json::json!({ "error": error.message() })
-                    .to_string()
-                    .as_bytes(),
-            )
-        }
-    }
-}
-
-#[derive(serde::Deserialize)]
-struct QueueRequest {
-    action: String,
-    repo: String,
-    pid: i32,
-}
-
-/// Moves a waiter or takes over for it, as the commands do, then reads the
-/// processes so the pages see the new queue.
-fn queue_action(model: &Model, body: &[u8]) -> crate::fail::Result<()> {
-    let request: QueueRequest = match serde_json::from_slice(body) {
-        Ok(request) => request,
-        Err(error) => crate::fail!("the request: {error}"),
-    };
-    match request.action.as_str() {
-        "top" => crate::queue::top(&model.places, &request.repo, request.pid)?,
-        "takeover" => {
-            crate::queue::takeover(&model.places, &request.repo, Some(request.pid), None)?
-        }
-        other => crate::fail!("no action {other:?}"),
-    }
-    model.refresh_processes()
-}
-
-#[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct EffectRequest {
     project: String,
@@ -936,7 +832,7 @@ fn json_error_body(message: &str) -> String {
     serde_json::json!({ "error": message }).to_string()
 }
 
-/// Sends the dashboard's state, lists and hook figures until the page goes.
+/// Sends the dashboard's state and lists until the page goes.
 /// The daemon samples processes more often while the page watches.
 fn events(mut stream: TcpStream, model: &dyn Pages) -> std::io::Result<()> {
     write!(
@@ -948,7 +844,6 @@ fn events(mut stream: TcpStream, model: &dyn Pages) -> std::io::Result<()> {
         let mut seen = 0;
         // The lists last sent: another `Arc` means they changed.
         let mut sent_lists: Option<Arc<String>> = None;
-        let mut sent_hooks: Option<Arc<String>> = None;
         loop {
             let started = Instant::now();
             match model.state() {
@@ -975,7 +870,6 @@ fn events(mut stream: TcpStream, model: &dyn Pages) -> std::io::Result<()> {
                     )?;
                 }
             }
-            send_if_changed(&mut stream, "hooks", model.hooks(), &mut sent_hooks)?;
             stream.flush()?;
             if let Some(left) = EVENT_GAP.checked_sub(started.elapsed()) {
                 std::thread::sleep(left);

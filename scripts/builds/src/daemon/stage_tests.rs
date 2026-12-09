@@ -66,29 +66,11 @@ fn designs() -> Value {
     })
 }
 
-/// The hooks of one project that holds app builds.
-fn hooks() -> Value {
-    json!({ "projects": [{
-        "project": "demo",
-        "app_builds": { "window_seconds": 100, "repos": [{
-            "repo": "demo",
-            "lanes": [{
-                "lane": "mac", "runs": 1, "median_wait_ms": 3, "waits_ms": [3],
-                "steps": [{
-                    "name": "build", "kind": "step", "ran": 1, "median_ms": 4,
-                    "slowest_ms": 4, "total_ms": 4,
-                }],
-            }],
-        }] },
-    }] })
-}
-
 fn answers() -> Value {
     json!({
         "now": 1_700_000_100,
         "state": state(),
         "lists": { "projects": [] },
-        "hooks": hooks(),
         "designs": designs(),
     })
 }
@@ -162,9 +144,9 @@ fn the_staged_event_stream_sends_the_fixtures_answers_and_stays_open() {
     let mut stream = request(port, "GET", "/events");
     let mut text = String::new();
     let mut buffer = [0u8; 4096];
-    // Reads until all three events came. A stream that ended first reads 0
+    // Reads until both events came. A stream that ended first reads 0
     // bytes, and a stream that sends nothing fails on the 10 s timeout.
-    while !["event: state\n", "event: lists\n", "event: hooks\n"]
+    while !["event: state\n", "event: lists\n"]
         .iter()
         .all(|event| text.contains(event))
     {
@@ -220,7 +202,7 @@ fn the_stage_gives_the_address_of_the_page_the_fixture_answers() {
 fn a_staged_page_answers_no_post() {
     let scratch = Scratch::new("stage-post");
     let port = staged(&fixture(&scratch, answers()));
-    assert_eq!(answer(port, "POST", "/api/queue").0, 405);
+    assert_eq!(answer(port, "POST", "/api/question-effect").0, 405);
     assert_eq!(answer(port, "POST", "/designs/demo/publish").0, 405);
 }
 
@@ -252,7 +234,6 @@ fn a_fixture_of_the_wrong_shape_fails_to_load() {
     assert!(error.contains("web.demo.page.json"), "{error}");
     for (answer, value) in [
         ("lists", json!({ "projects": "none" })),
-        ("hooks", json!({ "rows": [] })),
         ("designs", json!({ "project": "demo" })),
     ] {
         let mut wrong = answers();
@@ -273,15 +254,7 @@ fn a_fixture_of_the_wrong_shape_fails_to_load() {
 #[test]
 fn a_fixture_with_the_wrong_shape_inside_a_section_fails_to_load() {
     let scratch = Scratch::new("stage-sections");
-    let wrong: [(&str, Value); 11] = [
-        (
-            "/hooks/projects/0/app_builds/repos/0/lanes/0/runs",
-            json!("one"),
-        ),
-        (
-            "/hooks/projects/0/app_builds/repos/0/lanes/0/steps/0/ran",
-            json!(null),
-        ),
+    let wrong: [(&str, Value); 9] = [
         ("/designs/pages/0/boards/0/w", json!("wide")),
         ("/designs/pages/0/headings/0/boards", json!("A")),
         ("/designs/system/styles/0/css", json!(1)),
@@ -307,10 +280,6 @@ fn a_fixture_with_the_wrong_shape_inside_a_section_fails_to_load() {
         ("/designs/publish", json!({ "error": "no canvas" })),
         ("/designs/colors", json!({ "error": "unreadable" })),
         ("/designs/scratch", json!({ "error": "no worktrees" })),
-        (
-            "/hooks/projects/0/app_builds",
-            json!({ "error": "no database" }),
-        ),
     ] {
         let mut stage = answers();
         *stage.pointer_mut(place).expect(place) = value;

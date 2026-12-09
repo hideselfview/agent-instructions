@@ -8,7 +8,7 @@
 //! ended.
 //!
 //! Whatever process reads the dialog first calls `reconcile`: the build whose
-//! step the dialog holds (`Held::take_window`, once a minute) and the
+//! step the dialog holds (app_job.rs `AppJob::hold_display`, once a minute) and the
 //! dashboard's daemon (daemon/model.rs, with each reading of the hosts). The
 //! stack holds all the state a call needs except when it last notified,
 //! which the file `host-dialog-notices.json` in builds' caches folder keeps.
@@ -39,10 +39,10 @@ const BY: &str = "builds";
 pub struct HeldBuild {
     pub host: String,
     pub repo: String,
-    /// The lane's word (`mac`).
+    /// The app's word (`mac`).
     pub lane: String,
-    /// The app checkout (side-N) that runs the build.
-    pub checkout: String,
+    /// The tree the build runs in (app_job.rs `AppJob::tree`).
+    pub tree: String,
     pub step: String,
     /// The worktree the build is for, whose running item waits on the
     /// question; None when builds does not know it.
@@ -50,11 +50,11 @@ pub struct HeldBuild {
 }
 
 impl HeldBuild {
-    /// `the mac app build of bae on checkout side-3, step test`.
+    /// `the mac app build of bae in side-3, step test`.
     fn words(&self) -> String {
         format!(
-            "the {} app build of {} on checkout {}, step {}",
-            self.lane, self.repo, self.checkout, self.step
+            "the {} app build of {} in {}, step {}",
+            self.lane, self.repo, self.tree, self.step
         )
     }
 }
@@ -407,29 +407,22 @@ pub fn reconcile(
     Ok(())
 }
 
-/// The steps that health's locks show a host holds for a dialog, each with
-/// the worktree of the build that runs it, found by the checkout the build
-/// started from.
-pub fn held_in(health: &crate::health::Health) -> Vec<HeldBuild> {
-    crate::host_display::held_steps(&health.locks)
-        .filter(|(_, _, wait)| !dialogs_of(&wait.reasons).is_empty())
-        .map(|(lock, step, wait)| HeldBuild {
-            host: wait.host.clone(),
-            repo: lock.repo.clone(),
-            lane: lock.lane.word().to_string(),
-            checkout: lock.checkout.clone(),
-            step: step.name.clone(),
-            worktree: lock
-                .holder
-                .as_ref()
-                .and_then(|holder| holder.started_from.as_deref())
-                .and_then(|from| {
-                    health
-                        .worktrees
-                        .iter()
-                        .find(|tree| tree.checkout == from)
-                        .map(|tree| tree.path.clone())
-                }),
+/// The steps of the apps' builds that run now (app_jobs.rs) that a host
+/// holds for a dialog.
+pub fn held_in(running: &[crate::app_jobs::Running]) -> Vec<HeldBuild> {
+    running
+        .iter()
+        .filter_map(|build| {
+            let step = build.step.as_ref()?;
+            let wait = step.waits.as_ref()?;
+            (!dialogs_of(&wait.reasons).is_empty()).then(|| HeldBuild {
+                host: wait.host.clone(),
+                repo: build.repo.clone(),
+                lane: build.lane.word().to_string(),
+                tree: build.tree.clone(),
+                step: step.name.clone(),
+                worktree: build.worktree.clone(),
+            })
         })
         .collect()
 }

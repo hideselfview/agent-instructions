@@ -15,29 +15,26 @@
 //!   host: an Xcode that cannot start, and UI tests that time out turning on
 //!   automation mode (host.rs `Refused`).
 //!
-//! Before each window step of the mac lane, the lane reads the host once
-//! (`read`) and holds the step while the reading gives a reason
+//! Before each window step of a Mac app's build, the build reads the host
+//! once (`read`) and holds the step while the reading gives a reason
 //! (`hold`), this Mac included, and leaves for another host that can run the
-//! step (`Held::hold_display`); `builds web picture` holds its drawing the
-//! same way (web_picture.rs). The step itself holds a display
+//! step (app_job.rs `AppJob::hold_display`); `builds web picture` holds its
+//! drawing the same way (web_picture.rs). The step itself holds a display
 //! assertion on the host while it runs (app_remote.rs `keeping_display_on`),
 //! so the display does not sleep during it. A build that draws window scenes
-//! also reads each host before it takes a checkout, and takes a host that can
-//! draw when one can (lock.rs). Every host's scan runs the same script
-//! (host_scan.rs). While a host holds a step, the lane records the hold
-//! beside its lock (`Wait`, holder_run.rs), and the dashboard shows each
-//! reason that holds a step, with how long it has waited.
+//! also reads each host before it picks one, and picks a host that can draw
+//! when one can (app_place.rs). Every host's scan runs the same script
+//! (host_scan.rs). While a host holds a step, the build records the hold
+//! (`Wait`, app_jobs.rs), which the dashboard's daemon reads to name the
+//! builds a dialog holds (host_dialog.rs).
 
 use std::ops::ControlFlow;
 
 use serde::{Deserialize, Serialize};
 
 use crate::fail::{Fail, Result};
-use crate::health::LockHealth;
-use crate::holder_run::StepTime;
 use crate::host::{Host, Ssh, Terminal, answer_value, command_at, output_at, place};
 use crate::host_hold::Hold;
-use crate::lock::Ran;
 
 /// The apps that show macOS's system alerts: notifications that ask for an
 /// answer, password prompts and the alerts of the Finder's services, such as
@@ -601,11 +598,10 @@ done"#
 }
 
 /// Blocks until <host>'s display reading differs from <seen>
-/// (`wait_script`); stops early, with `Ran::Stopped`, when a takeover stops
-/// the build, and with `Ran::Finished` when an install wakes the lane
-/// (lock.rs `wait_for_display`).
-pub fn wait(ssh: &Ssh, host: &Host, seen: &Reading) -> Result<Ran> {
-    crate::lock::wait_for_display(
+/// (`wait_script`); stops early when an install wakes the build
+/// (group_run.rs `wait_for_display`).
+pub fn wait(ssh: &Ssh, host: &Host, seen: &Reading) -> Result<()> {
+    crate::group_run::wait_for_display(
         command_at(ssh, host, &wait_script(POLL_SECONDS, seen), Terminal::None)?,
         "waiting for the display to change",
     )
@@ -616,25 +612,21 @@ pub fn wait(ssh: &Ssh, host: &Host, seen: &Reading) -> Result<Ran> {
 pub enum Outcome {
     /// The host shows windows.
     Shows,
-    /// The build lets this host's checkout go: another host can run the
-    /// step, or an install waits for the build's lane. The hold announced
-    /// why.
+    /// The build leaves this host: another host can run the step. The hold
+    /// announced why.
     Leaves,
-    /// A takeover stopped the build.
-    Stopped,
 }
 
 /// What a hold asks, once a reading gives reasons, to know whether the build
-/// lets its host's checkout go: in words, why, or None when it stays.
+/// leaves its host: in words, why, or None when it stays.
 pub type Leave<'a> = &'a dyn Fn() -> std::result::Result<Option<String>, String>;
 
 /// Holds a step while <read> gives <host> a reason it cannot show the
 /// step's windows, and returns `Shows` once it gives none. Between readings
 /// it blocks in <wait>, which returns when the host's display changed or a
-/// signal ended the waiter (the next reading says what holds), and returns
-/// `Stopped` as soon as <wait> says a takeover stopped the build. Each
+/// signal ended the waiter (the next reading says what holds). Each
 /// reading that gives reasons first asks <leave>, which says in words why
-/// the build lets its checkout go when it does, such as when another host can
+/// the build leaves its host when it does, such as when another host can
 /// run the step now: the hold then ends with `Leaves` (<announce> gets the
 /// words), and <watch> sees no reading of a host the build leaves. <watch> gets the reasons of each other
 /// reading, the one that ends the hold included, and its failure fails the
@@ -649,10 +641,10 @@ pub fn wait_until_ready_or_leave(
     watch: &dyn Fn(&[WaitReason]) -> Result<()>,
     announce: &dyn Fn(&str),
     record: &dyn Fn(Option<Hold<Wait>>) -> Result<()>,
-    wait: &dyn Fn() -> Result<Ran>,
+    wait: &dyn Fn() -> Result<()>,
 ) -> Result<Outcome> {
     let name = &host.name;
-    let ended = crate::host_hold::hold_until_ready(
+    crate::host_hold::hold_until_ready(
         &format!("{}'s display", place(name)),
         &|| {
             let reasons = read().map_err(Fail::Message)?;
@@ -690,12 +682,11 @@ pub fn wait_until_ready_or_leave(
                     "the wait for {}'s display was killed (exit {WAITER_KILLED}); reading the display again",
                     place(name)
                 ));
-                Ok(Ran::Finished)
+                Ok(())
             }
             ended => ended,
         },
-    )?;
-    Ok(ended.unwrap_or(Outcome::Stopped))
+    )
 }
 
 /// `wait_until_ready_or_leave` with <host>'s own display: holds a step while
@@ -766,15 +757,6 @@ pub fn fix(name: &str, reason: &WaitReason) -> (String, Option<String>) {
             None,
         ),
     }
-}
-
-/// Each step of a build that holds one of <locks> that a host holds, with
-/// the lock and what holds the step.
-pub fn held_steps(locks: &[LockHealth]) -> impl Iterator<Item = (&LockHealth, &StepTime, &Wait)> {
-    locks.iter().filter_map(|lock| {
-        let step = lock.holder.as_ref()?.run.as_ref()?.step.as_ref()?;
-        Some((lock, step, step.waits.as_ref()?))
-    })
 }
 
 #[cfg(test)]

@@ -29,16 +29,17 @@
 //!   installed builds in its place.
 //! - Every other command takes a connection use while each store connection
 //!   it opens is open. Its writes are each one short transaction, so a
-//!   command such as `builds cargo test` holds no use while it builds. An
-//!   app build's lane is such a command, and runs under its app build's
-//!   use, so no install moves a store while it runs.
+//!   command such as `builds cargo test` holds no use while it builds. The
+//!   process that builds one app of an app build is such a command, and
+//!   runs under its app build's use, so no install moves a store while it
+//!   runs.
 //!
 //! A command that reads the files that builds processes write for each
-//! other (the core ledger and the hosts file, the `.run` and lock files of
-//! the app lanes) also holds a state use for its life (`enter_state`). An
-//! app build and a `builds lock` hold an app build's use instead, for their
-//! whole lives, their waits in the queue included (`enter_app_build`), and
-//! an app build's lanes run under its use.
+//! other (the core ledger, the hosts file and the records of the apps'
+//! builds) also holds a state use for its life (`enter_state`). An app build
+//! and the person's `builds build-app` hold an app build's use instead, for
+//! their whole lives (`enter_app_build`), and the processes that build an
+//! app build's apps run under its use.
 //!
 //! Install first takes the install lock, which it holds until its program
 //! is on PATH, so a second install waits for it, and no install moves a
@@ -71,18 +72,17 @@
 //! (`wait_for_app_builds`), since an app build can run for an hour.
 //! Meanwhile every command, a new app build included, starts and runs on the
 //! earlier builds, stores and format, and every app build that started
-//! before, running or queued, ends on them; the waiter waits for a new app
-//! build too, and closes the app builds gate only once it finds none left.
-//! An app build whose lane holds a step because its host cannot show
-//! windows waits for a person, not for its own work: the waiter wakes each
-//! app build (`LANES_WAKE`) and says that it waits (`waits_for_app_builds`),
-//! and a held lane then ends and lets its checkout go (lock.rs
-//! `Held::hold_display`). Once
+//! before ends on them; the waiter waits for a new app build too, and closes
+//! the app builds gate only once it finds none left. An app build that holds
+//! a step because its host cannot show windows waits for a person, not for
+//! its own work: the waiter wakes each app build (`APPS_WAKE`) and says that
+//! it waits (`waits_for_app_builds`), and a held build then ends (app_job.rs
+//! `AppJob::hold_display`). Once
 //! no app build of the earlier builds is left, the waiter runs the install:
 //! it closes the commands gate as any install does, then, when it changes
 //! `FORMAT`, the state gate, before the connections gate, and waits for
 //! every state use. One that keeps every store's schema and `FORMAT` waits
-//! for no app build, so an ordinary install waits for no lane or job. A command that waited at the state gate or the app builds
+//! for no app build, so an ordinary install waits for no app build or job. A command that waited at the state gate or the app builds
 //! gate runs the installed builds in its place when the format changed
 //! meanwhile, and a command that passes an open gate fails when the stamp
 //! differs from its program's `FORMAT`, so no process reads a stored file in
@@ -122,13 +122,11 @@ pub const VARIABLE: &str = "BUILDS_USE";
 pub const STATE_VARIABLE: &str = "BUILDS_STATE_USE";
 
 /// The format of the state that builds processes write for each other: the
-/// shapes of the core ledger's records, the hosts file, the `.run` and lock
-/// files of the app lanes, the lanes' sets of app checkouts and the other
-/// files a running builds reads that another builds process writes. A change
+/// shapes of the core ledger's records, the hosts file, the records of the
+/// apps' builds (app_jobs.rs) and the other files a running builds reads that
+/// another builds process writes. A change
 /// of any raises it, and `builds install` then waits for every state use
-/// before it moves them. Format 10 records a checkout's disk booking in its
-/// line of the lane's set (lane_size.rs `move_format_9_bookings`), and format
-/// 11 gives each record of the core ledger no count of its tools' cores
+/// before it moves them. Format 11 gives each record of the core ledger no count of its tools' cores
 /// apart from its cores, format 12 adds to each reservation whether its
 /// job runs the person's way and which of its job's processes gave its cores
 /// back while they wait for another job (reservations.rs `lend`), and format
@@ -136,10 +134,13 @@ pub const STATE_VARIABLE: &str = "BUILDS_STATE_USE";
 /// its hosts (reservations.rs `Look`), format 14 takes from each
 /// reservation the mark that said a person's job had suspended it, and
 /// format 15 takes the cores and memory out of the ledger's records, the
-/// lanes' queue tickets and the owned waits, since each host's token pool
-/// hands out its cores (token_pool.rs), and takes the booking's words out of
-/// the live rule's file (reservations.rs `drop_booking_words`).
-pub const FORMAT: u32 = 15;
+/// queue tickets, since each host's token pool hands out its cores
+/// (token_pool.rs), and takes the booking's words out of the live rule's
+/// file. Format 16 runs each app's build in a worktree, with no app
+/// checkouts, lanes or queue: it takes the checkout counts out of the live
+/// rule's file and deletes each repo's sets of app checkouts, their removal
+/// and owner records, locks and queues (install.rs `move_to_format_16`).
+pub const FORMAT: u32 = 16;
 
 /// Runs the program at this program's path with this process's arguments in
 /// its place; returns only when it cannot, with the error that says why.
@@ -242,9 +243,9 @@ enum Kind {
     /// A command's life, for a command that reads the stored state
     /// (`FORMAT`). Install waits for it only when it changes `FORMAT`.
     State,
-    /// An app build's or a `builds lock`'s hold of the stored state, from its
-    /// start to its end, its waits in the queue included; an app build's
-    /// lanes run under it. An install that changes `FORMAT` waits for these
+    /// An app build's or a `builds build-app`'s hold of the stored state,
+    /// from its start to its end; the processes that build its apps run
+    /// under it. An install that changes `FORMAT` waits for these
     /// first, with only their gate closed (`wait_for_app_builds`), since an
     /// app build can run for an hour. Its files keep the names `lanes`, which
     /// every builds that reads the gates looks for.
@@ -459,8 +460,8 @@ pub fn enter_for_life(
 }
 
 /// How a command that reads the stored state entered it: a command with a
-/// state use (`enter_state`), or an app build or `builds lock` with an app
-/// build's use (`enter_app_build`).
+/// state use (`enter_state`), or an app build with an app build's use
+/// (`enter_app_build`).
 #[derive(Debug)]
 pub enum StateEntry {
     /// It holds a use of its own.
@@ -539,8 +540,8 @@ fn state_use_of(places: &Places, pids: &[i32]) -> Result<Option<i32>> {
 }
 
 /// Passes the app builds gate and takes a use for the life of the app build
-/// or `builds lock` <what> of process <pid>, started at the local time
-/// <since>: its lanes, its waits in the queue and its steps run under it.
+/// <what> of process <pid>, started at the local time <since>: the processes
+/// of its apps, their waits for their turns and their steps run under it.
 /// When the gate was closed, an install that changes the format waited for
 /// the app builds of the earlier builds and moved the state meanwhile, so
 /// the command runs the installed builds in its place (`RunAgain`): it has
@@ -877,9 +878,10 @@ pub fn hand_to_installed(
 
 /// Whether an install that moves a store or the state waits for the app
 /// builds of the earlier builds (`wait_for_app_builds`): its waiter waits, or
-/// has closed the app builds gate to move them. A lane that holds a step for
-/// windows ends when it does (lock.rs `Held::hold_display`): only the person
-/// ends that hold, and the install must not wait for the person.
+/// has closed the app builds gate to move them. An app build that holds a
+/// step for windows ends when it does (app_job.rs `AppJob::hold_display`):
+/// only the person ends that hold, and the install must not wait for the
+/// person.
 pub fn waits_for_app_builds(places: &Places) -> Result<bool> {
     Ok(gate_closed(&Kind::Lane.gate(places))? || gate_closed(&app_builds_waited_for(places))?)
 }
@@ -892,20 +894,21 @@ fn app_builds_waited_for(places: &Places) -> PathBuf {
 
 /// The signal an install that moves a store or the state sends each app build that
 /// holds a use once it has closed the app builds gate (`wake_app_build`).
-/// The app build passes it on to its lanes (app_build.rs `run_lanes`), and a
-/// lane that waits for a host's display reads the gate at once (lock.rs
-/// `wake_for_install`). Its default action is to do nothing, so a process of
-/// an earlier builds, which has no handler for it, goes on as it was.
-pub const LANES_WAKE: libc::c_int = libc::SIGURG;
+/// The app build passes it on to the processes that build its apps
+/// (app_build.rs `run_lanes`), and one that waits for a host's display reads
+/// the gate at once (group_run.rs `wake_for_install`). Its default action is
+/// to do nothing, so a process of an earlier builds, which has no handler for
+/// it, goes on as it was.
+pub const APPS_WAKE: libc::c_int = libc::SIGURG;
 
-/// Sends <pid>, an app build or `builds lock` that holds a use,
-/// `LANES_WAKE`. A process that ended meanwhile needs no wake.
+/// Sends <pid>, an app build or `builds build-app` that holds a use,
+/// `APPS_WAKE`. A process that ended meanwhile needs no wake.
 pub fn wake_app_build(pid: i32) {
-    if unsafe { libc::kill(pid, LANES_WAKE) } != 0 {
+    if unsafe { libc::kill(pid, APPS_WAKE) } != 0 {
         let error = std::io::Error::last_os_error();
         if error.raw_os_error() != Some(libc::ESRCH) {
             crate::output::note(format!(
-                "could not wake app build process {pid} to read the app builds gate: {error}; a lane of it that waits for a host's display reads the gate at its next reading of the display"
+                "could not wake app build process {pid} to read the app builds gate: {error}; an app of it whose build waits for a host's display reads the gate at its next reading of the display"
             ));
         }
     }
@@ -1179,14 +1182,15 @@ pub enum Stores {
 
 impl crate::command::Command {
     /// Whether the command reads the stored state (`FORMAT`) that builds
-    /// processes write for each other: the core ledger and the hosts file, the
-    /// `.run` and lock files of the app lanes. It holds a state use for its
+    /// processes write for each other: the core ledger, the hosts file and the
+    /// records of the apps' builds. It holds a state use for its
     /// life. A diagnostic that reads it (`health`, `status`, `du`) holds
     /// none, so it can show what an install waits for, and fails on a state
     /// of another format (`require_this_format`). An app build reads it too,
     /// though its command does not say so, and holds an app build's use in
-    /// place of a state use (main.rs `enter_stores`), as does `builds lock`;
-    /// an app build's lanes run under its use.
+    /// place of a state use (main.rs `enter_stores`), as does `builds
+    /// build-app`; the processes that build an app build's apps run under
+    /// its use.
     pub fn reads_state(self) -> bool {
         use crate::command::Command::*;
         use crate::command::*;
@@ -1200,12 +1204,9 @@ impl crate::command::Command {
             Cargo
                 | Run
                 | Lake
-                | Lock
                 | Pause
                 | Resume
                 | BuildApp
-                | Queue
-                | Takeover
                 | Setup
                 | New
                 | Retire
@@ -1213,8 +1214,6 @@ impl crate::command::Command {
                 | Discard
                 | Prune
                 | Cleanup
-                | AppClone
-                | AppCheckout(_)
                 | Host(_)
                 | Remote(remote::Run | remote::Step)
         )
@@ -1262,12 +1261,8 @@ impl crate::command::Command {
             | Run
             | AppBuild(app_build::Build | app_build::LandingCoverage | app_build::DropShots)
             | BuildApp
-            | Lock
             | Pause
             | Resume
-            | Queue
-            | Takeover
-            | AppClone
             | Prune
             | Cleanup
             | Du
@@ -1285,7 +1280,6 @@ impl crate::command::Command {
                 | shots::Picture
                 | shots::CheckProgram,
             )
-            | AppCheckout(app_checkout::Add | app_checkout::Remove | app_checkout::Reset)
             | Host(
                 host::Add
                 | host::Setup

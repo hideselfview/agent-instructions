@@ -96,7 +96,7 @@ impl Demo {
             "setup: {}",
             String::from_utf8_lossy(&output.stderr)
         );
-        // The commands that set up app checkouts read this Mac's Xcode.
+        // The commands that set up worktrees read this Mac's Xcode.
         stand_in::xcode(&common::system(&dir));
         Demo {
             dir,
@@ -244,14 +244,12 @@ impl Demo {
         assert!(added.success(), "git worktree add {name}");
     }
 
-    /// Adds the worktree <name>, sets up its build root and makes it the mac
-    /// app checkout.
-    fn add_app_checkout(&self, name: &str) {
+    /// Adds the worktree <name> and sets up its build root.
+    fn add_set_up_worktree(&self, name: &str) {
         self.add_worktree(name);
         let top = self.dir.join("demo-worktrees").join(name);
         let top = path(&top).to_string();
         self.run(&["setup", &top]);
-        self.run(&["app-checkout", "mac", &top]);
     }
 
     fn status_json(&self, folders: bool) -> Value {
@@ -814,48 +812,6 @@ fn a_hook_of_many_checks_prints_few_lines() {
     within_the_most_lines(run);
 }
 
-/// Run from a folder in no checkout, each form of app-checkout that changes a
-/// checkout on this Mac tells the dashboard of that checkout's build root, and
-/// adding one measures the root.
-#[test]
-fn app_checkout_reports_the_build_root_of_the_checkout_it_changes() {
-    let demo = Demo::new("appco");
-    demo.add_worktree("xcode-1");
-    let top = path(&demo.dir.join("demo-worktrees/xcode-1")).to_string();
-    let root = demo.volume().join("demo/xcode-1");
-    let dashboard = StandInDashboard::listen(&demo.volume());
-    let told_after = |args: &[&str]| {
-        let output = demo
-            .builds()
-            .current_dir(&demo.dir)
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "builds {args:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        dashboard.told()
-    };
-
-    told_after(&["app-checkout", "mac", &top]);
-    let record = demo.volume().join(".builds-daemon/sizes/demo/xcode-1.json");
-    assert!(record.is_file(), "adding the checkout measured no sizes");
-    for args in [
-        // The lane holds it already, so nothing sets it up again.
-        &["app-checkout", "mac", &top][..],
-        &["app-checkout", "reset", "demo", "xcode-1"],
-        &["app-checkout", "remove", "mac", &top],
-    ] {
-        let told = told_after(args);
-        assert!(
-            told.contains(&root),
-            "after {args:?} the dashboard was told of {told:?}"
-        );
-    }
-}
-
 /// new copies a warm checkout's build output into the worktree it hands out;
 /// the sizes it then records and tells the dashboard of count the copy.
 #[test]
@@ -1209,16 +1165,15 @@ fn the_daemon_serves_the_state_and_the_events_and_derives_each_worktrees_state()
     // The hold went with the claim, and the commits wait to land again.
     states("ready-to-land", "working");
 
-    // A checkout added while the daemon runs shows too. An app checkout has no
-    // card, so no state. Its name sorts after the side worktrees'.
+    // A checkout added while the daemon runs shows too.
     let mut events = Events::watch(port);
-    demo.add_app_checkout("xcode-1");
-    events.state_where("the added app checkout", |state| {
+    demo.add_set_up_worktree("xcode-1");
+    events.state_where("the added worktree", |state| {
         state["repos"][0]["checkouts"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|c| c["name"] == "xcode-1" && c["app_checkout"] == true && c["state"].is_null())
+            .any(|c| c["name"] == "xcode-1")
     });
     drop(events);
 

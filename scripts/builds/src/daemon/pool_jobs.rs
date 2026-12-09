@@ -72,7 +72,7 @@ pub struct PoolPage {
 #[derive(Serialize, Deserialize)]
 pub struct JobRow {
     pub host: String,
-    /// The worktree or app checkout the job is for; empty when its words
+    /// The worktree or tree the job is for; empty when its words
     /// name none.
     pub agent: String,
     /// The command or step, with no path.

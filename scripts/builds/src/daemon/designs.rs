@@ -61,10 +61,9 @@ const CONTENTS: &str = include_str!("designs_contents.js");
 /// The dashboard's colors and fonts, which its page and the Designs page
 /// share.
 pub const PALETTE: &str = include_str!("palette.css");
-/// The dashboard's buttons and modal form, which its page and the Designs
-/// page share.
+/// The Designs page's buttons and modal form.
 pub const CONTROLS: &str = include_str!("controls.css");
-/// The buttons and other controls both pages build the same way.
+/// The buttons and other controls the Designs page builds.
 pub const CONTROLS_JS: &str = include_str!("controls.js");
 
 /// Is <text> a full commit id, as the Designs page names the commit its

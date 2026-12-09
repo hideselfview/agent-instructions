@@ -1,11 +1,10 @@
-//! The loop that holds a build for a host until the host is ready: the mac
-//! lane's wait for a host that cannot show windows (host_display.rs) and the
-//! wait for Chrome to start (host_chrome.rs) both run it.
+//! The loop that holds a build for a host until the host is ready: the wait
+//! of a Mac app's build for a host that cannot show windows (host_display.rs)
+//! and the wait for Chrome to start (host_chrome.rs) both run it.
 
 use std::ops::ControlFlow;
 
 use crate::fail::Result;
-use crate::lock::Ran;
 
 /// What holds a build, and when the hold began, seconds since 1970.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,8 +14,7 @@ pub struct Hold<T> {
 }
 
 /// Holds the build until <held> says the host is ready, and returns what
-/// <held> gave with that; returns None as soon as <wait> says a takeover
-/// stopped the build. <held> says `Continue(what holds the build)` while the
+/// <held> gave with that. <held> says `Continue(what holds the build)` while the
 /// host is not ready, and `Break` when it is. Each `Continue` that differs
 /// from the last gives <announce> the words <words> makes of it and <record>
 /// it with the time the hold began, and <wait> blocks before each next
@@ -30,11 +28,11 @@ pub fn hold_until_ready<T: PartialEq, R>(
     announce: &dyn Fn(&str),
     record: &dyn Fn(Option<Hold<&T>>) -> Result<()>,
     over: &dyn Fn(&R) -> Option<String>,
-    wait: &dyn Fn() -> Result<Ran>,
-) -> Result<Option<R>> {
+    wait: &dyn Fn() -> Result<()>,
+) -> Result<R> {
     let mut said: Option<(T, i64)> = None;
     loop {
-        crate::lock::refuse_when_stopped(&format!("waited for {doing}"))?;
+        crate::group_run::refuse_when_stopped(&format!("waited for {doing}"))?;
         match held()? {
             ControlFlow::Break(ready) => {
                 if said.is_some() {
@@ -43,7 +41,7 @@ pub fn hold_until_ready<T: PartialEq, R>(
                     }
                     record(None)?;
                 }
-                return Ok(Some(ready));
+                return Ok(ready);
             }
             ControlFlow::Continue(holds) => {
                 let since = said
@@ -57,9 +55,7 @@ pub fn hold_until_ready<T: PartialEq, R>(
                     }))?;
                 }
                 said = Some((holds, since));
-                if wait()? == Ran::Stopped {
-                    return Ok(None);
-                }
+                wait()?;
             }
         }
     }

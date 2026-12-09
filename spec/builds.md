@@ -273,7 +273,7 @@ The spec uses these words:
   prints one line why. The prune keeps the store under 16 GiB and deletes the
   stored files least recently used first, which stops future sharing and frees
   no blocks a clone still uses.
-- Files that an app step writes in its checkout's build folders share disk
+- Files that an app step writes in its worktree's build folders share disk
   blocks through the same store. Xcode writes each compile its cache answers as
   a new file, SwiftPM unpacks each package's binary artifacts into every
   checkout, and Gradle unpacks each task its build cache answers, so each
@@ -368,11 +368,11 @@ The spec uses these words:
     takes for its own upkeep.
   - A job whose commands run on another host joins that host's pool there,
     through `builds token-pool join`, as the job it is, with its start.
-  - The person's own build (`builds build-app`, which the dashboard's Build item
-    runs) of each app runs as the step of `.app-build` whose command is the
-    build's: it reserves the things that step uses as the person's own job and
-    joins the pool, and its command gets the host's cores in `BUILDS_CORES` and
-    the job's pipe; builds refuses a build that no step names.
+  - The person's own build (`builds build-app`) of each app runs as the step of
+    `.app-build` whose command is the build's: it reserves the things that step
+    uses as the person's own job and joins the pool, and its command gets the
+    host's cores in `BUILDS_CORES` and the job's pipe; builds refuses a build
+    that no step names.
   - A cargo run reserves its place only once it can compile: it first takes a
     lock on its checkout's build folder, which it keeps until cargo reports it
     has compiled, so a run that waits for another run's compile in the same
@@ -385,7 +385,7 @@ The spec uses these words:
   their lock; jobs hold every simulator device the job may use there; a job
   ahead of it in line waits there for a thing the job uses too; or a process
   outside builds' records holds a lock the job needs. The job's record in the
-  ledger carries the reasons of its latest look, which the dashboard shows.
+  ledger carries the reasons of its latest look.
 - builds records why each build compiled. For each `builds cargo` run of
   `build`, `check`, `clippy`, `doc`, `rustc`, `rustdoc`, `test` or `bench` whose
   stderr passes through builds (a run whose stderr is a terminal prints its
@@ -577,19 +577,17 @@ The spec uses these words:
     average.
 - Live builds runs under one rule, named by the first line of the file
   `live-rule` beside the lists' folder, or by the default name when the file
-  does not exist:
-  `devices-1+checkouts-mac-2+checkouts-ios-2+checkouts-android-2`. Each
-  operation, such as taking an app checkout, reserving a step's place or a
-  simulator round, reads the file when its ask starts, and a job keeps the rule
-  its ask read while it waits; an edit applies to the next ask. A word sets one
-  setting: the simulator devices each host that keeps devices keeps booted,
-  which its jobs use (`devices-N`; `builds simulator devices <count>` writes
-  it); and how many app checkouts a lane of a platform has
-  (`checkouts-<platform>-N`). A file that names no rule fails every job that
-  reads it, naming the file. `before-2026-12-08` names the rule builds ran under
-  before 2026-12-08. The install that took the booking of cores and memory out
-  of builds' state took the words of its settings out of the file too, and kept
-  the file's other words and lines.
+  does not exist: `devices-1`. Each operation, such as placing an app build,
+  reserving a step's place or a simulator round, reads the file when its ask
+  starts, and a job keeps the rule its ask read while it waits; an edit applies
+  to the next ask. A word sets one setting: the simulator devices each host that
+  keeps devices keeps booted, which its jobs use (`devices-N`;
+  `builds simulator devices <count>` writes it). A file that names no rule fails
+  every job that reads it, naming the file. `before-2026-12-08` names the rule
+  builds ran under before 2026-12-08. The installs that took the booking of
+  cores and memory, and the counts of app checkouts, out of builds' state took
+  the words of those settings out of the file too, and kept the file's other
+  words and lines.
 - A step of an app build and a `builds cargo` run of its own install the
   checkout's toolchain, run its prepare programs and put its tools in place
   before they reserve their place, so they hold no place and no core token while
@@ -622,11 +620,11 @@ The spec uses these words:
   its things and which jobs wait for it.
 - A host's record says whether it keeps simulator devices
   (`builds host simulators <name> keep|none`); this Mac always keeps them. A
-  step in the simulator of an app checkout on a host that keeps none runs on
-  this Mac, in a copy of the checkout at the same commit: builds copies there
+  step in the simulator of an app build on a host that keeps none runs on this
+  Mac, in a copy of the host's worktree at the same commit: builds copies there
   the folders that the repo's `.app-build` names in its `built` lines, sending
   only the files that changed, and brings the step's results back as from a step
-  on the host. The checkout's build steps still run on its host, and the builds
+  on the host. The worktree's build steps still run on its host, and the builds
   daemon shuts down each device on that host that no job holds.
 - `builds pause --why TEXT` holds every new job and `builds resume` ends the
   hold. While builds is paused, each cargo run, app build step and other job,
@@ -664,10 +662,9 @@ The spec uses these words:
 - A step leaves the devices it booted booted, and its Gradle daemon and Kotlin
   daemon running. The next step that leases a booted device skips the boot, and
   a step leases a booted device before any other. Each round, the builds daemon
-  keeps the Gradle and Kotlin daemons up while an app build that runs or waits
-  in a lane's queue will use them, on the host of the checkout it holds or,
-  while it waits, on each host of a checkout it may take, and stops them once no
-  build will use them and no step holds or waits for them, with no idle timer.
+  keeps the Gradle and Kotlin daemons up while an app build that runs will use
+  them, on the host of the tree it runs in, and stops them once no build will
+  use them and no step holds or waits for them, with no idle timer.
 - builds keeps exactly the number of simulator devices booted that the person
   sets, one unless they change it, and never boots or shuts one down on its own
   account: no wait, idle time or load changes the number.
@@ -685,8 +682,8 @@ The spec uses these words:
   now and the steps that wait for one now and that the host can take. When the
   daemon cannot boot or shut one down, the dashboard's top bar names the host
   and shows the error until a later round succeeds. When it cannot read the
-  hosts or the lanes' builds, it changes nothing, and the top bar shows that
-  error for every host until a later round reads them.
+  hosts or the app builds' records, it changes nothing, and the top bar shows
+  that error for every host until a later round reads them.
 - builds logs every create, boot, shutdown and delete of its simulator devices
   on each host, with what asked for it: builds, with the job and the reason, or
   another process. Another process, such as xcodebuild, which shuts a device
@@ -728,79 +725,46 @@ The spec uses these words:
   input covers, as its declared dependency files say, fails, so a key never
   leaves out a file the outputs depend on. The prune holds the store under 16 GB
   on each host, deleting the least recently used keys first.
-- A lane has at most the checkouts its rule counts for its platform
-  (`checkouts-mac-N`, `checkouts-ios-N`, `checkouts-android-N`), the agents' own
-  included; a build that runs only on this Mac counts only the checkouts on this
-  Mac. The live rule counts 2 for each lane; the person raised android from 1 to
-  2 on 2026-12-08, once this Mac's build volume had about 109 GiB free. The
-  first counts came from this Mac's disk: on 2026-12-08 its build volume had 40
-  GiB free against the removal target of 50 GiB (floor 30 plus margin 20), with
-  its 6 checkouts of bae taking 165.0 GiB (android 28.4, ios 22.3 and 21.6, mac
-  29.4, 32.0 and 31.3). Counting each lane at its largest checkout, 2 mac
-  checkouts take 64.0 GiB, 2 ios take 44.6 and 1 android takes 28.4, 137.0 GiB
-  in all, which leaves 40 + 165.0 - 137.0 = 68.0 GiB free, 18.0 GiB above the
-  target. A mac checkout has grown to 42 GiB; if both did, the 2 take 84 GiB,
-  157.0 GiB in all, and 48.0 GiB stay free, 2.0 GiB under the target, where the
-  prune would remove a checkout that no build used in the last 24 hours and
-  never a lane's last. A rule that counts more checkouts, such as one more for
-  the mac lane (about 32 GiB), takes the volume under the target at once, so the
-  disk decides the counts the search may try.
-- Where an app build runs. The iOS lane's builds, and a build with a step that
+- An app build is a job of the Mac it runs on, like any other job: each step
+  asks the Mac's record for the things it uses, and the step's processes take
+  their cores from the Mac's token pool as the job
+  `<repo>'s <tree>, step <step>`, which the dashboard's Jobs table shows with
+  the agent of the worktree the build is for. A build runs one process for each
+  app it builds (mac, ios, android, web), at the same time, and each runs in a
+  tree of its own.
+- The tree of an app's build. On this Mac, it is the worktree the build was run
+  from when that worktree is a side worktree of the repo, on the commit the
+  build builds, with no change git sees: the steps build into its own build
+  folders on the build volume, and builds never switches it or changes its
+  files. Otherwise, and for the runs of the merge base that a branch's shots
+  compare with, it is this Mac's job worktree of that checkout
+  (`remote-<name>`), which builds checks the commit out in. On the other Mac, it
+  is that Mac's job worktree of the checkout at the same commit, which builds
+  sets up as for any job sent there: the Mac's `builds setup` makes and links
+  the worktree's build folders before any step runs.
+- Two apps of one build whose steps write one folder (a `.build-dirs` folder
+  whose `lane` field names both, such as BaeKit/Frameworks for mac and ios) take
+  turns in a worktree that builds never switches; apps that share no folder
+  build at the same time. A folder that cargo builds into (host `target`) names
+  no app, and cargo's own lock orders the builds that share it.
+- Where an app build runs. The iOS app's builds, and a build with a step that
   stays on this Mac (a `here` line of `.app-build`, such as the signed Mac app),
-  run only on this Mac, in a checkout on this Mac that builds hands to no agent,
-  and builds adds such checkouts on this Mac alone: the M1 has 16 GB and keeps
-  no simulators. The other builds (Android steps, and Mac test and shots steps)
-  may run on either Mac. Such a build goes to a Mac where its first step starts
-  now (the things it uses are free there), that has a free app checkout of the
-  lane and can show windows, and among those to the Mac whose token pool has the
-  most free tokens, less the tokens that hungry jobs there wait for; a Mac whose
-  memory pressure is not normal comes last, and a tie goes to this Mac.
-- App builds run in app checkouts that builds hands to no agent. For a build
-  that may run on either Mac, builds adds app checkouts while builds wait, on
-  the build host with the most free disk left above the removal target, of the
-  hosts with disk room for the checkout (below). This Mac takes a checkout only
-  when no host can. No count of the checkouts a host keeps stops it from taking
-  one, since a checkout that no build uses takes only disk. A build that joins a
-  lane's queue and must wait looks for room at once, and looks again whenever a
-  job's things free up or a cleanup ends, so a lane adds a checkout when that
-  room appears while builds wait, not only when a build joins. Only the look at
-  joining runs the cleanup for this Mac's disk. builds adds a checkout on a host
-  only when the host's free disk, less the size the new checkout grows to and
-  less the size of each checkout that builds added there and in which no build's
-  build steps have finished yet, stays at or above the removal target, the floor
-  plus its 20 GiB margin. A checkout's size is the most that a grown checkout of
-  its lane on this Mac took when builds last measured it. builds records a
-  checkout it adds and the checkout's booking in one write, so a failed add
-  leaves neither and no checkout that builds added goes unbooked. Several adds
-  in the same minute count each other's checkouts, and each checkout's record
-  says what free disk it saw, what the checkouts that had not grown yet booked
-  of it, and what the add left above the target. builds removes a checkout only
-  when its host's free disk is under that same target, or this Mac's disk lacks
-  a new checkout's room, the one no build used for longest first and none that a
-  build used in the last 24 hours, keeping each lane's last, so builds never
-  removes a checkout at the next reading of the disk after it added it. When no
-  host can take a checkout and this Mac lacks the disk for one, the build runs
-  the cleanup until this Mac has the checkout's room, waits for it, and adds the
-  checkout here. A build in a lane with no checkout adds one. Both Macs take
-  builds at once, and neither waits for the other to fill: a build runs on a Mac
-  where its first step starts now (the things the step uses are free there and
-  no job ahead waits there for one of them), the Mac that the token pools rank
-  first. Each agent keeps one app checkout per lane on each Mac it builds on, so
-  each Mac keeps its build output, its later builds there are incremental, and
-  they wait in no queue. On the first such Mac, the build runs in the agent's
-  free checkout, or when the agent has no checkout there, in a free checkout
-  that no waiting build needs, which the agent keeps beside its others; when
-  that Mac has neither, the build tries the next such Mac. When none has one,
-  the build waits in the agent's checkout on a Mac where its first step starts,
-  for its other build there, and when the step starts on no Mac, in the agent's
-  first checkout in that order. A new app checkout starts at once from a clone
-  of the lane's warmest checkout on its host that no build uses, or cold when
-  every one is building.
-- Nobody edits in an app checkout. A build of a dirty app checkout fails, and so
-  does a build whose steps change a file of the commit it builds. git never
-  counts a link that builds makes to a build folder or a tool as a change, at
-  any commit, so a build folder that main adds fails no build of an older
-  branch.
+  run only on this Mac: the M1 has 16 GB and keeps no simulators. The other
+  builds (Android steps, and Mac test and shots steps) may run on either Mac.
+  Such a build goes to a Mac where its first step starts now (the things it uses
+  are free there and no job ahead waits there for one of them), that can show
+  its windows and has the floor plus 20 GiB free, and among those to the Mac
+  whose token pool has the most free tokens, less the tokens that hungry jobs
+  there wait for; a Mac whose memory pressure is not normal comes last, and a
+  tie goes to this Mac. A Mac that fails the build for a reason that is not the
+  code, or that holds a window step another Mac can run now, loses the build to
+  the other Mac.
+- A build whose steps change a file of the commit it builds, or add one that no
+  ignore rule covers, fails and names the files; in a job worktree builds also
+  puts the worktree back on its commit, and in the worktree it was run from
+  builds leaves the files as they are. git never counts a link that builds makes
+  to a build folder or a tool as a change, at any commit, so a build folder that
+  main adds fails no build of an older branch.
 - builds records, for each step of an app build, the host it ran on, its wall
   time, and the CPU time and the most physical memory (footprint) of every
   process the step starts, which it reads each second: the step's own processes,
@@ -817,9 +781,9 @@ The spec uses these words:
   Swift Testing, nextest and JUnit runs shows no test beginning, so only the
   quiet limit stops a hung test of those): builds samples the step's processes,
   kills the step's process group, names the test, and fails the build, so a test
-  that waits on something that never comes does not hold the lane until the
-  step's quiet limit. A step that prints nothing for its limit is stopped the
-  same way, with the sample.
+  that waits on something that never comes does not hold its host's tokens until
+  the step's quiet limit. A step that prints nothing for its limit is stopped
+  the same way, with the sample.
 - A Mac shots scene that waits on something that never comes fails within 90
   seconds, and its failure names the scene and what it waited for, and the run
   goes on to the next scene.
@@ -836,10 +800,8 @@ The spec uses these words:
 - A build that waits for a host to show the windows of a step (its screen is
   locked, a system dialog covers the apps, its lid is closed with no display, or
   Automation Mode asks it for a password) leaves that host when another host can
-  show windows and has a free checkout of the lane and room. It frees its
-  checkout and runs its steps again in a checkout on the other host, its agent's
-  checkout there or a free one of the pool, and a build in the lane's line keeps
-  its place there.
+  show windows and has room for the step, and runs its steps again in a job
+  worktree on the other host.
 - While no other host can run a step that a host cannot (for the reasons above),
   or while Chrome cannot start on the build's host, builds holds the step and
   says why. For a system dialog, builds also notifies the person on this Mac
@@ -1121,31 +1083,22 @@ The spec uses these words:
   under the other when it has not; a Needs attention box, closed until the
   person opens it, with the count of its rows, that lists leftover work and each
   held or kept worktree; the jobs table; under a Worktrees heading, each repo's
-  lanes and worktrees; and the lists. The jobs table is one table with a row for
-  each job joined to a host's token pool and each job that waits in the ledger
-  for a host, each project's rows together and oldest first within it: the
-  project (the one a worktree's claim names, else the one project that holds the
-  job's repo, else other, and other for a worktree whose lists the dashboard
-  cannot choose), the host, the agent (the worktree or app checkout), the job
-  (the command or step, with no path), the cores its processes hold, its status
-  (running, or waiting when it holds no core and wants one) and how long it
-  waited (so far while it waits, else before its first core); the Jobs heading's
-  row draws each host's cores as one cell per core, filled for each core a job
-  holds, with the count held of the total. A lane card names the title of the
-  item, worktree and branch of the build that holds a checkout and says whether
-  its step runs or waits, and a list names every job of the ledger, those that
-  wait first, with the same fields, the host it runs on, and for a waiting job
-  how long it has waited and what it waits for on each host that can take it. A
-  waiting job's record in the ledger carries, for each of its hosts, the reason
-  its latest look found (as for the reasons above); the job rewrites the record
-  when one of these changes, and leaves it as it is after a look that changes
-  none. The dashboard names each host's reason: "waits 4m for the windows on
-  m1", and for the other reasons "for the Gradle lock", "for a simulator
-  device", "behind a job ahead of it", "for a lock outside builds" and "until
-  builds resumes". When the reasons differ by host, it names each host's: "waits
-  4m: m1 for a simulator device, local for the windows". A job that has not
-  looked yet reads "waits 0m for its first look at m1 or local". Its buttons
-  that change state work only from this Mac.
+  worktrees; and the lists. The jobs table is one table with a row for each job
+  joined to a host's token pool and each job that waits in the ledger for a
+  host, each project's rows together and oldest first within it: the project
+  (the one a worktree's claim names, else the one project that holds the job's
+  repo, else other, and other for a worktree whose lists the dashboard cannot
+  choose), the host, the agent (the worktree), the job (the command or step,
+  with no path), the cores its processes hold, its status (running, or waiting
+  when it holds no core and wants one) and how long it waited (so far while it
+  waits, else before its first core); the Jobs heading's row draws each host's
+  cores as one cell per core, filled for each core a job holds, with the count
+  held of the total. Every app build shows in the jobs table, one row for each
+  step that runs or waits. A waiting job's record in the ledger carries, for
+  each of its hosts, the reason its latest look found (as for the reasons
+  above); the job rewrites the record when one of these changes, and leaves it
+  as it is after a look that changes none. The dashboard's buttons that change
+  state work only from this Mac.
 
 ## Shared compile cache
 
@@ -1195,21 +1148,17 @@ The spec uses these words:
   idle build folders and caches, never the main checkout's builds. Under the
   hard floor of 10 GiB, builds refuses to start a build rather than let it run
   out of space halfway.
-- Each build folder of an app checkout stays within the cap its `.build-dirs`
-  line gives across every build that runs in it. Once a build has checked out
-  the commit it builds, before its first step, builds takes each folder's cap
+- Each build folder of a worktree stays within the cap its `.build-dirs` line
+  gives across the app builds that run in it. Once an app build has the worktree
+  on the commit it builds, before its first step, builds takes each folder's cap
   from that commit's `.build-dirs`, books the most that one of the last 10
-  builds grew each folder, leaving out a build that refilled a folder builds had
-  emptied, and when the folder and that growth pass the cap, builds deletes the
-  build copies in it that no build used for longest until they fit, or the
-  folder whole when those are not enough.
-- Once a build has checked out its commit, builds also deletes, in each folder,
-  every build copy that none of the checkout's last 10 builds used, whether or
-  not the folder is over its cap, and nothing before the checkout has recorded
-  10 builds.
-- A worktree that is no app checkout has no builds to count, so each kind of
-  `builds cargo` run in it keeps its own record of its last 10 runs: a kind is
-  cargo's subcommand (`check`, `clippy`, `test`, `doc`, `build`, `bench`, `run`,
+  room-makings saw the folder grow since the one before, leaving out a growth
+  that refilled a folder builds had emptied, and when the folder and that growth
+  pass the cap, builds deletes the build copies in it that no build used for
+  longest until they fit, or the folder whole when those are not enough.
+- Each kind of `builds cargo` run in a worktree, an app build's own runs
+  included, keeps its own record of its last 10 runs: a kind is cargo's
+  subcommand (`check`, `clippy`, `test`, `doc`, `build`, `bench`, `run`,
   `rustc`, `rustdoc`) or `nextest` with its own subcommand (`nextest run`,
   `nextest list`). `install` and `mutants` runs are no kind. Each run marks the
   units it used with its kind and the time. After each such run, builds deletes,
@@ -1221,9 +1170,6 @@ The spec uses these words:
   but deletes nothing, and says so. While another `builds cargo` run holds the
   worktree's build guard, builds deletes nothing, says so, and leaves the copies
   to a later run. A run that fails or is stopped counts as a run.
-- builds removes no app checkout that a build used in the last 24 hours to reach
-  the free-space target, since a removed checkout starts cold. Under the target
-  with only such checkouts left to remove, builds warns and goes on.
 - Disk is never a question for the person: under the floor, the coordinator
   starts no new work until builds frees room.
 
@@ -1231,9 +1177,9 @@ The spec uses these words:
 
 - A landing in agent-instructions installs builds from the main checkout's
   committed HEAD, on this Mac and every host.
-- An install never stops or restarts an app build, running or queued, except a
-  lane that a host holds because it cannot show windows (below): each other one
-  ends on the builds it started with.
+- An install never stops or restarts an app build, except one that a host holds
+  because it cannot show windows (below): each other one ends on the builds it
+  started with.
 - Each builds service that the service manager runs, the token pool and the
   cleanup, runs a copy of builds in a folder named for what it runs:
   `~/.local/lib/builds-services/token-pool/<the pool's code>/builds` and
@@ -1259,28 +1205,26 @@ The spec uses these words:
 - An install that moves the stored state, or changes a store in another way (it
   renames, drops or retypes what the earlier builds reads or writes), returns at
   once and leaves the earlier builds on PATH, so a landing never waits for it.
-  Its waiter waits until no app build, `builds build-app` or `builds lock` of
-  the earlier builds runs or waits in a queue; meanwhile an app build that
-  starts runs on the earlier builds, the waiter waits for it too, and every hook
-  run, review, landing and other command starts and runs on the earlier builds.
-  Once no app build is left, the waiter closes the app builds gate, so that an
-  app build that starts waits for the install, then runs the installed builds;
-  it waits for the hook runs, reviews and landings that would write the lists
-  with the earlier version, and those that start meanwhile wait for the install.
-  A later install that moves a store or the state replaces the earlier one, and
-  its waiter runs once the earlier waiter ends. When the waiter fails,
-  `builds land` says so until an install succeeds.
-- A lane that holds a step because its host cannot show windows waits for a
-  person, not for its own work, so an install never waits for it: the waiter
-  wakes its app build, and the lane ends at once, lets its checkout go and asks
-  for the app build again, which runs on the earlier builds and ends again at
-  its next hold while the waiter waits, so the app build runs only once the host
+  Its waiter waits until no app build or `builds build-app` of the earlier
+  builds runs; meanwhile an app build that starts runs on the earlier builds,
+  the waiter waits for it too, and every hook run, review, landing and other
+  command starts and runs on the earlier builds. Once no app build is left, the
+  waiter closes the app builds gate, so that an app build that starts waits for
+  the install, then runs the installed builds; it waits for the hook runs,
+  reviews and landings that would write the lists with the earlier version, and
+  those that start meanwhile wait for the install. A later install that moves a
+  store or the state replaces the earlier one, and its waiter runs once the
+  earlier waiter ends. When the waiter fails, `builds land` says so until an
+  install succeeds.
+- An app build that holds a step because its host cannot show windows waits for
+  a person, not for its own work, so an install never waits for it: the waiter
+  wakes the app build, which ends at once and says to run it again once the host
   shows windows or the install ends.
 - One format stamp covers the state that builds processes write for each other:
-  the core ledger, the hosts file, the app lanes' run and lock files, and every
+  the core ledger, the hosts file, the records of the apps' builds, and every
   other file a running builds reads that another builds process writes. Each
   process that reads that state holds a use of the install gate for its whole
-  life; an app build holds one for its lanes and its waits in a queue, and a
+  life; an app build holds one for the processes that build its apps, and a
   builds command that an app build's step runs, such as its `builds cargo`, runs
   under that use and never waits for an install that waits for the app build,
   even when a script cleared its environment. When an install changes the

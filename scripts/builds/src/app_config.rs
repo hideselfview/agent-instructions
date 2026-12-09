@@ -1,5 +1,5 @@
-//! A repo's `.app-build`: what only the repo knows about building its apps in
-//! its app checkout, one field per line. `builds build-app` (build_app.rs)
+//! A repo's `.app-build`: what only the repo knows about building its apps,
+//! one field per line. `builds build-app` (build_app.rs)
 //! reads a platform's lines, `builds app-build` (app_build.rs) the `step`
 //! lines:
 //!
@@ -39,17 +39,17 @@
 //! Every line whose keyword starts with `shots-` holds a screenshot
 //! setting for the shots checker that `builds shots` runs, which reads
 //! those lines itself (scripts/shots/src/settings.rs): this parser skips them.
-//! A `results <lane> <path>...` line names folders of the lane's app checkout
-//! (relative to it) that a run of tests or screenshots writes and agents read:
-//! when the lane's checkout is on another host (app_remote.rs), a run of
-//! `--test` or `--shots` copies them back to this Mac after it ends, passed
-//! or failed. A lane may have several such lines.
+//! A `results <app> <path>...` line names folders of the tree (relative to
+//! it) that an app's run of tests or screenshots writes and agents read: when
+//! the app's build runs on another Mac (app_remote.rs), a run of `--test` or
+//! `--shots` copies them back to this Mac after it ends, passed or failed. An
+//! app may have several such lines.
 //!
-//! A `built <lane> <path>...` line names folders of the lane's app checkout
-//! that its build steps write and its steps in the simulator read (bae's
-//! built app and tests). When the checkout is on a host that keeps no
-//! simulator devices (host.rs `keeps_simulators`), those steps run on this
-//! Mac in a copy of the checkout at the same commit, and builds first copies
+//! A `built <app> <path>...` line names folders of the tree that an app's
+//! build steps write and its steps in the simulator read (bae's built app and
+//! tests). When the build runs on a Mac that keeps no simulator devices
+//! (host.rs `keeps_simulators`), those steps run on this Mac in a copy of the
+//! tree at the same commit, and builds first copies
 //! these folders there from the host, sending only the files that changed
 //! (app_build.rs `DeviceCopy`). A lane may have several such lines.
 //!
@@ -59,17 +59,17 @@
 //! the tests whose name has that part their own time. A test or step past its
 //! time fails the step that ran it (test_times.rs).
 //!
-//! Each step and each test line has a place, the app checkouts it may run in
-//! (`lock::Where`): any of the lane's, unless a line says otherwise. A `here
-//! <step>...` line names steps that run only in an app checkout on this Mac,
+//! Each step and each test line has a place, the Macs it may run on
+//! (`app_place::Where`): any Mac that takes app builds, unless a line says
+//! otherwise. A `here <step>...` line names steps that run only on this Mac,
 //! never on a host (app_remote.rs): the signed macOS app for the person, whose
 //! signing identity only this Mac has. An `opens-windows <lane>[:<program>]...`
 //! line names test lines whose runs open windows (bae's UI tests). A `shots`
 //! line that passes `--windows` opens windows too, with no `opens-windows`
 //! line, but only a run whose prefix starts a scene shown in its window
 //! (shots_declared.rs). Each run that opens windows holds its host's window
-//! lock while it runs (window_lock.rs), on this Mac as on a host. A lane's build takes a checkout
-//! where all its steps may run.
+//! lock while it runs (window_lock.rs), on this Mac as on a host. An app's build
+//! goes to a Mac where all its steps may run.
 //!
 //! A `simulator <app> <device type id>` line names the device type
 //! (`com.apple.CoreSimulator.SimDeviceType.iPhone-17`) of the iOS simulator
@@ -112,8 +112,8 @@
 //! names the folders that declare the lane's tests, to find the lane of a
 //! test class.
 //!
-//! A step belongs to a lane (`mac` or `android`, lane.rs), named first: the
-//! lane's app checkout and lock are where it runs.
+//! A step belongs to an app (`mac` or `android`, lane.rs), named first: it
+//! runs in that app's build.
 //!
 //! A step may go `DEFAULT_STEP_LIMIT`, or the time a `limit <step>
 //! <duration>` line gives it (`90s`, `30m`, `2h`), without printing a line.
@@ -123,20 +123,17 @@
 //! its limit grows with its work, so a whole lane's run is not cut off at the
 //! limit of a run of one screen's shots, and a run that hangs still is.
 
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::Duration;
 
-use crate::app_lock_guard::CheckoutLock;
+use crate::app_place::Where;
 use crate::fail;
-use crate::fail::{Context, Result};
+use crate::fail::Result;
+use crate::group_run::{Keep, Within};
 use crate::lane::Lane;
-use crate::lock::{self, Where, Within};
-use crate::places::Places;
-use crate::process::Detached;
 use boards::app_build::Apps;
-use boards::{git, git_stdout, git_text};
+use boards::{git, git_text};
 
 pub const CONFIG: &str = ".app-build";
 
@@ -736,10 +733,9 @@ pub fn parse_scene_count(said: &str) -> Result<usize> {
 }
 
 /// The number of scenes <count> prints when it runs in the checkout <top>.
-pub fn count_scenes(top: &Path, count: &[String], checkout: CheckoutLock<'_>) -> Result<usize> {
-    let said = checkout.run(start_of(top, count)?, |command| {
-        crate::host::output_of(command, &count.join(" ")).map_err(crate::fail::Fail::Message)
-    })?;
+pub fn count_scenes(top: &Path, count: &[String]) -> Result<usize> {
+    let said = crate::host::output_of(start_of(top, count)?, &count.join(" "))
+        .map_err(crate::fail::Fail::Message)?;
     parse_scene_count(&said)
 }
 
@@ -1284,15 +1280,10 @@ pub fn run_git(top: &Path, args: &[&str]) -> Result<String> {
     })
 }
 
-/// Runs git in a reserved app checkout, with a separate index when requested.
-pub fn checkout_git(
-    top: &Path,
-    index: Option<&str>,
-    args: &[&str],
-    checkout: CheckoutLock<'_>,
-) -> Result<String> {
-    git_args(top, index, args, |command, what| {
-        checkout.run(command, |mut command| Ok(git_text(&mut command, what)?))
+/// Runs git in the tree <top>, with the index file <index> when given.
+pub fn git_in(top: &Path, index: Option<&str>, args: &[&str]) -> Result<String> {
+    git_args(top, index, args, |mut command, what| {
+        Ok(git_text(&mut command, what)?)
     })
 }
 
@@ -1315,10 +1306,6 @@ pub fn resolve(top: &Path, rev: &str) -> Result<String> {
     resolve_with(rev, |args| run_git(top, args))
 }
 
-pub fn resolve_checkout(top: &Path, rev: &str, checkout: CheckoutLock<'_>) -> Result<String> {
-    resolve_with(rev, |args| checkout_git(top, None, args, checkout))
-}
-
 fn resolve_with(rev: &str, git: impl FnOnce(&[&str]) -> Result<String>) -> Result<String> {
     Ok(
         git(&["rev-parse", "--verify", &format!("{rev}^{{commit}}")])?
@@ -1327,113 +1314,19 @@ fn resolve_with(rev: &str, git: impl FnOnce(&[&str]) -> Result<String>) -> Resul
     )
 }
 
-/// Detaches the app checkout <top> at <commit> (`force`: over local changes),
-/// so that the tree is the old commit's or the new one's however the build
-/// that asks is stopped. `git checkout` writes the files first and moves HEAD
-/// last, so a checkout killed in between leaves the new commit's files under
-/// the old HEAD, a tree every later build refuses as dirty. So builds
-/// detaches git (process.rs), in a session of its own, with the stopping signals blocked (a Ctrl-C or a
-/// SIGTERM to the build's group, a takeover's SIGUSR2) and SIGPIPE ignored (the
-/// build may be gone when git writes). The checkout lock guard waits for git
-/// and holds the checkout even if the build driver dies. Only SIGKILL stops
-/// git, and `builds app-checkout reset`
-/// puts a checkout that was killed that way right.
-pub fn switch_to(top: &Path, commit: &str, force: bool, lock: CheckoutLock<'_>) -> Result<()> {
-    let mut args = vec!["checkout", "-q", "--detach"];
-    if force {
-        args.push("--force");
-    }
-    args.push(commit);
-    git_args(top, None, &args, |mut command, what| {
-        unsafe {
-            command.pre_exec(|| {
-                let mut stopping = std::mem::zeroed::<libc::sigset_t>();
-                libc::sigemptyset(&mut stopping);
-                for signal in [
-                    libc::SIGTERM,
-                    libc::SIGINT,
-                    libc::SIGHUP,
-                    libc::SIGQUIT,
-                    libc::SIGUSR1,
-                    libc::SIGUSR2,
-                ] {
-                    libc::sigaddset(&mut stopping, signal);
-                }
-                libc::sigprocmask(libc::SIG_BLOCK, &stopping, std::ptr::null_mut());
-                libc::signal(libc::SIGPIPE, libc::SIG_IGN);
-                Ok(())
-            });
-        }
-        lock.run(command, |mut command| {
-            command
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped());
-            let purpose = format!("check out {commit} in {}", top.display());
-            let output = Detached::start(lock.volume(), &mut command, &purpose)?
-                .wait_with_output()
-                .context(|| format!("running git to {what}"))?;
-            Ok(git_stdout(output, what)?)
-        })
-    })
-    .map(|_| ())
+/// Checks <commit> out in the job worktree <top> over whatever the steps of
+/// an earlier build left there, and deletes the files git neither tracks nor
+/// ignores. A switch cut short leaves the worktree half switched, which the
+/// next build's switch or claim (remote.rs `claim_script`) replaces whole.
+pub fn switch_to(top: &Path, commit: &str) -> Result<()> {
+    run_git(top, &["checkout", "-q", "--detach", "--force", commit])?;
+    run_git(top, &["clean", "-q", "-f", "-d"]).map(|_| ())
 }
 
-/// Fails when the checkout <top> has a git `index.lock` that no process has
-/// open: git left it when it was killed, and every git command that writes
-/// the index refuses until someone deletes it. The build holds the checkout's
-/// lock, so no other build's git runs there. It deletes nothing, since a git
-/// of the person's may have made the file a moment ago. <system>'s lsof says
-/// whether a process has it open.
-fn fail_on_unheld_index_lock(
-    top: &Path,
-    system: &crate::system::System,
-    lock: CheckoutLock<'_>,
-) -> Result<()> {
-    let path = checkout_git(top, None, &["rev-parse", "--git-path", "index.lock"], lock)?;
-    let path = top.join(path.trim());
-    if !path.exists() {
-        return Ok(());
-    }
-    if !crate::evict::held_by_a_process(system, &path)? {
-        fail!(
-            "the app checkout's git lock {} exists and no process holds it: a git that was killed left it, and git refuses to write the checkout's index until it is deleted (delete it when no git of yours runs there)",
-            path.display()
-        );
-    }
-    Ok(())
-}
-
-/// A commit an app checkout was switched to, and the `.app-build` it holds.
+/// A commit a tree was switched to, and the `.app-build` it holds.
 pub struct CheckedOut {
     pub sha: String,
     pub config: Config,
-}
-
-/// Switches the app checkout <top>, which must be clean, to the commit that
-/// <commit> names after a fetch, and reads that commit's `.app-build`.
-/// <system>'s lsof finds a git lock that no process holds.
-pub fn check_out(
-    top: &Path,
-    system: &crate::system::System,
-    commit: &str,
-    lock: CheckoutLock<'_>,
-) -> Result<CheckedOut> {
-    fail_on_unheld_index_lock(top, system, lock)?;
-    let changes = checkout_git(top, None, &["status", "--porcelain"], lock)?;
-    if !changes.trim().is_empty() {
-        fail!(
-            "the app checkout has changes, so nothing was built (if a switch was cut short, `builds app-checkout reset <repo> <checkout>` clears it when every change is a commit's):\n{changes}"
-        );
-    }
-    checkout_git(top, None, &["fetch", "-q", "origin"], lock)?;
-    let sha = resolve_checkout(top, commit, lock)?;
-    switch_to(top, &sha, false, lock)?;
-    let file = top.join(CONFIG);
-    let config = parse_config(
-        &std::fs::read_to_string(&file).context(|| format!("reading {}", file.display()))?,
-    )?;
-    Ok(CheckedOut { sha, config })
 }
 
 /// The process that runs <command> in the checkout <top>.
@@ -1456,12 +1349,11 @@ fn start_of(top: &Path, command: &[String]) -> Result<Command> {
 pub fn run_command_with(
     top: &Path,
     command: &[String],
-    checkout: CheckoutLock<'_>,
     variables: &[(&'static str, String)],
 ) -> Result<Within> {
     let mut start = start_of(top, command)?;
     start.envs(variables.iter().map(|(name, value)| (*name, value)));
-    checkout.run_in_group(start, &command[0], None, lock::Keep::default())
+    crate::group_run::run_in_group_keeping(start, &command[0], None, Keep::default())
 }
 
 /// `run_command_with`, passing the command's output on as it arrives and keeping
@@ -1475,9 +1367,8 @@ pub fn run_command_keeping(
     top: &Path,
     command: &[String],
     limit: Option<Duration>,
-    keep: lock::Keep,
+    keep: Keep,
     xcode_settings: &Path,
-    checkout: CheckoutLock<'_>,
     variables: &[(&'static str, String)],
     programs: &Path,
 ) -> Result<Within> {
@@ -1485,16 +1376,7 @@ pub fn run_command_keeping(
     let mut start = start_of(top, &held)?;
     start.env(crate::xcode_cache::ENV, xcode_settings);
     start.envs(variables.iter().map(|(name, value)| (*name, value)));
-    checkout.run_in_group(start, &command[0], limit, keep)
-}
-
-/// The folder of <repo>'s app checkout <name>.
-pub fn app_checkout_top(places: &Places, repo: &str, name: &str) -> Result<PathBuf> {
-    let root = places.checkout_root(repo, name);
-    match crate::checkout::Root::named_top(&root)? {
-        Some(top) => Ok(top),
-        None => fail!("{} has no marker that names its checkout", root.display()),
-    }
+    crate::group_run::run_in_group_keeping(start, &command[0], limit, keep)
 }
 
 #[cfg(test)]

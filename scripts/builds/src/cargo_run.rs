@@ -217,8 +217,7 @@ pub fn builds_incrementally(checkout: &Checkout) -> bool {
 /// Every side worktree builds without incremental compilation. sccache
 /// refuses every incremental compile, so with it off sccache keeps each
 /// workspace crate a checkout built, and a build of the same sources in the
-/// same checkout, such as the app checkout, where agents take turns on their
-/// own branches, comes from the cache. sccache's key holds the folder cargo
+/// same checkout comes from the cache. sccache's key holds the folder cargo
 /// compiles in and CARGO_MANIFEST_DIR, which for a workspace crate are the
 /// checkout's, so no other checkout gets those entries. And the only
 /// incremental folders are those a repo's lint wrapper keeps for the crates
@@ -650,7 +649,7 @@ fn hook_check(env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Result<Option
 }
 
 /// The variable that names the project of the app build whose step runs
-/// cargo (app_build.rs `run_lanes`). An app checkout's claim names no
+/// cargo (app_build.rs `run_lanes`). A job worktree's claim names no
 /// project, and every word after `builds cargo` is cargo's, so in a repo two
 /// projects hold this names the project, as `--project` does for other
 /// commands: a worktree's claim outranks it.
@@ -1140,8 +1139,7 @@ fn run_here(
 
 /// Counts the run of cargo's <subcommand> that began at <started> in
 /// <checkout> and deletes the build copies no kind of run used lately
-/// (units/runs.rs), in a worktree that is no app checkout: an app checkout's
-/// builds delete them (units/room.rs). A failure is said on stderr and never
+/// (units/runs.rs). A failure is said on stderr and never
 /// changes how the run ended. A run whose recording did not mark every unit
 /// it used (<marked>) is counted but deletes nothing: a copy no kind marked
 /// is one no run used.
@@ -1157,18 +1155,13 @@ fn forget_unused_copies(
     if subcommand[0] == "install" {
         return;
     }
-    let done = checkout.app_lane(places).and_then(|lane| {
-        if lane.is_some() {
-            return Ok(None);
-        }
-        crate::units::runs::after_run(
-            places,
-            checkout,
-            &crate::units::runs::kind_key(subcommand),
-            started,
-            marked,
-        )
-    });
+    let done = crate::units::runs::after_run(
+        places,
+        checkout,
+        &crate::units::runs::kind_key(subcommand),
+        started,
+        marked,
+    );
     match done {
         Ok(Some(said)) => crate::output::note(said),
         Ok(None) => {}
@@ -1479,7 +1472,6 @@ fn run_mutants_here(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lane::Lane;
     use crate::testing::{Scratch, git, repo};
 
     /// builds adds its own format when the caller names none, takes the
@@ -1991,31 +1983,24 @@ mod tests {
     #[test]
     fn only_main_builds_incrementally() {
         let scratch = Scratch::new("cargo-role");
-        let places = scratch.places();
         let main = scratch.dir.join("demo");
         repo(&main, "target 1G\n");
-        for name in ["app-1", "side-2"] {
-            let side = scratch.dir.join("demo-worktrees").join(name);
-            git(
-                &main,
-                &[
-                    "worktree",
-                    "add",
-                    "-q",
-                    "--detach",
-                    &side.display().to_string(),
-                ],
-            );
-        }
-        let app = scratch.dir.join("demo-worktrees/app-1");
-        std::fs::create_dir_all(app.join("crate/src")).unwrap();
+        let side = scratch.dir.join("demo-worktrees/side-2");
+        git(
+            &main,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                &side.display().to_string(),
+            ],
+        );
+        std::fs::create_dir_all(side.join("crate/src")).unwrap();
         std::fs::create_dir_all(main.join("crate")).unwrap();
-        std::fs::create_dir_all(places.root.join("demo")).unwrap();
-        std::fs::write(places.app_checkouts_file("demo", Lane::MAC), "app-1\n").unwrap();
         let none: &[&str] = &[];
         let off: &[&str] = &["--config", "build.incremental=false"];
-        assert_eq!(role(&app), off, "the app checkout");
-        assert_eq!(role(&app.join("crate/src")), off);
+        assert_eq!(role(&side.join("crate/src")), off);
         assert_eq!(
             role(&scratch.dir.join("demo-worktrees/side-2")),
             off,

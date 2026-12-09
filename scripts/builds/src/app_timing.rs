@@ -1,14 +1,12 @@
-//! The record of every `builds app-build` run: each lane's run writes one row
-//! to `builds.sqlite` in the store of the project that records the build
+//! The record of every `builds app-build` run: each app's build writes one
+//! row to `builds.sqlite` in the store of the project that records the build
 //! (`recording_project`), with every step it started and every shots
 //! comparison it reused. What reads the runs of a repo reads the store of every
-//! project that holds it (`BuildRecords`). The dashboard reads the figures
-//! back; they are SQL rows and Rust medians over the last `WINDOW_SECONDS`,
-//! never stored.
+//! project that holds it (`BuildRecords`).
 //!
-//! A run records when it joined the lane's queue, how long it waited there
-//! before it took a checkout (a wait after a takeover included), the checkout,
-//! the ref and the claim of the worktree the caller ran in, how it ended
+//! A run records when it started, how long it took before its tree was ready
+//! (its placement, its tree and the commit gates), the tree, the ref and the
+//! claim of the worktree the caller ran in, how it ended
 //! (passed, failed, or stopped by a stop signal), and for each step its start,
 //! wall time and result, and what it used (app_build_step_usage.rs). It is
 //! written once, when the run ends, in one transaction. A write that fails
@@ -28,18 +26,12 @@ use crate::app_config::PickKind;
 use crate::clock::Moment;
 use crate::fail;
 use crate::fail::{Context, Result};
-use crate::hook_stats::median_of;
 use crate::lane::Lane;
 use crate::run_end::RunEnd;
 use crate::step_failure::StepFailure;
 
 use crate::branch_end::BranchEnd;
 use crate::db::Sql;
-
-/// The trailing time the dashboard's figures cover.
-pub const WINDOW_SECONDS: i64 = crate::hook_stats::DASHBOARD_WINDOW_SECONDS;
-/// How many of a lane's latest runs the wait figure draws a bar for.
-pub const WAITS_SHOWN: usize = 20;
 
 /// What kind of step a row is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,7 +69,6 @@ pub enum StepResult {
     Passed,
     Failed(StepFailure),
     TimedOut(StepFailure),
-    TakenOver,
     /// A stop signal (SIGTERM, SIGINT or SIGHUP) ended it.
     Stopped,
 }
@@ -88,7 +79,6 @@ impl StepResult {
             StepResult::Passed => "passed",
             StepResult::Failed(_) => "failed",
             StepResult::TimedOut(_) => "timed out",
-            StepResult::TakenOver => "taken over",
             StepResult::Stopped => "stopped",
         }
     }
@@ -106,7 +96,6 @@ impl StepResult {
             "passed" => StepResult::Passed,
             "failed" => StepResult::Failed(said()?),
             "timed out" => StepResult::TimedOut(said()?),
-            "taken over" => StepResult::TakenOver,
             "stopped" => StepResult::Stopped,
             other => fail!("a step ended {other:?}"),
         })
@@ -116,7 +105,7 @@ impl StepResult {
     pub fn failure(&self) -> Option<&StepFailure> {
         match self {
             StepResult::Failed(failure) | StepResult::TimedOut(failure) => Some(failure),
-            StepResult::Passed | StepResult::TakenOver | StepResult::Stopped => None,
+            StepResult::Passed | StepResult::Stopped => None,
         }
     }
 }
@@ -152,10 +141,12 @@ pub struct StepRecord {
 #[derive(Clone, Debug, PartialEq)]
 pub struct RunRecord {
     pub purpose: crate::app_build_purpose::Purpose,
-    /// When it joined the lane's queue, seconds since 1970.
+    /// When the app's build started, seconds since 1970.
     pub started_at: i64,
     pub repo: String,
     pub lane: Lane,
+    /// The worktree it built in: its name here, or `host:name` on another
+    /// Mac (app_job.rs `AppJob::tree`).
     pub checkout: String,
     pub built_ref: String,
     /// The commit the requested ref resolved to. Older records lack a target.
@@ -164,10 +155,11 @@ pub struct RunRecord {
     /// ended before it checked one out.
     pub built_commit: Option<BuiltCommit>,
     pub who: Option<String>,
+    /// The time from its start to its first step.
     pub wait_ms: u64,
     pub outcome: RunEnd,
-    /// The cores and load of the checkout's host when the run took the
-    /// checkout; None when the host did not answer.
+    /// The cores and load of the tree's host when the run took the
+    /// tree; None when the host did not answer.
     pub load: Option<crate::host::Load>,
     pub steps: Vec<StepRecord>,
 }
@@ -567,7 +559,7 @@ pub fn read_named_run(path: &Path) -> Result<RunRecord> {
 /// the steps that passed and the comparisons it reused.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PassedRun {
-    /// When it joined the lane's queue, seconds since 1970.
+    /// When the app's build started, seconds since 1970.
     pub started_at: i64,
     pub commit: BuiltCommit,
     pub steps: Vec<String>,
@@ -837,7 +829,7 @@ pub fn waits(conn: &Connection, since: i64, path: &Path) -> Result<Vec<crate::wa
     let mut waits = Vec::new();
     for (kind, sql) in [
         (
-            Kind::AppBuildQueue,
+            Kind::AppBuildWait,
             "SELECT started_at, wait_ms, cores, load FROM app_build_runs WHERE started_at >= ?1",
         ),
         (
@@ -865,67 +857,6 @@ pub fn waits(conn: &Connection, since: i64, path: &Path) -> Result<Vec<crate::wa
     Ok(waits)
 }
 
-/// One step's figures in one repo and lane.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct StepStats {
-    /// As the dashboard words it: `macos`, `Foo` for the test class `Foo`,
-    /// `mac.welcome.*` for the shot prefix `mac.welcome.`.
-    pub name: String,
-    pub kind: StepKind,
-    /// Passing runs in the window.
-    pub ran: u32,
-    pub median_ms: u64,
-    pub slowest_ms: u64,
-    /// The time the step took in all: its runs times its median.
-    pub total_ms: u64,
-}
-
-/// One app build lane's figures in one repo.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct LaneStats {
-    /// The app's name.
-    pub lane: String,
-    /// Runs in the window, whether they passed or not.
-    pub runs: u32,
-    /// The median time a run waited in the lane's queue.
-    pub median_wait_ms: u64,
-    /// The latest `WAITS_SHOWN` runs' waits, oldest first.
-    pub waits_ms: Vec<u64>,
-    /// The steps that passed, the one that took the most time in all first.
-    pub steps: Vec<StepStats>,
-}
-
-/// One repo's figures over the window.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RepoStats {
-    pub repo: String,
-    /// The lanes with a run in the window, mac first.
-    pub lanes: Vec<LaneStats>,
-}
-
-/// How the dashboard words a step recorded under <name>.
-fn step_word(name: &str, kind: StepKind) -> String {
-    let (pick, star) = match kind {
-        StepKind::Step => return name.to_string(),
-        StepKind::Test => (PickKind::Class, ""),
-        StepKind::Shots => (PickKind::Shots, "*"),
-    };
-    let bare = pick.argument_of_step(name).unwrap_or(name);
-    bare.split(' ')
-        .map(|word| {
-            if star.is_empty() || !word.ends_with('.') {
-                word.to_string()
-            } else {
-                format!("{word}{star}")
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 const RUN_END: &str = "COALESCE(
     (SELECT MAX(s.started_at + s.wall_ms / 1000) FROM app_build_steps s WHERE s.run_id = r.id),
     r.started_at + r.wait_ms / 1000)";
@@ -939,162 +870,6 @@ pub fn branch_ends(db: &Connection) -> Result<Vec<BranchEnd>> {
         .sql()?;
     let rows = statement.query_map([], BranchEnd::from_row).sql()?;
     rows.map(|row| row.sql()).collect()
-}
-
-/// The figures of each repo of <repos> with a run since <since> (seconds
-/// since 1970) in any of its databases, the paths given with it; the repos
-/// keep their order, and one with no such run is left out.
-pub fn stats(repos: &[RepoDatabases], since: i64) -> Result<Vec<RepoStats>> {
-    let mut found = Vec::new();
-    for RepoDatabases { repo, paths } in repos {
-        let mut open = Vec::new();
-        for path in paths {
-            if let Some(conn) = crate::db::open_reader(path)? {
-                open.push((conn, path.as_path()));
-            }
-        }
-        let stats = repo_stats(&open, repo, since)?;
-        if !stats.lanes.is_empty() {
-            found.push(stats);
-        }
-    }
-    Ok(found)
-}
-
-/// A repo and the databases that record its app builds: the store of each
-/// project that holds it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RepoDatabases {
-    pub repo: String,
-    pub paths: Vec<std::path::PathBuf>,
-}
-
-/// The rows <sql> selects with <params> from each of <open>, together.
-fn rows_of_each<T>(
-    open: &[(crate::db::Held, &Path)],
-    sql: &str,
-    params: impl rusqlite::Params + Copy,
-    row: impl Fn(&rusqlite::Row) -> rusqlite::Result<T>,
-) -> Result<Vec<T>> {
-    let mut rows = Vec::new();
-    for (conn, path) in open {
-        let what = || format!("reading {}", path.display());
-        let mut statement = conn.prepare(sql).context(what)?;
-        for found in statement.query_map(params, &row).context(what)? {
-            rows.push(found.context(what)?);
-        }
-    }
-    Ok(rows)
-}
-
-/// The name, kind and wall time of each passing step of repo ?1's lane ?2
-/// that started at or after ?3. CROSS JOIN keeps the runs the outer loop, each
-/// run's steps found by its key: the planner otherwise scans every step ever
-/// recorded through idx_app_build_steps_name.
-const STEP_TIMES_SQL: &str = "SELECT s.name, s.kind, s.wall_ms
-     FROM app_build_runs r CROSS JOIN app_build_steps s ON s.run_id = r.id
-     WHERE r.repo = ?1 AND r.lane = ?2 AND s.started_at >= ?3 AND s.result = 'passed'";
-
-fn repo_stats(open: &[(crate::db::Held, &Path)], repo: &str, since: i64) -> Result<RepoStats> {
-    let mut words: Vec<String> = rows_of_each(
-        open,
-        "SELECT DISTINCT lane FROM app_build_runs WHERE repo = ?1",
-        [repo],
-        |row| row.get(0),
-    )?;
-    words.sort_by(|a, b| Lane::word_order(a).cmp(&Lane::word_order(b)));
-    words.dedup();
-    let mut lanes = Vec::new();
-    for lane in &words {
-        let mut runs: Vec<(i64, u64)> = rows_of_each(
-            open,
-            "SELECT started_at, wait_ms FROM app_build_runs
-             WHERE repo = ?1 AND lane = ?2 AND started_at >= ?3
-             ORDER BY started_at, id",
-            params![repo, lane, since],
-            |row| Ok((row.get(0)?, row.get::<_, i64>(1)? as u64)),
-        )?;
-        if runs.is_empty() {
-            continue;
-        }
-        // Oldest first.
-        runs.sort_by_key(|(started_at, _)| *started_at);
-        let waits: Vec<u64> = runs.into_iter().map(|(_, wait)| wait).collect();
-        // Each step's passing wall times.
-        let mut rows: Vec<(String, String, u64)> =
-            rows_of_each(open, STEP_TIMES_SQL, params![repo, lane, since], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get::<_, i64>(2)? as u64))
-            })?;
-        rows.sort();
-        let mut groups: Vec<(String, String, Vec<u64>)> = Vec::new();
-        for (name, kind, wall) in rows {
-            match groups.last_mut() {
-                Some((n, k, times)) if *n == name && *k == kind => times.push(wall),
-                _ => groups.push((name, kind, vec![wall])),
-            }
-        }
-        let mut steps: Vec<StepStats> = groups
-            .into_iter()
-            .map(|(name, kind, mut times)| -> Result<StepStats> {
-                let Some(kind) = StepKind::from_word(&kind) else {
-                    fail!("a step {name} of {repo} is of kind {kind:?}");
-                };
-                let ran = times.len() as u32;
-                let slowest_ms = times.iter().copied().max().unwrap_or(0);
-                let median_ms = median_of(&mut times);
-                Ok(StepStats {
-                    name: step_word(&name, kind),
-                    kind,
-                    ran,
-                    median_ms,
-                    slowest_ms,
-                    total_ms: u64::from(ran) * median_ms,
-                })
-            })
-            .collect::<Result<_>>()?;
-        steps.sort_by(|a, b| b.total_ms.cmp(&a.total_ms).then(a.name.cmp(&b.name)));
-        let runs = waits.len() as u32;
-        let mut sorted = waits.clone();
-        lanes.push(LaneStats {
-            lane: lane.clone(),
-            runs,
-            median_wait_ms: median_of(&mut sorted),
-            waits_ms: waits[waits.len().saturating_sub(WAITS_SHOWN)..].to_vec(),
-            steps,
-        });
-    }
-    Ok(RepoStats {
-        repo: repo.to_string(),
-        lanes,
-    })
-}
-
-/// What the dashboard's page reads of the app builds' timing: the window and
-/// each repo's figures, or why the database can't be read.
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(untagged, deny_unknown_fields)]
-pub enum AppBuilds {
-    Failed {
-        error: String,
-    },
-    Read {
-        window_seconds: i64,
-        repos: Vec<RepoStats>,
-    },
-}
-
-/// The dashboard's app builds figures for the repos <repos> of one project,
-/// over the `WINDOW_SECONDS` before <now>.
-pub fn dashboard_figures(repos: &[RepoDatabases], now: i64) -> AppBuilds {
-    match stats(repos, now - WINDOW_SECONDS) {
-        Err(error) => AppBuilds::Failed {
-            error: error.text(),
-        },
-        Ok(repos) => AppBuilds::Read {
-            window_seconds: WINDOW_SECONDS,
-            repos,
-        },
-    }
 }
 
 impl serde::Serialize for StepKind {

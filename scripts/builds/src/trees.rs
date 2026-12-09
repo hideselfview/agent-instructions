@@ -177,7 +177,7 @@ pub fn prune_trees(
 ) -> Result<Vec<(PathBuf, u64)>> {
     // The builds the manifest keeps stay in the checkouts the person builds
     // and runs in; in any other checkout they age like the rest.
-    let kept: Vec<PathBuf> = if checkout.keeps_warm(&tool.places)? {
+    let kept: Vec<PathBuf> = if checkout.is_main() {
         kept_builds(&checkout.top)?
             .iter()
             .map(|path| root.join(path))

@@ -13,15 +13,16 @@
 //! cargo`) has no builds process of its own there, so the script that runs it
 //! starts one that holds the host's assertion until the script ends
 //! (`hold_while`, remote.rs `run_script`). An app build keeps one connection
-//! to the host of its checkout for the whole build instead (`keep_host_awake`), and
+//! to the host of its job worktree for the whole build instead
+//! (`keep_host_awake`, app_remote.rs `RemoteApp`), and
 //! the steps it runs there start no hold of their own.
 //!
 //! A Mac that sleeps also answers nothing on its connections. A host that
 //! keeps sending a command's output and hears nothing back ends the
 //! connection within about twenty seconds, which stops the command there: the
 //! step or job fails with ssh's "Connection reset by peer" once this Mac
-//! wakes. So while builds drives work on a host (a lane's app checkout there,
-//! app_remote.rs, or a job of `builds remote run` and `builds cargo`,
+//! wakes. So while builds drives work on a host (an app build in a job worktree
+//! there, app_remote.rs, or a job of `builds remote run` and `builds cargo`,
 //! remote.rs), it also holds NetworkClientActive, which on power keeps it
 //! awake through a maintenance wake (a dark wake), where the first has no
 //! effect. Neither keeps a Mac on battery awake once its lid closes or
@@ -309,7 +310,6 @@ impl crate::command::Command {
             | Fix
             | Setup
             | New
-            | AppClone
             | Prune
             | Cleanup
             | Install
@@ -329,7 +329,6 @@ impl crate::command::Command {
             | Checks(checks::Run)
             | Item(item::Take)
             | Run
-            | AppCheckout(app_checkout::Add | app_checkout::Remove | app_checkout::Reset)
             | Host(
                 host::Add
                 | host::Setup
@@ -355,10 +354,7 @@ impl crate::command::Command {
             | Cargo
             | AppBuild(app_build::Build | app_build::LandingCoverage | app_build::DropShots)
             | BuildApp
-            | Lock
             | Programs
-            | Queue
-            | Takeover
             | Du
             | Status
             | InstallHook

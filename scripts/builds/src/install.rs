@@ -445,6 +445,87 @@ pub fn move_host_state(places: &crate::places::Places, say: &mut dyn FnMut(Strin
     Ok(())
 }
 
+/// Moves this Mac's stored state to format 16 (install_gate.rs `FORMAT`),
+/// where each app's build runs in a worktree: takes the app checkout counts
+/// out of the live rule's file (reservations.rs `drop_checkout_words`) and
+/// deletes, in each repo's folder on the build volume, the files the app
+/// checkouts' lanes kept: each lane's set of app checkouts, their removal
+/// and owner records, locks and queue (`lane_file`). It also deletes the
+/// dashboard's records of the person's builds that it started in a lane
+/// (`<repo>.<lane>.json` and `.log` in the daemon's runs folder), since the
+/// dashboard starts only shots runs now (daemon/runs.rs). The worktrees of
+/// the app checkouts stay until the person removes them.
+fn move_to_format_16(places: &crate::places::Places) -> Result<()> {
+    crate::reservations::drop_checkout_words(places)?;
+    let runs = places.daemon_dir().join("runs");
+    match std::fs::read_dir(&runs) {
+        Ok(entries) => {
+            for entry in entries {
+                let path = entry
+                    .context(|| format!("reading {}", runs.display()))?
+                    .path();
+                let name = crate::checkout::file_name(&path);
+                let lane_run = (name.ends_with(".json") || name.ends_with(".log"))
+                    && name.split('.').nth(1).is_some_and(|word| word != "shots");
+                if lane_run {
+                    std::fs::remove_file(&path)
+                        .context(|| format!("deleting {}", path.display()))?;
+                }
+            }
+        }
+        Err(error) if crate::fail::gone(&error) => {}
+        Err(error) => crate::fail!("reading {}: {error}", runs.display()),
+    }
+    let repos = match std::fs::read_dir(&places.root) {
+        Ok(read) => read,
+        Err(error) if crate::fail::gone(&error) => return Ok(()),
+        Err(error) => crate::fail!("reading {}: {error}", places.root.display()),
+    };
+    for repo in repos {
+        let repo = repo.context(|| format!("reading {}", places.root.display()))?;
+        if !repo.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        let entries = std::fs::read_dir(repo.path())
+            .context(|| format!("reading {}", repo.path().display()))?;
+        for entry in entries {
+            let entry = entry.context(|| format!("reading {}", repo.path().display()))?;
+            if !entry.file_name().to_str().is_some_and(lane_file) {
+                continue;
+            }
+            let path = entry.path();
+            let removed = if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                std::fs::remove_dir_all(&path)
+            } else {
+                std::fs::remove_file(&path)
+            };
+            removed.context(|| format!("deleting {}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Is <name> one of the files an app checkouts' lane kept in its repo's
+/// folder before format 16: `app-<lane>-checkouts`, `-checkouts-removed`,
+/// `-owners`, `.locks` or `.queue`?
+fn lane_file(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("app-") else {
+        return false;
+    };
+    [
+        "-checkouts",
+        "-checkouts-removed",
+        "-owners",
+        ".locks",
+        ".queue",
+    ]
+    .iter()
+    .any(|end| {
+        rest.strip_suffix(end)
+            .is_some_and(|lane| !lane.is_empty() && !lane.contains(['.', '/']))
+    })
+}
+
 /// How `replace_program` ended.
 enum Replaced {
     /// It put this program on PATH.
@@ -527,8 +608,7 @@ fn replace_program(
     let closed = installing.close(app_builds, !keeps_format, say)?;
     crate::migrate::migrate_stores(places)?;
     if !keeps_format {
-        crate::lane_size::move_format_9_bookings(places)?;
-        crate::reservations::drop_booking_words(places)?;
+        move_to_format_16(places)?;
     }
     crate::install_gate::stamp_this_format(places)?;
     put()?;

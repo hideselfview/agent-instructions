@@ -136,7 +136,6 @@ declare! {
         ];
         Token => [["token"]], ["builds token [--count N] -- <command> [<args>...]"];
         BuildApp => [["build-app"]], ["builds build-app <repo> <app> [<ref>]"];
-        Lock => [["lock"]], ["builds lock <repo> --lane <app> <command> [<args>...]"];
         Programs => [["programs"]], [
             "builds programs hold -- <command> [<args>...]",
             "builds programs sample --reservation ID --checkout PATH",
@@ -145,14 +144,8 @@ declare! {
             "builds simulator run -- <command> [<args>...]",
             "builds simulator devices [<count>]",
         ];
-        Queue => [["queue"]], [
-            "builds queue <repo> [--lane <app>]",
-            "builds queue <repo> top <pid>",
-        ];
-        Takeover => [["takeover"]], ["builds takeover <repo> [--lane <app>] [<pid>]"];
-        AppClone => [["app-clone"]], ["builds app-clone <app> <source> <new>"];
         Prune => [["prune"]], ["builds prune [--dry-run] [--idle <minutes> [--include-warm]]"];
-        Cleanup => [["cleanup"]], ["builds cleanup [--free <KiB>]"];
+        Cleanup => [["cleanup"]], ["builds cleanup"];
         Du => [["du"]], ["builds du <path>..."];
         Status => [["status"]], [
             "builds status",
@@ -247,19 +240,6 @@ declare! {
                  [<args>...]",
             ];
         }
-        AppCheckout(app_checkout::AppCheckout) {
-            Add => [["app-checkout"]], [
-                "builds app-checkout <app> <checkout>",
-                "builds app-checkout <app> --host <host> <path>",
-            ];
-            Remove => [["app-checkout", "remove"]], [
-                "builds app-checkout remove <app> <checkout>",
-                "builds app-checkout remove <app> --host <host> <path>",
-            ];
-            Reset => [["app-checkout", "reset"]], [
-                "builds app-checkout reset <repo> <checkout> [--matching <rev>]",
-            ];
-        }
         Host(host::Host) {
             Add => [["host", "add"]], ["builds host add <name> <ssh target>"];
             Setup => [["host", "setup"]], [
@@ -301,7 +281,7 @@ declare! {
             GitCheckouts => [["units", "git-checkouts"]], [
                 "builds units git-checkouts <cargo home> <dry 0|1> <Cargo.lock>...",
             ];
-            Room => [["units", "room"]], ["builds units room <repo> <checkout> [--same-build]"];
+            Room => [["units", "room"]], ["builds units room <repo> <checkout>"];
         }
         Dashboard(dashboard::Dashboard) {
             Stage => [["dashboard", "stage"]], [

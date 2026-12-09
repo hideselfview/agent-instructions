@@ -24,7 +24,7 @@ use std::time::Duration;
 
 use crate::app_config::{TestLimits, show_duration};
 use crate::fail::{Context, Result};
-use crate::lock::EachLine;
+use crate::group_run::EachLine;
 
 /// How long an idle wait or an event wait may last before the run reports it.
 pub const STALL_SECONDS: f64 = 3.0;

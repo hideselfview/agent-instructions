@@ -21,8 +21,8 @@ use crate::app_timing::StepRecord;
 use crate::db::Sql;
 use crate::fail;
 use crate::fail::Result;
+use crate::group_run::EachLine;
 use crate::hook_stats::seconds;
-use crate::lock::EachLine;
 use crate::step_meter::{CpuSample, Measured, WarmMemory};
 use crate::text::human_bytes;
 

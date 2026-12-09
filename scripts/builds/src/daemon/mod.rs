@@ -8,7 +8,6 @@
 //! A question is one JSON line, a `Question`; the answer one JSON line, a
 //! `Reply`.
 
-pub mod app_builds;
 pub mod approve;
 pub mod board;
 pub mod card_recorder;
@@ -16,7 +15,6 @@ pub mod cards;
 pub mod client;
 pub mod color_group;
 pub mod component_shots;
-pub mod core_jobs;
 pub mod fixes;
 
 pub mod designs;

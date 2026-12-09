@@ -22,10 +22,6 @@ fn unread(project: &str) -> Flag {
 #[test]
 fn a_command_that_does_not_read_the_flag_leaves_it_unread() {
     assert_eq!(
-        flag_of("queue demo --project two --lane mac").unwrap(),
-        unread("two")
-    );
-    assert_eq!(
         flag_of("app-build demo --list --project two").unwrap(),
         unread("two")
     );
@@ -46,14 +42,6 @@ fn a_command_that_reads_the_flag_reads_it() {
 #[test]
 fn the_words_of_a_command_that_builds_runs_hold_no_flag_of_its_own() {
     assert_eq!(
-        flag_of("lock demo --lane mac --project two run --project theirs").unwrap(),
-        unread("two")
-    );
-    assert_eq!(
-        flag_of("lock demo --lane mac run --project theirs").unwrap(),
-        Flag::Absent
-    );
-    assert_eq!(
         flag_of("remote run demo main -- run --project theirs").unwrap(),
         Flag::Absent
     );
@@ -65,7 +53,10 @@ fn the_words_of_a_command_that_builds_runs_hold_no_flag_of_its_own() {
 
 #[test]
 fn a_flag_with_no_name_or_given_twice_is_refused() {
-    for line in ["queue demo --project", "queue demo --project a --project b"] {
+    for line in [
+        "item show 3 --project",
+        "item show 3 --project a --project b",
+    ] {
         assert!(flag_of(line).is_err(), "{line}");
     }
 }

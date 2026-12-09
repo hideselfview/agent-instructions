@@ -648,11 +648,7 @@ impl Args {
     /// Whether the acknowledgement check (ack/mod.rs `gate`) covers the
     /// command. It passes `ack` itself; the hook that gives an agent its
     /// rules; the commands that use no store, since the check reads one and
-    /// install must run while the stores still have an older schema;
-    /// `status --json --no-folders`, which lists the checkouts, their app
-    /// lanes and their locks for the hook that refuses an unlocked move of an
-    /// app checkout, which reads it on every agent's command, including an
-    /// agent's first after a compaction, before it can acknowledge; and the
+    /// install must run while the stores still have an older schema; and the
     /// pre-commit hook's `checks run` in a repo's main checkout, since no
     /// agent commits there (`builds help workflow`, WORKTREES), so a commit
     /// there is the person's.
@@ -661,13 +657,13 @@ impl Args {
         use crate::command::*;
         Ok(match self.command() {
             Ack | RulesOnEdit => false,
-            Status => !crate::status::is_folderless_json(self),
             Checks(checks::Run) => match crate::checks_run::run_worktree(self) {
                 Some(worktree) => !crate::checkout::Checkout::at(worktree)?
                     .is_some_and(|checkout| checkout.is_main()),
                 None => true,
             },
-            Help
+            Status
+            | Help
             | Setup
             | Lake
             | Tool
@@ -682,14 +678,10 @@ impl Args {
             | Run
             | AppBuild(app_build::Build | app_build::LandingCoverage | app_build::DropShots)
             | BuildApp
-            | Lock
             | Pause
             | Resume
             | Simulator
             | Programs
-            | Queue
-            | Takeover
-            | AppClone
             | Toolchain
             | Prune
             | Cleanup
@@ -720,7 +712,6 @@ impl Args {
                 | shots::Checker,
             )
             | Web(web::Picture)
-            | AppCheckout(app_checkout::Add | app_checkout::Remove | app_checkout::Reset)
             | Host(
                 host::Add
                 | host::Setup

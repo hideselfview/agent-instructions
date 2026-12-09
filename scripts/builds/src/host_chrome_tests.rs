@@ -57,11 +57,11 @@ fn the_build_holds_a_host_whose_chrome_prints_no_address_until_it_starts() {
         },
         &|| {
             pauses.set(pauses.get() + 1);
-            Ok(Ran::Finished)
+            Ok(())
         },
     )
     .unwrap();
-    assert_eq!(started, Some("made"));
+    assert_eq!(started, "made");
     assert_eq!(pauses.get(), 2);
     assert_eq!(
         held.into_inner(),
@@ -90,7 +90,7 @@ fn the_build_holds_a_host_whose_chrome_prints_no_address_until_it_starts() {
 
 #[test]
 fn a_host_whose_chrome_starts_holds_nothing() {
-    let started = wait_until_starts(
+    wait_until_starts(
         &m1(),
         &|| Ok(Start::Started(())),
         &|_| panic!("nothing to say"),
@@ -98,21 +98,22 @@ fn a_host_whose_chrome_starts_holds_nothing() {
         &|| panic!("no pause"),
     )
     .unwrap();
-    assert_eq!(started, Some(()));
 }
 
 #[test]
-fn a_takeover_ends_the_hold_and_another_failure_fails_the_build() {
+fn a_stop_ends_the_hold_and_another_failure_fails_the_build() {
     let hung = || Ok(Start::<()>::NoAddress("hung".to_string()));
-    let started =
-        wait_until_starts(&m1(), &hung, &|_| {}, &|_| Ok(()), &|| Ok(Ran::Stopped)).unwrap();
-    assert_eq!(started, None);
+    let error = wait_until_starts(&m1(), &hung, &|_| {}, &|_| Ok(()), &|| {
+        Err(crate::fail::Fail::Exit(143))
+    })
+    .unwrap_err();
+    assert!(matches!(error, crate::fail::Fail::Exit(143)), "{error:?}");
     let error = wait_until_starts(
         &m1(),
         &|| Ok(Start::<()>::Failed("no such file".to_string())),
         &|_| {},
         &|_| Ok(()),
-        &|| Ok(Ran::Finished),
+        &|| Ok(()),
     )
     .unwrap_err();
     assert!(
@@ -125,7 +126,7 @@ fn a_takeover_ends_the_hold_and_another_failure_fails_the_build() {
         &|| Err::<Start, _>("ssh failed".to_string()),
         &|_| {},
         &|_| Ok(()),
-        &|| Ok(Ran::Finished),
+        &|| Ok(()),
     )
     .unwrap_err();
     assert!(error.text().contains("ssh failed"));

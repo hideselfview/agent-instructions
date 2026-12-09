@@ -41,7 +41,7 @@ CASES = [
     (True, '(git stash)'),
     (True, 'bash -c "git stash"'),
     (True, "sh -c 'cd /tmp/w && git stash pop'"),
-    (True, "builds lock bae sh -c 'git stash'"),
+    (True, "builds run -- sh -c 'git stash'"),
     (True, 'eval "git stash pop"'),
     (False, 'git stash list'),
     (False, 'git stash list --format="%H %gs"'),

@@ -12,7 +12,7 @@ use rusqlite::{Connection, Transaction};
 
 use crate::app_timing::StepRecord;
 use crate::fail::Result;
-use crate::lock::EachLine;
+use crate::group_run::EachLine;
 use crate::output_excerpt::Excerpt;
 use crate::shot_findings::{failing_shots, is_host_failure};
 use crate::step_failure::{StepFailure, Tables};

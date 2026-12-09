@@ -47,21 +47,6 @@ fn record_checkout(run: &mut RunRecord, commit: String) {
 
 const NOW: i64 = 1_000_000;
 
-/// The steps' figures find each run's steps by its key, so their cost
-/// follows the window's runs, not every step a store has kept.
-#[test]
-fn the_steps_figures_read_each_runs_steps_by_its_key() {
-    let scratch = Scratch::new("timing-plan");
-    let path = store(&scratch);
-    let conn = crate::db::open_reader(&path).unwrap().unwrap();
-    let plan = crate::db::query_plan(&conn, STEP_TIMES_SQL);
-    assert!(
-        plan.iter()
-            .any(|step| step.starts_with("SEARCH s USING PRIMARY KEY")),
-        "{plan:?}"
-    );
-}
-
 #[test]
 fn cached_comparisons_do_not_change_when_a_build_without_steps_ended() {
     let scratch = Scratch::new("timing-reused-comparison");
@@ -171,7 +156,7 @@ fn passing_runs_of_a_lane_come_back_newest_first_with_their_passed_steps() {
             RunEnd::Passed,
             vec![
                 passing("macos"),
-                step("macos-shots", StepKind::Step, NOW, 1, StepResult::TakenOver),
+                step("macos-shots", StepKind::Step, NOW, 1, StepResult::Stopped),
                 passing("macos-shots"),
             ],
         ),
@@ -257,320 +242,6 @@ fn a_commits_passing_shots_run_is_found_whatever_ran_since() {
     assert!(ran("a", "mac.a.") && !ran("a", "mac.b.") && !ran("b", "mac.a."));
 }
 
-/// bae's runs in the one database at <path>.
-fn of_bae(path: &Path) -> [RepoDatabases; 1] {
-    [RepoDatabases {
-        repo: "bae".to_string(),
-        paths: vec![path.to_path_buf()],
-    }]
-}
-
-#[test]
-fn a_recorded_run_comes_back_in_the_figures_with_its_steps() {
-    let scratch = Scratch::new("timing-record");
-    let path = store(&scratch);
-    record(
-        &path,
-        &run(
-            NOW - 100,
-            Lane::MAC,
-            2_000,
-            RunEnd::Passed,
-            vec![
-                step(
-                    "macos",
-                    StepKind::Step,
-                    NOW - 90,
-                    60_000,
-                    StepResult::Passed,
-                ),
-                step(
-                    "test Foo",
-                    StepKind::Test,
-                    NOW - 30,
-                    8_000,
-                    StepResult::Passed,
-                ),
-                step(
-                    "shots mac.a.",
-                    StepKind::Shots,
-                    NOW - 20,
-                    4_000,
-                    StepResult::Passed,
-                ),
-            ],
-        ),
-    )
-    .unwrap();
-    let repos = stats(&of_bae(&path), NOW - WINDOW_SECONDS).unwrap();
-    assert_eq!(repos.len(), 1);
-    let mac = &repos[0].lanes[0];
-    assert_eq!(
-        (mac.lane.as_str(), mac.runs, mac.median_wait_ms),
-        ("mac", 1, 2_000)
-    );
-    let names: Vec<(&str, StepKind, u64)> = mac
-        .steps
-        .iter()
-        .map(|s| (s.name.as_str(), s.kind, s.median_ms))
-        .collect();
-    assert_eq!(
-        names,
-        vec![
-            ("macos", StepKind::Step, 60_000),
-            ("Foo", StepKind::Test, 8_000),
-            ("mac.a.*", StepKind::Shots, 4_000)
-        ]
-    );
-}
-
-#[test]
-fn a_shot_run_of_one_board_keeps_its_name_and_a_prefix_gets_a_star() {
-    assert_eq!(
-        step_word("shots mac.welcome.", StepKind::Shots),
-        "mac.welcome.*"
-    );
-    assert_eq!(step_word("shots mac.", StepKind::Shots), "mac.*");
-    assert_eq!(
-        step_word("shots mac.component.progress", StepKind::Shots),
-        "mac.component.progress"
-    );
-    assert_eq!(step_word("test FooTests", StepKind::Test), "FooTests");
-    assert_eq!(step_word("macos-tests", StepKind::Step), "macos-tests");
-}
-
-#[test]
-fn a_steps_figures_count_passing_runs_in_the_window_and_total_runs_times_median() {
-    let scratch = Scratch::new("timing-figures");
-    let path = store(&scratch);
-    // An old run outside the window, 12 passing runs of 1s..12s, and a failed run.
-    record(
-        &path,
-        &run(
-            NOW - WINDOW_SECONDS - 10,
-            Lane::MAC,
-            0,
-            RunEnd::Passed,
-            vec![step(
-                "macos",
-                StepKind::Step,
-                NOW - WINDOW_SECONDS - 5,
-                999_000,
-                StepResult::Passed,
-            )],
-        ),
-    )
-    .unwrap();
-    for n in 1..=12_u64 {
-        record(
-            &path,
-            &run(
-                NOW - 1000 + n as i64,
-                Lane::MAC,
-                0,
-                RunEnd::Passed,
-                vec![step(
-                    "macos",
-                    StepKind::Step,
-                    NOW - 1000 + n as i64,
-                    n * 1000,
-                    StepResult::Passed,
-                )],
-            ),
-        )
-        .unwrap();
-    }
-    record(
-        &path,
-        &run(
-            NOW - 5,
-            Lane::MAC,
-            0,
-            RunEnd::Failed,
-            vec![step(
-                "macos",
-                StepKind::Step,
-                NOW - 5,
-                500_000,
-                StepResult::Failed(crate::step_failure::StepFailure::default()),
-            )],
-        ),
-    )
-    .unwrap();
-    let lane = &stats(&of_bae(&path), NOW - WINDOW_SECONDS).unwrap()[0].lanes[0];
-    let macos = &lane.steps[0];
-    assert_eq!(macos.ran, 12, "the old and the failed run are not counted");
-    assert_eq!(macos.median_ms, 6_500);
-    assert_eq!(macos.slowest_ms, 12_000);
-    assert_eq!(macos.total_ms, 78_000);
-    assert_eq!(
-        lane.runs, 13,
-        "the waits count every run in the window, the failed one too"
-    );
-}
-
-#[test]
-fn steps_are_ranked_by_the_time_they_took_in_all() {
-    let scratch = Scratch::new("timing-rank");
-    let path = store(&scratch);
-    // 5 runs of 2s (10s in all) outrank 1 run of 9s.
-    for n in 0..5 {
-        record(
-            &path,
-            &run(
-                NOW - 100 + n,
-                Lane::MAC,
-                0,
-                RunEnd::Passed,
-                vec![step(
-                    "fast",
-                    StepKind::Step,
-                    NOW - 100 + n,
-                    2_000,
-                    StepResult::Passed,
-                )],
-            ),
-        )
-        .unwrap();
-    }
-    record(
-        &path,
-        &run(
-            NOW - 50,
-            Lane::MAC,
-            0,
-            RunEnd::Passed,
-            vec![step(
-                "slow",
-                StepKind::Step,
-                NOW - 50,
-                9_000,
-                StepResult::Passed,
-            )],
-        ),
-    )
-    .unwrap();
-    let lane = &stats(&of_bae(&path), NOW - WINDOW_SECONDS).unwrap()[0].lanes[0];
-    let order: Vec<&str> = lane.steps.iter().map(|s| s.name.as_str()).collect();
-    assert_eq!(order, vec!["fast", "slow"]);
-}
-
-#[test]
-fn queue_waits_are_per_lane_oldest_first_with_the_lanes_median() {
-    let scratch = Scratch::new("timing-waits");
-    let path = store(&scratch);
-    for (n, wait) in [(1, 1_000), (2, 9_000), (3, 5_000)] {
-        record(
-            &path,
-            &run(NOW - 100 + n, Lane::MAC, wait, RunEnd::Passed, Vec::new()),
-        )
-        .unwrap();
-    }
-    record(
-        &path,
-        &run(NOW - 50, Lane::ANDROID, 40_000, RunEnd::Failed, Vec::new()),
-    )
-    .unwrap();
-    let repo = &stats(&of_bae(&path), NOW - WINDOW_SECONDS).unwrap()[0];
-    let lanes: Vec<(String, u32, u64, Vec<u64>)> = repo
-        .lanes
-        .iter()
-        .map(|l| (l.lane.clone(), l.runs, l.median_wait_ms, l.waits_ms.clone()))
-        .collect();
-    assert_eq!(
-        lanes,
-        vec![
-            ("mac".to_string(), 3, 5_000, vec![1_000, 9_000, 5_000]),
-            ("android".to_string(), 1, 40_000, vec![40_000])
-        ]
-    );
-}
-
-#[test]
-fn only_the_latest_waits_get_a_bar() {
-    let scratch = Scratch::new("timing-bars");
-    let path = store(&scratch);
-    for n in 0..(WAITS_SHOWN as i64 + 5) {
-        record(
-            &path,
-            &run(
-                NOW - 1000 + n,
-                Lane::MAC,
-                n as u64,
-                RunEnd::Passed,
-                Vec::new(),
-            ),
-        )
-        .unwrap();
-    }
-    let lane = &stats(&of_bae(&path), NOW - WINDOW_SECONDS).unwrap()[0].lanes[0];
-    assert_eq!(lane.runs, WAITS_SHOWN as u32 + 5);
-    assert_eq!(lane.waits_ms.len(), WAITS_SHOWN);
-    assert_eq!(lane.waits_ms[0], 5);
-    assert_eq!(*lane.waits_ms.last().unwrap(), WAITS_SHOWN as u64 + 4);
-}
-
-#[test]
-fn a_store_with_no_run_in_the_window_has_no_figures_and_a_missing_file_has_none() {
-    let scratch = Scratch::new("timing-empty");
-    let path = store(&scratch);
-    record(
-        &path,
-        &run(
-            NOW - WINDOW_SECONDS - 1,
-            Lane::MAC,
-            0,
-            RunEnd::Passed,
-            Vec::new(),
-        ),
-    )
-    .unwrap();
-    assert!(
-        stats(&of_bae(&path), NOW - WINDOW_SECONDS)
-            .unwrap()
-            .is_empty()
-    );
-    assert!(
-        stats(&of_bae(&scratch.dir.join("none.sqlite")), 0)
-            .unwrap()
-            .is_empty()
-    );
-}
-
-#[test]
-fn the_dashboard_json_names_the_window_and_each_repos_figures() {
-    let scratch = Scratch::new("timing-json");
-    let path = store(&scratch);
-    record(
-        &path,
-        &run(
-            NOW - 10,
-            Lane::ANDROID,
-            3_000,
-            RunEnd::Passed,
-            vec![step(
-                "android",
-                StepKind::Step,
-                NOW - 9,
-                7_000,
-                StepResult::Passed,
-            )],
-        ),
-    )
-    .unwrap();
-    let json = serde_json::to_value(dashboard_figures(&of_bae(&path), NOW)).unwrap();
-    assert_eq!(json["window_seconds"], WINDOW_SECONDS);
-    let repo = &json["repos"][0];
-    assert_eq!(repo["repo"], "bae");
-    let lane = &repo["lanes"][0];
-    assert_eq!(lane["lane"], "android");
-    assert_eq!(lane["median_wait_ms"], 3_000);
-    assert_eq!(lane["waits_ms"][0], 3_000);
-    assert_eq!(lane["steps"][0]["name"], "android");
-    assert_eq!(lane["steps"][0]["kind"], "step");
-    assert_eq!(lane["steps"][0]["total_ms"], 7_000);
-}
-
 /// A repo two projects hold records each build in the store of the project
 /// the claim of the branch's worktree names, else the one `--project` names,
 /// and is refused with neither.
@@ -613,8 +284,8 @@ fn a_build_of_a_two_project_repo_records_in_the_project_its_claim_or_flag_names(
     assert!(of(&commit, None).is_err());
 }
 
-/// The base-run lookup and the dashboard's figures of a repo two projects
-/// hold read the runs of both stores, newest first.
+/// The base-run lookup of a repo two projects hold reads the runs of both
+/// stores, newest first.
 #[test]
 fn a_two_project_repos_runs_are_read_from_both_stores() {
     let scratch = Scratch::new("timing-two-stores");
@@ -645,38 +316,6 @@ fn a_two_project_repos_runs_are_read_from_both_stores() {
         .map(|run| run.started_at)
         .collect();
     assert_eq!(newest, [NOW - 10, NOW - 20]);
-    let repos = [RepoDatabases {
-        repo: "bae".to_string(),
-        paths: vec![first.database(), second.database()],
-    }];
-    let mac = &stats(&repos, NOW - WINDOW_SECONDS).unwrap()[0].lanes[0];
-    assert_eq!((mac.runs, &mac.waits_ms[..]), (2, &[2_000, 4_000][..]));
-    let dashboard = crate::hook_stats::dashboard_json_at(&places, NOW);
-    let dashboard: serde_json::Value = serde_json::from_str(&dashboard).unwrap();
-    for project in dashboard["projects"].as_array().unwrap() {
-        let lane = &project["app_builds"]["repos"][0]["lanes"][0];
-        assert_eq!(lane["runs"], 2, "{project}");
-    }
-}
-
-/// A store whose repos can't be read may hold any repo, so no project's app
-/// build figures are shown as whole: each says which store failed.
-#[test]
-fn a_store_whose_repos_cannot_be_read_fails_every_projects_app_build_figures() {
-    let scratch = Scratch::new("timing-unreadable-store");
-    let places = scratch.places();
-    crate::lists::fixtures::make_store_named(&places, "first", &["bae"]);
-    let second = crate::lists::fixtures::make_store_named(&places, "second", &["bae"]);
-    rusqlite::Connection::open(second.database())
-        .unwrap()
-        .pragma_update(None, "user_version", 7)
-        .unwrap();
-    let dashboard = crate::hook_stats::dashboard_json_at(&places, NOW);
-    let dashboard: serde_json::Value = serde_json::from_str(&dashboard).unwrap();
-    let first = &dashboard["projects"][0];
-    assert_eq!(first["project"], "first");
-    let error = first["app_builds"]["error"].as_str().unwrap_or_default();
-    assert!(error.contains("second"), "{dashboard}");
 }
 
 /// A run reads back as it was recorded: its load, the commit it built, and
@@ -715,13 +354,7 @@ fn a_recorded_run_reads_back_whole() {
                 600_000,
                 StepResult::TimedOut(said("hung", &[])),
             ),
-            step(
-                "android",
-                StepKind::Step,
-                NOW + 20,
-                10,
-                StepResult::TakenOver,
-            ),
+            step("android", StepKind::Step, NOW + 20, 10, StepResult::Stopped),
             step("android", StepKind::Step, NOW + 30, 10, StepResult::Stopped),
         ],
     );

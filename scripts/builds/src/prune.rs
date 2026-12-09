@@ -67,7 +67,6 @@ pub fn prune_root(
     if folders.is_empty() {
         return Ok(());
     }
-    let lane = checkout.app_lane(&tool.places)?;
     let freed = prune_trees(tool, root, checkout, &folders, run)?;
     // Measured together, after the pruning: deleting one folder changes no
     // other's size.
@@ -89,13 +88,8 @@ pub fn prune_root(
                 .sum();
             kib = kib.saturating_sub(pruned);
         }
-        let app = entry.is_app_in(lane);
-        let cap_kib = entry.cap_in(lane);
-        let idle = if checkout.is_main() || app {
-            warm_idle
-        } else {
-            idle
-        };
+        let cap_kib = entry.cap();
+        let idle = if checkout.is_main() { warm_idle } else { idle };
         let reason = if kib > cap_kib {
             format!("{} > {}", human(kib), human(cap_kib))
         } else if idle > 0 && kib > 1024 && !tool.written_within(&measured, idle) {
@@ -361,13 +355,13 @@ pub fn prune_shared(tool: &Tool, run: Run) -> Result<()> {
     prune_scratchpads(tool, run)
 }
 
-/// Prune build tools and check free space after the other cleanup steps,
-/// bringing it up to <room_kib> as well (floor.rs `keep_floor`).
-pub fn prune_tools_and_floor(tool: &Tool, roots: &[Root], run: Run, room_kib: u64) -> Result<()> {
+/// Prune build tools and check free space after the other cleanup steps
+/// (floor.rs `keep_floor`).
+pub fn prune_tools_and_floor(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
     prune_cargo_git(tool, roots, run)?;
     prune_installed(tool, roots, run)?;
     crate::built_tools::prune_tools(&tool.places, roots, run)?;
-    crate::floor::keep_floor(tool, roots, run, room_kib)
+    crate::floor::keep_floor(tool, roots, run)
 }
 
 /// The entries one listing rule picks, deleted together, or counted on a
@@ -648,8 +642,8 @@ fn prune_cargo_git(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
 
 /// The Cargo.lock files git tracks in the checkout of <root>, which was live
 /// when the caller listed the roots. Another builds process may remove the
-/// checkout meanwhile (a retired side worktree, a host's idle app checkout or
-/// job worktree): the worktree's files, its `.git` among them, go before the
+/// checkout meanwhile (a retired side worktree or a host's idle job
+/// worktree): the worktree's files, its `.git` among them, go before the
 /// remover deletes the build root. A checkout that is no longer
 /// live pins nothing; git failing in one that still is fails.
 fn lockfiles_of(places: &Places, root: &Root) -> Result<Vec<PathBuf>> {
@@ -794,15 +788,12 @@ fn naming_texts(tops: &[&Path], files: &[String]) -> std::result::Result<Vec<Str
 /// What a cleanup does (cleanup.rs runs it under the cleanup lock). Also
 /// retires the free side worktrees, removes the
 /// worktrees on the hosts that no checkout's jobs use, asks each host's
-/// own prune with <options> (`prune_hosts`), and then removes app
-/// checkouts on a host still under the floor (`lane_size::relieve_hosts`).
-/// This Mac's volume ends with the floor and its margin free, or <room_kib>
-/// when that is more (floor.rs `keep_floor`).
+/// own prune with <options> (`prune_hosts`). This Mac's volume ends with the
+/// floor and its margin free (floor.rs `keep_floor`).
 pub fn clean(
     tool: &Tool,
     run: Run,
     (idle, warm): (u64, bool),
-    room_kib: u64,
     options: &[String],
 ) -> Result<usize> {
     let before = tool.deleted.folders();
@@ -818,13 +809,6 @@ pub fn clean(
     };
     crate::remote_worktrees::prune(&tool.places, &ssh, run, job_idle)?;
     prune_hosts(&tool.places, &ssh, options)?;
-    crate::lane_size::relieve_hosts(
-        &tool.places,
-        &ssh,
-        tool.rules.floor_target_kib(),
-        run,
-        tool.now,
-    )?;
     let roots = tool.roots()?;
     for root in &roots {
         let Some(checkout) = &root.live else {
@@ -860,7 +844,7 @@ pub fn clean(
     prune_shared(tool, run)?;
     prune_agents(tool, run)?;
     // Read again: the roots of the checkouts that are gone were deleted above.
-    prune_tools_and_floor(tool, &tool.roots()?, run, room_kib)?;
+    prune_tools_and_floor(tool, &tool.roots()?, run)?;
     if !run.dry() {
         empty_trash(tool)?;
     }
@@ -869,10 +853,9 @@ pub fn clean(
 }
 
 /// Runs each recorded host's own `builds prune` with <options>, this
-/// prune's, after this prune removed the worktrees and app checkouts there
-/// that no checkout here uses: the host deletes the build roots of the
-/// checkouts gone there, applies the caps and the rest to its own folders,
-/// and keeps its app checkouts warm (`Checkout::app_lane`). What the host's
+/// prune's, after this prune removed the worktrees there that no checkout
+/// here uses: the host deletes the build roots of the checkouts gone there
+/// and applies the caps and the rest to its own folders. What the host's
 /// prune says comes out here behind the host's name. When a host does not
 /// answer or its prune fails, prune notes it and moves on to the next host.
 fn prune_hosts(

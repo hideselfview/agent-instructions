@@ -40,7 +40,7 @@ pub fn mark(places: &Places, cached: &Cached, run: &mut Run) -> Result<()> {
     let mut trees = AppTrees::new(places, &key.repo, key.lane)?;
     let Some(own_tree) = trees.of(&key.commit)? else {
         fail!(
-            "the app checkout of {} lacks commit {}, so no other run can be compared with its app code",
+            "the checkout of {} lacks commit {}, so no other run can be compared with its app code",
             key.repo,
             key.commit
         );
@@ -81,7 +81,7 @@ pub fn mark(places: &Places, cached: &Cached, run: &mut Run) -> Result<()> {
             String::new()
         } else {
             format!(
-                "; {} of a commit the app checkout lacks could not be placed",
+                "; {} of a commit the checkout lacks could not be placed",
                 plural(unplaced, "run")
             )
         }
@@ -144,7 +144,7 @@ fn shown_of(record: &shot_causes::Record) -> Shown {
 }
 
 /// The app source trees of a repo's commits on one lane, read from the repo's
-/// app checkout.
+/// checkout on this Mac.
 struct AppTrees {
     top: std::path::PathBuf,
     lane: Lane,
@@ -160,7 +160,7 @@ impl AppTrees {
         })
     }
 
-    /// The app source tree of <commit>; none when the app checkout lacks the
+    /// The app source tree of <commit>; none when the checkout lacks the
     /// commit. Any other failure fails the read.
     fn of(&mut self, commit: &str) -> Result<Option<String>> {
         if let Some(tree) = self.known.get(commit) {

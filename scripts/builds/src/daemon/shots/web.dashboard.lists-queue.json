@@ -1251,8 +1251,6 @@
      "active": []
     },
     "worktrees": [],
-    "locks": [],
-    "queues": [],
     "findings": [],
     "hosts": [],
     "leftover": [],
@@ -5953,9 +5951,6 @@
      "has_designs": false
     }
    ]
-  },
-  "hooks": {
-   "projects": []
   }
  }
 }

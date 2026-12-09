@@ -12,8 +12,8 @@
 //! only that branch has. `builds release` removes a claim on less: another
 //! branch's copy of a commit on HEAD is enough for it, since the worktree
 //! stays on its branch. Landing rebases, so `side_git` compares commits by
-//! patch (`git cherry`), not by hash. main and the repo's app checkouts are no side worktrees, so they are
-//! never free: the person's builds and the agents' app builds stay warm in
+//! patch (`git cherry`), not by hash. main is no side worktree, so it is
+//! never free: the person's builds stay warm in
 //! them.
 
 use std::path::Path;
@@ -102,8 +102,8 @@ pub fn find_free(tool: &Tool, main: &Path) -> Result<Option<Checkout>> {
 }
 
 /// Retires each free side worktree among <roots> that no build process
-/// uses: no claim, nothing that keeps it (kept.rs). It never retires main, an
-/// app checkout, side-1 (the repo's long-lived side worktree) or a claimed
+/// uses: no claim, nothing that keeps it (kept.rs). It never retires main,
+/// side-1 (the repo's long-lived side worktree) or a claimed
 /// worktree, and it keeps the worktrees whose HEAD has commits missing from
 /// origin/main (health lists them). It holds the picking lock of the repo
 /// while it checks and removes a worktree, so `builds new` never claims one

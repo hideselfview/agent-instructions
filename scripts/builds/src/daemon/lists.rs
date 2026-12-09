@@ -9,9 +9,7 @@
 //! connection changes those files. When a database changed, the feed asks
 //! each store for its last write's version: a store that has not moved is not
 //! read again (a hook run's write reads no lists), and the reads that found a
-//! store changed are counted. The app build figures are read again whenever
-//! a database changed, and each minute, since they count the runs of a window
-//! that ends now. A store whose database changed gets SQLite's integrity
+//! store changed are counted. A store whose database changed gets SQLite's integrity
 //! checks again (`Store::integrity`), at most once every
 //! `INTEGRITY_EVERY_SECONDS`: the checks read the whole database, which
 //! costs more than every other read of the feed together, and only a write
@@ -20,7 +18,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -78,16 +76,8 @@ pub struct Feed {
     /// The version counts reads that changed what is served; the snapshot is
     /// what the last of them read.
     current: Mutex<Readings>,
-    /// The app build figures' JSON (hook_stats.rs) as the last read built it.
-    hooks: Mutex<Arc<String>>,
-    /// The minute (seconds since 1970 over 60) the app build figures' JSON was built
-    /// in.
-    hooks_minute: AtomicI64,
-    /// What the records of the app build figures' JSON were when it was built.
-    hooks_mark: Mutex<crate::hook_stats::DashboardMark>,
-    /// The time now, in seconds since 1970, at which the hook runs' 12-hour
-    /// window ends and from which the integrity checks are paced; the wall
-    /// clock, except in a test that sets it.
+    /// The time now, in seconds since 1970, from which the integrity checks
+    /// are paced; the wall clock, except in a test that sets it.
     clock: Box<dyn Fn() -> i64 + Send + Sync>,
     /// Each database file in a store's folder, by path, with what tells
     /// whether it changed.
@@ -112,7 +102,8 @@ impl Feed {
         Feed::start_with_clock(places, Box::new(crate::app_timing::now))
     }
 
-    /// `start`, with <clock> telling the time the hook runs' window ends at.
+    /// `start`, with <clock> telling the time the integrity checks are paced
+    /// from.
     pub fn start_with_clock(
         places: Places,
         clock: Box<dyn Fn() -> i64 + Send + Sync>,
@@ -129,18 +120,11 @@ impl Feed {
         let snapshot =
             scan_databases(&places, &mut watches).and_then(|scan| load_paths(&places, &scan.paths));
         report_snapshot_fault(&snapshot);
-        let now = clock();
-        // Read before the figures, so a run recorded between the two moves
-        // the mark the next read compares with.
-        let hooks_mark = crate::hook_stats::dashboard_mark(&places);
         let feed = Arc::new(Feed {
             current: Mutex::new(Readings {
                 version: 1,
                 snapshot: Arc::new(snapshot),
             }),
-            hooks: Mutex::new(Arc::new(crate::hook_stats::dashboard_json_at(&places, now))),
-            hooks_minute: AtomicI64::new(now.div_euclid(60)),
-            hooks_mark: Mutex::new(hooks_mark),
             clock,
             watches: Mutex::new(watches),
             integrity: Mutex::new(BTreeMap::new()),
@@ -186,12 +170,6 @@ impl Feed {
     pub fn current(&self) -> (u64, Arc<Snapshot>) {
         let current = self.current.lock().expect("no panic holding it");
         (current.version, current.snapshot.clone())
-    }
-
-    /// The app build figures' JSON as the last read built it. The same `Arc` comes
-    /// back until a read finds the runs changed.
-    pub fn hooks(&self) -> Arc<String> {
-        self.hooks.lock().expect("no panic holding it").clone()
     }
 
     /// Checks the integrity of each store that was never checked, and of
@@ -243,7 +221,8 @@ impl Feed {
     }
 
     /// Reads after each burst of events, and at the start of each minute of
-    /// the clock, when the hook runs' window moves. After a read it waits
+    /// the clock, so a store whose integrity check is owed gets it. After a
+    /// read it waits
     /// `rest_after` it before reading again for a change.
     fn read_loop(self: Arc<Self>) {
         let mut rested = std::time::Instant::now();
@@ -276,18 +255,14 @@ impl Feed {
         }
     }
 
-    /// When a database changed, reads the stores whose version moved and the
-    /// hook runs again; in a new minute, reads the hook
-    /// runs again. When any reading differs, it calls the listener, and it moves
-    /// the version when the stores differ.
+    /// When a database changed, reads the stores whose version moved. When
+    /// any reading differs, it calls the listener, and it moves the version
+    /// when the stores differ.
     fn read(&self) {
-        let now = (self.clock)();
         let scan = scan_databases(
             &self.places,
             &mut self.watches.lock().expect("no panic holding it"),
         );
-        let new_minute =
-            self.hooks_minute.swap(now.div_euclid(60), Ordering::SeqCst) != now.div_euclid(60);
         let (_, previous) = self.current();
         let moved = matches!(&scan, Ok(scan) if !scan.moved.is_empty());
         let update = match &scan {
@@ -302,8 +277,7 @@ impl Feed {
             }
         };
         let stores_changed = update.is_some();
-        let mut changed = stores_changed;
-        if changed {
+        if stores_changed {
             let mut current = self.current.lock().expect("no panic holding it");
             if let Some(read) = update {
                 report_snapshot_fault(&read);
@@ -311,23 +285,10 @@ impl Feed {
                 current.snapshot = Arc::new(read);
             }
         }
-        // The figures count runs of a window that ends now, from records
-        // that a commit of other rows leaves as they were.
-        let records_moved = moved && {
-            let mark = crate::hook_stats::dashboard_mark(&self.places);
-            let mut held = self.hooks_mark.lock().expect("no panic holding it");
-            let differs = *held != mark;
-            *held = mark;
-            differs
-        };
-        if changed || records_moved || new_minute {
-            let hooks = crate::hook_stats::dashboard_json_at(&self.places, now);
-            changed |= replace_if_changed(&self.hooks, hooks);
+        if stores_changed {
+            self.tell(true);
         }
-        if changed {
-            self.tell(stores_changed);
-        }
-        // After the lists and figures are out: the checks read every page
+        // After the lists are out: the checks read every page
         // of the database. A read with no database moved still checks a
         // store whose check an earlier change left owed.
         let integrity_changed = match scan {
@@ -409,18 +370,6 @@ fn report_snapshot_fault(snapshot: &Snapshot) {
     if let Err(fault) = snapshot {
         crate::output::note(format!("reading the project lists: {fault}"));
     }
-}
-
-/// Puts <read> in <held> when it differs from what <held> holds, and returns
-/// whether it did. An unchanged value keeps its `Arc`, which tells the page's
-/// streams that nothing changed.
-fn replace_if_changed(held: &Mutex<Arc<String>>, read: String) -> bool {
-    let mut current = held.lock().expect("no panic holding it");
-    if **current == read {
-        return false;
-    }
-    *current = Arc::new(read);
-    true
 }
 
 /// The worktrees of the running items of every project.

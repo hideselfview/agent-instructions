@@ -24,7 +24,7 @@
 //! line that starts it (cargo's `Running` line) to the end, whole.
 //!
 //! The run's report and pictures are cached with the findings, so the next run
-//! in the same app checkout (which rewrites the checkout's `shots/` folder)
+//! in the same tree (which rewrites the tree's `shots/` folder)
 //! cannot take them. When the shots program prints `<its name>: report at
 //! <folder>/index.html`, the run copies that `index.html`, the files it names
 //! (`img/...`) and the findings as records (`findings.json`, which
@@ -238,7 +238,7 @@ pub fn has_findings(exit: i64, findings: &str) -> bool {
 }
 
 /// The full id of the commit <git_ref> names in <repo>, read from the repo's
-/// app checkout.
+/// checkout on this Mac (app_remote.rs `local_source`).
 pub fn commit_of(places: &Places, repo: &str, git_ref: &str) -> Result<String> {
     let (_, commit, _) = app_build::commit_and_config(places, repo, git_ref)?;
     Ok(commit)

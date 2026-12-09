@@ -283,70 +283,16 @@ pub struct Rule {
     /// devices`, and the builds daemon keeps that many booted
     /// (simulator_devices.rs).
     pub devices_max: usize,
-    /// The most app checkouts each lane has on this Mac (`LaneCaps`).
-    pub lane_checkouts: LaneCaps,
-}
-
-/// The most app checkouts a lane has, those that agents own included
-/// (lane_size.rs): the same for every lane of a platform. A checkout holds
-/// a built tree of 5 to 42 GiB, so the counts decide how much of this Mac's
-/// build volume the lanes' checkouts take.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LaneCaps {
-    pub mac: usize,
-    pub ios: usize,
-    pub android: usize,
-    /// A lane of the web platform.
-    pub web: usize,
-}
-
-impl LaneCaps {
-    /// The most checkouts <lane> has.
-    pub fn of(&self, lane: crate::lane::Lane) -> usize {
-        use boards::app_build::Platform;
-        match lane.platform() {
-            Platform::Mac => self.mac,
-            Platform::Ios => self.ios,
-            Platform::Android => self.android,
-            Platform::Web => self.web,
-        }
-    }
-
-    fn set(&mut self, platform: &str, count: usize) -> bool {
-        use boards::app_build::Platform;
-        match Platform::parse(platform) {
-            Some(Platform::Mac) => self.mac = count,
-            Some(Platform::Ios) => self.ios = count,
-            Some(Platform::Android) => self.android = count,
-            Some(Platform::Web) => self.web = count,
-            None => return false,
-        }
-        true
-    }
 }
 
 impl Rule {
     /// The rule that every word of a rule's name changes: a host keeps one
-    /// device booted, and each lane has 4 app checkouts: the rule builds ran
-    /// under before 2026-12-08.
-    pub const BASE: Rule = Rule {
-        devices_max: 1,
-        // On 2026-11-16, the busiest day recorded (85 android and 101 mac
-        // runs), 4 builds at once, waiting or building, covered 97% of the
-        // minutes the mac lane had any and 90% of the android lane's.
-        lane_checkouts: LaneCaps {
-            mac: 4,
-            ios: 4,
-            android: 4,
-            web: 4,
-        },
-    };
+    /// device booted.
+    pub const BASE: Rule = Rule { devices_max: 1 };
 
     /// The name of the rule live builds runs under when the file
-    /// `Places::live_rule_file` does not exist: 1 device booted, and 2 app
-    /// checkouts for each lane.
-    pub const DEFAULT_NAME: &'static str =
-        "devices-1+checkouts-mac-2+checkouts-ios-2+checkouts-android-2";
+    /// `Places::live_rule_file` does not exist: 1 device booted.
+    pub const DEFAULT_NAME: &'static str = "devices-1";
 
     /// The rule that <name> names: `BASE` with each word of the name, joined
     /// with `+`, applied in order (`change`).
@@ -372,10 +318,8 @@ impl Rule {
 
     /// This rule with the words of <changes>, joined with `+`, applied in
     /// order: `devices-N`: builds keeps N devices booted on each host that
-    /// keeps devices;
-    /// `checkouts-<platform>-N`: a lane of the platform (mac, ios, android or
-    /// web) has at most N app checkouts; `before-2026-12-08`: the settings
-    /// that the rule of 2026-12-08 changed, as `BASE` has them.
+    /// keeps devices; `before-2026-12-08`: the settings that the rule of
+    /// 2026-12-08 changed, as `BASE` has them.
     pub fn changed_by(mut self, changes: &str) -> Result<Rule> {
         for word in changes.split('+') {
             self.change(word)?;
@@ -384,72 +328,29 @@ impl Rule {
     }
 
     fn change(&mut self, word: &str) -> Result<()> {
-        match word {
-            "before-2026-12-08" => *self = Rule::BASE,
-            _ => {
-                let number = |digits: &str| digits.parse::<usize>().ok();
-                if let Some(count) = word
-                    .strip_prefix("devices-")
-                    .and_then(number)
-                    .filter(|count| *count >= 1)
-                {
-                    self.devices_max = count;
-                } else if word
-                    .strip_prefix("checkouts-")
-                    .and_then(|rest| rest.rsplit_once('-'))
-                    .and_then(|(platform, count)| Some((platform, number(count)?)))
-                    .is_some_and(|(platform, count)| {
-                        count >= 1 && self.lane_checkouts.set(platform, count)
-                    })
-                {
-                } else {
-                    fail!(
-                        "a rule's name is words joined with +: devices-<N>, checkouts-<mac|ios|android|web>-<N>, before-2026-12-08; not {word:?}"
-                    )
-                }
-            }
+        if word == "before-2026-12-08" {
+            *self = Rule::BASE;
+        } else if let Some(count) = word
+            .strip_prefix("devices-")
+            .and_then(|digits| digits.parse::<usize>().ok())
+            .filter(|count| *count >= 1)
+        {
+            self.devices_max = count;
+        } else {
+            fail!(
+                "a rule's name is words joined with +: devices-<N>, before-2026-12-08; not {word:?}"
+            )
         }
         Ok(())
     }
 }
 
-/// The words that named settings of the booking that builds no longer has,
-/// which the install's move of the state takes out of the live rule's file
-/// (`drop_booking_words`).
-fn booking_word(word: &str) -> bool {
-    let numbered = |prefix: &str| {
-        word.strip_prefix(prefix)
-            .is_some_and(|rest| !rest.is_empty())
-    };
-    matches!(
-        word,
-        "line"
-            | "no-line"
-            | "short"
-            | "whole"
-            | "share"
-            | "memfit"
-            | "memfit-builds"
-            | "tracks-cpu"
-            | "never-shut"
-            | "shut-for-memory"
-            | "idle-measured"
-            | "job-max-none"
-    ) || numbered("mem-")
-        || numbered("job-max-")
-        || numbered("idle-")
-        || word
-            .strip_prefix('p')
-            .and_then(|digits| digits.parse::<usize>().ok())
-            .is_some_and(|percentile| (50..=90).contains(&percentile))
-}
-
-/// Takes out of the live rule's file (`Places::live_rule_file`) the words of
-/// the booking that builds no longer has (`booking_word`), as the install's
-/// move of the state to format 15 does (install_gate.rs `FORMAT`): the rule
-/// the file names then keeps every other setting. A file that does not exist
-/// stays so.
-pub fn drop_booking_words(places: &Places) -> Result<()> {
+/// Takes out of the live rule's file (`Places::live_rule_file`) the words
+/// that set how many app checkouts each lane had (`checkouts-<platform>-N`),
+/// which builds no longer has, as the install's move of the state to format
+/// 16 does (install.rs `move_to_format_16`): the rule the file names then
+/// keeps every other setting. A file that does not exist stays so.
+pub fn drop_checkout_words(places: &Places) -> Result<()> {
     let file = places.live_rule_file();
     let text = match std::fs::read_to_string(&file) {
         Ok(text) => text,
@@ -458,7 +359,15 @@ pub fn drop_booking_words(places: &Places) -> Result<()> {
     };
     let mut lines = text.lines();
     let name = lines.next().unwrap_or("").trim();
-    let kept: Vec<&str> = name.split('+').filter(|word| !booking_word(word)).collect();
+    let kept: Vec<&str> = name
+        .split('+')
+        .filter(|word| !word.starts_with("checkouts-"))
+        .collect();
+    let kept = if kept.is_empty() {
+        vec![Rule::DEFAULT_NAME]
+    } else {
+        kept
+    };
     let moved = std::iter::once(kept.join("+"))
         .chain(lines.map(str::to_string))
         .collect::<Vec<_>>()
@@ -613,7 +522,7 @@ pub fn reserve_here_as(
         host: local.name.clone(),
         cores: local.cores,
     }];
-    match reserve(
+    reserve(
         places,
         &Ask {
             request: Request {
@@ -628,11 +537,7 @@ pub fn reserve_here_as(
             rule,
         },
         say,
-        &crate::lock::takeover_stopped,
-    )? {
-        Some(held) => Ok(held),
-        None => fail!("stopped while waiting for builds to resume"),
-    }
+    )
 }
 
 impl Reservation {
@@ -1609,14 +1514,8 @@ fn decide(
 
 /// Joins the line, waits until a host of <ask> has its things free, and
 /// returns the reservation. <say> says that the job waits, at first and
-/// again each minute. Returns None when <stopped> says a takeover stopped
-/// this build while it waited. A stop signal fails the wait.
-pub fn reserve(
-    places: &Places,
-    ask: &Ask,
-    say: &dyn Fn(String),
-    stopped: &dyn Fn() -> bool,
-) -> Result<Option<Reservation>> {
+/// again each minute. A stop signal fails the wait.
+pub fn reserve(places: &Places, ask: &Ask, say: &dyn Fn(String)) -> Result<Reservation> {
     let request = &ask.request;
     if request.hosts.is_empty() {
         fail!("no host can take {}", ask.what);
@@ -1710,7 +1609,7 @@ pub fn reserve(
                     let reservation = Reservation::start(path, (&held, holds, cores));
                     drop(lock);
                     drop(pending);
-                    return Ok(Some(reservation));
+                    return Ok(reservation);
                 }
                 Decision::Waits {
                     unrecorded: files,
@@ -1746,9 +1645,7 @@ pub fn reserve(
         for (file, mode) in &unrecorded {
             change.watch_lock(file, *mode)?;
         }
-        if !change.wait(&exits, ask.what, stopped, None)? {
-            return Ok(None);
-        }
+        change.wait(&exits, ask.what, None)?;
     }
 }
 

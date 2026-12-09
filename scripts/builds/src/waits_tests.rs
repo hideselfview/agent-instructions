@@ -190,7 +190,7 @@ fn a_store_gives_each_kind_its_own_rows_and_leaves_out_other_cargo_runs() {
             (Kind::Hook, 50_000, Band::From2To4),
             (Kind::TestRun, 30_000, Band::Under1),
             (Kind::TestRun, 90_000, Band::Under1),
-            (Kind::AppBuildQueue, 7_000, Band::From2To4),
+            (Kind::AppBuildWait, 7_000, Band::From2To4),
             (Kind::AppBuildStep, 100_000, Band::From2To4),
             (Kind::AppBuildStep, 300_000, Band::From2To4),
         ]

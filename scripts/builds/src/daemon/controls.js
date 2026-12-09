@@ -1,4 +1,4 @@
-// The controls both pages draw the same way; controls.css styles them.
+// The controls the Designs page draws; controls.css styles them.
 
 // The button that dismisses a result: a cross, labelled for screen readers.
 function dismissButton(onclick) {

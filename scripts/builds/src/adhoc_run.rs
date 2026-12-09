@@ -122,21 +122,17 @@ fn run_here(tool: &Tool, job: &Local) -> Result<()> {
         .envs(reservation.variables())
         .envs(tokens.variables());
     crate::output::finish();
-    let ran = crate::lock::run_in_group(start, &job.command[0]);
+    let ran = crate::group_run::run_in_group(start, &job.command[0]);
     let code = match ran {
-        Ok(crate::lock::Ran::Finished) => 0,
-        // Only a takeover of an app build's lock stops a command this way.
-        Ok(crate::lock::Ran::Stopped) => {
-            unreachable!("a takeover stops only the holder of an app lock")
-        }
+        Ok(()) => 0,
         Err(Fail::Exit(code)) => code,
         Err(error) => return Err(error),
     };
-    if let Some(signal) = crate::lock::stop_signal() {
+    if let Some(signal) = crate::group_run::stop_signal() {
         crate::output::note(format!(
             "builds run {} stopped on {}",
             job.name,
-            crate::lock::signal_name(signal)
+            crate::group_run::signal_name(signal)
         ));
     }
     drop(reservation);
