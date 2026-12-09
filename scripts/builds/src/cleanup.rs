@@ -352,12 +352,12 @@ fn record_left_alone(places: &Places, roots: &[std::path::PathBuf]) -> Result<()
 
 /// The build roots the last cleanup left alone (`record_left_alone`).
 pub fn left_alone(places: &Places) -> Result<Vec<String>> {
-    let file = places.cleanup_left_alone();
-    match std::fs::read_to_string(&file) {
-        Ok(text) => Ok(text.lines().map(str::to_string).collect()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(error) => fail!("reading {}: {error}", file.display()),
-    }
+    let text = crate::whole_file::read_if_present(&places.cleanup_left_alone(), |path| {
+        std::fs::read_to_string(path)
+    })?;
+    Ok(text
+        .map(|text| text.lines().map(str::to_string).collect())
+        .unwrap_or_default())
 }
 
 /// `builds prune [--dry-run] [--idle <minutes> [--include-warm]]`: asks the
