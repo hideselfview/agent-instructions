@@ -42,6 +42,17 @@ impl Os {
     }
 }
 
+/// The Rust target triple of the machine this program runs on, such as
+/// `aarch64-apple-darwin`: what cargo builds for when no `--target` names
+/// another, and the name that elan's downloads go by.
+pub fn rust_target_here() -> String {
+    let system = match Os::here() {
+        Os::Mac => "apple-darwin",
+        Os::Linux => "unknown-linux-gnu",
+    };
+    format!("{}-{system}", std::env::consts::ARCH)
+}
+
 /// A host's OS and processor. A program built for one platform runs on every
 /// host of that platform and on no other.
 #[derive(Clone, Debug, PartialEq, Eq)]

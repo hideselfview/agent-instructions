@@ -220,7 +220,6 @@ fn compile(
     added: Option<OsString>,
     (store, jobserver): (Option<&Path>, Option<&Path>),
 ) -> Result<u8> {
-    use std::os::unix::process::ExitStatusExt;
     let mut command = std::process::Command::new(program);
     command
         .args(args)
@@ -246,11 +245,7 @@ fn compile(
         }
         return Ok(0);
     }
-    Ok(match (status.code(), status.signal()) {
-        (Some(code), _) => code as u8,
-        (None, Some(signal)) => 128u8.saturating_add(signal as u8),
-        (None, None) => 1,
-    })
+    Ok(crate::fail::exit_code(status) as u8)
 }
 
 /// The store for the files this process writes: the build volume's, when

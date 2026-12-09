@@ -86,16 +86,6 @@ struct Kind {
     apple_mobile: &'static str,
 }
 
-/// The target triple of this host, which cargo builds for when no
-/// `--target` names another.
-pub fn host_target() -> String {
-    if cfg!(target_os = "macos") {
-        format!("{}-apple-darwin", std::env::consts::ARCH)
-    } else {
-        format!("{}-unknown-linux-gnu", std::env::consts::ARCH)
-    }
-}
-
 /// The targets a cargo run of <args> builds for: <host>, then each target
 /// that `--target` names.
 pub fn targets(args: &[String], host: &str) -> Vec<String> {
@@ -121,8 +111,9 @@ fn apple_mobile(target: &str) -> bool {
 
 /// The compiler of <kind> that the cc crate uses for <target> when the run
 /// is on <host>, as <env> reads the variables: the value of the first of
-/// its variables that is set, or its default when none is. None when the
-/// first that is set is empty or the cc crate searches for the compiler.
+/// its variables that is set, or its default when none is or that value is
+/// empty, as the cc crate takes it. None when the cc crate searches for the
+/// compiler.
 fn compiler(
     kind: &Kind,
     target: &str,
@@ -137,14 +128,50 @@ fn compiler(
         format!("{build_kind}_{variable}"),
         variable.to_string(),
     ];
-    match names.iter().find_map(|name| env(name)) {
-        Some(value) => {
-            let value = value.to_string_lossy().trim().to_string();
-            (!value.is_empty()).then_some(value)
-        }
-        None if target == host => Some(kind.default.to_string()),
-        None if apple_mobile(target) => Some(kind.apple_mobile.to_string()),
-        None => None,
+    let value = names
+        .iter()
+        .find_map(|name| env(name))
+        .map(|value| value.to_string_lossy().trim().to_string())
+        .filter(|value| !value.is_empty());
+    if value.is_some() {
+        value
+    } else if target == host {
+        Some(kind.default.to_string())
+    } else if apple_mobile(target) {
+        Some(kind.apple_mobile.to_string())
+    } else {
+        None
+    }
+}
+
+/// The wrappers the cc crate knows, which a variable may name before the
+/// compiler, as in `sccache clang`.
+const KNOWN_WRAPPERS: [&str; 6] = [
+    "ccache",
+    "distcc",
+    "sccache",
+    "icecc",
+    "cachepot",
+    "buildcache",
+];
+
+/// The file name of the compiler that <words> run, as the cc crate finds
+/// it: the second word when the first is a wrapper it knows, or the one
+/// that `CC_KNOWN_WRAPPER_CUSTOM`, <custom>, names; else the first.
+fn compiler_name(words: &[String], custom: Option<&str>) -> Result<OsString> {
+    let stem = |word: &str| {
+        Path::new(word)
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+    };
+    let wrapped = words.len() > 1
+        && stem(&words[0]).is_some_and(|stem| {
+            KNOWN_WRAPPERS.contains(&stem.as_str()) || Some(stem.as_str()) == custom
+        });
+    let compiler = &words[usize::from(wrapped)];
+    match Path::new(compiler).file_name() {
+        Some(name) => Ok(name.to_os_string()),
+        None => fail!("{:?} names no compiler file", words.join(" ")),
     }
 }
 
@@ -176,12 +203,9 @@ fn script(wrapper: &Path, words: &[String]) -> String {
 
 /// The script in <folder> that runs the compiler <words> through
 /// <wrapper>, written unless it exists with those contents: in a folder
-/// named for a hash of the script, with the file name of the compiler.
-fn ensure(folder: &Path, wrapper: &Path, words: &[String]) -> Result<PathBuf> {
+/// named for a hash of the script, with the file name <name>.
+fn ensure(folder: &Path, wrapper: &Path, words: &[String], name: &OsString) -> Result<PathBuf> {
     let text = script(wrapper, words);
-    let Some(name) = Path::new(&words[0]).file_name() else {
-        fail!("{:?} names no compiler file", words.join(" "));
-    };
     let dir = folder.join(format!("{:08x}", crate::text::fnv1a(&text)));
     let path = dir.join(name);
     if std::fs::read_to_string(&path).ok().as_deref() == Some(text.as_str()) {
@@ -205,13 +229,16 @@ pub fn cargo_env(
 ) -> Result<Vec<(String, PathBuf)>> {
     let folder = home.join(FOLDER);
     let wrapper = crate::links::path(home, NAME);
+    let custom = env("CC_KNOWN_WRAPPER_CUSTOM").map(|custom| custom.to_string_lossy().into_owned());
     let mut variables = Vec::new();
     for target in targets {
         for kind in &KINDS {
             let Some(value) = compiler(kind, target, host, env) else {
                 continue;
             };
-            let path = ensure(&folder, &wrapper, &words(&value))?;
+            let words = words(&value);
+            let name = compiler_name(&words, custom.as_deref())?;
+            let path = ensure(&folder, &wrapper, &words, &name)?;
             variables.push((format!("{}_{target}", kind.variable), path));
         }
     }
@@ -222,7 +249,6 @@ pub fn cargo_env(
 /// token of the job whose FIFO is <fifo> unless <held>, with
 /// `BUILDS_TOKEN_HELD` set. Returns its exit code.
 fn compile(args: &[OsString], fifo: Option<&Path>, held: bool) -> Result<u8> {
-    use std::os::unix::process::ExitStatusExt;
     let Some((program, rest)) = args.split_first() else {
         fail!("usage: {NAME} <compiler> [<args>...]");
     };
@@ -238,11 +264,7 @@ fn compile(args: &[OsString], fifo: Option<&Path>, held: bool) -> Result<u8> {
         Ok(status) => status,
         Err(error) => fail!("running {}: {error}", program.to_string_lossy()),
     };
-    Ok(match (status.code(), status.signal()) {
-        (Some(code), _) => code as u8,
-        (None, Some(signal)) => 128u8.saturating_add(signal as u8),
-        (None, None) => 1,
-    })
+    Ok(crate::fail::exit_code(status) as u8)
 }
 
 /// Runs the compiler <args> under a core token of the job `BUILDS_TOKENS`

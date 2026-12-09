@@ -195,14 +195,10 @@ fn install_elan(home: &Path, download: impl FnOnce(&Path) -> Result<()>) -> Resu
 /// Downloads elan `ELAN_VERSION`'s installer for this machine's OS and
 /// processor into <dir>.
 fn download_elan(dir: &Path) -> Result<()> {
-    let system = match crate::host_platform::Os::here() {
-        crate::host_platform::Os::Mac => "apple-darwin",
-        crate::host_platform::Os::Linux => "unknown-linux-gnu",
-    };
     crate::download::unpack_tarball(
         &format!(
-            "https://github.com/leanprover/elan/releases/download/v{ELAN_VERSION}/elan-{}-{system}.tar.gz",
-            std::env::consts::ARCH
+            "https://github.com/leanprover/elan/releases/download/v{ELAN_VERSION}/elan-{}.tar.gz",
+            crate::host_platform::rust_target_here()
         ),
         dir,
         &format!("elan {ELAN_VERSION}"),

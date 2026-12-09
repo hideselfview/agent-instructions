@@ -1377,7 +1377,7 @@ impl CargoSetup {
             wrapper: crate::rustc_wrapper::cargo_env(env("RUSTC_WRAPPER").as_deref(), &places.home),
             workspace_wrapper,
             compilers: {
-                let host = crate::cc_wrapper::host_target();
+                let host = crate::host_platform::rust_target_here();
                 let targets = crate::cc_wrapper::targets(args, &host);
                 crate::cc_wrapper::cargo_env(&places.home, &targets, &host, env)?
             },

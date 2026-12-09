@@ -77,13 +77,31 @@ fn the_plain_variable_comes_last_and_names_only_its_language() {
     assert_eq!(pick(1, ANDROID, &ALL[3..]), None);
 }
 
+/// A value is trimmed, and an empty one stands for the cc crate's default,
+/// whatever the variables after it name, as in the cc crate.
 #[test]
-fn a_value_is_trimmed_and_an_empty_one_hides_the_variables_after_it() {
+fn a_value_is_trimmed_and_an_empty_one_gives_the_default() {
     assert_eq!(
         pick(0, HOST, &[("CC", " clang -w ")]).as_deref(),
         Some("clang -w")
     );
-    assert_eq!(pick(0, HOST, &[("HOST_CC", ""), ("CC", "/d")]), None);
+    assert_eq!(
+        pick(0, HOST, &[("HOST_CC", " "), ("CC", "/d")]).as_deref(),
+        Some("cc")
+    );
+    assert_eq!(pick(0, ANDROID, &[("TARGET_CC", ""), ("CC", "/d")]), None);
+}
+
+/// The script has the compiler's file name, which follows a wrapper the cc
+/// crate knows.
+#[test]
+fn the_script_is_named_for_the_compiler_after_a_wrapper() {
+    let named = |value: &str, custom: Option<&str>| compiler_name(&words(value), custom).unwrap();
+    assert_eq!(named("/ndk/bin/clang-21 -w", None), "clang-21");
+    assert_eq!(named("/usr/bin/sccache /usr/bin/clang", None), "clang");
+    assert_eq!(named("sccache", None), "sccache");
+    assert_eq!(named("mine clang++", None), "mine");
+    assert_eq!(named("/opt/mine clang++", Some("mine")), "clang++");
 }
 
 #[test]
@@ -169,6 +187,7 @@ fn the_script_runs_the_wrapper_with_the_compilers_words_and_its_arguments() {
         &scratch.dir.join("scripts"),
         &wrapper,
         &["/a b/clang".to_string(), "-w".to_string()],
+        &OsString::from("clang"),
     )
     .unwrap();
     let output = std::process::Command::new(&path)
@@ -181,79 +200,135 @@ fn the_script_runs_the_wrapper_with_the_compilers_words_and_its_arguments() {
     );
 }
 
-/// A stand-in for a compiler that appends `start <name>` to <log>, sleeps
-/// a second, and appends `end <name>`, `<name>` being its first argument.
-fn slow_compiler(scratch: &Scratch, log: &Path) -> PathBuf {
-    let script = scratch.dir.join("slow-cc");
-    crate::whole_file::write_executable(
-        &script,
-        format!(
-            "#!/bin/sh\necho \"start $1\" >> '{log}'\nsleep 1\necho \"end $1\" >> '{log}'\n",
-            log = log.display()
-        ),
-    )
-    .unwrap();
-    script
+/// How long a test waits for a compile to start or a token before it
+/// fails.
+const BOUND: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// A stand-in compiler that, compiling `<name>` (its first argument),
+/// writes `<name>` to the FIFO `started` and then waits for a line on the
+/// FIFO `go-<name>`, so a test knows when each compile starts and ends it.
+struct StandIn {
+    dir: PathBuf,
+    program: PathBuf,
+    started: std::sync::mpsc::Receiver<String>,
 }
 
-/// The lines the stand-in logged when it compiled `x` and `y` at once
-/// through the wrapper, for the job whose FIFO is <fifo>, with <held>.
-fn logged(scratch: &Scratch, fifo: Option<&Path>, held: bool) -> Vec<String> {
-    let log = scratch.dir.join("log");
-    let program = slow_compiler(scratch, &log);
-    std::thread::scope(|scope| {
-        for name in ["x", "y"] {
-            let program = &program;
-            scope.spawn(move || {
-                let args = [program.as_os_str().to_owned(), OsString::from(name)];
-                assert_eq!(compile(&args, fifo, held).unwrap(), 0);
-            });
+impl StandIn {
+    fn new(scratch: &Scratch, names: &[&str]) -> StandIn {
+        use std::io::BufRead;
+        let dir = scratch.dir.clone();
+        let started = dir.join("started");
+        crate::testing::fifo(&started);
+        for name in names {
+            crate::testing::fifo(&dir.join(format!("go-{name}")));
         }
-    });
-    std::fs::read_to_string(&log)
-        .unwrap()
-        .lines()
-        .map(str::to_string)
-        .collect()
+        let program = dir.join("cc");
+        crate::whole_file::write_executable(
+            &program,
+            format!(
+                "#!/bin/sh\necho \"$1\" > '{}'\nread line < '{}/go-'\"$1\"\n",
+                started.display(),
+                dir.display()
+            ),
+        )
+        .unwrap();
+        // Read and write, so the open waits for no writer and no stand-in's
+        // close ends the reads.
+        let pipe = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&started)
+            .unwrap();
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in std::io::BufReader::new(pipe).lines() {
+                if send.send(line.unwrap()).is_err() {
+                    return;
+                }
+            }
+        });
+        StandIn {
+            dir,
+            program,
+            started: receive,
+        }
+    }
+
+    /// The arguments of the wrapper that compile <name>.
+    fn args(&self, name: &str) -> Vec<OsString> {
+        vec![self.program.clone().into_os_string(), name.into()]
+    }
+
+    /// The name of the next compile that starts.
+    fn next_start(&self) -> String {
+        self.started.recv_timeout(BOUND).expect("a compile started")
+    }
+
+    /// Ends the compile of <name>.
+    fn release(&self, name: &str) {
+        std::fs::write(self.dir.join(format!("go-{name}")), "\n").unwrap();
+    }
 }
 
-/// With one token in the job's pool, two compiles run one after the other.
+/// A compile holds a token of its job's pool while it runs and gives it
+/// back when it ends: while the compile runs, the pool counts its one token
+/// as the job's, and once the compile ends another process of the job gets
+/// that token.
 #[test]
 fn a_compile_takes_a_token_of_the_pool_and_gives_it_back() {
     let scratch = Scratch::new("cc-wrapper-token");
+    let stand_in = StandIn::new(&scratch, &["x"]);
     let pool = crate::testing::TokenPool::start_at(crate::testing::test_dir("cc-token"), 1);
-    let job = crate::token_pool_job::Joined::join(&pool.dir, 1_000, "a job").unwrap();
-    let lines = logged(&scratch, Some(job.fifo()), false);
-    assert_eq!(lines.len(), 4, "{lines:?}");
-    assert!(
-        lines[0].starts_with("start") && lines[1].starts_with("end"),
-        "the second compile waited for the first one's token: {lines:?}"
-    );
+    let job = crate::token_pool_job::Joined::join(&pool.dir, 1_000, "the job").unwrap();
+    std::thread::scope(|scope| {
+        let (args, fifo) = (stand_in.args("x"), job.fifo());
+        let compile = scope.spawn(move || compile(&args, Some(fifo), false));
+        assert_eq!(stand_in.next_start(), "x");
+        let now = crate::token_pool_serve::jobs(&crate::token_pool::socket(&pool.dir))
+            .unwrap()
+            .unwrap();
+        assert_eq!(now.jobs[0].tokens, 1, "{now:?}");
+        stand_in.release("x");
+        assert_eq!(compile.join().unwrap().unwrap(), 0);
+    });
+    let (send, receive) = std::sync::mpsc::channel();
+    let fifo = job.fifo().to_path_buf();
+    std::thread::spawn(move || send.send(crate::token_request::take(&fifo).unwrap().is_some()));
+    assert_eq!(receive.recv_timeout(BOUND), Ok(true), "the token came back");
 }
 
-/// Whether both compiles of <lines> started before either ended.
-fn ran_at_once(lines: &[String]) -> bool {
-    lines[0].starts_with("start") && lines[1].starts_with("start")
-}
-
-/// A compile under a tool that holds a token takes none and runs at once.
+/// A compile under a tool that holds a token takes none: it starts while
+/// another process holds the pool's one token.
 #[test]
 fn a_compile_whose_caller_holds_a_token_takes_none() {
     let scratch = Scratch::new("cc-wrapper-held");
+    let stand_in = StandIn::new(&scratch, &["x"]);
     let pool = crate::testing::TokenPool::start_at(crate::testing::test_dir("cc-held"), 1);
     let job = crate::token_pool_job::Joined::join(&pool.dir, 1_000, "a job").unwrap();
-    let lines = logged(&scratch, Some(job.fifo()), true);
-    assert!(ran_at_once(&lines), "{lines:?}");
+    let _held = crate::token_request::take(job.fifo()).unwrap().unwrap();
+    std::thread::scope(|scope| {
+        let (args, fifo) = (stand_in.args("x"), job.fifo());
+        let compile = scope.spawn(move || compile(&args, Some(fifo), true));
+        assert_eq!(stand_in.next_start(), "x");
+        stand_in.release("x");
+        assert_eq!(compile.join().unwrap().unwrap(), 0);
+    });
 }
 
 /// A compile of a job with no pool socket beside its FIFO takes no token
-/// and runs at once.
+/// and starts at once.
 #[test]
 fn a_compile_with_no_pool_takes_none() {
     let scratch = Scratch::new("cc-wrapper-no-pool");
+    let stand_in = StandIn::new(&scratch, &["x"]);
     let fifo = scratch.dir.join("jobs").join("1.0");
-    let lines = logged(&scratch, Some(&fifo), false);
-    assert!(ran_at_once(&lines), "{lines:?}");
+    std::thread::scope(|scope| {
+        let (args, fifo) = (stand_in.args("x"), &fifo);
+        let compile = scope.spawn(move || compile(&args, Some(fifo), false));
+        assert_eq!(stand_in.next_start(), "x");
+        stand_in.release("x");
+        assert_eq!(compile.join().unwrap().unwrap(), 0);
+    });
 }
 
 /// The compiler runs with `BUILDS_TOKEN_HELD` set, and its exit code is the
