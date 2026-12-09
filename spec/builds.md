@@ -1308,39 +1308,41 @@ The spec uses these words:
   Mac as local, then each other host), its figures in columns that line up from
   one host to the next: its name and core count, its load, the share of all its
   cores in use over one second as the host sampler's last round read it, the
-  share of its Rust compiles in the last hour that sccache answered from a
-  cache, its memory pressure level (normal, warn or critical), the memory its
-  compressor takes of its total, the pages it swapped per second over the last
-  minute and the free space of its build volume (a Linux host shows no
-  compressor or swapping), in one band with the title, side by side while the
-  band has room for them and one under the other when it has not; a Needs
-  attention box, closed until the person opens it, with the count of its rows,
-  that lists leftover work and each held or kept worktree; the jobs table; under
-  a Worktrees heading, each repo's worktrees; and the lists. The jobs table is
-  one table with a row for each job joined to a host's token pool, each job
-  placed in the pools of several hosts and each job that waits in the ledger for
-  a host, in two nested layers of groups. The outer layer is a group for each
-  host, in the pools' order, then one for each set of hosts that a waiting job
-  names, joined by "or" (such as "local or m1"). The inner layer, in each host's
-  group, is a group for each state, in this order: running; starting, for a
-  placed job that a pool granted a token, until it joins that pool; waiting,
-  when it holds no core and wants one. A group's header names the host or the
-  state and counts its rows, and a host or state with no rows has no group. In a
-  group each project's rows are together and oldest first within it. A row shows
-  the project (the one a worktree's claim names, else the one project that holds
-  the job's repo, else other, and other for a worktree whose lists the dashboard
-  cannot choose), the agent (the worktree), the job (the command or step, with
-  no path), the cores its processes hold and how long it waited (so far while it
-  waits, else before its first core). The host and the state are in the group
-  headers, not in columns. The job's text wraps within its column, so the table
-  keeps the width of its panel at any text length and every column stays
-  visible; the Jobs heading's row draws each host's cores as one cell per core,
-  filled for each core a job holds, with the count held of the total. Every app
-  build shows in the jobs table, one row for each step that runs or waits. A
-  waiting job's record in the ledger carries, for each of its hosts, the reason
-  its latest look found (as for the reasons above); the job rewrites the record
-  when one of these changes, and leaves it as it is after a look that changes
-  none. The dashboard's buttons that change state work only from this Mac.
+  share of the Rust compiles that reached its sccache server in the last hour
+  that sccache answered from a cache (the figure leaves out each compile that
+  the hit store answers, since such a compile never reaches sccache), its memory
+  pressure level (normal, warn or critical), the memory its compressor takes of
+  its total, the pages it swapped per second over the last minute and the free
+  space of its build volume (a Linux host shows no compressor or swapping), in
+  one band with the title, side by side while the band has room for them and one
+  under the other when it has not; a Needs attention box, closed until the
+  person opens it, with the count of its rows, that lists leftover work and each
+  held or kept worktree; the jobs table; under a Worktrees heading, each repo's
+  worktrees; and the lists. The jobs table is one table with a row for each job
+  joined to a host's token pool, each job placed in the pools of several hosts
+  and each job that waits in the ledger for a host, in two nested layers of
+  groups. The outer layer is a group for each host, in the pools' order, then
+  one for each set of hosts that a waiting job names, joined by "or" (such as
+  "local or m1"). The inner layer, in each host's group, is a group for each
+  state, in this order: running; starting, for a placed job that a pool granted
+  a token, until it joins that pool; waiting, when it holds no core and wants
+  one. A group's header names the host or the state and counts its rows, and a
+  host or state with no rows has no group. In a group each project's rows are
+  together and oldest first within it. A row shows the project (the one a
+  worktree's claim names, else the one project that holds the job's repo, else
+  other, and other for a worktree whose lists the dashboard cannot choose), the
+  agent (the worktree), the job (the command or step, with no path), the cores
+  its processes hold and how long it waited (so far while it waits, else before
+  its first core). The host and the state are in the group headers, not in
+  columns. The job's text wraps within its column, so the table keeps the width
+  of its panel at any text length and every column stays visible; the Jobs
+  heading's row draws each host's cores as one cell per core, filled for each
+  core a job holds, with the count held of the total. Every app build shows in
+  the jobs table, one row for each step that runs or waits. A waiting job's
+  record in the ledger carries, for each of its hosts, the reason its latest
+  look found (as for the reasons above); the job rewrites the record when one of
+  these changes, and leaves it as it is after a look that changes none. The
+  dashboard's buttons that change state work only from this Mac.
 
 ## Shared compile cache
 
