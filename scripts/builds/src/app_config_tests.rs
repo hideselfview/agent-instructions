@@ -751,23 +751,36 @@ fn a_no_simulator_line_marks_its_test_lines_as_taking_no_device() {
     };
     assert!(unsimulated(Some("app")));
     assert!(!unsimulated(None));
-    for (text, says) in [
-        (
-            "no-simulator\n".to_string(),
-            "a no-simulator line names no test line",
-        ),
-        (
-            format!("test ios ./t.sh {{class}}\nsimulator ios {PHONE}\nno-simulator ios:app\n"),
-            "no-simulator names ios:app, which has no `test ios:app` line",
-        ),
-        (
-            "test mac ./t.sh {class}\nno-simulator mac\n".to_string(),
-            "no-simulator names mac, whose app has no `simulator` line",
-        ),
-    ] {
-        let error = parse_config(&text).unwrap_err().text();
-        assert!(error.contains(says), "{text}: {error}");
-    }
+}
+
+#[test]
+fn a_no_simulator_line_that_names_nothing_is_refused() {
+    let error = parse_config("no-simulator\n").unwrap_err().text();
+    assert!(
+        error.contains("the no-simulator line names no test line"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_no_simulator_line_naming_a_missing_test_line_is_refused() {
+    let text = format!("test ios ./t.sh {{class}}\nsimulator ios {PHONE}\nno-simulator ios:app\n");
+    let error = parse_config(&text).unwrap_err().text();
+    assert!(
+        error.contains("no-simulator names ios:app, which has no `test ios:app` line"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_no_simulator_line_for_an_app_with_no_simulator_is_refused() {
+    let error = parse_config("test mac ./t.sh {class}\nno-simulator mac\n")
+        .unwrap_err()
+        .text();
+    assert!(
+        error.contains("no-simulator names mac, whose app has no `simulator` line"),
+        "{error}"
+    );
 }
 
 #[test]

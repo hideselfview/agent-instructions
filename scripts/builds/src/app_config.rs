@@ -371,6 +371,51 @@ fn lane_and_program(apps: &Apps, word: &str) -> Option<(Lane, Option<String>)> {
     }
 }
 
+/// The test lines that the line <line> of <keyword> (`opens-windows`,
+/// `no-simulator`) names in <field>: each by its app, with a program after a
+/// colon for a named one.
+fn named_test_lines(
+    apps: &Apps,
+    line: &str,
+    keyword: &str,
+    field: &str,
+) -> Result<Vec<(Lane, Option<String>)>> {
+    let named = words(field);
+    if named.is_empty() {
+        fail!("{CONFIG}: the {keyword} line names no test line");
+    }
+    let mut tests = Vec::with_capacity(named.len());
+    for word in named {
+        let Some(test) = lane_and_program(apps, &word) else {
+            fail!(
+                "{CONFIG}: {line:?}: the {keyword} line names test lines by app, with a program after a colon for a named one, not {word:?}"
+            );
+        };
+        tests.push(test);
+    }
+    Ok(tests)
+}
+
+/// The test line of <lane> for <program> among <pickers>, which a line of
+/// <keyword> names; fails when there is none.
+fn named_picker<'a>(
+    pickers: &'a mut [Picker],
+    keyword: &str,
+    lane: Lane,
+    program: Option<&str>,
+) -> Result<&'a mut Picker> {
+    match pickers
+        .iter_mut()
+        .find(|picker| picker.is(lane, PickKind::Class, program))
+    {
+        Some(picker) => Ok(picker),
+        None => {
+            let named = lane_and_program_word(lane, program);
+            fail!("{CONFIG}: {keyword} names {named}, which has no `test {named}` line")
+        }
+    }
+}
+
 /// The word `lane_and_program` reads: `mac` for <lane>'s default program,
 /// `mac:shots` for the named <program>.
 pub fn lane_and_program_word(lane: Lane, program: Option<&str>) -> String {
@@ -1092,32 +1137,10 @@ pub fn parse_config(text: &str) -> Result<Config> {
                 ci_only.extend(named);
             }
             ("opens-windows", _) => {
-                let named = words(field);
-                if named.is_empty() {
-                    fail!("{CONFIG}: an opens-windows line names no test line");
-                }
-                for word in named {
-                    let Some(test) = lane_and_program(&apps, &word) else {
-                        fail!(
-                            "{CONFIG}: {line:?}: an opens-windows line names test lines by app, with a program after a colon for a named one, not {word:?}"
-                        );
-                    };
-                    windowed.push(test);
-                }
+                windowed.extend(named_test_lines(&apps, line, platform, field)?);
             }
             ("no-simulator", _) => {
-                let named = words(field);
-                if named.is_empty() {
-                    fail!("{CONFIG}: a no-simulator line names no test line");
-                }
-                for word in named {
-                    let Some(test) = lane_and_program(&apps, &word) else {
-                        fail!(
-                            "{CONFIG}: {line:?}: a no-simulator line names test lines by app, with a program after a colon for a named one, not {word:?}"
-                        );
-                    };
-                    unsimulated.push(test);
-                }
+                unsimulated.extend(named_test_lines(&apps, line, platform, field)?);
             }
             ("test-time", _) => {
                 let Some((lane, program)) = lane_and_program(&apps, name) else {
@@ -1281,33 +1304,16 @@ pub fn parse_config(text: &str) -> Result<Config> {
         }
     }
     for (lane, program) in windowed {
-        let named = lane_and_program_word(lane, program.as_deref());
-        match pickers
-            .iter_mut()
-            .find(|picker| picker.is(lane, PickKind::Class, program.as_deref()))
-        {
-            Some(picker) => picker.opens_windows = true,
-            None => {
-                fail!("{CONFIG}: opens-windows names {named}, which has no `test {named}` line")
-            }
-        }
+        named_picker(&mut pickers, "opens-windows", lane, program.as_deref())?.opens_windows = true;
     }
     for (lane, program) in unsimulated {
-        let named = lane_and_program_word(lane, program.as_deref());
         if !simulators.iter().any(|(own, _)| *own == lane) {
+            let named = lane_and_program_word(lane, program.as_deref());
             fail!(
                 "{CONFIG}: no-simulator names {named}, whose app has no `simulator` line, so its runs take no device already"
             );
         }
-        match pickers
-            .iter_mut()
-            .find(|picker| picker.is(lane, PickKind::Class, program.as_deref()))
-        {
-            Some(picker) => picker.no_simulator = true,
-            None => {
-                fail!("{CONFIG}: no-simulator names {named}, which has no `test {named}` line")
-            }
-        }
+        named_picker(&mut pickers, "no-simulator", lane, program.as_deref())?.no_simulator = true;
     }
     for (lane, program, part, time) in own_times {
         let named = lane_and_program_word(lane, program.as_deref());
