@@ -483,7 +483,13 @@ fn move_to_format_16(places: &crate::places::Places) -> Result<()> {
     };
     for repo in repos {
         let repo = repo.context(|| format!("reading {}", places.root.display()))?;
-        if !repo.file_type().is_ok_and(|kind| kind.is_dir()) {
+        // macOS's own folders at the volume's root hold no repo, and most
+        // are closed to the user.
+        let macos = repo
+            .file_name()
+            .to_str()
+            .is_some_and(|name| crate::places::MACOS_ENTRIES.contains(&name));
+        if macos || !repo.file_type().is_ok_and(|kind| kind.is_dir()) {
             continue;
         }
         let entries = std::fs::read_dir(repo.path())
@@ -1103,6 +1109,33 @@ mod tests {
         std::fs::create_dir_all(places.install_dir()).unwrap();
         crate::install_gate::stamp_this_format(&places).unwrap();
         (scratch, places)
+    }
+
+    /// The move to format 16 deletes each repo folder's lane files and
+    /// keeps its other files, and passes over macOS's own folders at the
+    /// volume's root, which the user cannot read.
+    #[test]
+    fn the_move_to_format_16_deletes_the_lane_files_and_reads_no_macos_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = crate::testing::Scratch::new("install-format-16");
+        let places = scratch.places();
+        let repo = places.root.join("demo");
+        std::fs::create_dir_all(repo.join("app-mac.locks")).unwrap();
+        for file in ["app-mac-checkouts", "app-ios.queue", "side-1.json"] {
+            std::fs::write(repo.join(file), "").unwrap();
+        }
+        let closed = places.root.join(".Spotlight-V100");
+        std::fs::create_dir_all(&closed).unwrap();
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let moved = move_to_format_16(&places);
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).unwrap();
+        moved.unwrap();
+        let mut left: Vec<String> = std::fs::read_dir(&repo)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["side-1.json"]);
     }
 
     /// When the stored state has another format, an install moves nothing,
