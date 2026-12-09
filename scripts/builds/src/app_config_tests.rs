@@ -840,7 +840,7 @@ fn stored_lines_need_a_named_step_inputs_and_outputs() {
 #[test]
 fn a_runs_line_names_the_tool_of_test_and_shots_lines() {
     let config = parse_config(
-        "test android:core ./t {class}\nshots android ./s --select {select}\nruns gradle android:core shots:android\n",
+        "test android:core ./t {class}\nshots android ./s --select {select}\nruns gradle test:android:core shots:android\n",
     )
     .unwrap();
     assert!(
@@ -861,4 +861,15 @@ fn a_runs_line_for_an_unknown_name_is_refused() {
 #[test]
 fn a_runs_line_for_an_unknown_tool_is_refused() {
     assert!(parse_config("step android a ./a\nruns make a\n").is_err());
+}
+
+/// A step and a test line of the same name take their tools apart.
+#[test]
+fn a_step_and_a_test_line_of_one_name_take_their_own_tools() {
+    let config = parse_config(
+        "step android android ./c\ntest android ./t {class}\nruns gradle android\nruns script test:android\n",
+    )
+    .unwrap();
+    assert_eq!(config.steps[0].tool, Tool::Gradle);
+    assert_eq!(config.pickers[0].tool, Tool::Script);
 }

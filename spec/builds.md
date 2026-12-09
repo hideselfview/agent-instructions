@@ -680,27 +680,28 @@ The spec uses these words:
   Gradle, which a `runs gradle` line of `.app-build` says, since builds cannot
   tell a step's build tool from its script: bae's Android bridges run cargo, so
   they wait for no Gradle daemons and may move to a Mac whose daemons another
-  build holds. A `runs` line names each step, test line or shots line with its
-  tool (cargo, xcodebuild, gradle or script), the job the step counts as in the
-  lines that name the jobs that wait; a step that no `runs` line names runs a
-  script. A job that uses none of them gets its place at once, unless builds is
-  paused. A simulator or shots step uses one device, whatever the number of its
-  scenes: it takes a booted device that no job holds first, then another device
-  builds knows, then a new one, among the first `devices-N`; it takes one that
-  is shut down, which boots it. Two jobs never share a device, two jobs share
-  the windows only when both share them, and every job shares the Gradle
-  daemons. Each thing has its own line: the jobs that wait for one thing take it
-  in this order, then by when they began to wait: the person's own job, then the
-  builds of items placed first in the queue, then every other job. A job passes
-  the jobs ahead of it that wait for things it does not use. When a step that
-  ran in a device ends, builds ends the apps that run in the device
-  (`simctl terminate` of each) and uninstalls each app that is not Apple's
-  (`simctl uninstall` of each bundle id of `simctl listapps` that is not
-  `com.apple.*` and has `ApplicationType = User`), so an idle device holds only
-  the simulator's own processes and apps, and no data container of a test app. A
-  step that ran to its end fails, naming the device, when either fails.
-  `builds host list` shows, for each host, how many jobs run there, what holds
-  its things and which jobs wait for it.
+  build holds. A `runs` line names steps by their names, test lines as
+  `test:<app>[:<name>]` and shots lines as `shots:<app>`, with their tool
+  (cargo, xcodebuild, gradle or script), the job the step counts as in the lines
+  that name the jobs that wait; a step that no `runs` line names runs a script.
+  A job that uses none of them gets its place at once, unless builds is paused.
+  A simulator or shots step uses one device, whatever the number of its scenes:
+  it takes a booted device that no job holds first, then another device builds
+  knows, then a new one, among the first `devices-N`; it takes one that is shut
+  down, which boots it. Two jobs never share a device, two jobs share the
+  windows only when both share them, and every job shares the Gradle daemons.
+  Each thing has its own line: the jobs that wait for one thing take it in this
+  order, then by when they began to wait: the person's own job, then the builds
+  of items placed first in the queue, then every other job. A job passes the
+  jobs ahead of it that wait for things it does not use. When a step that ran in
+  a device ends, builds ends the apps that run in the device (`simctl terminate`
+  of each) and uninstalls each app that is not Apple's (`simctl uninstall` of
+  each bundle id of `simctl listapps` that is not `com.apple.*` and has
+  `ApplicationType = User`), so an idle device holds only the simulator's own
+  processes and apps, and no data container of a test app. A step that ran to
+  its end fails, naming the device, when either fails. `builds host list` shows,
+  for each host, how many jobs run there, what holds its things and which jobs
+  wait for it.
 - A host's record says whether it keeps simulator devices
   (`builds host simulators <name> keep|none`); this Mac always keeps them. A
   step in the simulator of an app build on a host that keeps none runs on this

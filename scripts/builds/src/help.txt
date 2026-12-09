@@ -948,7 +948,7 @@ A repo's `.app-build` at its root says what its app builds run, one line each:
                     products folder)
   here <step>...    steps that never run on another host (bae's signed macos
                     step)
-  runs <tool> <step | test line | shots:<lane>>...
+  runs <tool> <step | test:<lane>[:<name>] | shots:<lane>>...
                     the build tool each named step, test line or shots line
                     runs: cargo, xcodebuild, gradle or script. A step waits
                     only for what its tool uses: a gradle step for its Mac's

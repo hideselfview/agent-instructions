@@ -140,7 +140,10 @@ pub const STATE_VARIABLE: &str = "BUILDS_STATE_USE";
 /// checkouts, lanes or queue: it takes the checkout counts out of the live
 /// rule's file and deletes each repo's sets of app checkouts, their removal
 /// and owner records, locks and queues (install.rs `move_to_format_16`).
-pub const FORMAT: u32 = 16;
+/// Format 17 adds to each app build's record whether one of its steps runs
+/// Gradle (app_jobs.rs `Running::gradle`), which no record of an earlier
+/// build has, so install waits for every app build.
+pub const FORMAT: u32 = 17;
 
 /// Runs the program at this program's path with this process's arguments in
 /// its place; returns only when it cannot, with the error that says why.
@@ -193,7 +196,7 @@ fn format_file(places: &Places) -> PathBuf {
 
 /// The format of the stored state: 1 for an install folder with no stamp,
 /// which builds made before it stamped the state.
-fn format_of(places: &Places) -> Result<u32> {
+pub fn format_of(places: &Places) -> Result<u32> {
     let path = format_file(places);
     match std::fs::read_to_string(&path) {
         Ok(text) => match text.trim().parse() {

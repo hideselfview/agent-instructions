@@ -671,8 +671,8 @@ pub struct Step {
 }
 
 /// The build tool an app build's step runs, which a `runs <tool> <name>...`
-/// line of `.app-build` names for a step, a test line (`android:core`) or a
-/// shots line (`shots:android`), since builds cannot tell it from a step's
+/// line of `.app-build` names for a step, a test line (`test:android:core`)
+/// or a shots line (`shots:android`) (`runs_word`), since builds cannot tell it from a step's
 /// command: a script such as `./bae-bridge/build-android.sh` may run cargo,
 /// Gradle or xcodebuild. A step that no runs line names runs a script of no
 /// build tool. A step waits only for what its tool uses: a Gradle step holds
@@ -716,10 +716,18 @@ impl Tool {
     }
 }
 
-/// The word of a `runs` line that names the shots line of <lane>:
-/// `shots:android`.
-fn shots_word(lane: Lane) -> String {
-    format!("shots:{}", lane.word())
+/// The word of a `runs` line that names <picker>: `test:android:core` for a
+/// test line, `shots:android` for a shots line. The prefix keeps them apart
+/// from the steps, which a runs line names by their own names: bae has a
+/// step and a test line both called `android`.
+fn runs_word(picker: &Picker) -> String {
+    match picker.kind {
+        PickKind::Class => format!(
+            "test:{}",
+            lane_and_program_word(picker.lane, picker.program.as_deref())
+        ),
+        PickKind::Shots => format!("shots:{}", picker.lane.word()),
+    }
 }
 
 /// What a step that runs tests gives for reading how well they ran
@@ -1228,22 +1236,14 @@ pub fn parse_config(text: &str) -> Result<Config> {
         }
     }
     for picker in pickers.iter_mut() {
-        let word = match picker.kind {
-            PickKind::Class => lane_and_program_word(picker.lane, picker.program.as_deref()),
-            PickKind::Shots => shots_word(picker.lane),
-        };
+        let word = runs_word(picker);
         if let Some((tool, _)) = runs.iter().find(|(_, named)| *named == word) {
             picker.tool = *tool;
         }
     }
     for (_, word) in &runs {
         let known = steps.iter().any(|step| step.name == *word)
-            || pickers.iter().any(|picker| match picker.kind {
-                PickKind::Class => {
-                    lane_and_program_word(picker.lane, picker.program.as_deref()) == *word
-                }
-                PickKind::Shots => shots_word(picker.lane) == *word,
-            });
+            || pickers.iter().any(|picker| runs_word(picker) == *word);
         if !known {
             fail!(
                 "{CONFIG}: a runs line names {word}, which is no step, test line or shots line of {CONFIG}"

@@ -614,7 +614,13 @@ fn lane_steps_with(
             ci_only: false,
             // A run that reads its shots from the picture folder runs no app.
             simulator: simulator.filter(|_| !reads_pictures).map(str::to_string),
-            tool: run.picker.tool,
+            // A run that reads its shots from the picture folder runs no
+            // build tool either.
+            tool: if reads_pictures {
+                crate::app_config::Tool::Script
+            } else {
+                run.picker.tool
+            },
             tests: match kind {
                 PickKind::Class => Some(TestRun {
                     limits: run.picker.limits.clone(),

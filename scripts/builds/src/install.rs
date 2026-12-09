@@ -611,7 +611,9 @@ fn replace_program(
     // none of them waits for it.
     let closed = installing.close(app_builds, !keeps_format, say)?;
     crate::migrate::migrate_stores(places)?;
-    if !keeps_format {
+    // Format 17 moves nothing: the app builds that wrote the earlier records
+    // have ended.
+    if crate::install_gate::format_of(places)? < 16 {
         move_to_format_16(places)?;
     }
     crate::install_gate::stamp_this_format(places)?;
