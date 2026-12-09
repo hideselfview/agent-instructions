@@ -104,12 +104,11 @@ fn a_wrapper_runs_the_real_tool_under_a_token_and_a_tool_inside_it_takes_none() 
     );
 }
 
-/// A run whose one argument asks the tool for its version does no work,
-/// and runs the real tool with no token; the same flag beside other
-/// arguments, as in `clang -v -c a.c`, runs under a token.
-#[test]
-fn a_version_probe_takes_no_token() {
-    let scratch = Scratch::new("xcode-toolchain-probe");
+/// The calls that a run of the wrapped `ld` with <args> makes, in a
+/// toolchain whose stand-ins for `builds` and the real `ld` each record
+/// their call.
+fn ld_calls(name: &str, args: &[&str]) -> (String, PathBuf) {
+    let scratch = Scratch::new(name);
     let places = scratch.places();
     let real = real_toolchain(&scratch, "real.xctoolchain");
     let calls = scratch.dir.join("calls");
@@ -128,20 +127,38 @@ fn a_version_probe_takes_no_token() {
     .unwrap();
     std::fs::set_permissions(&real_ld, std::fs::Permissions::from_mode(0o755)).unwrap();
     let made = ensure(&places, &real, "Xcode 27.2\n", &builds).unwrap();
-    for args in [&["-v"][..], &["-version_details"], &["-v", "a.o"]] {
-        let status = std::process::Command::new(made.join("usr/bin/ld"))
-            .args(args)
-            .env_remove("BUILDS_TOKEN_HELD")
-            .status()
-            .unwrap();
-        assert!(status.success());
-    }
+    let status = std::process::Command::new(made.join("usr/bin/ld"))
+        .args(args)
+        .env_remove("BUILDS_TOKEN_HELD")
+        .status()
+        .unwrap();
+    assert!(status.success());
+    (std::fs::read_to_string(&calls).unwrap(), real_ld)
+}
+
+/// `ld -v` asks only for the version, and runs the real tool with no token.
+#[test]
+fn a_version_probe_takes_no_token() {
+    assert_eq!(ld_calls("xcode-toolchain-probe-v", &["-v"]).0, "ld -v\n");
+}
+
+/// `ld -version_details`, which Xcode's build service runs, takes no token.
+#[test]
+fn a_version_details_probe_takes_no_token() {
     assert_eq!(
-        std::fs::read_to_string(&calls).unwrap(),
-        format!(
-            "ld -v\nld -version_details\nbuilds token -- {} -v a.o\nld -v a.o\n",
-            real_ld.display()
-        )
+        ld_calls("xcode-toolchain-probe-details", &["-version_details"]).0,
+        "ld -version_details\n"
+    );
+}
+
+/// The same flag beside other arguments, as in `ld -v a.o`, links, and runs
+/// under a token.
+#[test]
+fn a_probe_flag_beside_other_arguments_takes_a_token() {
+    let (calls, real_ld) = ld_calls("xcode-toolchain-probe-link", &["-v", "a.o"]);
+    assert_eq!(
+        calls,
+        format!("builds token -- {} -v a.o\nld -v a.o\n", real_ld.display())
     );
 }
 
