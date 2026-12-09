@@ -36,17 +36,13 @@ pub fn read(db: &Connection, run_id: i64) -> Result<HashMap<u32, TokenTime>> {
         .sql()?
         .collect::<std::result::Result<_, _>>()
         .sql()?;
-    let figure = |value: i64| match u64::try_from(value) {
-        Ok(read) => Ok(read),
-        Err(_) => crate::fail!("a step's stored token time is {value}"),
-    };
     rows.into_iter()
         .map(|(position, held, taken)| {
             Ok((
                 position,
                 TokenTime {
-                    held_ms: figure(held)?,
-                    taken_ms: figure(taken)?,
+                    held_ms: crate::app_build_step_usage::read_back(held)?,
+                    taken_ms: crate::app_build_step_usage::read_back(taken)?,
                 },
             ))
         })

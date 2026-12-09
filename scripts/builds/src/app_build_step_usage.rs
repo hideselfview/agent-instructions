@@ -155,7 +155,9 @@ impl UsageRead {
     }
 }
 
-fn read_back(value: i64) -> Result<u64> {
+/// A stored figure of a step, which the table's checks keep at 0 or more;
+/// fails for a negative one.
+pub fn read_back(value: i64) -> Result<u64> {
     match u64::try_from(value) {
         Ok(read) => Ok(read),
         Err(_) => fail!("a step's stored figure is {value}"),
