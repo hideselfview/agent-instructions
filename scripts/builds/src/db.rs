@@ -412,7 +412,7 @@ const APP_BUILD_BASES_TABLE: &str = "CREATE TABLE app_build_bases (run_id INTEGE
 #[cfg(test)]
 pub fn schema_before_no_report_records() -> String {
     [
-        schema_before_step_tokens().as_str(),
+        schema_before_job_tokens().as_str(),
         HOST_CPU_SAMPLE_TABLE,
         SIMULATOR_BOOT_WAIT_TABLE,
         RUST_CHECK_TABLE,
@@ -478,22 +478,15 @@ pub fn schema_before_compile_reasons() -> String {
 }
 
 /// The schema as it was before builds recorded the token time of each app
-/// build step's job.
+/// build step's job and what each cargo run used beside the tokens it held:
+/// a store that lacks only what today's schema adds, under
+/// `migrate::BEFORE_JOB_TOKENS_STAMP`, whose move adds those tables.
 #[cfg(test)]
-pub fn schema_before_step_tokens() -> String {
+pub fn schema_before_job_tokens() -> String {
     without_parts(
-        schema_before_cargo_run_cores(),
-        &[APP_BUILD_STEP_TOKENS_PART],
+        schema(),
+        &[APP_BUILD_STEP_TOKENS_PART, CARGO_RUN_CORES_PART],
     )
-}
-
-/// The schema as it was before builds recorded what each cargo run used
-/// beside the tokens it held: a store that lacks only what today's schema
-/// adds, under `migrate::BEFORE_CARGO_RUN_CORES_STAMP`, whose move adds that
-/// table.
-#[cfg(test)]
-pub fn schema_before_cargo_run_cores() -> String {
-    without_parts(schema(), &[CARGO_RUN_CORES_PART])
 }
 
 /// The schema as it was before builds recorded the most memory each cargo

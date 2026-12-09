@@ -507,34 +507,16 @@ fn a_store_that_records_what_only_the_health_report_read_loses_those_tables() {
 }
 
 /// A store of the schema before builds recorded the token time of each app
-/// build step's job gains its table and equals a fresh schema.
+/// build step's job and what each cargo run used beside its tokens gains both
+/// tables and equals a fresh schema.
 #[test]
-fn a_store_from_before_step_tokens_gains_their_table() {
-    let scratch = Scratch::new("move-step-tokens");
+fn a_store_from_before_job_tokens_gains_their_tables() {
+    let scratch = Scratch::new("move-job-tokens");
     let places = scratch.places();
     let path = store_at(
         &places.lists.join("bae"),
-        &db::schema_before_step_tokens(),
-        BEFORE_STEP_TOKENS_STAMP,
-    );
-    migrate_stores(&places).unwrap();
-    let conn = db::open(&path, db::Make::Never).unwrap();
-    assert_eq!(
-        db::schema_rows(&conn).unwrap(),
-        db::schema_rows(&db::memory()).unwrap()
-    );
-}
-
-/// A store of the schema before builds recorded what each cargo run used
-/// beside the tokens it held gains its table and equals a fresh schema.
-#[test]
-fn a_store_from_before_cargo_run_cores_gains_their_table() {
-    let scratch = Scratch::new("move-cargo-run-cores");
-    let places = scratch.places();
-    let path = store_at(
-        &places.lists.join("bae"),
-        &db::schema_before_cargo_run_cores(),
-        BEFORE_CARGO_RUN_CORES_STAMP,
+        &db::schema_before_job_tokens(),
+        BEFORE_JOB_TOKENS_STAMP,
     );
     migrate_stores(&places).unwrap();
     let conn = db::open(&path, db::Make::Never).unwrap();
