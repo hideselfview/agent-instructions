@@ -157,3 +157,25 @@ fn a_stored_line_names_inputs_outputs_env_or_deps() {
     assert_eq!(wrapped[..3], ["builds", COMMAND, "bridge"]);
     assert_eq!(wrapped[4..], ["--", "./make.sh"]);
 }
+
+#[test]
+fn an_output_that_is_a_link_keeps_and_fills_the_folder_it_points_at() {
+    let scratch = Scratch::new("step-store-link");
+    let root = scratch.dir.join("store");
+    let (one, two) = (scratch.dir.join("one"), scratch.dir.join("two"));
+    let (mut stored, command) = checkout(&one);
+    checkout(&two);
+    stored.outputs = vec!["out".into()];
+    for (top, volume) in [(&one, "volume-one"), (&two, "volume-two")] {
+        std::fs::create_dir_all(scratch.dir.join(volume)).unwrap();
+        std::os::unix::fs::symlink(scratch.dir.join(volume), top.join("out")).unwrap();
+    }
+    run(&root, &one, "bridge", &stored, &command).unwrap();
+    run(&root, &two, "bridge", &stored, &command).unwrap();
+    assert_eq!(runs(&two), 0);
+    assert!(two.join("out").is_symlink(), "the link stays");
+    assert_eq!(
+        std::fs::read_to_string(scratch.dir.join("volume-two/lib")).unwrap(),
+        "one"
+    );
+}

@@ -193,7 +193,10 @@ pub fn run(
             fail!("step {step} declares the output {output}, which it did not write");
         }
         for path in found {
-            clone_tree(&top.join(&path), &files.join(&path))?;
+            let source = top.join(&path);
+            let source = std::fs::canonicalize(&source)
+                .context(|| format!("resolving the output {}", source.display()))?;
+            clone_tree(&source, &files.join(&path))?;
         }
     }
     std::fs::write(staging.dir().join(USED), b"")
@@ -527,10 +530,26 @@ pub fn put_in_place(kept: &Path, top: &Path, outputs: &[String]) -> Result<usize
             fail!("the kept outputs in {} lack {output}", kept.display());
         }
         for path in stored {
-            changed += mirror(&kept.join(&path), &top.join(&path))?;
+            changed += mirror(&kept.join(&path), &through_link(&top.join(&path))?)?;
         }
     }
     Ok(changed)
+}
+
+/// Where an output at <path> goes: the folder a link there points at, made
+/// when missing, since a checkout links some build folders to the build
+/// volume; else <path>.
+fn through_link(path: &Path) -> Result<PathBuf> {
+    if !path.is_symlink() {
+        return Ok(path.to_path_buf());
+    }
+    let target = std::fs::read_link(path).context(|| format!("reading {}", path.display()))?;
+    let target = path
+        .parent()
+        .expect("an output is in the checkout")
+        .join(target);
+    std::fs::create_dir_all(&target).context(|| format!("creating {}", target.display()))?;
+    Ok(target)
 }
 
 /// Makes <to> hold what <from> holds, writing only files whose bytes differ,
