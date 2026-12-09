@@ -1646,8 +1646,8 @@ An app build makes room in its worktree's folders first (BUILD FOLDERS). The
 cleanup also deletes each build inside a folder, such as an Xcode tree or a
 SwiftPM build, that no build used for BUILDS_UNUSED_DAYS days. The shared
 download caches and DerivedData have caps as well, and so do the shots runs
-and pictures and the hit store, which the cleanup holds to theirs. The stored
-steps, the review texts and the web pictures each stay under their cap as they
+and pictures, which the cleanup holds to theirs. The stored steps, the hit
+store, the review texts and the web pictures each stay under their cap as they
 grow: each add first deletes the store's least recently used units until it
 fits. A command that needs a deleted review text (`builds review audit`,
 `propose`) says so and goes on.

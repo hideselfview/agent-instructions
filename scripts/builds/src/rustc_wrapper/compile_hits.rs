@@ -50,7 +50,10 @@
 //! changes no output and prints one line why.
 //!
 //! It is a capped store (capped_store.rs): each record is a unit, whose use
-//! is the time of its `compile.json`, which each hit sets.
+//! is the time of its `compile.json`, which each hit sets, and which a hit
+//! holds as the unit's reader lock while it reads the record. Each record
+//! makes its own room as it is added (store_room.rs), so the store stays
+//! under `CAP_KIB`.
 
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
@@ -285,6 +288,11 @@ impl Compile {
         let _reading = capped_store::writing(&self.root)?;
         for (_, folder) in capped_store::folders_in(&records)? {
             let file = folder.join(RECORD);
+            // Held while reading, so that no add moves the record out
+            // meanwhile; a record an add moved out answers nothing.
+            let Some(_held) = capped_store::hold_unit(&file)? else {
+                continue;
+            };
             let text = std::fs::read(&file).context(|| format!("reading {}", file.display()))?;
             let record: Record = match serde_json::from_slice(&text) {
                 Ok(record) => record,
@@ -436,7 +444,22 @@ impl Compile {
         let record_file = staging.dir().join(RECORD);
         std::fs::write(&record_file, json)
             .context(|| format!("writing {}", record_file.display()))?;
-        staging.place()
+        let room = crate::store_room::Room {
+            root: &self.root,
+            cap_kib: CAP_KIB,
+        };
+        match room.add(
+            staging,
+            || room_units(&self.root),
+            |staging| staging.place(),
+        )? {
+            crate::store_room::Added::Put => Ok(()),
+            crate::store_room::Added::NoRoom { kib } => fail!(
+                "the record takes {}, and the store's {} cap has no room for it",
+                crate::text::human(kib),
+                crate::text::human(CAP_KIB)
+            ),
+        }
     }
 }
 
@@ -524,25 +547,58 @@ fn passed(from: impl Read, to: impl Write) -> Vec<u8> {
     all
 }
 
+/// Every record folder of the store at <root>.
+fn record_folders(root: &Path) -> Result<Vec<PathBuf>> {
+    let mut folders = Vec::new();
+    for (_, prefix) in capped_store::tops_in(root)? {
+        for (_, key) in capped_store::folders_in(&prefix)? {
+            folders.extend(
+                capped_store::folders_in(&key)?
+                    .into_iter()
+                    .map(|(_, folder)| folder),
+            );
+        }
+    }
+    Ok(folders)
+}
+
+/// The record <folder>, which a hit holds through its `compile.json`.
+fn record_unit(folder: PathBuf) -> capped_store::Folder {
+    capped_store::Folder {
+        reader_lock: Some(folder.join(RECORD)),
+        path: folder,
+    }
+}
+
+/// Every record that holds its `compile.json`, which an add makes room
+/// among (store_room.rs).
+fn room_units(root: &Path) -> Result<Vec<crate::store_room::Unit>> {
+    let mut units = Vec::new();
+    for folder in record_folders(root)? {
+        if let Some(at) = capped_store::written_at(&folder.join(RECORD))? {
+            units.push(crate::store_room::Unit {
+                folder: record_unit(folder),
+                last_use: Use::At(at),
+            });
+        }
+    }
+    Ok(units)
+}
+
 /// The store as the cap sees it: one group of every record.
 fn group(root: &Path) -> Result<Option<Group>> {
     let mut kept = Vec::new();
-    for (_, prefix) in capped_store::tops_in(root)? {
-        for (_, key) in capped_store::folders_in(&prefix)? {
-            for (_, folder) in capped_store::folders_in(&key)? {
-                let last_use =
-                    match capped_store::published_use(root, &folder, RECORD, "compile record")? {
-                        capped_store::Published::Used(at) => at,
-                        capped_store::Published::Gone => continue,
-                        capped_store::Published::PlanLost => return Ok(None),
-                    };
-                kept.push(Kept::Folder {
-                    folder: capped_store::Folder::unpinned(folder),
-                    last_use: Use::At(last_use),
-                    what: "a compile's record",
-                });
-            }
-        }
+    for folder in record_folders(root)? {
+        let last_use = match capped_store::published_use(root, &folder, RECORD, "compile record")? {
+            capped_store::Published::Used(at) => at,
+            capped_store::Published::Gone => continue,
+            capped_store::Published::PlanLost => return Ok(None),
+        };
+        kept.push(Kept::Folder {
+            folder: record_unit(folder),
+            last_use: Use::At(last_use),
+            what: "a compile's record",
+        });
     }
     Ok(Some(Group {
         folder: root.to_path_buf(),

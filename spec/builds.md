@@ -373,8 +373,9 @@ The spec uses these words:
   `-C save-temps`, incremental compile or source on stdin, whose folders' paths
   have no space or backslash. A record that cannot be placed or made prints one
   line why, and the compile runs as if the store had none. It does this only on
-  macOS. The prune keeps the store under 16 GiB and deletes the records least
-  recently used first.
+  macOS. The store holds at most 16 GiB on each host, and stays under that cap
+  as it grows (below). A record whose outputs a compile puts in place stays
+  while that happens.
 - Files that `builds cargo` has rustc write share disk blocks with every file of
   the same bytes that it wrote before on the host. builds' compiler wrapper runs
   sccache, and after a successful compile it hashes each output file of the
@@ -1430,12 +1431,13 @@ The spec uses these words:
   retires the worktree, says the root is in use, and prunes everything else; a
   later cleanup deletes the root as the root of a gone worktree. `builds retire`
   by hand fails instead, and says the same.
-- The step store, the review texts and the web pictures each stay under their
-  cap as they grow, with no cleanup: before a writer puts a unit in the store,
-  it deletes the store's least recently used units until the store and the new
-  unit fit, and puts the unit in place, in one operation that no other add of
-  the store runs beside. A step store key whose outputs a run puts in place, and
-  a review run whose text a command reads, stay while that happens, and the next
+- The step store, the hit store, the review texts and the web pictures each stay
+  under their cap as they grow, with no cleanup: before a writer puts a unit in
+  the store, it deletes the store's least recently used units until the store
+  and the new unit fit, and puts the unit in place, in one operation that no
+  other add of the store runs beside. A step store key whose outputs a run puts
+  in place, a hit store record whose outputs a compile puts in place, and a
+  review run whose text a command reads, stay while that happens, and the next
   least recently used goes instead. A web picture stays only until newer ones
   fill the cap: the agent that asked for it reads it by its path later, and
   builds cannot tell when. A unit larger than the cap is not kept.
