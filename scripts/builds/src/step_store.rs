@@ -288,19 +288,9 @@ fn reuse(
 ) -> Result<Option<String>> {
     let entry = root.join(step).join(key);
     let _reading = capped_store::writing(root)?;
-    let used = entry.join(USED);
-    let file = match std::fs::File::open(&used) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => fail!("opening {}: {error}", used.display()),
-    };
-    // An add that makes room moves a key out of the store only while it
-    // holds this lock alone (store_room.rs), so once the lock is held the key
-    // stays where it is, or it is gone.
-    crate::flock::lock(&file, libc::LOCK_SH, &used)?;
-    if !used.is_file() {
+    let Some(_held) = capped_store::hold_unit(&entry.join(USED))? else {
         return Ok(None);
-    }
+    };
     let changed = put_in_place(&entry.join(FILES), top, &stored.outputs)?;
     capped_store::mark_used(&entry.join(USED))?;
     Ok(Some(format!(
@@ -394,37 +384,40 @@ fn run_capped(
     }
     std::fs::write(staging.dir().join(USED), b"")
         .context(|| format!("writing {}", staging.dir().join(USED).display()))?;
-    let kib = crate::usage::measure_many(&[staging.dir().to_path_buf()])?[0].kib;
-    let room = crate::store_room::Room {
-        root,
-        group: root,
-        cap_kib,
-    };
-    if room.make_room(kib, || kept(root))? == crate::store_room::Made::NoRoom {
+    let room = crate::store_room::Room { root, cap_kib };
+    let parent = entry
+        .parent()
+        .expect("a key's folder is in its step's folder");
+    let added = room.add(
+        staging,
+        || room_units(root),
+        |staging| {
+            std::fs::create_dir_all(parent).context(|| format!("creating {}", parent.display()))?;
+            // Another checkout that ran the same key at the same time may have
+            // kept it first; its outputs are the same, so this one keeps
+            // nothing.
+            match std::fs::rename(staging.dir(), &entry) {
+                Ok(()) => {
+                    note(format!(
+                        "builds kept the outputs of step {step} for its inputs ({short})"
+                    ));
+                    Ok(())
+                }
+                Err(_) if entry.join(USED).is_file() => staging.discard(),
+                Err(error) => fail!(
+                    "moving {} to {}: {error}",
+                    staging.dir().display(),
+                    entry.display()
+                ),
+            }
+        },
+    )?;
+    if let crate::store_room::Added::NoRoom { kib } = added {
         note(format!(
             "builds kept nothing of step {step} ({short}): its outputs take {}, and the store's {} cap has no room for them",
             crate::text::human(kib),
             crate::text::human(cap_kib)
         ));
-        staging.discard()?;
-        return Ok(0);
-    }
-    let parent = entry
-        .parent()
-        .expect("a key's folder is in its step's folder");
-    std::fs::create_dir_all(parent).context(|| format!("creating {}", parent.display()))?;
-    // Another checkout that ran the same key at the same time may have kept
-    // it first; its outputs are the same, so this one keeps nothing.
-    match std::fs::rename(staging.dir(), &entry) {
-        Ok(()) => note(format!(
-            "builds kept the outputs of step {step} for its inputs ({short})"
-        )),
-        Err(_) if entry.join(USED).is_file() => staging.discard()?,
-        Err(error) => fail!(
-            "moving {} to {}: {error}",
-            staging.dir().display(),
-            entry.display()
-        ),
     }
     Ok(0)
 }
@@ -980,6 +973,21 @@ fn kept(root: &Path) -> Result<Vec<Kept>> {
         kept.extend(kept_of_step(&step)?);
     }
     Ok(kept)
+}
+
+/// The keys an add may delete to make room (store_room.rs). A staging
+/// folder or a loose file is the cleanup's to delete, and an add neither
+/// counts nor deletes it.
+fn room_units(root: &Path) -> Result<Vec<crate::store_room::Unit>> {
+    Ok(kept(root)?
+        .into_iter()
+        .filter_map(|kept| match kept {
+            Kept::Folder {
+                folder, last_use, ..
+            } => Some(crate::store_room::Unit { folder, last_use }),
+            _ => None,
+        })
+        .collect())
 }
 
 /// What a step's folder holds.

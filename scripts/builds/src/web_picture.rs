@@ -120,10 +120,10 @@ pub fn keep(places: &Places, png: &[u8]) -> Result<PathBuf> {
     std::fs::write(&file, png).context(|| format!("writing {}", file.display()))?;
     let room = crate::store_room::Room {
         root: &root,
-        group: &root,
         cap_kib: CAP_KIB,
     };
-    if !crate::store_room::place(staging, &room, || kept_pictures(&root))? {
+    let added = room.add(staging, || room_units(&root), |staging| staging.place())?;
+    if added != crate::store_room::Added::Put {
         fail!(
             "the picture takes more than the {} that builds keeps of web pictures",
             crate::text::human(CAP_KIB)
@@ -161,25 +161,22 @@ pub fn cmd(places: &Places, system: &System, args: &Args) -> Result<()> {
     Ok(())
 }
 
-/// The picture that <folder> holds, last used at <at>.
-fn kept_picture(folder: PathBuf, at: i64) -> Kept {
-    Kept::Folder {
-        folder: capped_store::Folder::unpinned(folder),
-        last_use: Use::At(at),
-        what: "a web page's picture",
-    }
-}
-
 /// Each picture's folder that holds its picture, which an add makes room
-/// among (store_room.rs).
-fn kept_pictures(root: &Path) -> Result<Vec<Kept>> {
-    let mut kept = Vec::new();
+/// among (store_room.rs). The command that keeps a picture prints its path
+/// and the agent reads it later, holding no lock, so an add may delete a
+/// picture that an agent has yet to read; it deletes the newest picture only
+/// once newer ones fill the cap.
+fn room_units(root: &Path) -> Result<Vec<crate::store_room::Unit>> {
+    let mut units = Vec::new();
     for (_, folder) in capped_store::tops_in(root)? {
         if let Some(at) = capped_store::written_at(&folder.join(PICTURE))? {
-            kept.push(kept_picture(folder, at));
+            units.push(crate::store_room::Unit {
+                folder: capped_store::Folder::unpinned(folder),
+                last_use: Use::At(at),
+            });
         }
     }
-    Ok(kept)
+    Ok(units)
 }
 
 /// The pictures as the cap sees them: one group, a folder for each picture.
@@ -191,7 +188,11 @@ fn group(root: &Path) -> Result<Option<Group>> {
             capped_store::Published::Gone => continue,
             capped_store::Published::PlanLost => return Ok(None),
         };
-        kept.push(kept_picture(folder, last_use));
+        kept.push(Kept::Folder {
+            folder: capped_store::Folder::unpinned(folder),
+            last_use: Use::At(last_use),
+            what: "a web page's picture",
+        });
     }
     Ok(Some(Group {
         folder: root.to_path_buf(),

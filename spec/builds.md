@@ -1383,8 +1383,12 @@ The spec uses these words:
 - The step store, the review texts and the web pictures each stay under their
   cap as they grow, with no cleanup: before a writer puts a unit in the store,
   it deletes the store's least recently used units until the store and the new
-  unit fit, in the same operation. A unit that a reader holds stays, and the
-  next least recently used goes instead. A unit larger than the cap is not kept.
+  unit fit, and puts the unit in place, in one operation that no other add of
+  the store runs beside. A step store key whose outputs a run puts in place, and
+  a review run whose text a command reads, stay while that happens, and the next
+  least recently used goes instead. A web picture stays only until newer ones
+  fill the cap: the agent that asked for it reads it by its path later, and
+  builds cannot tell when. A unit larger than the cap is not kept.
 - The shots runs and pictures of each repo keep their cap in the cleanup, which
   deletes their least recently used runs, pictures and app source trees' shots
   while the repo's folder is over its cap. A shots step reads earlier runs, such

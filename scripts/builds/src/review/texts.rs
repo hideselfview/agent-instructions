@@ -9,8 +9,9 @@
 //! `<volume>/review-texts/<project>/<run id>/`, with one file named for each
 //! text's hash, so a text that a run holds several times is kept once. The
 //! unit also holds the file `used`, which each read touches, so the cap keeps
-//! the runs that agents still read. A run whose texts the cap deleted shows
-//! no text: a read says so.
+//! the runs that agents still read, and which a read holds shared, so that no
+//! add deletes the run while it reads (store_room.rs). A run whose texts the
+//! cap deleted shows no text: a read says so.
 
 use std::path::{Path, PathBuf};
 
@@ -79,10 +80,14 @@ impl Texts {
         std::fs::write(&used, "").context(|| format!("writing {}", used.display()))?;
         let room = crate::store_room::Room {
             root: &self.root,
-            group: &self.root,
             cap_kib: CAP_KIB,
         };
-        if !crate::store_room::place(staging, &room, || kept_runs(&self.root))? {
+        let added = room.add(
+            staging,
+            || room_units(&self.root),
+            |staging| staging.place(),
+        )?;
+        if added != crate::store_room::Added::Put {
             crate::output::note(format!(
                 "builds kept no texts of review run {run}: they take more than the {} that builds keeps of review texts",
                 crate::text::human(CAP_KIB)
@@ -98,13 +103,17 @@ impl Texts {
         // Held while reading, so that no prune deletes the run meanwhile.
         let _reading = capped_store::writing(&self.root)?;
         let folder = self.run_folder(run);
-        let text = match read_kept_text(&folder.join(hash))? {
-            Some(text) => text,
-            None => fail!(
+        let held = capped_store::hold_unit(&folder.join(USED))?;
+        let text = match &held {
+            Some(_) => read_kept_text(&folder.join(hash))?,
+            None => None,
+        };
+        let Some(text) = text else {
+            fail!(
                 "builds keeps no text {hash} of review run {run}: builds keeps the most recently used runs' texts in {} under {}, and a run's texts larger than that not at all (`builds help`, DISK)",
                 self.root.display(),
                 crate::text::human(CAP_KIB)
-            ),
+            );
         };
         capped_store::mark_used(&folder.join(USED))?;
         Ok(text)
@@ -128,26 +137,28 @@ fn run_folders(root: &Path) -> Result<Vec<PathBuf>> {
     Ok(folders)
 }
 
-/// The run whose texts <folder> holds, last used at <at>.
-fn kept_run(folder: PathBuf, at: i64) -> Kept {
-    Kept::Folder {
-        folder: capped_store::Folder::unpinned(folder),
-        last_use: Use::At(at),
-        what: "a run's review texts",
+/// The run whose texts <folder> holds, which a reader holds through its
+/// `used` file.
+fn run_unit(folder: PathBuf) -> capped_store::Folder {
+    capped_store::Folder {
+        reader_lock: Some(folder.join(USED)),
+        path: folder,
     }
 }
 
 /// Every run that holds its `used` file, which an add makes room among
-/// (store_room.rs). A reader opens a text by its path at once, so a run that
-/// an add deletes meanwhile reads as one the cap deleted.
-fn kept_runs(root: &Path) -> Result<Vec<Kept>> {
-    let mut kept = Vec::new();
+/// (store_room.rs).
+fn room_units(root: &Path) -> Result<Vec<crate::store_room::Unit>> {
+    let mut units = Vec::new();
     for folder in run_folders(root)? {
         if let Some(at) = capped_store::written_at(&folder.join(USED))? {
-            kept.push(kept_run(folder, at));
+            units.push(crate::store_room::Unit {
+                folder: run_unit(folder),
+                last_use: Use::At(at),
+            });
         }
     }
-    Ok(kept)
+    Ok(units)
 }
 
 /// The review texts as the cap sees them: one group, every project's run
@@ -161,7 +172,11 @@ fn group(places: &Places) -> Result<Option<Group>> {
             capped_store::Published::Gone => continue,
             capped_store::Published::PlanLost => return Ok(None),
         };
-        kept.push(kept_run(folder, last_use));
+        kept.push(Kept::Folder {
+            folder: run_unit(folder),
+            last_use: Use::At(last_use),
+            what: "a run's review texts",
+        });
     }
     Ok(Some(Group { folder: root, kept }))
 }

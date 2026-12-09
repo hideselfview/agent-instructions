@@ -78,6 +78,21 @@ pub fn writing(root: &Path) -> Result<std::fs::File> {
     Ok(shared)
 }
 
+/// The unit whose reader lock is the file <lock> (`Folder::reader_lock`),
+/// held shared for a reader, waiting while an add moves the unit out of the
+/// store (store_room.rs); None when the unit is not in the store. While the
+/// lock is held, the unit stays where it is.
+pub fn hold_unit(lock: &Path) -> Result<Option<std::fs::File>> {
+    let file = match std::fs::File::open(lock) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => fail!("opening {}: {error}", lock.display()),
+    };
+    crate::flock::lock(&file, libc::LOCK_SH, lock)?;
+    // An add may have moved the unit out between the open and the lock.
+    Ok(lock.is_file().then_some(file))
+}
+
 /// <root>'s `WRITING` lock held exclusively, taken without waiting, so that
 /// no writer or reader works in <root> while the file is open; None while
 /// one does.
@@ -292,9 +307,8 @@ pub struct Group {
     pub kept: Vec<Kept>,
 }
 
-/// What the cap, or an add that makes room (store_room.rs), deletes of a
-/// group.
-pub(crate) enum Unit {
+/// What the cap deletes of a group.
+enum Unit {
     Folder(Folder),
     Files(Vec<PathBuf>),
 }
@@ -979,7 +993,7 @@ pub(crate) fn used_at(last_use: Use, newest: Option<i64>) -> Option<i64> {
 }
 
 /// The KiB <files> take on disk.
-pub(crate) fn files_kib(files: &[PathBuf]) -> Result<u64> {
+fn files_kib(files: &[PathBuf]) -> Result<u64> {
     let mut kib = 0;
     for file in files {
         kib += file_kib(file)?;
