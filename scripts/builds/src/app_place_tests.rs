@@ -37,6 +37,19 @@ fn takes(places: &Places, allowed: Where) -> Takes {
     }
 }
 
+/// The host a build that is not the person's picks, but for those in
+/// <left>.
+fn pick(
+    hosts: &mut Hosts,
+    left: &[String],
+) -> Result<(String, Vec<String>, Option<crate::token_place::Placed>)> {
+    hosts.pick(
+        left,
+        ((&crate::token_place::new_name(), 1_000, "build"), false),
+        &|_| {},
+    )
+}
+
 #[test]
 fn a_build_that_must_run_here_goes_to_this_mac_and_to_no_other() {
     let scratch = Scratch::new("place-here");
@@ -44,8 +57,8 @@ fn a_build_that_must_run_here_goes_to_this_mac_and_to_no_other() {
     let ssh = ssh_with_load(&scratch.dir.join("ssh"), "0.00");
     let here = takes(&places, Where::Here);
     let mut hosts = Hosts::new(&places, &ssh, Lane::ANDROID, &here);
-    assert_eq!(hosts.pick(&[]).unwrap().0, host::LOCAL);
-    let Err(error) = hosts.pick(&[host::LOCAL.to_string()]) else {
+    assert_eq!(pick(&mut hosts, &[]).unwrap().0, host::LOCAL);
+    let Err(error) = pick(&mut hosts, &[host::LOCAL.to_string()]) else {
         panic!("a build that left this Mac has no other Mac it may run on");
     };
     let text = error.text();
@@ -61,8 +74,11 @@ fn a_build_goes_to_this_mac_on_a_tie_and_to_the_other_once_it_left_this_one() {
     let ssh = ssh_with_load(&scratch.dir.join("ssh"), "0.00");
     let anywhere = takes(&places, Where::Anywhere);
     let mut hosts = Hosts::new(&places, &ssh, Lane::ANDROID, &anywhere);
-    assert_eq!(hosts.pick(&[]).unwrap().0, host::LOCAL);
-    assert_eq!(hosts.pick(&[host::LOCAL.to_string()]).unwrap().0, "m1");
+    assert_eq!(pick(&mut hosts, &[]).unwrap().0, host::LOCAL);
+    assert_eq!(
+        pick(&mut hosts, &[host::LOCAL.to_string()]).unwrap().0,
+        "m1"
+    );
 }
 
 #[test]
@@ -79,7 +95,7 @@ fn a_host_that_does_not_answer_is_passed_over_and_named_when_it_was_the_only_one
     let down = crate::testing::ssh_at(&program);
     let only_m1 = takes(&places, Where::on_host("m1"));
     let mut hosts = Hosts::new(&places, &down, Lane::ANDROID, &only_m1);
-    let Err(error) = hosts.pick(&[]) else {
+    let Err(error) = pick(&mut hosts, &[]) else {
         panic!("the only Mac the build may run on is down");
     };
     let text = error.text();

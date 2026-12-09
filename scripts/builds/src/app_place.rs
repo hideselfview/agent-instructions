@@ -1,10 +1,11 @@
 //! Which Mac an app's build runs on. Each app of an app build goes to one
-//! Mac, picked by free tokens as a movable cargo run is (host_spare.rs): the
-//! Mac where its first step starts now, then the one whose token pool has the
-//! most free tokens less those that hungry jobs wait for, a Mac whose memory
-//! pressure is not normal last, and this Mac on a tie. A step the repo keeps
-//! on this Mac (a `here` line) and a step in the iOS simulator, which only
-//! this Mac keeps, keep the app's build here (app_build.rs `place_of`).
+//! Mac: among the Macs where its first step starts now, when any is, it
+//! waits for a core in the token pool of each at once and goes to the one
+//! where its first step would finish first (token_place.rs), oldest job
+//! first across the Macs. A step the repo keeps on this Mac (a `here` line)
+//! keeps the app's build here (app_build.rs `place_of`); a step in the iOS
+//! simulator of a build on a Mac that keeps no simulator devices runs on
+//! this Mac on its own (app_build.rs `DeviceCopy`).
 //!
 //! A Mac that runs no macOS (a Linux host), does not answer, has less free
 //! disk than the floor's target, or is recorded as refusing the app's builds
@@ -25,8 +26,8 @@ use crate::places::Places;
 /// Which Macs one app of an app build may run on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Where {
-    /// Only this Mac: for a step the repo keeps here (`here` lines), a step
-    /// in the iOS simulator, and the android `build-app`.
+    /// Only this Mac: for a step the repo keeps here (`here` lines) and the
+    /// android `build-app`.
     Here,
     /// Any Mac that takes app builds.
     Anywhere,
@@ -360,12 +361,26 @@ impl<'a> Hosts<'a> {
         Ok((hosts, refused))
     }
 
-    /// The host that the lane's build runs on: the first of the hosts it may
-    /// run on, but for those in <left>, in the order of `by_room`, after
-    /// those that cannot show its windows when another can; with a line for
-    /// each host passed over. Fails, naming why each host was passed over,
-    /// when none can take the build.
-    pub fn pick(&mut self, left: &[String]) -> Result<(String, Vec<String>)> {
+    /// The host that the lane's build runs on, among the hosts it may run on
+    /// but for those in <left>, after those that cannot show its windows when
+    /// another can, and those where its first step starts now when any is
+    /// (`by_room`): with one such host, that one; with several, the one
+    /// where its first step would finish first (token_place.rs
+    /// `place_among`), where the build waits for a core on each at once as
+    /// <job> (the placement's name, when the build started in milliseconds
+    /// since 1970, and its words). The placement on that host comes back
+    /// with it, to hold the token until the build's first step to run joins
+    /// the host's pool. While builds is paused, a build that is not the
+    /// <person>'s places nothing, and takes the first host in the order of
+    /// `by_room`, as it does when no pool takes the placement. Comes with a
+    /// line for each host passed over. Fails, naming why each host was passed
+    /// over, when none can take the build.
+    pub fn pick(
+        &mut self,
+        left: &[String],
+        (job, person): ((&str, i64, &str), bool),
+        say: &dyn Fn(String),
+    ) -> Result<(String, Vec<String>, Option<crate::token_place::Placed>)> {
         let takes = self.rooms.takes;
         let (hosts, mut skipped) = self.allowed(left)?;
         let (hosts, undrawn) = if takes.windows != crate::host_display::Windows::default() {
@@ -373,11 +388,50 @@ impl<'a> Hosts<'a> {
         } else {
             (hosts, Vec::new())
         };
-        let (ordered, unanswered, _) = by_room(&mut self.rooms, hosts);
+        let (ordered, unanswered, rooms) = by_room(&mut self.rooms, hosts);
         skipped.extend(unanswered);
         skipped.extend(undrawn);
-        match ordered.into_iter().next() {
-            Some(first) => Ok((first, skipped)),
+        // The hosts where the first step starts now, when any does: on the
+        // others it would wait in the record for what it uses, whatever its
+        // pool frees.
+        let starting: Vec<String> = ordered
+            .iter()
+            .filter(|name| rooms.get(*name).is_some_and(|room| room.starts))
+            .cloned()
+            .collect();
+        let candidates = if starting.is_empty() {
+            ordered
+        } else {
+            starting
+        };
+        let paused = !person && crate::pause::read(self.places)?.is_some();
+        if candidates.len() > 1 && !paused {
+            let mut ways = Vec::new();
+            for name in &candidates {
+                let known = host::named(self.places, name)?;
+                ways.push((
+                    crate::token_place::way_on(self.places, self.rooms.ssh, &known, job)?,
+                    crate::token_place::Extra::default(),
+                ));
+            }
+            match crate::token_place::place_among(ways, job, say)? {
+                Ok(won) => {
+                    let name = candidates[won.at].clone();
+                    return Ok((name, skipped, Some(won)));
+                }
+                Err(gone) => skipped.push(format!(
+                    "every token pool ({}), which took no placement: {}",
+                    candidates
+                        .iter()
+                        .map(|name| host::place(name))
+                        .collect::<Vec<_>>()
+                        .join(" and "),
+                    gone.join("; ")
+                )),
+            }
+        }
+        match candidates.into_iter().next() {
+            Some(first) => Ok((first, skipped, None)),
             None if skipped.is_empty() && !left.is_empty() => fail!(
                 "the {} build left {}, and no other Mac may take it",
                 self.lane.word(),

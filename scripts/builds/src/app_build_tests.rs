@@ -70,6 +70,7 @@ fn held_in(scratch: &Scratch) -> AppJob {
             joined_at: crate::app_timing::now(),
             worktree: None,
             person: false,
+            placed: None,
         },
         app_place::Takes {
             allowed: app_place::Where::Anywhere,
@@ -291,7 +292,7 @@ impl StepRunner for KeptOutputs {
         _limit: Duration,
         _kind: StepKind,
         _simulator: Option<&str>,
-        _step_job: (&crate::reservations::Reservation, (i64, &str)),
+        _step_job: (&crate::reservations::Reservation, PoolJob),
         _fault: Option<&Found>,
         _read: &group_run::EachLine,
         _overrun: &group_run::OverrunWatch,
@@ -396,7 +397,7 @@ impl StepRunner for OnThisMac {
         _limit: Duration,
         _kind: StepKind,
         _simulator: Option<&str>,
-        _step_job: (&crate::reservations::Reservation, (i64, &str)),
+        _step_job: (&crate::reservations::Reservation, PoolJob),
         _fault: Option<&Found>,
         _read: &group_run::EachLine,
         _overrun: &group_run::OverrunWatch,
@@ -3295,38 +3296,19 @@ fn a_chosen_host_sets_where_the_steps_run_unless_a_step_stays_on_this_mac() {
     assert!(error.contains("--host m1 cannot run signed"), "{error}");
 }
 
-/// A build whose steps run in the iOS simulator, which only this Mac keeps,
-/// has this Mac's checkout, and no other host can be chosen; an Android or a
-/// Mac step with no `here` line may go to either Mac.
+/// A build of an app whose steps run in the iOS simulator may go to either
+/// Mac, since a step in the simulator of a build on a Mac that keeps no
+/// simulator devices runs on this Mac on its own.
 #[test]
-fn an_ios_build_runs_only_on_this_mac_and_android_and_mac_steps_on_either() {
-    let config = parse_config(
-        "step ios ios-tests ./t\nstep android android-tests ./a\nstep mac macos-tests ./m\n",
-    )
-    .unwrap();
-    let of = |lane: Lane| {
-        config
-            .steps
-            .iter()
-            .filter(|step| step.lane == lane)
-            .cloned()
-            .collect::<Vec<_>>()
-    };
-    let ios = of(Lane::IOS);
-    assert_eq!(place_for(&ios, None).unwrap(), app_place::Where::Here);
+fn an_ios_build_may_run_on_either_mac() {
+    let config = parse_config("step ios ios-tests ./t\n").unwrap();
     assert_eq!(
-        place_for(&ios, Some(crate::host::LOCAL)).unwrap(),
-        app_place::Where::Here
-    );
-    let error = place_for(&ios, Some("m1")).unwrap_err().text();
-    assert!(error.contains("--host m1 cannot run ios-tests"), "{error}");
-    assert_eq!(
-        place_for(&of(Lane::ANDROID), None).unwrap(),
+        place_for(&config.steps, None).unwrap(),
         app_place::Where::Anywhere
     );
     assert_eq!(
-        place_for(&of(Lane::MAC), None).unwrap(),
-        app_place::Where::Anywhere
+        place_for(&config.steps, Some("m1")).unwrap(),
+        app_place::Where::On("m1".to_string())
     );
 }
 

@@ -802,18 +802,27 @@ The spec uses these words:
   turns in a worktree that builds never switches; apps that share no folder
   build at the same time. A folder that cargo builds into (host `target`) names
   no app, and cargo's own lock orders the builds that share it.
-- Where an app build runs. The iOS app's builds, and a build with a step that
-  stays on this Mac (a `here` line of `.app-build`, such as the signed Mac app),
-  run only on this Mac: the M1 has 16 GB and keeps no simulators. The other
-  builds (Android steps, and Mac test and shots steps) may run on either Mac.
-  Such a build goes to a Mac where its first step starts now (the things it uses
-  are free there and no job ahead waits there for one of them), that can show
-  its windows and has the floor plus 20 GiB free, and among those to the Mac
-  whose token pool has the most free tokens, less the tokens that hungry jobs
-  there wait for; a Mac whose memory pressure is not normal comes last, and a
-  tie goes to this Mac. A Mac that fails the build for a reason that is not the
-  code, or that holds a window step another Mac can run now, loses the build to
-  the other Mac.
+- Where an app build runs. A build with a step that stays on this Mac (a `here`
+  line of `.app-build`, such as the signed Mac app) runs only on this Mac. Any
+  other build may run on either Mac, the iOS app's included: on a Mac that keeps
+  no simulators (the M1 has 16 GB and keeps none), its steps in the simulator
+  run on this Mac, in a copy of the build's worktree into which builds first
+  copies the folders of the app's `built` lines, so that the iOS tests and shots
+  here read the bridge and the app built there. Such a build goes to a Mac that
+  can show its windows and has the floor plus 20 GiB free, and, when its first
+  step starts now on any (the things it uses are free there and no job ahead
+  waits there for one of them), to one of those. Among them it waits for a core
+  in each Mac's token pool at once, as its first step, oldest job first across
+  the Macs, and goes to the Mac where that step would finish first (the token
+  pool section above); its placement there keeps its token until its first step
+  to run joins that pool, and a first step that runs on this Mac in the
+  simulator ends it. While builds is paused, a build that is not the person's
+  places nothing and goes to the Mac whose pool has the most free tokens, less
+  the tokens that hungry jobs there wait for, a Mac whose memory pressure is not
+  normal last and this Mac on a tie, as it does when no pool takes its
+  placement. A Mac that fails the build for a reason that is not the code, or
+  that holds a window step another Mac can run now, loses the build to the other
+  Mac.
 - A build whose steps change a file of the commit it builds, or add one that no
   ignore rule covers, fails and names the files; in a job worktree builds also
   puts the worktree back on its commit, and in the worktree it was run from

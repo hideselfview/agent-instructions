@@ -725,7 +725,7 @@ pub fn place_for(steps: &[Step], host: Option<&str>) -> Result<app_place::Where>
             .map(|step| step.name.as_str())
             .collect();
         fail!(
-            "--host {name} cannot run {}: they stay on this Mac ({CONFIG} keeps a step there with a `here` line, and this Mac alone keeps the iOS simulators)",
+            "--host {name} cannot run {}: {CONFIG} keeps them on this Mac with a `here` line",
             kept.join(", ")
         );
     }
@@ -733,15 +733,16 @@ pub fn place_for(steps: &[Step], host: Option<&str>) -> Result<app_place::Where>
 }
 
 /// Whether <step> runs only on this Mac: the repo keeps it there (a `here`
-/// line, such as the signed app), or it runs in the iOS simulator, which
-/// only this Mac keeps (the other Mac has 16 GB and no simulators).
+/// line, such as the signed app). A step in the simulator of a build on a
+/// Mac that keeps no simulator devices runs on this Mac on its own
+/// (`DeviceCopy`), so it keeps no build here.
 fn step_stays_here(step: &Step) -> bool {
-    step.place == app_place::Where::Here || crate::app_platform::of(step.lane).uses_simulator()
+    step.place == app_place::Where::Here
 }
 
 /// Where an app's tree must be to run all of <steps>: on this Mac when any of
-/// them stays there (`step_stays_here`), else anywhere, by the Macs' token
-/// pools (app_place.rs `Hosts`).
+/// them stays there (`step_stays_here`), else on the Mac where its first
+/// step would start first (app_place.rs `Hosts`).
 pub fn place_of(steps: &[Step]) -> app_place::Where {
     if steps.iter().any(step_stays_here) {
         app_place::Where::Here
@@ -1068,11 +1069,22 @@ trait StepRunner {
         limit: Duration,
         kind: StepKind,
         simulator: Option<&str>,
-        step_job: (&crate::reservations::Reservation, (i64, &str)),
+        step_job: (&crate::reservations::Reservation, PoolJob),
         fault: Option<&Found>,
         read: &group_run::EachLine,
         overrun: &group_run::OverrunWatch,
     ) -> Result<Within>;
+}
+
+/// A step as a job of its host's token pool (token_pool.rs): when its build
+/// started, in milliseconds since 1970, the words that name it, and the
+/// build's placement in that pool, which its join ends, for the first step
+/// to run (app_place.rs `Hosts::pick`).
+#[derive(Clone, Copy)]
+pub struct PoolJob<'a> {
+    pub started_ms: i64,
+    pub what: &'a str,
+    pub placed: Option<&'a str>,
 }
 
 /// The kind of <step>, by its name: a test class, a shots run or a step.
@@ -1270,7 +1282,7 @@ impl StepRunner for LocalSteps<'_> {
         limit: Duration,
         kind: StepKind,
         simulator: Option<&str>,
-        (reservation, job): (&crate::reservations::Reservation, (i64, &str)),
+        (reservation, job): (&crate::reservations::Reservation, PoolJob),
         fault: Option<&Found>,
         read: &group_run::EachLine,
         overrun: &group_run::OverrunWatch,
@@ -1297,9 +1309,14 @@ impl StepRunner for LocalSteps<'_> {
         let tokens = crate::token_pool_job::Tokens::of_env(
             self.pool_root,
             &|name| std::env::var_os(name),
-            job.0,
-            job.1,
+            job.started_ms,
+            job.what,
         )?;
+        // The step's join ends the build's placement here (app_place.rs
+        // `Hosts::pick`).
+        if let Some(placed) = job.placed {
+            crate::token_pool_serve::release(&crate::token_pool::socket(self.pool_root), placed)?;
+        }
         let (mut command, _writing) = if takes_pictures(step) {
             (shots.local_command(step), Some(shots.writing()?))
         } else {
@@ -1442,7 +1459,7 @@ impl StepRunner for RemoteSteps<'_> {
         limit: Duration,
         kind: StepKind,
         simulator: Option<&str>,
-        (reservation, job): (&crate::reservations::Reservation, (i64, &str)),
+        (reservation, job): (&crate::reservations::Reservation, PoolJob),
         fault: Option<&Found>,
         read: &group_run::EachLine,
         overrun: &group_run::OverrunWatch,
@@ -1663,12 +1680,23 @@ fn run_steps_with(
             });
         let overrun = group_run::OverrunWatch::new(check);
         let (started_ms, what) = held.pool_job(&step.name);
+        // The build's placement holds the token its first step to run starts
+        // on, until that step joins the pool of the Mac it was placed on; a
+        // step that runs on another Mac ends it, which frees the token.
+        let placed = held.take_placement().filter(|_| device_host.is_none());
         let outcome = runner.run(
             step,
             limit,
             kind,
             udid,
-            (&reservation, (started_ms, &what)),
+            (
+                &reservation,
+                PoolJob {
+                    started_ms,
+                    what: &what,
+                    placed: placed.as_ref().map(|placed| placed.name.as_str()),
+                },
+            ),
             watch.then_some(&found),
             &each,
             &overrun,
@@ -2037,7 +2065,7 @@ fn run_remote_step(
     limit: Duration,
     kind: StepKind,
     simulator: Option<&str>,
-    (reservation, job): (&crate::reservations::Reservation, (i64, &str)),
+    (reservation, job): (&crate::reservations::Reservation, PoolJob),
     with: &StepsWith,
     fault: Option<&Found>,
     read: &group_run::EachLine,
@@ -2092,7 +2120,7 @@ fn run_remote_step(
         uses_gradle(step, kind),
     ));
     let held = reservation.niced(with_variables(
-        crate::token_pool_job::joined_there(job.0, job.1, None, held),
+        crate::token_pool_job::joined_there(job.started_ms, job.what, job.placed, held),
         &variables,
     ));
     let kept = group_run::Captured::default();
@@ -3453,8 +3481,16 @@ fn build_lane(
     // The Macs the build left: those that failed it and those it left for
     // another while one held a window step.
     let mut left: Vec<String> = Vec::new();
+    // The build waits for a core on each Mac it may run on as its first
+    // step, standing in each pool's line where its steps stand.
+    let placing = format!("{repo}'s {} build, step {}", lane.word(), first.name);
     loop {
-        let (name, passed_over) = hosts.pick(&left)?;
+        let placement = crate::token_place::new_name();
+        let (name, passed_over, placed) = hosts.pick(
+            &left,
+            ((&placement, joined_at * 1000, &placing), request.of.person),
+            &|words| note(words),
+        )?;
         for line in passed_over {
             note(format!("passed over {line}"));
         }
@@ -3487,6 +3523,7 @@ fn build_lane(
                 joined_at,
                 worktree: worktree.clone(),
                 person: request.of.person,
+                placed,
             },
             takes.clone(),
         )?;
