@@ -14,12 +14,25 @@ import java.io.FileOutputStream
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 
-// Gradle task token init script: each task that does work takes one byte from the FIFO named
-// in BUILDS_TOKENS when it starts and writes it back when Gradle reports the task finished,
-// whether it succeeded, failed or was skipped. A Kotlin compile takes KOTLIN_THREADS bytes,
-// because the Kotlin compiler daemon is started with -XX:ActiveProcessorCount=KOTLIN_THREADS
-// (below), which caps its threads at the number of tokens each compile holds. No other task
-// type has a thread cap that leaves Gradle's --max-workers alone, so the others take one.
+// Gradle task token init script: each task that does work takes bytes from the FIFO named in
+// BUILDS_TOKENS when it starts, one for each thread it runs at once, and writes them back when
+// Gradle reports the task finished, whether it succeeded, failed or was skipped.
+//   - A Kotlin compile takes KOTLIN_THREADS, because the Kotlin compiler daemon is started with
+//     -XX:ActiveProcessorCount=KOTLIN_THREADS (below), which caps its threads at that number.
+//   - The Android Gradle plugin (AGP) sets no task's thread count: it runs D8 on the calling
+//     thread, and a dex build runs one Gradle worker for each bucket of its classes (its
+//     numberOfBuckets, AGP's android.dexingNumberOfBuckets, by default half the processors), so
+//     it takes one byte for each bucket.
+//   - A dex merge runs one Gradle worker for each bucket too, but most of its buckets are
+//     empty, and a merge in one bucket runs D8 on a ForkJoinPool of every processor, which no
+//     setting caps. Resource merging compiles with AGP's aapt2 pool, which the whole build
+//     shares. In bae's app (AGP 8.7.3, 14 processors) a dex merge used at most 3.4 cores and
+//     resource merging at most 2.9 in any second, so they take DEX_MERGE_THREADS and
+//     RESOURCE_MERGE_THREADS.
+//   - Every other task takes one.
+// No task takes more than half of Gradle's --max-workers, which builds sets to the host's
+// tokens: a task that asked for every token would wait forever for the ones that its own job's
+// other processes hold, such as the one `builds run` holds for its command.
 //
 // Nothing here may refer to a top-level function or value of this script: the class that does
 // would be an inner class of the script object, which Gradle can neither instantiate as a
@@ -30,12 +43,27 @@ import javax.inject.Inject
 object Pool {
     private const val KEY = "builds.gradle.tokens.held"
     const val KOTLIN_THREADS = 4
+    const val DEX_MERGE_THREADS = 4
+    const val RESOURCE_MERGE_THREADS = 3
 
-    // The tokens a task of this type takes.
-    fun tokensFor(task: Task): Int {
-        val kotlinCompile = generateSequence<Class<*>>(task.javaClass) { it.superclass }
-            .any { it.name == "org.jetbrains.kotlin.gradle.tasks.KotlinCompile" }
-        return if (kotlinCompile) KOTLIN_THREADS else 1
+    // Whether <task>'s class, or a class it extends (Gradle decorates task classes), is <name>.
+    private fun isA(task: Task, name: String) =
+        generateSequence<Class<*>>(task.javaClass) { it.superclass }.any { it.name == name }
+
+    // The buckets a dex build dexes at once, one Gradle worker each.
+    private fun buckets(task: Task): Int =
+        (task.javaClass.getMethod("getNumberOfBuckets").invoke(task) as Provider<*>).get() as Int
+
+    // The tokens <task> takes as it starts, given Gradle's --max-workers <workers>.
+    fun tokensFor(task: Task, workers: Int): Int {
+        val threads = when {
+            isA(task, "org.jetbrains.kotlin.gradle.tasks.KotlinCompile") -> KOTLIN_THREADS
+            isA(task, "com.android.build.gradle.internal.tasks.DexArchiveBuilderTask") -> buckets(task)
+            isA(task, "com.android.build.gradle.internal.tasks.DexMergingTask") -> DEX_MERGE_THREADS
+            isA(task, "com.android.build.gradle.tasks.MergeResources") -> RESOURCE_MERGE_THREADS
+            else -> 1
+        }
+        return threads.coerceIn(1, maxOf(1, workers / 2))
     }
 
     // Two tasks that each hold some of the bytes they need and wait for more could wait on
@@ -82,12 +110,13 @@ abstract class TokenListener : BuildService<TokenListener.P>, OperationCompletio
 }
 
 // Added as each task's first action, so the task's own actions are the ones after it. The
-// count is read when the task runs, which sees every action the plugins added. The pipe is
+// actions and the tokens are counted when the task runs, which sees every action the plugins
+// added and the buckets AGP set. The pipe is
 // read when the task runs too: a run outside a job has none, and its tasks take no token.
-class Acquire(private val pipe: Provider<String>, private val path: String, private val tokens: Int) : Action<Task> {
+class Acquire(private val pipe: Provider<String>, private val path: String, private val workers: Int) : Action<Task> {
     override fun execute(t: Task) {
         val named = pipe.orNull?.takeIf { it.isNotEmpty() } ?: return
-        Pool.acquire(named, path, tokens, t.actions.size - 1)
+        Pool.acquire(named, path, Pool.tokensFor(t, workers), t.actions.size - 1)
     }
 }
 
@@ -110,6 +139,7 @@ gradle.rootProject {
         // the processors its threads see, which is the tokens each Kotlin compile holds.
         val base = (findProperty("kotlin.daemon.jvmargs") ?: findProperty("org.gradle.jvmargs") ?: "").toString()
         extra["kotlin.daemon.jvmargs"] = "$base -XX:ActiveProcessorCount=${Pool.KOTLIN_THREADS}".trim()
-        tasks.configureEach { doFirst(Acquire(pipe, path, Pool.tokensFor(this))) }
+        val workers = gradle.startParameter.maxWorkerCount
+        tasks.configureEach { doFirst(Acquire(pipe, path, workers)) }
     }
 }

@@ -489,28 +489,46 @@ The spec uses these words:
   there while it replayed a cache hit's warnings.
 - `builds install` writes an init script to `~/.gradle/init.d` on this Mac and,
   through `builds host setup-here`, on each host, which every Gradle run reads.
-  When `BUILDS_TOKENS` is set, each task takes one token when its own work
-  starts and returns it when Gradle reports the task finished, whether the task
-  succeeded, failed or was skipped. A task that has no action of its own, such
-  as `assembleFullDebug` or `preBuild`, takes none, and neither does a task that
-  is up to date or comes from the cache, since none of them runs an action. With
-  `BUILDS_TOKENS` unset or empty no task takes a token. The script reads
-  `BUILDS_TOKENS` only while tasks run, so every run, in a job or not, has the
-  same configuration: each job's pipe has a path of its own, and a configuration
-  that read the path would miss Gradle's configuration cache in every job, and
-  its tasks would get build cache keys that runs outside jobs never share. A
-  Kotlin compile takes 4 tokens, and the script starts the Kotlin compiler
-  daemon with `-XX:ActiveProcessorCount=4` (added to the daemon's own
-  `kotlin.daemon.jvmargs`, else `org.gradle.jvmargs`), so the compiler's threads
-  stay within the tokens it holds. The script reads the 4 tokens one task at a
-  time, so two compiles that each hold part of their tokens never wait on each
-  other. The script leaves `--max-workers` as it is. Every other task takes one
-  token: dex building, dex merging and resource merging run as Gradle workers in
-  Gradle's own daemon, which `--max-workers` sizes, and the one JVM setting that
-  caps them (`-XX:ActiveProcessorCount` in `org.gradle.jvmargs`) can only be set
-  in a properties file for the whole daemon, where it slows dex building to a
-  third of its speed at 4. The Android Gradle plugin has no setting for D8's
-  thread count.
+  When `BUILDS_TOKENS` is set, each task takes its tokens (below) when its own
+  work starts and returns them when Gradle reports the task finished, whether
+  the task succeeded, failed or was skipped. A task that has no action of its
+  own, such as `assembleFullDebug` or `preBuild`, takes none, and neither does a
+  task that is up to date or comes from the cache, since none of them runs an
+  action. With `BUILDS_TOKENS` unset or empty no task takes a token. The script
+  reads `BUILDS_TOKENS` only while tasks run, so every run, in a job or not, has
+  the same configuration: each job's pipe has a path of its own, and a
+  configuration that read the path would miss Gradle's configuration cache in
+  every job, and its tasks would get build cache keys that runs outside jobs
+  never share. A task takes one token for each thread it runs at once, and the
+  script counts them as the task starts. The script leaves `--max-workers` as
+  it is.
+  - A Kotlin compile takes 4 tokens, and the script starts the Kotlin compiler
+    daemon with `-XX:ActiveProcessorCount=4` (added to the daemon's own
+    `kotlin.daemon.jvmargs`, else `org.gradle.jvmargs`), so the compiler's
+    threads stay within the tokens it holds.
+  - The Android Gradle plugin has no setting for a task's thread count: it runs
+    D8 on the thread that calls it, and a dex build or dex merge runs one Gradle
+    worker for each bucket of its classes. A dex build takes one token for each
+    bucket (the task's `numberOfBuckets`, which `android.dexingNumberOfBuckets`
+    sets and which is half the processors unless it is set). The one JVM
+    setting that caps the threads of Gradle's own daemon, where the Android
+    tasks run (`-XX:ActiveProcessorCount` in `org.gradle.jvmargs`), can only be
+    set for the whole daemon in a properties file, where it slows dex building
+    to a third of its speed at 4.
+  - A dex merge's buckets are mostly empty, and a merge in one bucket runs D8 on
+    a pool of every processor that no setting caps. Resource merging compiles on
+    the plugin's aapt2 pool, which the whole build shares. Each takes the most
+    cores it used in any second of bae's app build, rounded up (Android Gradle
+    plugin 8.7.3, on 14 processors): a dex merge used 3.4 and takes 4 tokens,
+    and resource merging used 2.9 and takes 3.
+  - Every other task takes one token.
+  - No task takes more than half of Gradle's `--max-workers`, which builds sets
+    to the host's tokens: a task that asked for every token would wait forever
+    for the ones its own job's other processes hold, such as the one
+    `builds run` holds for its command.
+  - The script reads the tokens of a task that takes more than one token one
+    task at a time, so two such tasks that each hold part of their tokens never
+    wait on each other.
 - Each build host runs one token pool, which hands the host's cores out to jobs
   as tokens, one token for each core. `builds install` starts it on this Mac and
   `builds host setup` on each other host, as a launchd job (a systemd unit on

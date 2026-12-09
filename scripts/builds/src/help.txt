@@ -726,15 +726,21 @@ when the selected Xcode or the path of builds changes.
 
 `builds install` also writes an init script to ~/.gradle/init.d, which every
 Gradle run reads. With BUILDS_TOKENS set, each Gradle task that has an action
-of its own takes one token when it starts and returns it when Gradle reports
-the task finished, by success, failure or skip. Lifecycle tasks (assemble,
+of its own takes its tokens (below) when it starts and returns them when Gradle
+reports the task finished, by success, failure or skip. Lifecycle tasks (assemble,
 preBuild) and tasks that are up to date or come from the cache take none. With
 BUILDS_TOKENS unset or empty no task takes one. The script reads BUILDS_TOKENS
 only while tasks run, so a job's pipe changes nothing that Gradle's
-configuration cache or build cache keys read. A Kotlin compile takes 4
-tokens, read one task at a time, and the script starts the Kotlin compiler
-daemon with -XX:ActiveProcessorCount=4 so its threads stay within them. Every
-other task takes 1: only Kotlin has a thread cap that leaves --max-workers alone.
+configuration cache or build cache keys read. A task takes a token for each
+thread it runs at once, and a task that takes several reads them one task at a
+time. A Kotlin compile takes 4, and the script starts the Kotlin compiler daemon
+with -XX:ActiveProcessorCount=4 so its threads stay within them. A dex build
+takes one for each bucket of its classes (half the processors unless
+android.dexingNumberOfBuckets sets it), since the Android Gradle plugin runs one
+Gradle worker for each bucket and has no thread setting. A dex merge takes 4
+and resource merging 3, the most cores each used in any second of bae's app
+build, rounded up. Every other task takes 1, and no task takes more than half
+of --max-workers.
 
 
 RUNNING OTHER HEAVY COMMANDS

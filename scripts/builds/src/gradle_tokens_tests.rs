@@ -31,3 +31,21 @@ fn a_kotlin_compile_takes_as_many_tokens_as_the_processors_its_daemon_sees() {
     assert!(SCRIPT.contains("-XX:ActiveProcessorCount=${Pool.KOTLIN_THREADS}"));
     assert!(SCRIPT.contains("org.jetbrains.kotlin.gradle.tasks.KotlinCompile"));
 }
+
+#[test]
+fn androids_dex_and_resource_tasks_take_tokens_for_their_threads_and_none_takes_over_half_the_workers()
+ {
+    assert!(SCRIPT.contains(
+        "\"com.android.build.gradle.internal.tasks.DexArchiveBuilderTask\") -> buckets(task)"
+    ));
+    assert!(SCRIPT.contains(
+        "\"com.android.build.gradle.internal.tasks.DexMergingTask\") -> DEX_MERGE_THREADS"
+    ));
+    assert!(
+        SCRIPT.contains(
+            "\"com.android.build.gradle.tasks.MergeResources\") -> RESOURCE_MERGE_THREADS"
+        )
+    );
+    assert!(SCRIPT.contains("threads.coerceIn(1, maxOf(1, workers / 2))"));
+    assert!(SCRIPT.contains("Pool.tokensFor(t, workers)"));
+}
