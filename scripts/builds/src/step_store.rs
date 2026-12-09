@@ -536,6 +536,10 @@ fn join(base: &str, name: &str) -> String {
 /// Puts each of <outputs> kept in <kept> in place in <top>, and returns how
 /// many files it wrote or deleted.
 pub fn put_in_place(kept: &Path, top: &Path, outputs: &[String]) -> Result<usize> {
+    use std::os::unix::fs::MetadataExt;
+    let volume = std::fs::metadata(kept)
+        .context(|| format!("reading {}", kept.display()))?
+        .dev();
     let mut changed = 0;
     for output in outputs {
         let stored = matches(kept, output)?;
@@ -550,29 +554,55 @@ pub fn put_in_place(kept: &Path, top: &Path, outputs: &[String]) -> Result<usize
             fail!("the kept outputs in {} lack {output}", kept.display());
         }
         for path in stored {
-            changed += mirror(&kept.join(&path), &through_link(top, &path)?)?;
+            let from = kept.join(&path);
+            let to = through_link(top, &path, from.is_dir(), volume)?;
+            changed += mirror(&from, &to)?;
         }
     }
     Ok(changed)
 }
 
-/// Where the output <path> of the checkout <top> goes: <path>, after making
-/// the folder that each link on its way points at when that folder is gone,
-/// since a checkout links some build folders to the build volume, which a
-/// cleanup may empty; a link at <path> itself gives the folder it points at.
-fn through_link(top: &Path, path: &str) -> Result<PathBuf> {
+/// Where the output <path> of the checkout <top> goes, for a kept output
+/// that is a folder when <folder>. A checkout links some build folders to the
+/// build volume, which a cleanup may empty, so a link to a folder on <volume>
+/// (the store's device) on the way is followed, making the folder it points
+/// at when that folder is gone. Any other link, such as one to a file or to a
+/// folder on another volume, is the output's own path: putting the output in
+/// place replaces the link and never writes through it.
+fn through_link(top: &Path, path: &str, folder: bool, volume: u64) -> Result<PathBuf> {
+    let parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
     let mut at = top.to_path_buf();
-    for part in path.split('/').filter(|part| !part.is_empty()) {
+    for (index, part) in parts.iter().enumerate() {
         at.push(part);
-        if at.is_symlink() {
-            let target = std::fs::read_link(&at).context(|| format!("reading {}", at.display()))?;
-            let target = at.parent().expect("a link is in a folder").join(target);
-            std::fs::create_dir_all(&target)
-                .context(|| format!("creating {}", target.display()))?;
-            at = target;
+        let last = index + 1 == parts.len();
+        if !at.is_symlink() || (last && !folder) {
+            continue;
         }
+        let target = std::fs::read_link(&at).context(|| format!("reading {}", at.display()))?;
+        let target = at.parent().expect("a link is in a folder").join(target);
+        if !on_volume(&target, volume) || target.is_file() {
+            if last {
+                continue;
+            }
+            fail!(
+                "{} links to {}, which is no folder on the build volume, so builds puts no output through it",
+                at.display(),
+                target.display()
+            );
+        }
+        std::fs::create_dir_all(&target).context(|| format!("creating {}", target.display()))?;
+        at = target;
     }
     Ok(at)
+}
+
+/// Whether <path>, or the nearest folder above it that exists, is on the
+/// device <volume>.
+fn on_volume(path: &Path, volume: u64) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    path.ancestors()
+        .find_map(|at| std::fs::metadata(at).ok())
+        .is_some_and(|meta| meta.dev() == volume)
 }
 
 /// Makes <to> hold what <from> holds, writing only files whose bytes differ,

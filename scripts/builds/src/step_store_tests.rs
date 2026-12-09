@@ -208,3 +208,22 @@ fn putting_outputs_in_place_makes_the_folder_of_a_link_above_them() {
         "one"
     );
 }
+
+#[test]
+fn an_output_file_that_is_a_link_is_replaced_and_its_target_left_alone() {
+    let scratch = Scratch::new("step-store-file-link");
+    let root = scratch.dir.join("store");
+    let (one, two) = (scratch.dir.join("one"), scratch.dir.join("two"));
+    let (stored, command) = checkout(&one);
+    checkout(&two);
+    run(&root, &one, "bridge", &stored, &command).unwrap();
+    let elsewhere = scratch.dir.join("persons-lib");
+    std::fs::write(&elsewhere, "the person's").unwrap();
+    std::fs::create_dir_all(two.join("out")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, two.join("out/lib")).unwrap();
+    run(&root, &two, "bridge", &stored, &command).unwrap();
+    assert_eq!(runs(&two), 0);
+    assert!(!two.join("out/lib").is_symlink(), "the link is replaced");
+    assert_eq!(std::fs::read_to_string(two.join("out/lib")).unwrap(), "one");
+    assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "the person's");
+}
