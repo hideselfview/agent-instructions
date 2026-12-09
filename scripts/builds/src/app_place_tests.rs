@@ -43,6 +43,7 @@ fn pick(hosts: &mut Hosts, left: &[String]) -> Result<(String, Vec<String>)> {
     hosts.pick(
         left,
         ((&crate::token_place::new_name(), 1_000, "build"), false),
+        &|_| Ok(crate::token_place::Extra::default()),
         &|_| {},
     )
 }

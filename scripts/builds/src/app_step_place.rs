@@ -86,13 +86,16 @@ pub fn ran_lately(
 /// What running <step> on the Mac <other> adds to its time there, by the
 /// project's store at <database>: the cold tree's time when <other> has not
 /// run it lately (`ran_lately`), and the time to copy <bytes> of its outputs
-/// back. With no store, only the copy counts.
+/// back, the size they have in the build's tree from its last run. With no
+/// store, only the copy counts; with no outputs in the build's tree yet,
+/// whose size nothing else gives, only the cold tree does.
 pub fn away_extra(
     database: Option<&Path>,
     (step, other): (&str, &str),
-    bytes: u64,
+    bytes: Option<u64>,
 ) -> Result<crate::token_place::Extra> {
-    let copy = Duration::from_millis(bytes.saturating_mul(1000) / COPY_BYTES_PER_SECOND);
+    let copy =
+        Duration::from_millis(bytes.unwrap_or(0).saturating_mul(1000) / COPY_BYTES_PER_SECOND);
     let Some(path) = database else {
         return Ok(crate::token_place::Extra(copy));
     };
@@ -109,15 +112,18 @@ pub fn away_extra(
 }
 
 /// The bytes of the files that the patterns <outputs> match in the checkout
-/// <top> (step_store.rs `matches`), as they are there now.
-pub fn outputs_bytes(top: &Path, outputs: &[String]) -> Result<u64> {
+/// <top> (step_store.rs `matches`), as they are there now; None when they
+/// match nothing.
+pub fn outputs_bytes(top: &Path, outputs: &[String]) -> Result<Option<u64>> {
     let mut bytes = 0;
+    let mut any = false;
     for output in outputs {
         for path in crate::step_store::matches(top, output)? {
+            any = true;
             bytes += tree_bytes(&top.join(path))?;
         }
     }
-    Ok(bytes)
+    Ok(any.then_some(bytes))
 }
 
 /// The bytes of the file <path>, or of every file under the folder <path>.

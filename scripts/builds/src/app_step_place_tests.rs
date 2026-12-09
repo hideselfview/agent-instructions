@@ -76,7 +76,7 @@ fn a_mac_that_ran_the_step_lately_adds_only_the_copy() {
 #[test]
 fn the_outputs_copy_counts_at_the_links_rate() {
     assert_eq!(
-        away_extra(None, ("bridge", "m1"), 1_600_000_000).unwrap(),
+        away_extra(None, ("bridge", "m1"), Some(1_600_000_000)).unwrap(),
         crate::token_place::Extra(Duration::from_secs(2))
     );
 }

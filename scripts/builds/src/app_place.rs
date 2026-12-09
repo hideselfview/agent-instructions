@@ -366,9 +366,10 @@ impl<'a> Hosts<'a> {
     /// another can, and those where its first step starts now when any is
     /// (`by_room`): with one such host, that one; with several, the one
     /// where its first step would finish first (token_place.rs
-    /// `place_among`), where the build waits for a core on each at once as
-    /// <job> (the placement's name, when the build started in milliseconds
-    /// since 1970, and its words). Its placements end once it has its host,
+    /// `place_among`), counting what starting on each adds there
+    /// (<extra>, by the host's name), where the build waits for a core on
+    /// each at once as <job> (the placement's name, when the build started
+    /// in milliseconds since 1970, and its words). Its placements end once it has its host,
     /// which frees the token it was granted: the build then sets up its tree
     /// there, which may wait for another build's turn and for the tree's
     /// locks, and its steps join the pool at the build's start, so that each
@@ -382,6 +383,7 @@ impl<'a> Hosts<'a> {
         &mut self,
         left: &[String],
         (job, person): ((&str, i64, &str), bool),
+        extra: &dyn Fn(&str) -> Result<crate::token_place::Extra>,
         say: &dyn Fn(String),
     ) -> Result<(String, Vec<String>)> {
         let takes = self.rooms.takes;
@@ -414,7 +416,7 @@ impl<'a> Hosts<'a> {
                 let known = host::named(self.places, name)?;
                 ways.push((
                     crate::token_place::way_on(self.places, self.rooms.ssh, &known, job)?,
-                    crate::token_place::Extra::default(),
+                    extra(name)?,
                 ));
             }
             match crate::token_place::place_among(ways, job, say)? {

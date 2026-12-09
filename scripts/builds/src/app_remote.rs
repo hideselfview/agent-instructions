@@ -874,23 +874,86 @@ cat .new"#,
         Ok(())
     }
 
-    /// Replaces what the output patterns <outputs> of a stored step
-    /// (step_store.rs) match in the checkout <into> on this Mac with what
-    /// they match in the worktree, which the step ran in.
-    pub fn bring_outputs(&mut self, outputs: &[String], into: &Path) -> Result<()> {
-        let patterns = output_words(outputs)?;
+    /// The paths of the worktree that the output pattern <output> of a
+    /// stored step names (step_store.rs `matches`), read on the host.
+    pub fn output_matches(&self, output: &str) -> Result<Vec<String>> {
+        let worktree = self.worktree.clone();
+        let transport = self.transport();
+        crate::step_store::matches_by(
+            output,
+            &mut |folder| {
+                let listed = transport.capture(
+                    &format!(
+                        "cd {} && if [ -d {folder} ]; then ls -A -- {folder}; fi",
+                        sh_quote(&worktree),
+                        folder = sh_quote(if folder.is_empty() { "." } else { folder })
+                    ),
+                    "listing a stored step's outputs",
+                )?;
+                Ok(listed.lines().map(str::to_string).collect())
+            },
+            &mut |path| {
+                let said = transport.capture(
+                    &format!(
+                        "cd {} && if [ -e {path} ] || [ -L {path} ]; then echo yes; fi",
+                        sh_quote(&worktree),
+                        path = sh_quote(path)
+                    ),
+                    "finding a stored step's output",
+                )?;
+                Ok(said.trim() == "yes")
+            },
+        )
+    }
+
+    /// The bytes of what the output patterns <outputs> match in the
+    /// worktree; None when they match nothing.
+    pub fn outputs_bytes(&mut self, outputs: &[String]) -> Result<Option<u64>> {
+        let mut paths = Vec::new();
         for output in outputs {
-            for path in crate::step_store::matches(into, output)? {
-                let path = into.join(path);
-                let removed = if path.is_dir() {
-                    std::fs::remove_dir_all(&path)
-                } else {
-                    std::fs::remove_file(&path)
-                };
-                removed.context(|| format!("removing {}", path.display()))?;
-            }
+            paths.extend(self.output_matches(output)?);
         }
-        let script = format!("cd {} && tar -cf - {patterns}", sh_quote(&self.locate()));
+        if paths.is_empty() {
+            return Ok(None);
+        }
+        let said = self.run_in(
+            &format!("du -sk -- {}", quoted(&paths)),
+            "measuring a stored step's outputs",
+        )?;
+        let kib: u64 = said
+            .lines()
+            .filter_map(|line| line.split_whitespace().next()?.parse::<u64>().ok())
+            .sum();
+        Ok(Some(kib * 1024))
+    }
+
+    /// Replaces what the output patterns <outputs> of a stored step
+    /// (step_store.rs `matches`) name in the checkout <into> on this Mac
+    /// with what they name in the worktree, which the step ran in.
+    pub fn bring_outputs(&mut self, outputs: &[String], into: &Path) -> Result<()> {
+        let mut paths = Vec::new();
+        for output in outputs {
+            let there = self.output_matches(output)?;
+            if there.is_empty() && !output.contains('*') {
+                fail!(
+                    "step's output {output} is not in {} on host {}",
+                    self.locate(),
+                    self.host.name
+                );
+            }
+            for path in crate::step_store::matches(into, output)? {
+                crate::step_store::remove_any(&into.join(path))?;
+            }
+            paths.extend(there);
+        }
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let script = format!(
+            "cd {} && tar -cf - -- {}",
+            sh_quote(&self.locate()),
+            quoted(&paths)
+        );
         let host = self.host.name.clone();
         self.unpack(
             &script,
@@ -899,20 +962,39 @@ cat .new"#,
         )
     }
 
-    /// Replaces what the output patterns <outputs> of a stored step match in
-    /// the worktree with what they match in the checkout <from> on this Mac,
+    /// Replaces what the output patterns <outputs> of a stored step name in
+    /// the worktree with what they name in the checkout <from> on this Mac,
     /// which the step ran in.
     pub fn send_outputs(&mut self, outputs: &[String], from: &Path) -> Result<()> {
-        let patterns = output_words(outputs)?;
-        let mut tar = Command::new("sh");
-        tar.arg("-c").arg(format!(
-            "cd {} && tar -cf - {patterns}",
-            sh_quote(&from.to_string_lossy())
-        ));
-        let receive = self.transport().command(&format!(
-            "cd {} && rm -rf {patterns} && tar -xf -",
-            sh_quote(&self.locate())
-        ))?;
+        let mut here = Vec::new();
+        let mut there = Vec::new();
+        for output in outputs {
+            let found = crate::step_store::matches(from, output)?;
+            if found.is_empty() && !output.contains('*') {
+                fail!("step's output {output} is not in {}", from.display());
+            }
+            here.extend(found);
+            there.extend(self.output_matches(output)?);
+        }
+        if !there.is_empty() {
+            self.run_in(
+                &format!("rm -rf -- {}", quoted(&there)),
+                "removing a stored step's old outputs",
+            )?;
+        }
+        if here.is_empty() {
+            return Ok(());
+        }
+        let mut tar = Command::new("tar");
+        tar.arg("-cf")
+            .arg("-")
+            .arg("-C")
+            .arg(from)
+            .arg("--")
+            .args(&here);
+        let receive = self
+            .transport()
+            .command(&format!("cd {} && tar -xf -", sh_quote(&self.locate())))?;
         crate::remote::pipe(
             tar,
             receive,
@@ -944,21 +1026,13 @@ cat .new"#,
     }
 }
 
-/// The output patterns <outputs> as words of a shell line, which the shell
-/// that runs it expands where the files are. Fails for a pattern that holds
-/// a character the shell would read as more than a path and a `*`.
-fn output_words(outputs: &[String]) -> Result<String> {
-    for output in outputs {
-        if !output
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "/._-*".contains(c))
-        {
-            fail!(
-                "the output pattern {output:?} holds a character builds does not pass to a shell"
-            );
-        }
-    }
-    Ok(outputs.join(" "))
+/// <paths> as words of a shell line, each quoted.
+fn quoted(paths: &[String]) -> String {
+    paths
+        .iter()
+        .map(|path| sh_quote(path))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Replaces each of <paths> (folders of the checkout <worktree>) in the

@@ -668,18 +668,37 @@ pub fn wild(pattern: &str, text: &str) -> bool {
 /// itself when it has no `*` and exists, else every path whose segments match
 /// its segments.
 pub fn matches(top: &Path, output: &str) -> Result<Vec<String>> {
+    matches_by(
+        output,
+        &mut |folder| {
+            Ok(capped_store::entries_in(&top.join(folder))?
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect())
+        },
+        &mut |path| Ok(top.join(path).symlink_metadata().is_ok()),
+    )
+}
+
+/// `matches`, for a checkout that <names> lists the folders of (the names in
+/// a folder, by its path relative to the checkout; none for a folder that is
+/// not there) and that <exists> says has a path or not.
+pub fn matches_by(
+    output: &str,
+    names: &mut dyn FnMut(&str) -> Result<Vec<String>>,
+    exists: &mut dyn FnMut(&str) -> Result<bool>,
+) -> Result<Vec<String>> {
     let mut found = vec![String::new()];
     for segment in output.split('/').filter(|segment| !segment.is_empty()) {
         let mut next = Vec::new();
         for base in &found {
-            let folder = top.join(base);
             if segment.contains('*') {
-                for (name, _) in capped_store::entries_in(&folder)? {
+                for name in names(base)? {
                     if wild(segment, &name) {
                         next.push(join(base, &name));
                     }
                 }
-            } else if folder.join(segment).symlink_metadata().is_ok() {
+            } else if exists(&join(base, segment))? {
                 next.push(join(base, segment));
             }
         }
@@ -819,7 +838,7 @@ fn mirror(from: &Path, to: &Path) -> Result<usize> {
 }
 
 /// Deletes the file, link or folder at <path>.
-fn remove_any(path: &Path) -> Result<()> {
+pub fn remove_any(path: &Path) -> Result<()> {
     let Ok(meta) = path.symlink_metadata() else {
         return Ok(());
     };

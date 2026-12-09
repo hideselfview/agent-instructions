@@ -1054,16 +1054,29 @@ trait StepRunner {
         })
     }
 
+    /// Whether the runner has a tree on another Mac for a stored step
+    /// (`movable`), which `can_run_away_on` names.
+    fn runs_away(&self) -> bool {
+        false
+    }
+
+    /// Whether a stored step may run in the build's tree on <host>, a Mac
+    /// other than the build's.
+    fn can_run_away_on(&self, _host: &crate::host::Host) -> bool {
+        false
+    }
+
     /// The project's store, whose recorded steps say how long a step takes
-    /// in a cold tree (app_step_place.rs); None for a runner with none.
+    /// in a cold tree (app_step_place.rs); None for a build of no project.
     fn store_database(&self) -> Option<PathBuf> {
         None
     }
 
-    /// The bytes that the output patterns <outputs> match in the checkout,
-    /// when the checkout is on this Mac; zero for one on another Mac.
-    fn home_bytes(&self, _outputs: &[String]) -> Result<u64> {
-        Ok(0)
+    /// The bytes of what the output patterns <outputs> match in the
+    /// checkout, from its last run of the step; None when they match
+    /// nothing yet.
+    fn home_bytes(&mut self, _outputs: &[String]) -> Result<Option<u64>> {
+        Ok(None)
     }
 
     /// Readies the checkout's tree on <host>, the other Mac, for a stored
@@ -1236,11 +1249,10 @@ struct LocalSteps<'a> {
 /// stored steps run when they would finish first there (`movable`).
 struct OtherMac<'a> {
     with: &'a StepsWith<'a>,
-    ssh: &'a Ssh,
-    repo: &'a str,
-    lane: Lane,
-    /// The tree there, once a step placed there claimed it.
-    remote: Option<RemoteApp>,
+    held: &'a AppJob,
+    /// The build's tree on each Mac where a stored step placed there claimed
+    /// one.
+    remotes: Vec<RemoteApp>,
 }
 
 impl StepRunner for LocalSteps<'_> {
@@ -1309,11 +1321,19 @@ impl StepRunner for LocalSteps<'_> {
         )
     }
 
+    fn runs_away(&self) -> bool {
+        self.other.is_some()
+    }
+
+    fn can_run_away_on(&self, host: &crate::host::Host) -> bool {
+        self.other.is_some() && host.target.is_some()
+    }
+
     fn store_database(&self) -> Option<PathBuf> {
         self.other.as_ref().and_then(|other| other.with.database())
     }
 
-    fn home_bytes(&self, outputs: &[String]) -> Result<u64> {
+    fn home_bytes(&mut self, outputs: &[String]) -> Result<Option<u64>> {
         crate::app_step_place::outputs_bytes(self.top, outputs)
     }
 
@@ -1322,21 +1342,19 @@ impl StepRunner for LocalSteps<'_> {
         let Some(other) = self.other.as_mut() else {
             fail!("this build's steps have no tree on another Mac");
         };
-        if other.remote.is_some() {
+        if other
+            .remotes
+            .iter()
+            .any(|remote| remote.host.name == host.name)
+        {
             return Ok(true);
         }
         let sha = crate::app_config::run_git(top, &["rev-parse", "HEAD"])?
             .trim()
             .to_string();
-        match RemoteApp::claim(
-            other.with.places,
-            other.ssh,
-            (other.repo, other.lane),
-            host,
-            (top, &sha),
-        )? {
+        match other.held.claim_tree_on(host, (top, &sha))? {
             Ok(remote) => {
-                other.remote = Some(remote);
+                other.remotes.push(remote);
                 Ok(true)
             }
             Err(said) => {
@@ -1370,19 +1388,28 @@ impl StepRunner for LocalSteps<'_> {
         // tree there, and its outputs come back here (`movable`).
         if reservation.host != crate::host::LOCAL {
             let top = self.top;
-            let Some(OtherMac {
-                with,
-                remote: Some(remote),
-                ..
-            }) = self.other.as_mut()
-            else {
+            let remote = self.other.as_mut().and_then(|other| {
+                let with = other.with;
+                other
+                    .remotes
+                    .iter_mut()
+                    .find(|remote| remote.host.name == reservation.host)
+                    .map(|remote| (with, remote))
+            });
+            let Some((with, remote)) = remote else {
                 fail!(
                     "step {} runs on host {}, and the build has no tree there",
                     step.name,
                     reservation.host
                 );
             };
-            let outputs = movable(step).unwrap_or_default();
+            let Some(outputs) = movable(step) else {
+                fail!(
+                    "step {} runs on host {}, and only a stored step runs on a Mac other than its build's",
+                    step.name,
+                    reservation.host
+                );
+            };
             let ran = run_remote_step(
                 remote,
                 step,
@@ -1501,14 +1528,34 @@ impl StepRunner for RemoteSteps<'_> {
         self.make_copy()
     }
 
+    fn runs_away(&self) -> bool {
+        true
+    }
+
+    /// A stored step of a tree on a host runs on this Mac alone, in the
+    /// tree's copy here (`DeviceCopy`).
+    fn can_run_away_on(&self, host: &crate::host::Host) -> bool {
+        host.target.is_none()
+    }
+
     fn store_database(&self) -> Option<PathBuf> {
         self.with.database()
     }
 
-    /// This Mac is the other Mac of a tree on a host: a stored step runs
-    /// in the tree's copy here (`DeviceCopy`), which needs none of the
-    /// `built` folders, since a stored step reads only its declared inputs.
-    fn stage_away(&mut self, _host: &crate::host::Host) -> Result<bool> {
+    fn home_bytes(&mut self, outputs: &[String]) -> Result<Option<u64>> {
+        self.remote.outputs_bytes(outputs)
+    }
+
+    /// The tree's copy here needs none of the `built` folders, since a
+    /// stored step reads only its declared inputs.
+    fn stage_away(&mut self, host: &crate::host::Host) -> Result<bool> {
+        if host.target.is_some() {
+            fail!(
+                "a stored step of a build on host {} runs only on this Mac, not on host {}",
+                self.remote.host.name,
+                host.name
+            );
+        }
         if self.copy.is_none() {
             self.copy = Some(DeviceCopy::claim(self.remote, self.with)?);
         }
@@ -1619,10 +1666,8 @@ impl StepRunner for RemoteSteps<'_> {
             // A stored step's outputs go to the build's tree on the host
             // (`movable`).
             let ran = match movable(step) {
-                Some(outputs) if step.simulator.is_none() => {
-                    bring_back(ran, || self.remote.send_outputs(&outputs, &top))
-                }
-                _ => ran,
+                Some(outputs) => bring_back(ran, || self.remote.send_outputs(&outputs, &top)),
+                None => ran,
             };
             return bring_back(ran, || {
                 copy_results(&top, with.results, &self.remote.local_folder())
@@ -1734,14 +1779,23 @@ fn run_steps_with(
         // own store keeps its outputs, so the step runs there through the
         // store as it is, and the lock of its key here stays held meanwhile.
         let away_host = match movable(step) {
-            Some(outputs) => held.place_step(&step.name, &|other| {
-                crate::app_step_place::away_extra(
-                    runner.store_database().as_deref(),
-                    (&step.name, &other.name),
-                    runner.home_bytes(&outputs)?,
-                )
-            })?,
-            None => None,
+            Some(outputs) if runner.runs_away() => {
+                let bytes = runner.home_bytes(&outputs)?;
+                let database = runner.store_database();
+                let runner = &*runner;
+                held.place_step(
+                    (&step.name, ask_of(step).things),
+                    &|host| runner.can_run_away_on(host),
+                    &|other| {
+                        crate::app_step_place::away_extra(
+                            database.as_deref(),
+                            (&step.name, &other.name),
+                            bytes,
+                        )
+                    },
+                )?
+            }
+            _ => None,
         };
         let away_host = match away_host {
             Some(host) if runner.stage_away(&host)? => Some(host),
@@ -2147,16 +2201,11 @@ impl Site {
                 with.watch,
                 &tree.system,
                 with.programs.dir(),
-                {
-                    let (ssh, repo, lane) = held.reach();
-                    Some(OtherMac {
-                        with,
-                        ssh,
-                        repo,
-                        lane,
-                        remote: None,
-                    })
-                },
+                Some(OtherMac {
+                    with,
+                    held,
+                    remotes: Vec::new(),
+                }),
             ),
             Site::Remote(remote) => run_steps_with(
                 held,
@@ -3661,6 +3710,7 @@ fn build_lane(
         let (name, passed_over) = hosts.pick(
             &left,
             ((&placement, joined_at * 1000, &placing), request.of.person),
+            &|_| Ok(crate::token_place::Extra::default()),
             &|words| note(words),
         )?;
         for line in passed_over {

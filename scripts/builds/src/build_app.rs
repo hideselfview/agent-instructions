@@ -344,6 +344,7 @@ fn build_app(tool: &Tool, args: &crate::args::Args) -> Result<()> {
         let (name, passed_over) = hosts.pick(
             &left,
             ((&placement, joined_at * 1000, &placing), true),
+            &|_| Ok(crate::token_place::Extra::default()),
             &|words| note(words),
         )?;
         for line in passed_over {
