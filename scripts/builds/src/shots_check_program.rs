@@ -117,9 +117,19 @@ fn text(cached: &Run, program: &Run) -> String {
 pub(crate) fn recheck(program: &Path, cached: &Cached) -> Result<String> {
     // The comparison is a helper program: it holds a core token while it
     // runs (token.rs), taken by this builds, since <program> may be older.
-    let ran = Command::new(crate::this_program()?)
-        .args(["token", "--"])
-        .arg(program)
+    // With no pool in the environment `builds token` only runs its command,
+    // so then the program starts directly. A test's this_program is the test
+    // binary, which is no builds, so a test never starts `token`, whatever
+    // pool the run that started the test passed on.
+    let pool = std::env::var_os(crate::token::VARIABLE).is_some_and(|pool| !pool.is_empty());
+    let mut start = if pool && !cfg!(test) {
+        let mut start = Command::new(crate::this_program()?);
+        start.args(["token", "--"]).arg(program);
+        start
+    } else {
+        Command::new(program)
+    };
+    let ran = start
         .args(["shots", "recheck", "--report"])
         .arg(cached.report())
         .stdin(Stdio::null())
