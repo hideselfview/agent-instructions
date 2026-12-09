@@ -19,8 +19,10 @@
 //! host's mirror of this Mac lacks, runs there, and its outputs come back to
 //! the same paths here, with what rustc printed. The files it reads are the
 //! crate's folder, the sources and other files the dep-info of its last
-//! compile names, its build script's output folder, and the libraries of its
-//! dependencies, each in the dependency's own output folder. A compile whose
+//! compile names, its build script's output folder, and its dependencies'
+//! metadata and procedural macros, each in the dependency's own output folder:
+//! a library's compile reads no dependency's rlib, as cargo's pipelined build
+//! starts it once its dependencies' metadata exists. A compile whose
 //! last compile left no dep-info, which would name the files it reads outside
 //! its folder, stays here, and so does one whose dependencies' libraries
 //! share its output folder, as in cargo's older layout of one `deps` folder.
@@ -342,19 +344,19 @@ fn all_files(
     Ok(())
 }
 
-/// Adds to <found> the libraries in <folder>, a dependency's own output
-/// folder (cargo's build-dir layout), that rustc reads for the crates it
-/// depends on.
+/// Adds to <found> the files in <folder>, a dependency's own output folder
+/// (cargo's build-dir layout), that rustc reads for a library's compile: the
+/// dependency's metadata (`.rmeta`), or the procedural macro it loads
+/// (`.dylib`). It reads no `.rlib`, which only a link reads.
 fn libraries_in(folder: &Path, found: &mut Vec<PathBuf>) -> Result<()> {
     for entry in std::fs::read_dir(folder).context(|| format!("reading {}", folder.display()))? {
         let path = entry
             .context(|| format!("reading {}", folder.display()))?
             .path();
-        if path.extension().is_some_and(|extension| {
-            ["rmeta", "rlib", "dylib"]
-                .iter()
-                .any(|kind| extension == *kind)
-        }) {
+        if path
+            .extension()
+            .is_some_and(|extension| ["rmeta", "dylib"].iter().any(|kind| extension == *kind))
+        {
             found.push(path);
         }
     }

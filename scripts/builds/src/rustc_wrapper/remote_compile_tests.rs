@@ -142,9 +142,9 @@ fn env_of(env: &[(String, OsString)]) -> impl Fn(&str) -> Option<OsString> + '_ 
 
 /// A compile reads its crate's folder, the files its last dep-info names
 /// that are still there, other than what that compile wrote, and its
-/// dependencies' libraries, and no object files.
+/// dependencies' metadata, and no rlib or object file.
 #[test]
-fn a_compile_reads_its_folder_its_dep_info_and_its_libraries() {
+fn a_compile_reads_its_folder_its_dep_info_and_its_dependencies_metadata() {
     let scratch = Scratch::new("remote-compile-inputs");
     let (folder, args, env) = crate_layout(&scratch);
     let found = inputs(&args, &folder, &env_of(&env)).unwrap().unwrap();
@@ -153,7 +153,6 @@ fn a_compile_reads_its_folder_its_dep_info_and_its_libraries() {
         folder.join("x/Cargo.toml"),
         folder.join("x/src/lib.rs"),
         folder.join("shared/table.sql"),
-        dep.join("libd-def.rlib"),
         dep.join("libd-def.rmeta"),
     ];
     expected.sort();
@@ -238,7 +237,7 @@ fn a_compile_that_goes_expects_its_hosts_records() {
     let first = plan_of(&[record("local", 20_000)]);
     assert_eq!(first.here, Duration::from_secs(20));
     assert!(first.there[0] > Duration::from_secs(20));
-    assert_eq!(first.inputs.len(), 5);
+    assert_eq!(first.inputs.len(), 4);
     let later = plan_of(&[record("local", 20_000), record("m1", 15_000)]);
     assert_eq!(later.there, [Duration::from_secs(15)]);
 }

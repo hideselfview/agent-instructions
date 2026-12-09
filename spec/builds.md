@@ -280,17 +280,19 @@ The spec uses these words:
     under a mirror of this Mac's files there
     (`.compile-mirror/<this Mac's host name>` in that Mac's builds root): the
     crate's folder, the files that the dep-info of its last compile names, its
-    build script's output folder, and its dependencies' libraries, each in the
-    dependency's own output folder. A compile whose last compile left no
-    dep-info stays here, since only that names the files it reads outside its
-    folder. So does one whose dependencies' libraries are in its own output
-    folder, as in cargo's older layout of one `deps` folder for every crate,
-    since builds cannot tell which of them it reads, and so does one whose Rust
-    sources name `CARGO_MANIFEST_DIR` or `CARGO_MANIFEST_PATH` other than to
-    include a file, since rustc there would write the mirror's path into what it
-    makes. builds sends only the files the mirror lacks or holds with another
-    size or modification time, keeping each file's time, and the other Mac puts
-    each in place by a rename and shares its blocks through its clone store.
+    build script's output folder, and its dependencies' metadata (`.rmeta`) and
+    procedural macros, each in the dependency's own output folder; it reads no
+    dependency's rlib, since cargo starts a library's compile once its
+    dependencies' metadata exists. A compile whose last compile left no dep-info
+    stays here, since only that names the files it reads outside its folder. So
+    does one whose dependencies' libraries are in its own output folder, as in
+    cargo's older layout of one `deps` folder for every crate, since builds
+    cannot tell which of them it reads, and so does one whose Rust sources name
+    `CARGO_MANIFEST_DIR` or `CARGO_MANIFEST_PATH` other than to include a file,
+    since rustc there would write the mirror's path into what it makes. builds
+    sends only the files the mirror lacks or holds with another size or
+    modification time, keeping each file's time, and the other Mac puts each in
+    place by a rename and shares its blocks through its clone store.
   - There the compile joins that Mac's pool as its run's job, runs through that
     Mac's compiler wrapper with the variables cargo set for it, its paths
     written as the mirror's and its toolchain that Mac's, and rustc writes each
