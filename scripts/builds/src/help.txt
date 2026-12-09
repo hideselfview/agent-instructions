@@ -662,7 +662,9 @@ they held at once when the pool looked and how long it waited for a token; a
 line each time the memory pressure leaves normal, with the tokens jobs'
 processes took in the 10 seconds before, net of those they gave back; and a
 line each minute that a job was joined, with the tokens jobs held on average
-and how long they waited.
+and how long they waited, followed by a line for each joined job, the oldest
+first, with the tokens its processes held and how many of its requests waited,
+on average.
 
   {token-pool serve}
       Runs this host's pool until it is stopped. The pool's launchd job runs

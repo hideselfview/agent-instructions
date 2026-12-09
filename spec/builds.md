@@ -533,7 +533,9 @@ The spec uses these words:
     normal, with the tokens jobs' processes took in the 10 seconds before, net
     of those they gave back, by job; and a line each minute that a job was
     joined, with the tokens jobs held on average and how long hungry jobs
-    waited.
+    waited, followed by a line for each joined job, the oldest first, with the
+    tokens its processes held on average and how many of its requests waited on
+    average.
 - Live builds runs under one rule, named by the first line of the file
   `live-rule` beside the lists' folder, or by the default name when the file
   does not exist:

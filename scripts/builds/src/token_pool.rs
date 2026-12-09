@@ -71,7 +71,9 @@
 //! for a token), a line each time the memory pressure leaves normal with the
 //! tokens jobs' processes took in the `LOOK_BACK` before it, net of those
 //! they gave back, and a line each minute that any job was joined, with the
-//! tokens jobs held on average and how long hungry jobs waited.
+//! tokens jobs held on average and how long hungry jobs waited, then a line
+//! for each joined job, the oldest first, with the tokens it held and the
+//! requests of it that waited, on average.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::os::fd::{AsRawFd, RawFd};
@@ -310,6 +312,10 @@ struct Job<P> {
     /// job was joined.
     behind_seconds: f64,
     held_behind_seconds: f64,
+    /// Since the last summary line: the token-seconds its processes held,
+    /// and the request-seconds its requests waited.
+    minute_held: f64,
+    minute_requests_waited: f64,
     /// How long it was hungry while the pool put nothing in its FIFO.
     waited: Duration,
 }
@@ -450,6 +456,8 @@ impl<P: Pipe> Pool<P> {
                 held_seconds: 0.0,
                 behind_seconds: 0.0,
                 held_behind_seconds: 0.0,
+                minute_held: 0.0,
+                minute_requests_waited: 0.0,
                 waited: Duration::ZERO,
             },
         );
@@ -612,6 +620,8 @@ impl<P: Pipe> Pool<P> {
         for (at, job) in self.jobs.values_mut().enumerate() {
             let holds = job.held();
             job.held_seconds += f64::from(holds) * seconds;
+            job.minute_held += f64::from(holds) * seconds;
+            job.minute_requests_waited += job.waiting.len() as f64 * seconds;
             if at > 0 {
                 job.behind_seconds += seconds;
                 job.held_behind_seconds += f64::from(holds) * seconds;
@@ -640,6 +650,19 @@ impl<P: Pipe> Pool<P> {
                     self.minute.gated,
                     self.jobs.len()
                 ));
+                // Oldest job first, as the pool hands tokens out.
+                for job in self.jobs.values_mut() {
+                    lines.push(format!(
+                        "  {}: held {:.1} tokens on average, {:.1} requests waited on average",
+                        job.what,
+                        job.minute_held / span,
+                        job.minute_requests_waited / span
+                    ));
+                }
+            }
+            for job in self.jobs.values_mut() {
+                job.minute_held = 0.0;
+                job.minute_requests_waited = 0.0;
             }
             self.minute = Minute::default();
             self.minute_started = Some(now);
