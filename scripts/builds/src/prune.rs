@@ -345,6 +345,7 @@ pub fn prune_shared(tool: &Tool, run: Run) -> Result<()> {
     crate::shared_cache::prune(tool, run)?;
     crate::shots_cache::prune(tool, run)?;
     crate::step_store::prune(tool, run)?;
+    crate::rustc_wrapper::compile_hits::prune(tool, run)?;
     crate::rustc_wrapper::prune_locks(tool, run);
     crate::rustc_wrapper::compile_record::prune(tool, run);
     crate::rustc_wrapper::compile_mirror::prune(tool, run);

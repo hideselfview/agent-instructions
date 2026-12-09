@@ -341,10 +341,40 @@ The spec uses these words:
   home and writes its outputs in the checkout's target, so without the
   checkout's mark its words would name each checkout. `builds cargo` names the
   checkout to the wrapper in `BUILDS_CARGO_CHECKOUT`. The second checkout waits,
-  then runs sccache and gets the cache hit. A compile that sccache does not
-  cache (crate types bin, dylib, cdylib and proc-macro, and incremental
-  compiles) takes no lock, and a lock that cannot be taken never fails the
-  compile. The prune deletes lock files that no compile took for a day.
+  then takes the first one's compile from the hit store (below). A compile that
+  sccache does not cache (crate types bin, dylib, cdylib and proc-macro, and
+  incremental compiles) takes no lock, and a lock that cannot be taken never
+  fails the compile. The prune deletes lock files that no compile took for a
+  day.
+- A compile that a checkout on the host made before writes no new data: the
+  compiler wrapper answers it from the hit store (`caches/compile-hits` on the
+  build volume), with no sccache, rustc or core token. sccache keeps its entries
+  compressed, so each of its cache hits writes every output in full. Once it
+  holds the compile's lock, the wrapper looks up the compile's key: the SHA-256
+  of the lock's key, the identity of rustc (the path, size, inode and
+  modification time of rustc and of its toolchain's `librustc_driver`
+  libraries), the remap of the build script's output folder, the `CARGO_*`
+  variables but `CARGO_MAKEFLAGS`, the deployment targets, `SDKROOT`,
+  `RUSTC_BOOTSTRAP` and `RUST_TARGET_PATH`, and the bytes of each static library
+  the crate bundles, with the compile folder and the checkout as marks in each
+  path. The key's records hold what the dep-info file names besides: each file
+  rustc read whose bytes the lock's key does not hold, with its SHA-256, and
+  each variable the crate reads with `env!`, with its value, which has the marks
+  too, except for `CARGO_MANIFEST_DIR` and `CARGO_MANIFEST_PATH`. When each of a
+  record's files and variables is the same in this compile, the wrapper clones
+  the record's rmeta and rlib into the compile's `--out-dir`, with the current
+  time, writes the dep-info file, and prints what the compile printed on stdout
+  and stderr, each with this compile's folders in place of the marks. Otherwise
+  it runs sccache, passes on what sccache prints and keeps it, and after a
+  successful compile records it, with its rmeta and rlib as clones. A compile
+  that runs on another Mac (below) makes no record. The store answers only
+  rustc's compile of a `lib` or `rlib` crate that emits dep-info and no more
+  than metadata and the rlib, into `--out-dir`, with no `-o`, `--print`,
+  `-C save-temps`, incremental compile or source on stdin, whose folders' paths
+  have no space or backslash. A record that cannot be placed or made prints one
+  line why, and the compile runs as if the store had none. It does this only on
+  macOS. The prune keeps the store under 16 GiB and deletes the records least
+  recently used first.
 - Files that `builds cargo` has rustc write share disk blocks with every file of
   the same bytes that it wrote before on the host. builds' compiler wrapper runs
   sccache, and after a successful compile it hashes each output file of the

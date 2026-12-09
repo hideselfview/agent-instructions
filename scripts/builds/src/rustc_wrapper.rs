@@ -43,12 +43,21 @@
 //!
 //! Before it runs sccache, the wrapper takes a lock for the crate it compiles
 //! (`compile_lock`), so a second checkout that compiles the same crate at the
-//! same time waits for the first and then gets a cache hit.
+//! same time waits for the first and then gets its compile.
 //!
-//! Once it holds the lock, a wrapper that compiles a crate takes the crate's
-//! core token from the token pool of the host (`token_request`), as a request
-//! of the job `BUILDS_TOKENS` names, waits until the pool grants it, and gives
-//! it back when the compile ends. rustc runs on that token, and takes the
+//! Once it holds the lock, the wrapper looks the compile up in the hit store
+//! (`compile_hits`). A compile that a checkout on the host made before comes
+//! from there: the wrapper clones its outputs into place, writes its dep-info
+//! file, prints what it printed and exits, with no sccache, rustc or token.
+//! sccache writes each of its cache hits in full, and a clone writes no data.
+//! A compile the store answers but has no record of runs with its output
+//! passed on and kept, and when it runs here the wrapper records it after
+//! sharing its outputs through the clone store.
+//!
+//! A wrapper that runs the compile takes the crate's core token from the
+//! token pool of the host (`token_request`), as a request of the job
+//! `BUILDS_TOKENS` names, waits until the pool grants it, and gives it back
+//! when the compile ends. rustc runs on that token, and takes the
 //! extra tokens of its code generation threads from the job's FIFO: the
 //! wrapper gives rustc the FIFO as its jobserver (`MAKEFLAGS` and
 //! `CARGO_MAKEFLAGS`) in place of the one cargo gave it. A call that compiles
@@ -64,6 +73,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 pub mod clone_store;
+pub mod compile_hits;
 pub mod compile_lock;
 pub mod compile_mirror;
 pub mod compile_place;
@@ -208,19 +218,25 @@ pub fn flag_value(args: &[OsString], flag: &str) -> Option<String> {
     flag_values(args, flag).pop()
 }
 
-/// Every code generation setting in <args>, in order, each given as
-/// `-C setting` or `-Csetting`.
-pub fn codegen_settings(args: &[OsString]) -> Vec<String> {
+/// Every value of rustc's one-letter flag <flag> in <args>, such as `-C`,
+/// in order, each given as `<flag> value` or `<flag>value`.
+pub fn short_flag_values(args: &[OsString], flag: &str) -> Vec<String> {
     let mut found = Vec::new();
     let mut words = args.iter().map(|arg| arg.to_string_lossy().into_owned());
     while let Some(word) = words.next() {
-        if word == "-C" {
+        if word == flag {
             found.extend(words.next());
-        } else if let Some(setting) = word.strip_prefix("-C") {
-            found.push(setting.to_string());
+        } else if let Some(value) = word.strip_prefix(flag) {
+            found.push(value.to_string());
         }
     }
     found
+}
+
+/// Every code generation setting in <args>, in order, each given as
+/// `-C setting` or `-Csetting`.
+pub fn codegen_settings(args: &[OsString]) -> Vec<String> {
+    short_flag_values(args, "-C")
 }
 
 /// The crate types that <args> name, each `--crate-type` split at its
@@ -241,7 +257,7 @@ pub fn incremental(args: &[OsString]) -> bool {
 
 /// The `-C extra-filename` of rustc's arguments <args>, empty when they set
 /// none.
-fn extra_filename(args: &[OsString]) -> String {
+pub fn extra_filename(args: &[OsString]) -> String {
     codegen_settings(args)
         .iter()
         .rev()
@@ -278,8 +294,9 @@ pub fn outputs(args: &[OsString]) -> Result<Vec<PathBuf>> {
 /// Runs <program>, sccache, with <args> (the compiler, then its arguments),
 /// the remap of <folder>, the current folder, and <added> (`added_arg`), with
 /// <folder> and <homes> as its base folders, and waits for it. When it succeeds and <store>
-/// is some, shares its outputs through the store (`clone_store::share`).
-/// Returns its exit code.
+/// is some, shares its outputs through the store (`clone_store::share`), and
+/// when <recorded> is some, records the compile in the hit store with what it
+/// printed (`compile_hits`). Returns its exit code.
 ///
 /// A compile that holds a pool token (<jobserver> is the job's FIFO) gets the
 /// FIFO as the jobserver of its extra threads.
@@ -290,6 +307,7 @@ fn compile(
     added: Option<OsString>,
     homes: &[PathBuf],
     (store, jobserver): (Option<&Path>, Option<&Path>),
+    recorded: Option<&compile_hits::Compile>,
 ) -> Result<u8> {
     let mut command = std::process::Command::new(program);
     command
@@ -305,14 +323,21 @@ fn compile(
                 .filter(|(name, _)| *name != crate::token_pool_job::VARIABLE),
         );
     }
-    let status = command.status();
-    let status = match status {
-        Ok(status) => status,
+    let ran = match recorded {
+        Some(_) => compile_hits::run_printing(&mut command)
+            .map(|(status, printed)| (status, Some(printed))),
+        None => command.status().map(|status| (status, None)),
+    };
+    let (status, printed) = match ran {
+        Ok(ran) => ran,
         Err(error) => fail!("running {}: {error}", program.to_string_lossy()),
     };
     if status.success() {
         if let Some(store) = store {
             clone_store::share(store, &outputs(args)?);
+        }
+        if let (Some(compile), Some(printed)) = (recorded, printed) {
+            compile.record(&printed);
         }
         return Ok(0);
     }
@@ -320,17 +345,28 @@ fn compile(
 }
 
 /// The folders on the build volume of <places> that the wrapper writes, when
-/// the volume has its caches: the clone store, the compile locks and the
-/// compiles' records.
-fn volume(places: &crate::places::Places) -> Option<[PathBuf; 3]> {
+/// the volume has its caches: the clone store, the compile locks, the
+/// compiles' records and the hit store.
+fn volume(places: &crate::places::Places) -> Option<[PathBuf; 4]> {
     places.caches().is_dir().then(|| {
         [
             clone_store::root(places),
             compile_lock::root(places),
             compile_record::root(places),
+            compile_hits::root(places),
         ]
     })
 }
+
+/// The folders of the build volume that `compile_locked` uses (`volume`):
+/// the clone store, the compile locks, the compiles' records and the hit
+/// store.
+type Folders<'a> = (
+    Option<&'a Path>,
+    Option<&'a Path>,
+    Option<&'a Path>,
+    Option<&'a Path>,
+);
 
 /// Whether <args> compile a crate, which takes a core token: rustc's call
 /// names the crate and the folder it writes to, and the calls cargo makes to
@@ -347,9 +383,13 @@ fn compiles(args: &[OsString]) -> bool {
 }
 
 /// `compile`, holding the lock of the compile's key under <locks> while it
-/// runs, when it has a key (`compile_lock::key`), and, once it holds the
-/// lock, a core token of the job <fifo> when the compile is of a crate, so
-/// that a compile that waits for another's lock holds no token. The token is
+/// runs, when it has a key (`compile_lock::key`). Once it holds the lock, a
+/// compile that the hit store <hits> has a record of takes the record's
+/// outputs and prints what the compile printed (`compile_hits`), with no
+/// sccache, rustc or token. Any other compile takes a core token of the job
+/// <fifo> when it is of a crate, so that a compile that waits for another's
+/// lock holds no token, and a compile here that the hit store can answer is
+/// recorded there. The token is
 /// this host's (`token_request`), or the compile runs on another host where
 /// it would finish first (compile_place.rs). A crate's compile that passes
 /// adds its record under <records> (compile_record.rs). <process> gives
@@ -359,17 +399,27 @@ fn compile_locked(
     args: &[OsString],
     folder: &Path,
     added: Option<OsString>,
-    (store, locks, records): (Option<&Path>, Option<&Path>, Option<&Path>),
+    (store, locks, records, hits): Folders,
     process: &Process,
     fifo: Option<&Path>,
 ) -> Result<u8> {
     let manifest = process.var("CARGO_MANIFEST_DIR").map(PathBuf::from);
-    let _lock = locks.and_then(|root| {
-        let checkout = process.var(roots::VARIABLE).map(PathBuf::from);
-        let roots = roots::Roots::of(folder, checkout.as_deref());
-        let key = compile_lock::key(args, &roots, manifest.as_deref())?;
-        compile_lock::take(root, &key)
+    let checkout = process.var(roots::VARIABLE).map(PathBuf::from);
+    let roots = roots::Roots::of(folder, checkout.as_deref());
+    let key = locks
+        .or(hits)
+        .and_then(|_| compile_lock::key(args, &roots, manifest.as_deref()));
+    let _lock = locks
+        .zip(key.as_ref())
+        .and_then(|(root, key)| compile_lock::take(root, &key.text));
+    let recorded = hits.zip(key.as_ref()).and_then(|(root, key)| {
+        let variables = process.variables.clone();
+        compile_hits::Compile::of(root, args, &roots, added.as_deref(), key, variables)
     });
+    if let Some(printed) = recorded.as_ref().and_then(compile_hits::Compile::place) {
+        printed.print();
+        return Ok(0);
+    }
     let crate_key = compiles(args)
         .then(|| compile_record::Key::of(args, &|name| process.var(name)))
         .flatten();
@@ -395,6 +445,7 @@ fn compile_locked(
         added,
         &process.homes(),
         (store, token.as_ref().map(|(_, fifo)| *fifo)),
+        recorded.as_ref(),
     )?;
     if let (0, Some(key), Some(records)) = (code, &crate_key, records) {
         record_here(records, key, began.elapsed(), args);
@@ -467,9 +518,9 @@ pub fn run(args: &[OsString]) -> Result<std::process::ExitCode> {
     let added = added_arg(out_dir.as_deref())?;
     crate::output::finish();
     let volume = volume(&process.places);
-    let [store, locks, records] = match &volume {
+    let [store, locks, records, hits] = match &volume {
         Some(folders) => folders.each_ref().map(|folder| Some(folder.as_path())),
-        None => [None; 3],
+        None => [None; 4],
     };
     let fifo = crate::token_request::job_fifo(&|name| process.var(name));
     let code = compile_locked(
@@ -477,7 +528,7 @@ pub fn run(args: &[OsString]) -> Result<std::process::ExitCode> {
         args,
         &folder,
         added,
-        (store, locks, records),
+        (store, locks, records, hits),
         &process,
         fifo.as_deref(),
     )?;
@@ -639,6 +690,7 @@ mod tests {
                 None,
                 &[],
                 (Some(&store), None),
+                None,
             )
             .unwrap()
         };
@@ -694,7 +746,7 @@ mod tests {
                 &rustc_args(&out, exit),
                 &folder,
                 None,
-                (None, None, Some(&records)),
+                (None, None, Some(&records), None),
                 &process,
                 None,
             )
@@ -745,6 +797,96 @@ mod tests {
         assert_eq!(out_dir(&args), Some(PathBuf::from("/t/out")));
         assert_eq!(dep_info(&args), Some(PathBuf::from("/t/out/x-abc.d")));
         assert_eq!(dep_info(&["rustc".into(), "-vV".into()]), None);
+    }
+
+    /// A stand-in for sccache that appends `ran` to the file after `--log`,
+    /// writes `libx-abc.rmeta`, `libx-abc.rlib` and a dep-info file
+    /// `x-abc.d` that names the files' folder in the `--out-dir` it is
+    /// given, and prints a line on stderr.
+    fn recording_sccache(scratch: &Scratch) -> PathBuf {
+        let script = scratch.dir.join("recording-sccache");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n\
+             case \"$1\" in --out-dir) out=$2;; --log) log=$2;; esac\n\
+             shift\ndone\n\
+             echo ran >> \"$log\"\n\
+             printf m > \"$out/libx-abc.rmeta\"\nprintf r > \"$out/libx-abc.rlib\"\n\
+             printf '%s/x-abc.d: src/lib.rs\\n\\nsrc/lib.rs:\\n' \"$out\" > \"$out/x-abc.d\"\n\
+             echo \"warning: in $out\" >&2\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        script
+    }
+
+    #[test]
+    fn a_compile_another_checkout_made_comes_from_the_hit_store_without_sccache() {
+        let scratch = Scratch::new("rustc-wrapper-hits");
+        let program = recording_sccache(&scratch);
+        let toolchain = scratch.dir.join("toolchain");
+        std::fs::create_dir_all(toolchain.join("bin")).unwrap();
+        std::fs::create_dir_all(toolchain.join("lib")).unwrap();
+        std::fs::write(toolchain.join("bin/rustc"), "").unwrap();
+        std::fs::write(toolchain.join("lib/librustc_driver-1.dylib"), "").unwrap();
+        let (store, locks, hits) = (
+            scratch.dir.join("store"),
+            scratch.dir.join("locks"),
+            scratch.dir.join("hits"),
+        );
+        let log = scratch.dir.join("log");
+        let compile_in = |name: &str| {
+            let folder = scratch.dir.join(name);
+            let out = folder.join("target/debug/deps");
+            std::fs::create_dir_all(&out).unwrap();
+            std::fs::create_dir_all(folder.join("src")).unwrap();
+            std::fs::write(folder.join("src/lib.rs"), "pub fn f() {}").unwrap();
+            let args: Vec<OsString> = [
+                toolchain.join("bin/rustc").to_str().unwrap(),
+                "--crate-name",
+                "x",
+                "--crate-type",
+                "lib",
+                "--emit=dep-info,metadata,link",
+                "-C",
+                "extra-filename=-abc",
+                "--out-dir",
+                out.to_str().unwrap(),
+                "--log",
+                log.to_str().unwrap(),
+            ]
+            .iter()
+            .map(OsString::from)
+            .collect();
+            let process = Process {
+                places: scratch.places(),
+                variables: vec![("CARGO_MANIFEST_DIR".into(), folder.clone().into())],
+            };
+            let code = compile_locked(
+                program.as_os_str(),
+                &args,
+                &folder,
+                None,
+                (Some(&store), Some(&locks), None, Some(&hits)),
+                &process,
+                None,
+            )
+            .unwrap();
+            (code, out)
+        };
+        let ran = || std::fs::read_to_string(&log).unwrap().lines().count();
+
+        let (code, _) = compile_in("one");
+        assert_eq!((code, ran()), (0, 1));
+        let (code, out) = compile_in("two");
+        assert_eq!((code, ran()), (0, 1), "sccache did not run again");
+        assert_eq!(std::fs::read(out.join("libx-abc.rlib")).unwrap(), b"r");
+        assert_eq!(std::fs::read(out.join("libx-abc.rmeta")).unwrap(), b"m");
+        assert_eq!(
+            std::fs::read_to_string(out.join("x-abc.d")).unwrap(),
+            format!("{}/x-abc.d: src/lib.rs\n\nsrc/lib.rs:\n", out.display())
+        );
     }
 
     /// A stand-in for sccache that appends `start <name>` to the file after
@@ -810,7 +952,7 @@ mod tests {
                         &args,
                         folder,
                         None,
-                        (None, Some(locks), None),
+                        (None, Some(locks), None, None),
                         process,
                         fifo,
                     )
@@ -921,6 +1063,7 @@ mod tests {
                 Some(&source),
             )
             .unwrap()
+            .text
         };
         assert_eq!(keyed("one"), keyed("two"));
     }
@@ -945,7 +1088,9 @@ mod tests {
         };
         let keyed = |name: &str, source: &str, dep: &str| {
             let (folder, args) = make(name, source, dep);
-            key(&args, &roots::Roots::of(&folder, None), Some(&folder)).unwrap()
+            key(&args, &roots::Roots::of(&folder, None), Some(&folder))
+                .unwrap()
+                .text
         };
         let one = keyed("one", "a", "d1");
         assert_eq!(one, keyed("two", "a", "d1"), "the path is not in the key");

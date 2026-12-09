@@ -155,7 +155,7 @@ pub fn share_one(store: &Path, file: &Path) -> Result<Shared> {
 }
 
 /// The lowercase hex SHA-256 of the bytes of <file>.
-fn hash_file(file: &Path) -> Result<String> {
+pub(super) fn hash_file(file: &Path) -> Result<String> {
     use std::io::Read;
     let mut open = std::fs::File::open(file).context(|| format!("opening {}", file.display()))?;
     let mut hasher = Sha256::new();
@@ -178,7 +178,7 @@ fn hash_file(file: &Path) -> Result<String> {
 
 /// Makes <to>, which does not exist, a clone of <from>. A file system that
 /// cannot clone is an error: the caller keeps the original.
-fn clone(from: &Path, to: &Path) -> Result<()> {
+pub(super) fn clone(from: &Path, to: &Path) -> Result<()> {
     #[cfg(target_os = "macos")]
     {
         let (src, dst) = (c_path(from)?, c_path(to)?);
@@ -212,6 +212,16 @@ fn set_modified(path: &Path, secs: i64, nanos: i64) -> Result<()> {
         libc::timespec {
             tv_sec: secs as libc::time_t,
             tv_nsec: nanos as _,
+        },
+    )
+}
+
+pub(super) fn set_modified_now(path: &Path) -> Result<()> {
+    set_times(
+        path,
+        libc::timespec {
+            tv_sec: 0,
+            tv_nsec: libc::UTIME_NOW as _,
         },
     )
 }

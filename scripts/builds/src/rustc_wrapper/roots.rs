@@ -5,8 +5,10 @@
 //! folder in the cargo home, but writes every crate's outputs into the
 //! checkout's target. So a dependency's arguments name the checkout through
 //! `--out-dir`, `-L` and `--extern`, though its source folder is the same in
-//! every checkout. A compile's key writes each of the two as a mark, so the
-//! same compile in two checkouts has one key.
+//! every checkout. A compile's key and the texts of its record in the hit
+//! store (compile_hits.rs) write each of the two as a mark, so the same
+//! compile in two checkouts has one key, and a record made in one checkout
+//! reads as the other's.
 
 use std::path::{Path, PathBuf};
 
@@ -42,6 +44,14 @@ impl Roots {
         &self.folder
     }
 
+    /// The roots as texts; None when one is no text.
+    pub fn texts(&self) -> Option<Vec<&str>> {
+        std::iter::once(&self.folder)
+            .chain(&self.checkout)
+            .map(|root| root.to_str())
+            .collect()
+    }
+
     /// Each root as text with its mark, the longest first, since the folder
     /// may be in the checkout.
     fn marks(&self) -> Vec<(String, &'static str)> {
@@ -66,6 +76,16 @@ impl Roots {
         }
         text
     }
+
+    /// <text>, which `marked` wrote for a compile with the same marks, with
+    /// each mark as this compile's root.
+    pub fn unmarked(&self, text: &str) -> String {
+        self.marks()
+            .into_iter()
+            .fold(text.to_string(), |text, (root, mark)| {
+                text.replace(mark, &root)
+            })
+    }
 }
 
 #[cfg(test)]
@@ -84,6 +104,7 @@ mod tests {
             )
         };
         assert_eq!(one.marked(&words("/v/one")), two.marked(&words("/v/two")));
+        assert_eq!(two.unmarked(&one.marked(&words("/v/one"))), words("/v/two"));
     }
 
     #[test]

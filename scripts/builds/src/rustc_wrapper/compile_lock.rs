@@ -19,6 +19,7 @@
 //! names no crate type, and an incremental compile. A lock that cannot be
 //! taken never fails the compile: it runs without the lock.
 
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -38,10 +39,19 @@ pub fn root(places: &Places) -> PathBuf {
 /// The crate types sccache does not cache.
 const UNCACHED: [&str; 4] = ["bin", "dylib", "cdylib", "proc-macro"];
 
+/// A compile's key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Key {
+    /// The key as hex text, which names the lock.
+    pub text: String,
+    /// The files of the crate's source folder whose bytes the key holds.
+    pub sources: BTreeSet<PathBuf>,
+}
+
 /// The key of the compile of rustc's arguments <args> with the roots
 /// <roots>, whose crate is in <manifest_dir>; None for a compile that takes
 /// no lock.
-pub fn key(args: &[OsString], roots: &Roots, manifest_dir: Option<&Path>) -> Option<String> {
+pub fn key(args: &[OsString], roots: &Roots, manifest_dir: Option<&Path>) -> Option<Key> {
     let words: Vec<String> = args
         .iter()
         .map(|arg| arg.to_string_lossy().into_owned())
@@ -71,6 +81,7 @@ pub fn key(args: &[OsString], roots: &Roots, manifest_dir: Option<&Path>) -> Opt
             part("extern", &bytes);
         }
     }
+    let mut held = BTreeSet::new();
     if let Some(manifest_dir) = manifest_dir {
         let mut files = Vec::new();
         sources(manifest_dir, &mut files);
@@ -82,14 +93,13 @@ pub fn key(args: &[OsString], roots: &Roots, manifest_dir: Option<&Path>) -> Opt
             let name = file.strip_prefix(manifest_dir).unwrap_or(&file);
             part("source", name.to_string_lossy().as_bytes());
             part("bytes", &bytes);
+            held.insert(file);
         }
     }
-    Some(
-        hash.finalize()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect(),
-    )
+    Some(Key {
+        text: crate::text::hex(hash.finalize().as_slice()),
+        sources: held,
+    })
 }
 
 /// Adds to <found> the files under <folder> that are not in a folder whose name
