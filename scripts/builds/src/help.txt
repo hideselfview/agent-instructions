@@ -794,10 +794,10 @@ cache answers starts no tool and takes none, and a wrapped tool started by
 another wrapped tool takes none of its own, and neither does a run whose one
 argument asks the tool for its version (-v, -version, --version or
 -version_details), as Xcode's build service asks each tool before it builds.
-builds makes the toolchain again when the selected Xcode, the path of builds
-or the wrappers' text changes. Xcode's build service and the Swift driver run
-in no wrapped tool: the step's hold takes the tokens of the cores they use (APP
-BUILDS).
+builds makes the toolchain again when the wrappers' text changes, or
+when the selected Xcode or the path of builds changes. Xcode's build service
+and the Swift driver run in no wrapped tool: the step's hold takes the tokens
+of the cores they use (APP BUILDS).
 
 `builds install` also writes an init script to ~/.gradle/init.d, which every
 Gradle run reads. With BUILDS_TOKENS set, each Gradle task that has an action
