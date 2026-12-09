@@ -613,9 +613,12 @@ THE TOKEN POOL
 Each build host runs one token pool, which hands the host's cores out to jobs
 as tokens, one token for each core. `builds install` starts it on this Mac and
 `builds host setup` on each other host, as a launchd job (a systemd unit on
-Linux) that starts the pool at login and again whenever it exits. An install
+Linux) that starts the pool at login and again whenever it exits. The job
+runs a copy of builds in ~/.local/lib/builds-services/token-pool/<code>/,
+named for the pool's code, which no install writes over, so an install
 starts the pool again only when the pool's code changed; the jobs that were
-joined then join the new pool at their old places in line.
+joined then join the new pool at their old places in line. The cleanup
+service runs a copy named for builds' version in the same way.
 
 A job joins the pool of the host its commands run on with a named pipe of its
 own, in the pool's folder /Volumes/Builds/.token-pool/jobs, and its commands

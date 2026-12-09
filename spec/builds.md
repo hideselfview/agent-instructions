@@ -542,8 +542,8 @@ The spec uses these words:
 - Live builds runs under one rule, named by the first line of the file
   `live-rule` beside the lists' folder, or by the default name when the file
   does not exist:
-  `devices-1+checkouts-mac-2+checkouts-ios-2+checkouts-android-2`.
-  Each operation, such as taking an app checkout, reserving a step's place or a
+  `devices-1+checkouts-mac-2+checkouts-ios-2+checkouts-android-2`. Each
+  operation, such as taking an app checkout, reserving a step's place or a
   simulator round, reads the file when its ask starts, and a job keeps the rule
   its ask read while it waits; an edit applies to the next ask. A word sets one
   setting: the simulator devices each host that keeps devices keeps booted,
@@ -1191,6 +1191,17 @@ The spec uses these words:
 - An install never stops or restarts an app build, running or queued, except a
   lane that a host holds because it cannot show windows (below): each other one
   ends on the builds it started with.
+- Each builds service that the service manager runs, the token pool and the
+  cleanup, runs a copy of builds in a folder named for what it runs:
+  `~/.local/lib/builds-services/token-pool/<the pool's code>/builds` and
+  `~/.local/lib/builds-services/cleanup/<builds' version>/builds`. An install
+  writes each copy once and never writes over it, because launchd keeps a code
+  requirement for a job's program, which goes stale when the program's file is
+  replaced and then keeps the job from starting. An install loads a service
+  again only when its job's file changed, which happens when the copy's folder
+  changes, or when the manager has not loaded it (and the token pool also when
+  no pool of its code answers), and removes the copies of the service's other
+  folders once the job runs the new one.
 - An install that keeps every store's schema and the format of the stored state
   moves nothing and waits for no builds command.
 - An install whose schemas only add to the stores' moves the stores at once,

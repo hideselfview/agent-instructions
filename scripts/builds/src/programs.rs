@@ -113,7 +113,7 @@ pub enum Pin {
 
 /// What <program> says when it is run with `version`; fails when it cannot
 /// run or exits with an error.
-fn says(program: &Path) -> Result<String> {
+pub(crate) fn says(program: &Path) -> Result<String> {
     let ran = std::process::Command::new(program)
         .arg("version")
         .stdin(std::process::Stdio::null())

@@ -3,7 +3,8 @@
 //! every CLEANUP_HOURS hours and when a builds command asks the manager to
 //! start it (`start`), which does nothing while the job runs, so one cleanup
 //! runs at a time. The job is the only process that deletes from the build
-//! volume (cleanup.rs).
+//! volume (cleanup.rs). It runs a copy of builds named for builds' version
+//! (service_program.rs), which no install writes over.
 
 use std::path::{Path, PathBuf};
 
@@ -128,16 +129,22 @@ pub fn kickstart(manager: Manager, system: &System, uid: u32) -> Result<()> {
 /// again.
 const IDLE_LIMIT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
-/// Writes the job's files for the installed builds in <places>' home, and
-/// has the manager load the job when a file changed, the manager has not
-/// loaded it, or the manager keeps a code requirement for the program that
-/// the install just replaced (`Manager::keeps_program_requirement`). A
-/// cleanup that runs is not stopped: the install waits for it to end. `builds install` runs this on this Mac and `builds host
+/// The name of the cleanup's programs' folder (service_program.rs).
+const SERVICE: &str = "cleanup";
+
+/// Puts the copy of this builds for its version in place in <places>' home,
+/// writes the job's files, which name it, and has the manager load the job
+/// when a file changed, as it does when the version changed, or the manager
+/// has not loaded it. A cleanup that runs is not stopped: the install waits
+/// for it to end. Removes the copies of other versions once the job runs
+/// this one. `builds install` runs this on this Mac and `builds host
 /// setup-here` on each host.
 pub fn install(places: &crate::places::Places, system: &System) -> Result<()> {
     let manager = manager_here();
     let home = places.home.as_path();
-    let builds = crate::links::path(home, "builds");
+    let version = env!("BUILDS_SOURCE");
+    let programs = crate::service_program::hold(home, SERVICE)?;
+    let builds = programs.put(version, &crate::this_program()?, version)?;
     let log = home.join(log_file(manager));
     let mut changed = false;
     let mut files = Vec::new();
@@ -153,15 +160,12 @@ pub fn install(places: &crate::places::Places, system: &System) -> Result<()> {
     }
     let log_dir = log.parent().expect("the log has a folder");
     std::fs::create_dir_all(log_dir).context(|| format!("creating {}", log_dir.display()))?;
-    if !changed
-        && !manager.keeps_program_requirement()
-        && manager.read_job(system, places.uid)?.is_some()
-    {
+    if !changed && manager.read_job(system, places.uid)?.is_some() {
         crate::output::note(format!(
-            "the cleanup service already runs under {} with these settings",
+            "the cleanup service already runs this builds under {}",
             manager.word()
         ));
-        return Ok(());
+        return programs.remove_others(version);
     }
     // The lock keeps a cleanup from starting between the wait and the load.
     let _idle = crate::cleanup::hold_when_idle(places, IDLE_LIMIT)?;
@@ -170,7 +174,7 @@ pub fn install(places: &crate::places::Places, system: &System) -> Result<()> {
         "loaded the cleanup service under {}; it runs every {CLEANUP_HOURS}h and when a builds command asks",
         manager.word()
     ));
-    Ok(())
+    programs.remove_others(version)
 }
 
 /// launchd's job: runs `<builds> cleanup` every CLEANUP_HOURS hours, and

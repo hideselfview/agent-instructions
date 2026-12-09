@@ -211,6 +211,7 @@ mod sccache_readings;
 mod schema_adds;
 mod scratch_board;
 mod service_manager;
+mod service_program;
 mod setup;
 mod shared_cache;
 mod shells;

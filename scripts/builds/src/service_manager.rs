@@ -192,15 +192,6 @@ impl Manager {
             }
         }
     }
-
-    /// Whether the manager keeps a code requirement for the job's program,
-    /// which goes stale when `builds install` replaces the program, so that
-    /// the job fails to start (launchd's "Unable to get updated LWCR", exit
-    /// code 78) until the manager loads it again. Every install loads such
-    /// a job again, whatever else it changed.
-    pub fn keeps_program_requirement(self) -> bool {
-        self.os == Os::Mac
-    }
 }
 
 /// The properties of the server's unit that builds reads from `systemctl
@@ -386,14 +377,6 @@ pub fn job_path(home: &Path) -> PathBuf {
 mod tests {
     use super::*;
     use std::process::Command;
-
-    /// launchd keeps a code requirement for each job's program, and systemd
-    /// keeps none.
-    #[test]
-    fn only_launchd_keeps_a_requirement_for_the_jobs_program() {
-        assert!(Manager::sccache(Os::Mac).keeps_program_requirement());
-        assert!(!Manager::sccache(Os::Linux).keeps_program_requirement());
-    }
 
     /// The second server's job lists no shared cache and its own port, and
     /// the main server's job, with a shared cache, ends a read that the

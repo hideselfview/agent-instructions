@@ -1,7 +1,9 @@
 //! The service manager's job that runs the token pool (token_pool.rs) on
 //! each host: launchd on macOS, the user's systemd on Linux. The job starts
 //! at login and starts the pool again whenever it exits. `builds install`
-//! runs `install` on this Mac and `builds host setup-here` on each host.
+//! runs `install` on this Mac and `builds host setup-here` on each host. The
+//! job runs a copy of builds named for the pool's code (`key`), so an
+//! install that keeps the pool's code leaves the pool running.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -94,18 +96,29 @@ fn unit(builds: &Path, log: &Path) -> String {
     )
 }
 
-/// Writes the job's file for the installed builds in <places>' home and
-/// starts the job, unless the pool of this build's code already runs under
-/// it and the manager keeps no code requirement for the program that the
-/// install replaced (`Manager::keeps_program_requirement`: launchd does, so
-/// a Mac's install starts the job again every time): a pool whose code differs (token_pool.rs `CODE`) stops, and its jobs
-/// join the new one (token_pool_job.rs).
+/// The name of the pool's programs' folder (service_program.rs).
+const SERVICE: &str = "token-pool";
+
+/// The key of the pool's program: its code, which names the folder of the
+/// copy of builds that the job runs.
+fn key() -> String {
+    format!("{:016x}", crate::token_pool::CODE)
+}
+
+/// Puts the copy of this builds for the pool's code in place in <places>'
+/// home, writes the job's file, which names it, and starts the job when the
+/// file changed, the manager has not loaded the job, or no pool of this code
+/// answers: the pool starts again only when its code changed, or when it
+/// does not run. A pool whose code differs (token_pool.rs `CODE`) stops,
+/// and its jobs join the new one (token_pool_job.rs). Removes the copies of
+/// other codes once the job runs this one.
 pub fn install(places: &crate::places::Places, system: &System) -> Result<()> {
     places.require_volume()?;
     let os = Os::here();
     let manager = manager(os);
     let home = places.home.as_path();
-    let builds = crate::links::path(home, "builds");
+    let programs = crate::service_program::hold(home, SERVICE)?;
+    let builds = programs.put(&key(), &crate::this_program()?, env!("BUILDS_SOURCE"))?;
     let path = home.join(job_file(os));
     let log = home.join(crate::token_pool::log_file(os));
     for dir in [&path, &log].map(|file| file.parent().expect("the file has a folder")) {
@@ -118,7 +131,6 @@ pub fn install(places: &crate::places::Places, system: &System) -> Result<()> {
     };
     let loaded = manager.read_job(system, places.uid)?.is_some();
     if !changed
-        && !manager.keeps_program_requirement()
         && loaded
         && crate::token_pool_serve::hello(&socket)?.is_some_and(|hello| current(&hello))
     {
@@ -126,7 +138,7 @@ pub fn install(places: &crate::places::Places, system: &System) -> Result<()> {
             "the token pool already runs under {} with this code",
             manager.word()
         ));
-        return Ok(());
+        return programs.remove_others(&key());
     }
     if loaded {
         manager.stop(system, places.uid)?;
@@ -142,7 +154,7 @@ pub fn install(places: &crate::places::Places, system: &System) -> Result<()> {
                     manager.word(),
                     path.display()
                 ));
-                return Ok(());
+                return programs.remove_others(&key());
             }
             _ if start.elapsed() >= START_LIMIT => fail!(
                 "the token pool does not answer on {} {} seconds after builds started it: {}. Its log is {}",
@@ -160,19 +172,23 @@ pub fn install(places: &crate::places::Places, system: &System) -> Result<()> {
 mod tests {
     use super::*;
 
-    /// The job runs the installed builds' pool and starts it again when it
-    /// exits, on either manager.
+    /// The job runs the pool of the copy of builds for the pool's code, and
+    /// starts it again when it exits, on either manager.
     #[test]
     fn the_job_runs_the_pool_and_keeps_it_running() {
-        let builds = Path::new("/h/.local/bin/builds");
-        let mac = job_text(Os::Mac, builds, Path::new("/h"));
-        assert!(mac.contains(
-            "<string>/h/.local/bin/builds</string>\n    <string>token-pool</string>\n    <string>serve</string>"
-        ));
+        let builds = crate::service_program::path(Path::new("/h"), SERVICE, &key());
+        let mac = job_text(Os::Mac, &builds, Path::new("/h"));
+        assert!(mac.contains(&format!(
+            "<string>/h/.local/lib/builds-services/token-pool/{}/builds</string>\n    <string>token-pool</string>\n    <string>serve</string>",
+            key()
+        )));
         assert!(mac.contains("<key>KeepAlive</key>\n  <true/>"));
         assert!(mac.contains("<string>/h/Library/Logs/builds-token-pool.log</string>"));
-        let linux = job_text(Os::Linux, builds, Path::new("/h"));
-        assert!(linux.contains("ExecStart=/h/.local/bin/builds token-pool serve\n"));
+        let linux = job_text(Os::Linux, &builds, Path::new("/h"));
+        assert!(linux.contains(&format!(
+            "ExecStart=/h/.local/lib/builds-services/token-pool/{}/builds token-pool serve\n",
+            key()
+        )));
         assert!(linux.contains("Restart=always\n"));
         assert!(linux.contains("append:/h/.cache/builds-token-pool.log"));
     }
