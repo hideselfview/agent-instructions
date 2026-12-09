@@ -2,7 +2,7 @@
 //! (app_build_step_reservation.sql, reservations.rs `Granted`), with what the
 //! step waited for (app_build_step_wait.rs). app_timing.rs
 //! writes it in the transaction that writes the run and reads it back with
-//! the run, and a replay reads it (replay/record.rs).
+//! the run.
 
 #[cfg(test)]
 use std::collections::HashMap;

@@ -176,8 +176,7 @@ pub fn moves_stamp(stamp: i64) -> bool {
 }
 
 /// Moves the store at <path> to today's schema, as `migrate_stores` moves
-/// each project's store; also a replay's copy of a store, which it reads in
-/// today's schema (replay/copies.rs).
+/// each project's store.
 pub fn move_store(path: &Path) -> Result<()> {
     if !path.is_file() {
         return Ok(());

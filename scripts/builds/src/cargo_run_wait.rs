@@ -1,9 +1,10 @@
 //! How long each `builds cargo` run that booked its own cores waited for each
 //! of its hosts for each reason (cargo_run_wait.sql, reservations.rs
-//! `Waited`). cargo_run_reservation.rs writes it with the run's grant, and a
-//! replay reads it (replay/record.rs).
+//! `Waited`). cargo_run_reservation.rs writes it with the run's grant.
 
-use rusqlite::{Connection, Transaction};
+#[cfg(test)]
+use rusqlite::Connection;
+use rusqlite::Transaction;
 
 use crate::fail::Result;
 use crate::reservations::Waited;
@@ -16,6 +17,7 @@ pub fn record(tx: &Transaction, run: i64, waits: &[Waited]) -> Result<()> {
 }
 
 /// What run <run> waited for, by host and then reason.
+#[cfg(test)]
 pub fn read(db: &Connection, run: i64) -> Result<Vec<Waited>> {
     let rows = crate::wait_rows::select(db, TABLE, ("run_id", run), "run_id", &|run| {
         format!("cargo run {run}")

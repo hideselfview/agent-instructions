@@ -33,8 +33,7 @@
 //! (`Request`) against the ledger and what each of its hosts has now
 //! (`HostNow`), under a `Rule`, and takes the job's things through a `Taker`.
 //! `reserve` runs it on the live records under `Rule::live` with the lock
-//! files of the build volume, and a replay runs it on simulated hosts
-//! (replay/sim.rs).
+//! files of the build volume.
 //!
 //! A thing is a lock file on the build volume (host_lock.rs): a device's
 //! lease (simulator_lock.rs), the Gradle lock that steps hold shared and the
@@ -73,8 +72,8 @@
 //! and waits there for no thing another reservation holds that the later job
 //! does not use: jobs that fit start in line order, a job ahead that lacks
 //! room on a host keeps no later job that fits there waiting, and the jobs
-//! that want a held thing, such as the windows, take it in line order. A rule that
-//! only a replay tries (`Rule::line_keeps_hosts`) keeps a later job off every
+//! that want a held thing, such as the windows, take it in line order. A rule with
+//! `Rule::line_keeps_hosts` keeps a later job off every
 //! host that a job ahead of it waits for, unless that job waits there only
 //! for a thing the later job does not use and keeps its cores and memory
 //! there with the later job running. A running job keeps what it got: no job
@@ -462,12 +461,6 @@ pub struct Need {
 }
 
 impl Need {
-    /// What a job of <job> that books <booked> cores and <memory> and uses
-    /// <things> asks a host for, as a waiting job.
-    pub fn of(job: Job, booked: u32, memory: u64, things: Things) -> Need {
-        Need::of_cores(job, booked, memory, things)
-    }
-
     /// What a job of <job> that asks for <cores> asks a host for.
     fn of_cores(job: Job, cores: u32, memory: u64, things: Things) -> Need {
         Need {
@@ -481,8 +474,7 @@ impl Need {
 }
 
 /// How the line admits jobs and what they book: builds' own rule
-/// (`Rule::live`), or another that a replay tries against the recorded jobs
-/// (replay/mod.rs).
+/// (`Rule::live`), or another that the rule words name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rule {
     /// Whether a job keeps off a host that a job ahead of it in line waits
@@ -499,13 +491,12 @@ pub struct Rule {
     /// Which of the hosts with room for a job it goes to (`place`).
     pub placement: Placement,
     /// Whether a running job's reservation follows the cores its processes
-    /// keep busy, interval by interval, instead of keeping its booking: a
-    /// replay alone runs it (replay/sim.rs).
+    /// keep busy, interval by interval, instead of keeping its booking; the
+    /// live ledger never follows it.
     pub tracks_cpu: bool,
     /// Whether every app build runs on this Mac alone: no app checkout is
     /// added on a host, a host's checkouts take no build, and the prune
-    /// removes them (lock.rs `Where::Here`, lane_size.rs, prune.rs); a replay
-    /// runs the recorded builds here (replay/record.rs `jobs`).
+    /// removes them (lock.rs `Where::Here`, lane_size.rs, prune.rs).
     pub apps_on_this_mac: bool,
     /// Whether a cargo run goes to a host other than this Mac whenever one
     /// has room for it, whichever host is warm, and to this Mac only when no
@@ -828,8 +819,7 @@ impl Rule {
 
     /// The memory that a job, a device or the Gradle daemons book when their
     /// processes use <used>: the share the rule books (`memory_percent`).
-    /// Every booking of measured memory passes through here, so a replay of
-    /// the rule books what the live rule does; an idle device's fixed share
+    /// Every booking of measured memory passes through here; an idle device's fixed share
     /// (`IdleDevice::Fixed`) is a size the person set and books as it is.
     pub(crate) fn memory_booking(&self, used: u64) -> u64 {
         (u128::from(used) * u128::from(self.memory_percent) / 100) as u64
@@ -881,8 +871,7 @@ pub struct WindowUse {
 pub type ShowsWindowsAlone<'a> = &'a (dyn Fn(&str, bool) -> Result<bool> + Sync);
 
 /// What a job asks the records of its hosts for, which the line's rule
-/// (`decide`) weighs: the same for a live job (`Ask`) and for a job a replay
-/// runs on simulated hosts (replay/sim.rs).
+/// (`decide`) weighs, from a live job's `Ask`.
 #[derive(Clone, Copy)]
 pub struct Request<'a> {
     pub job: Job,
@@ -1041,6 +1030,7 @@ pub struct Grant {
 impl Grant {
     /// The grant in the columns of <row> from <at> on, in the order of the
     /// fields.
+    #[cfg(test)]
     fn from_row(row: &rusqlite::Row, at: usize) -> rusqlite::Result<Grant> {
         Ok(Grant {
             asked_ms: row.get(at)?,
@@ -1051,7 +1041,7 @@ impl Grant {
 }
 
 /// What a live reservation gave its job: its grant and what it waited for
-/// before it (`WaitClock`), which the store records for a replay
+/// before it (`WaitClock`), which the store records
 /// (cargo_run_reservation.rs, app_build_step_reservation.rs).
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Given {
@@ -1144,12 +1134,14 @@ impl From<Given> for Granted {
 
 /// The columns a store keeps of a grant: its figures, then whether builds
 /// kept what its job waited for.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GrantRow {
     pub grant: Grant,
     pub waits_kept: bool,
 }
 
+#[cfg(test)]
 impl GrantRow {
     /// The grant in the columns of <row> from <at> on: its ask, its grant,
     /// its tools and whether builds kept its waits.
@@ -1158,15 +1150,6 @@ impl GrantRow {
             grant: Grant::from_row(row, at)?,
             waits_kept: row.get(at + 3)?,
         })
-    }
-
-    /// The grant that <row> joined in its columns from <at> on (`from_row`);
-    /// None when it joined none, so that its ask is NULL.
-    pub fn joined(row: &rusqlite::Row, at: usize) -> rusqlite::Result<Option<GrantRow>> {
-        match row.get::<_, Option<i64>>(at)? {
-            Some(_) => GrantRow::from_row(row, at).map(Some),
-            None => Ok(None),
-        }
     }
 
     /// The grant, with <waits>, the waits the store kept of it, when builds
@@ -1191,6 +1174,7 @@ pub struct Waited {
 impl Waited {
     /// The wait that a store row of <what> records as its host, its reason's
     /// word (`WaitReason::word`) and its milliseconds.
+    #[cfg(test)]
     pub fn from_stored((host, reason, ms): (String, String, i64), what: &str) -> Result<Waited> {
         let Some(reason) = WaitReason::parse(&reason) else {
             fail!("{what} waited for {host} for {reason:?}, which builds does not know");
@@ -1205,8 +1189,7 @@ impl Waited {
 
 /// The time a job has waited for each of its hosts, by reason, as the looks
 /// of its wait find it: the time from one look to the next counts for the
-/// reasons the first one found. A live wait and a replay's line count with
-/// it alike (replay/sim.rs).
+/// reasons the first one found.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct WaitClock {
     waited: std::collections::BTreeMap<(String, WaitReason), u64>,
@@ -2741,7 +2724,7 @@ impl<'a> HostNow<'a> {
     /// keeps no host (`Rule::line_keeps_hosts`), a waiter keeps the job off
     /// only while it has room there itself and waits for no held thing that
     /// the job does not use, so that the jobs that wake together start in
-    /// line order, as a replay's line starts them, and a job that wants a
+    /// line order, and a job that wants a
     /// held thing, such as the windows, takes it after the waiters ahead of
     /// it that want it.
     fn kept_by(&self, waiter: &Waiter, need: Need) -> bool {
@@ -2955,8 +2938,7 @@ pub(crate) enum Taken<H> {
 }
 
 /// What takes a host's things for a job the line places there: the lock
-/// files on the build volume for a live job (`Locks`), the simulated hosts
-/// of a replay (replay/sim.rs).
+/// files on the build volume for a live job (`Locks`).
 pub(crate) trait Taker {
     /// What holds the things a job got until it lets them go.
     type Holds;
@@ -3022,7 +3004,7 @@ pub enum WaitReason {
 }
 
 impl WaitReason {
-    /// The word for it in the store and the replay's lines.
+    /// The word for it in the store.
     pub fn word(self) -> &'static str {
         match self {
             WaitReason::Paused => "paused",

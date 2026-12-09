@@ -1,6 +1,6 @@
 //! The CPU time of each interval of each measured step of an app build
 //! (app_build_step_cpu.sql). app_build_step_usage.rs writes it with the step's
-//! usage and reads it back with it, and a replay reads it (replay/record.rs).
+//! usage and reads it back with it.
 
 use std::collections::HashMap;
 

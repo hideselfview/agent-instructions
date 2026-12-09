@@ -18,14 +18,6 @@ use crate::places::Places;
 /// The window health reads, in seconds: the last 15 minutes.
 pub const WINDOW: i64 = 15 * 60;
 
-/// Writes, to the store at <path>, the CPU share of <host> at <at>, for the
-/// state of a test.
-#[cfg(test)]
-pub fn record_cpu_in(path: &std::path::Path, at: i64, host: &str, percent: u32) -> Result<()> {
-    let db = crate::db::open(path, crate::db::Make::Allowed)?;
-    record_cpu(&db, at, &[(host.to_string(), percent)])
-}
-
 /// Writes the CPU share of each of (host, percent) in <cpu>, taken at <at>,
 /// in the transaction <db> is, and deletes the shares older than `crate::host_sample::KEEP_DAYS`
 /// days.

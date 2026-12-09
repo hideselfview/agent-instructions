@@ -214,7 +214,6 @@ mod queue;
 mod readings_file;
 mod remote;
 mod remote_worktrees;
-mod replay;
 mod repo_lanes;
 mod reservations;
 mod review;
@@ -762,7 +761,6 @@ fn run(
             args,
         ),
         Waits => waits::cmd_waits(args),
-        Replay => replay::cmd_replay(&Places::from_env()?, system, args),
         InstallHook => install_hook::cmd_install_hook(args),
         Lock => lock::cmd_lock(&Places::from_env()?, system, args),
         Simulator => simulator_run::cmd_simulator(&Places::from_env()?, system, args),

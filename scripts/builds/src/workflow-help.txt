@@ -789,17 +789,12 @@ once, how much time it cost, and its cause, confirmed in the code or the logs.
 With any of those missing, it proposes nothing, and it never proposes a
 workaround for a cause it hasn't found.
 
-An improvement must not break what works. A change to admission or build
-placement runs through `builds replay` first (`builds help`, REPLAY, which runs
-the recorded jobs through builds' admission code on simulated hosts) and goes
-live only if it beats today's rule there. Any other change keeps its area's
-tests passing.
+An improvement must not break what works: it keeps its area's tests passing.
 
 When the cause lies in how a whole area works, such as admission, disk or build
 placement, or several findings share an area, the coordinator writes a plan in
-plans/ with its layers, not one-off items. A plan whose change the replay or
-the area's measurements prove better than today's rule goes ahead with no
-approval. A plan that rests on a choice no measurement settles goes to the
+plans/ with its layers, not one-off items. A plan whose change the area's
+measurements prove better than today's rule goes ahead with no approval. A plan that rests on a choice no measurement settles goes to the
 person first, on the stack.
 
 Health prints, in this order:

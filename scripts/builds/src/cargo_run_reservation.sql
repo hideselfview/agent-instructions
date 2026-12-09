@@ -1,8 +1,7 @@
 -- When each `builds cargo` run that booked its own cores asked for them and
 -- got them, in milliseconds since 1970, the cores its tools ran with, and
 -- whether builds kept what the run waited for (cargo_run_wait.sql), 0 for a
--- run recorded before it kept them (reservations.rs `Granted`), which a
--- replay reads (replay/record.rs).
+-- run recorded before it kept them (reservations.rs `Granted`).
 -- cargo_run_reservation.rs owns this table and is the only code that writes
 -- it; cargo_run.rs writes it in the transaction that writes the run. A run
 -- inside a step's or a job's booking, and a run recorded before builds kept

@@ -159,9 +159,6 @@ declare! {
         Health => [["health"]], ["builds health [--json | --stop-junk | --to-coordinators]"];
         InstallHook => [["install-hook"]], ["builds install-hook <repo>"];
         Waits => [["waits"]], ["builds waits [--project <project>] [--since <YYYY-MM-DD>]"];
-        Replay => [["replay"]], [
-            "builds replay --since <YYYY-MM-DD HH:MM> --until <YYYY-MM-DD HH:MM> [--rule <rule>]...",
-        ];
         Land => [["land"]], [
             "builds land <worktree> [--project P] [--done N]... [--part N]... [<sha>...]",
         ];

@@ -2,8 +2,7 @@
 -- reservation and got it, in milliseconds since 1970, the cores its tools
 -- ran with, and whether builds kept what the step waited for
 -- (app_build_step_wait.sql), 0 for a step recorded before it kept them
--- (reservations.rs `Granted`), which a replay reads
--- (replay/record.rs). app_build_step_reservation.rs owns this table and is
+-- (reservations.rs `Granted`). app_build_step_reservation.rs owns this table and is
 -- the only code that writes it; app_timing.rs writes it in the transaction
 -- that writes the run. A step recorded before builds kept these has no row.
 

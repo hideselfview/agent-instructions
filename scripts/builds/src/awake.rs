@@ -365,7 +365,6 @@ impl crate::command::Command {
             | Status
             | InstallHook
             | Waits
-            | Replay
             | Brief
             | Version
             | Token

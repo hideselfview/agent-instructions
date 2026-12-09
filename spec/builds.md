@@ -345,40 +345,40 @@ The spec uses these words:
   under test and a simulator device. A measured booking counts what those
   threads kept busy; a booking from a line or a flag does not. The person allows
   crowding to make jobs' CPU work take at most 15% longer than it would on a
-  host of their own, which `builds replay` measures for each host (below). A
-  cargo run that a step started runs inside the step's booking, and fails when
-  it finds that booking without `BUILDS_CORES`. Each program that a cargo run
-  starts before cargo, such as the build of a repo's tool that the host lacks,
-  runs inside the run's booking and gets `BUILDS_CORES`, so a cargo run that the
-  program starts books nothing more. A build of a repo's tool that `builds tool`
-  or `builds setup` starts reserves the cores that a `builds cargo build` in the
-  checkout that declares the tool would book, and gives them to the build's
-  program in the same way, so a cargo run that the program starts in any folder,
-  such as fetched sources outside every checkout, books nothing more. A run
-  inherits only from the reservation of a job that started it, never from the
-  hold a process takes for its own upkeep: a build the person starts from the
-  dashboard reserves its own cores while the dashboard holds its stop of unused
-  simulator devices. The person's own build (`builds build-app`, which the
-  dashboard's Build item runs) of each app runs as the step of `.app-build`
-  whose command is the build's: it reserves that step's cores and memory as the
-  person's own job (it starts at once, as a `--person` run does) and passes the
-  cores to its command in `BUILDS_CORES`, so its compiles run within them;
-  builds refuses a build that no step names. A cargo run books its cores only
-  once it can compile: it first takes a lock on its checkout's build folder,
-  which it keeps until cargo reports it has compiled, so a run that waits for
-  another run's compile in the same folder books no cores while it waits.
-  `builds host list` shows each booking's number and the line, flag or measured
-  runs that gave it. A job starts once its host has the memory it books unbooked
-  and enough of its cores free. A job whose tools take a core count, a cargo run
-  or a step that runs xcodebuild or Gradle, needs 2 free cores, or all the cores
-  it books when it books fewer, and takes the free cores up to its booking. A
-  step in the simulator needs all the cores it books free, or all the cores of a
-  host that has fewer. No host keeps a job waiting that its free cores and
-  unbooked memory cover, even when a job ahead of it in line waits for that
-  host, unless that job has room there too: jobs that fit start in line order. A
-  job ahead that waits for a thing another job holds there, such as the windows,
-  keeps the later job off only when the later job uses that thing too, so the
-  jobs that want the windows take them in the order they began to wait.
+  host of their own. A cargo run that a step started runs inside the step's
+  booking, and fails when it finds that booking without `BUILDS_CORES`. Each
+  program that a cargo run starts before cargo, such as the build of a repo's
+  tool that the host lacks, runs inside the run's booking and gets
+  `BUILDS_CORES`, so a cargo run that the program starts books nothing more. A
+  build of a repo's tool that `builds tool` or `builds setup` starts reserves
+  the cores that a `builds cargo build` in the checkout that declares the tool
+  would book, and gives them to the build's program in the same way, so a cargo
+  run that the program starts in any folder, such as fetched sources outside
+  every checkout, books nothing more. A run inherits only from the reservation
+  of a job that started it, never from the hold a process takes for its own
+  upkeep: a build the person starts from the dashboard reserves its own cores
+  while the dashboard holds its stop of unused simulator devices. The person's
+  own build (`builds build-app`, which the dashboard's Build item runs) of each
+  app runs as the step of `.app-build` whose command is the build's: it reserves
+  that step's cores and memory as the person's own job (it starts at once, as a
+  `--person` run does) and passes the cores to its command in `BUILDS_CORES`, so
+  its compiles run within them; builds refuses a build that no step names. A
+  cargo run books its cores only once it can compile: it first takes a lock on
+  its checkout's build folder, which it keeps until cargo reports it has
+  compiled, so a run that waits for another run's compile in the same folder
+  books no cores while it waits. `builds host list` shows each booking's number
+  and the line, flag or measured runs that gave it. A job starts once its host
+  has the memory it books unbooked and enough of its cores free. A job whose
+  tools take a core count, a cargo run or a step that runs xcodebuild or Gradle,
+  needs 2 free cores, or all the cores it books when it books fewer, and takes
+  the free cores up to its booking. A step in the simulator needs all the cores
+  it books free, or all the cores of a host that has fewer. No host keeps a job
+  waiting that its free cores and unbooked memory cover, even when a job ahead
+  of it in line waits for that host, unless that job has room there too: jobs
+  that fit start in line order. A job ahead that waits for a thing another job
+  holds there, such as the windows, keeps the later job off only when the later
+  job uses that thing too, so the jobs that want the windows take them in the
+  order they began to wait.
 - For each cargo run and each step of an app build that books its own cores,
   builds records when the job asked for its cores and when it got them, the
   cores its tools ran with, the CPU time its processes used in each interval of
@@ -391,11 +391,10 @@ The spec uses these words:
   of unused Gradle daemons holds their lock; a stop of unused devices holds a
   booted device; the host has room for the job, but a job ahead of it in line
   waits for the host; or a process outside builds' records holds a lock the job
-  needs. The time until the next look counts for that reason. `builds replay`
-  reads these records. For each such cargo run, builds also records the most
-  physical memory (footprint) that its processes on the host that ran it had at
-  once, cargo, rustc and the test programs included; no replay and no booking
-  reads it.
+  needs. The time until the next look counts for that reason. For each such
+  cargo run, builds also records the most physical memory (footprint) that its
+  processes on the host that ran it had at once, cargo, rustc and the test
+  programs included; no booking reads it.
 - builds records why each build compiled. For each `builds cargo` run of
   `build`, `check`, `clippy`, `doc`, `rustc`, `rustdoc`, `test` or `bench` whose
   stderr passes through builds (a run whose stderr is a terminal prints its
@@ -524,8 +523,7 @@ The spec uses these words:
   `live-rule` beside the lists' folder, or by the default name when the file
   does not exist:
   `apps-local+cargo-m1+devices-2+device-wait-63s+device-idle-630s+never-shut+idle-2048m+checkouts-mac-2+checkouts-ios-2+checkouts-android-2+mem-50+job-max-4g`.
-  The replay (below) takes the same words, so a rule that a replay ranks first
-  goes live by changing that one line. Each operation, such as taking an app
+  Each operation, such as taking an app
   checkout, booking a step or a simulator round, reads the file when its ask
   starts, and a job keeps the rule its ask read while it waits; an edit applies
   to the next ask. A word sets one setting: where app builds run (`apps-local`,
@@ -541,7 +539,7 @@ The spec uses these words:
   where the live rule's `mem-50` books half); the most one job books after that
   share (`job-max-<N>g`, in GiB, or `job-max-none`), which the devices and the
   Gradle daemons, booked once for every job on a host, never take; and the
-  booking and line settings the replay's other words name. A file that names no
+  booking levels and line settings (p50 to p90, line, short and the rest). A file that names no
   rule fails every job that reads it, naming the file. `before-2026-12-08` names
   the rule builds ran under before 2026-12-08. The person decided the live
   rule's settings that day, and that exact accounting of an idle device's memory
@@ -550,50 +548,6 @@ The spec uses these words:
   so no job starts on a host whose memory pressure is not normal, until it is
   normal again, except the person's own job and a job that takes back its own
   cores.
-- `builds replay` runs the jobs that every project's store recorded over a span
-  of local time through builds' own admission code, on simulated hosts, under
-  the live rule or each other rule that it names, all on one reading of the
-  hosts, and prints for each host the share of its cores in use while work
-  waited for it, the time its jobs waited, the time jobs waited for it by
-  reason, how much longer crowding made their CPU work take, the longest wait of
-  a job it ran, how many idle simulator devices the line shut down there for a
-  waiting job's memory (only a rule with `shut-for-memory` shuts any), and when
-  its last job ended, each beside what the record shows where the record has it.
-  The simulated hosts have each host's cores, its memory as builds reads it now,
-  and the work outside builds that each host's CPU samples show. Each job asks
-  for its cores when its record says. The next step of an app build, and the
-  next cargo run in an agent's worktree, ask the recorded gap after the job
-  before them ended, and the first step of an app build asks it after the last
-  step of the build before it in its app checkout, which takes one build at a
-  time. A job uses the CPU time its record shows, and a job whose tools take a
-  core count, such as cargo or xcodebuild, keeps no more cores busy than its
-  tools get. Every other rule makes one or more of these changes to the live
-  rule: each job books another percentile of its measured runs, from the median
-  to 9 of every 10; a job keeps off a host that a job ahead of it waits for,
-  unless that job waits there only for a thing the later job does not use and
-  keeps its room with the later job running; every job waits for all the cores
-  it books; a job goes to the host with the largest share of its cores free; a
-  job goes to the host where, after it books, the largest share of the host's
-  bookable memory is left (`memfit`), where the first step of an app build
-  counts the largest booking of any of its steps, less its steps in a simulator
-  device on a host that keeps none, which run on this Mac, and the build's later
-  steps run on the host its first step took, and `memfit-builds` does that for
-  app builds alone, so each needs `apps-anywhere`; every app build runs on the
-  host it ran on in the record (`apps-anywhere`) or on this Mac alone
-  (`apps-local`); a cargo run goes where its checkout's last run was or where
-  the most cores are free (`cargo-anywhere`), or to a host other than this Mac
-  whenever one has the cores it starts with and the memory it books, whichever
-  host is warm, and to this Mac only when none has, except the person's own run,
-  which goes where it starts at once (`cargo-m1`); a rule joins with another by
-  +, but `apps-local` does not join with `memfit` or `memfit-builds`; a running
-  job's reservation follows the cores its processes keep busy, interval by
-  interval. The replay ends with a table of each rule's waits, the longest wait
-  of one job, each host's longest wait, the idle simulator devices the line shut
-  down there for a waiting job's memory, its CPU use while work waited for it,
-  slowdown and last end. A replay changes no rule that builds runs. A replay
-  reads copies of the stores, which it moves to its own schema and deletes when
-  it ends, and takes no use of the install, so it writes none of the install's
-  files, and a builds of another schema or state format replays the live record.
 - A step of an app build that starts while its host would leave cores idle books
   more than its booking: the host's free cores that no waiting job and no build
   that waits for an app checkout there will need, counting for each such build
@@ -1250,15 +1204,13 @@ The spec uses these words:
   show the same waste more than once, how much time it cost, and its cause,
   confirmed in the code or the logs. With any of those missing, it proposes
   nothing, and it never proposes a workaround for a cause it has not found.
-- An improvement must not break what works. A change to admission or build
-  placement runs through `builds replay` first and goes live only if it beats
-  today's rule there. Any other change keeps its area's tests passing.
+- An improvement must not break what works: it keeps its area's tests passing.
 - When the cause lies in how a whole area works, such as admission, disk or
   build placement, or several findings share an area, the coordinator writes a
   plan in plans/ with its layers, not one-off items. A plan whose change the
-  replay or the area's measurements prove better than today's rule goes ahead
-  with no approval. A plan that rests on a choice no measurement settles goes to
-  the person first, on the stack.
+  area's measurements prove better than today's rule goes ahead with no
+  approval. A plan that rests on a choice no measurement settles goes to the
+  person first, on the stack.
 - The dashboard draws none of the far, now and since lines.
   `builds health --json` carries them under `outcomes`, and every finding whole.
 - The dashboard, at http://127.0.0.1:7787/, shows the hosts' load and disk, each

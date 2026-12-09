@@ -3,7 +3,9 @@
 //! cargo_run_wait.rs and app_build_step_wait.rs keep for their jobs in their
 //! own tables.
 
-use rusqlite::{Connection, Transaction};
+#[cfg(test)]
+use rusqlite::Connection;
+use rusqlite::Transaction;
 
 use crate::db::Sql;
 use crate::fail::Result;
@@ -35,6 +37,7 @@ pub fn insert(tx: &Transaction, table: &str, key: &[(&str, i64)], waits: &[Waite
 /// The waits in the rows of <table> whose <run> column holds <id>, each with
 /// its <part> column's value, by that value, host and reason; <what> names
 /// the job of a row in a refusal of a reason builds does not know.
+#[cfg(test)]
 pub fn select(
     db: &Connection,
     table: &str,

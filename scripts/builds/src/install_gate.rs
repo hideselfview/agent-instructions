@@ -1232,7 +1232,7 @@ pub fn waiting(places: &Places) -> Result<InstallRead> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stores {
     /// It takes no use of the stores: install, which migrates them, the
-    /// commands that read none, and a replay, which reads copies of them.
+    /// commands that read none.
     Storeless,
     /// It takes a use for each store connection it opens.
     PerConnection,
@@ -1304,9 +1304,7 @@ impl crate::command::Command {
             | Dashboard(dashboard::Serve | dashboard::Stage)
             | TokenPool(pool::Serve | pool::Join)
             | Shots(shots::Checker)
-            | Web(web::Picture)
-            // A replay reads copies of the stores (replay/copies.rs).
-            | Replay => Stores::Storeless,
+            | Web(web::Picture) => Stores::Storeless,
             // A hook run records its run once its checks end (hook_stats.rs).
             // A review records what the reviewers answered once they answer
             // (review/mod.rs).

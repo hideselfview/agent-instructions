@@ -1,8 +1,9 @@
 //! The CPU time of each interval of each measured `builds cargo` run
-//! (cargo_run_cpu.sql). cargo_run_usage.rs writes it with the run's usage, and
-//! a replay reads it (replay/record.rs).
+//! (cargo_run_cpu.sql). cargo_run_usage.rs writes it with the run's usage.
 
-use rusqlite::{Connection, Transaction, params};
+#[cfg(test)]
+use rusqlite::Connection;
+use rusqlite::{Transaction, params};
 
 use crate::db::Sql;
 use crate::fail::Result;
@@ -27,6 +28,7 @@ pub fn record(tx: &Transaction, run: i64, cpu: &[CpuSample]) -> Result<()> {
 
 /// The CPU time of each interval of run <run>, in order; empty for a run
 /// recorded before builds kept them.
+#[cfg(test)]
 pub fn read(db: &Connection, run: i64) -> Result<Vec<CpuSample>> {
     db.prepare("SELECT at_ms, cpu_ms FROM builds_cargo_run_cpu WHERE run_id = ?1 ORDER BY at_ms")
         .sql()?

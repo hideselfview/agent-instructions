@@ -1,8 +1,7 @@
 //! What the reservation of a `builds cargo` run that booked its own cores gave
 //! it (cargo_run_reservation.sql, reservations.rs `Given`), with what the
 //! run waited for (cargo_run_wait.rs). cargo_run.rs writes it in the
-//! transaction that writes the run, and a replay reads it
-//! (replay/record.rs).
+//! transaction that writes the run.
 
 use rusqlite::{Transaction, params};
 

@@ -1,7 +1,7 @@
 -- The CPU time of each interval of a measured `builds cargo` run, as its
 -- meter measured it (step_meter.rs `CpuSample`), which shows its peaks: the
--- interval ends `at_ms` milliseconds after the meter began. A replay reads
--- it (replay/record.rs). cargo_run_cpu.rs owns this table and is the only
+-- interval ends `at_ms` milliseconds after the meter began.
+-- cargo_run_cpu.rs owns this table and is the only
 -- code that writes it, which cargo_run_usage.rs calls with the run's usage.
 -- A run with no usage row, and one recorded before builds kept these, have
 -- no rows.

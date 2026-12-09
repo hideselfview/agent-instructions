@@ -313,7 +313,6 @@ impl crate::command::Command {
             | Health
             | InstallHook
             | Waits
-            | Replay
             | Land
             | Brief
             | Install
