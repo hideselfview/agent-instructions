@@ -137,6 +137,7 @@ pub fn this_process(pool: PathBuf) -> Cpu {
 
 /// The hold of a running command's tokens, from `start` to `finish`.
 pub struct Hold {
+    what: String,
     /// Dropped when the work ends.
     stop: mpsc::Sender<()>,
     thread: std::thread::JoinHandle<Vec<String>>,
@@ -149,8 +150,9 @@ impl Hold {
     /// Returns at once.
     pub fn start(pool: PathBuf, started_ms: i64, what: String, cpu: Cpu) -> Hold {
         let (stop, stopped) = mpsc::channel();
-        let thread = std::thread::spawn(move || hold(&pool, started_ms, &what, cpu, &stopped));
-        Hold { stop, thread }
+        let named = what.clone();
+        let thread = std::thread::spawn(move || hold(&pool, started_ms, &named, cpu, &stopped));
+        Hold { what, stop, thread }
     }
 
     /// Gives back every token the hold holds and leaves the pool, and
@@ -163,7 +165,12 @@ impl Hold {
         drop(self.stop);
         match self.thread.join() {
             Ok(why) => why,
-            Err(panic) => std::panic::resume_unwind(panic),
+            // The work does not depend on the hold, and the hold's tokens
+            // went back to the pool when its thread ended.
+            Err(_) => vec![format!(
+                "the hold of the tokens of {} panicked, so it held fewer than the work's cores",
+                self.what
+            )],
         }
     }
 }
