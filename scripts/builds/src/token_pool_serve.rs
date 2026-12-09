@@ -887,6 +887,21 @@ pub fn run(
         for line in pool.step(now, level) {
             log(&line)?;
         }
+        for unlent in pool.unlent() {
+            let Some(at) = asked.iter().position(|one| one.request == unlent.request) else {
+                continue;
+            };
+            let one = asked.remove(at);
+            refuse(
+                one.stream,
+                &format!(
+                    "its lender ended while it waited, and it needs {} tokens beyond those it borrows, and the pool has {}",
+                    unlent.need,
+                    pool.total()
+                ),
+                log,
+            )?;
+        }
         for request in pool.granted() {
             let Some(one) = asked.iter_mut().find(|one| one.request == request) else {
                 continue;

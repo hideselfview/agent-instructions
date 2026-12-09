@@ -685,10 +685,66 @@ fn a_nested_request_runs_on_its_lenders_token_in_a_full_pool() {
         "the lender lends its one token to one request at a time"
     );
     pool.end(inner);
-    assert_eq!(pool.free(), 0, "the token went back to the lender");
+    assert_eq!(
+        pool.granted(),
+        [sibling],
+        "lent again to the one that waits"
+    );
+    assert_eq!(pool.free(), 0);
     pool.end(sibling);
     let again = pool.ask(age, want(1, None, Some("outer"))).unwrap();
     assert_eq!(pool.granted(), [again], "lent again");
+}
+
+/// When a request that borrows and lends ends, as a nested `builds token`
+/// that is killed while its command runs, the request that borrows from it
+/// borrows from its lender instead, so the token counts once and its lender
+/// lends it to no one else.
+#[test]
+fn a_borrower_of_an_ended_borrower_borrows_from_the_lender_above() {
+    let start = Instant::now();
+    let mut pool: Pool<Fake> = Pool::new(1);
+    let (age, _) = pool.join(1_000, "job", Fake::default(), start);
+    let outer = pool.ask(age, want(1, Some("outer"), None)).unwrap();
+    pool.step(start, Pressure::Normal);
+    assert_eq!(pool.granted(), [outer]);
+    let middle = pool
+        .ask(age, want(1, Some("middle"), Some("outer")))
+        .unwrap();
+    let inner = pool.ask(age, want(1, None, Some("middle"))).unwrap();
+    assert_eq!(pool.granted(), [middle, inner]);
+    pool.end(middle);
+    assert_eq!(pool.borrowed(inner), Some(1), "from the outer request");
+    let other = pool.ask(age, want(1, None, Some("outer"))).unwrap();
+    assert!(pool.granted().is_empty(), "the inner request runs on it");
+    assert_eq!(tokens_of(&pool, age, start), 1);
+    pool.end(inner);
+    assert_eq!(pool.granted(), [other]);
+}
+
+/// A waiting borrower whose lender ends, and that needs more tokens than the
+/// pool has without those it borrowed, is refused, so it never keeps every
+/// younger job from the free tokens.
+#[test]
+fn a_waiting_borrower_that_needs_more_than_the_pool_once_its_lender_ends_is_refused() {
+    let start = Instant::now();
+    let mut pool: Pool<Fake> = Pool::new(2);
+    let (age, _) = pool.join(1_000, "job", Fake::default(), start);
+    let outer = pool.ask(age, want(2, Some("outer"), None)).unwrap();
+    pool.step(start, Pressure::Normal);
+    assert_eq!(pool.granted(), [outer]);
+    let inner = pool.ask(age, want(3, None, Some("outer"))).unwrap();
+    assert_eq!(pool.borrowed(inner), Some(2));
+    pool.end(outer);
+    assert_eq!(
+        pool.unlent(),
+        [Unlent {
+            request: inner,
+            need: 3
+        }]
+    );
+    assert!(pool.jobs[&age].requests.is_empty());
+    assert_eq!(pool.free(), 2);
 }
 
 /// A borrower whose lender ends, as when the `builds token` above it is
@@ -730,29 +786,39 @@ fn a_borrower_waits_only_for_the_tokens_its_lender_lacks() {
     assert_eq!(pool.free(), 2);
 }
 
-/// After the pool starts again, a lender and its borrower that keep their
-/// tokens count each token once, whichever keeps first.
+/// After the pool starts again, a lender that keeps its tokens and then its
+/// borrower that keeps its own count each token once.
 #[test]
-fn a_lender_and_its_borrower_that_keep_count_each_token_once() {
+fn a_lender_that_keeps_before_its_borrower_counts_each_token_once() {
     let start = Instant::now();
-    for lender_first in [true, false] {
-        let mut pool: Pool<Fake> = Pool::new(3);
-        let (age, _) = pool.join(1_000, "job", Fake::default(), start);
-        let keep_lender = |pool: &mut Pool<Fake>| pool.keep(age, want(2, Some("outer"), None), 0);
-        let keep_borrower = |pool: &mut Pool<Fake>| pool.keep(age, want(1, None, Some("outer")), 1);
-        let (outer, inner) = if lender_first {
-            let outer = keep_lender(&mut pool).unwrap();
-            (outer, keep_borrower(&mut pool).unwrap())
-        } else {
-            let inner = keep_borrower(&mut pool).unwrap();
-            (keep_lender(&mut pool).unwrap(), inner)
-        };
-        assert_eq!(pool.free(), 1, "lender first: {lender_first}");
-        assert_eq!(pool.borrowed(inner), Some(1));
-        pool.end(inner);
-        pool.end(outer);
-        assert_eq!(pool.free(), 3);
-    }
+    let mut pool: Pool<Fake> = Pool::new(3);
+    let (age, _) = pool.join(1_000, "job", Fake::default(), start);
+    let outer = pool.keep(age, want(2, Some("outer"), None), 0).unwrap();
+    let inner = pool.keep(age, want(1, None, Some("outer")), 1).unwrap();
+    assert_eq!(pool.free(), 1);
+    assert_eq!(pool.borrowed(inner), Some(1));
+    pool.end(inner);
+    pool.end(outer);
+    assert_eq!(pool.free(), 3);
+}
+
+/// After the pool starts again, a borrower that keeps its tokens before its
+/// lender counts them as its own until the lender keeps, and then each
+/// token once.
+#[test]
+fn a_borrower_that_keeps_before_its_lender_counts_each_token_once() {
+    let start = Instant::now();
+    let mut pool: Pool<Fake> = Pool::new(3);
+    let (age, _) = pool.join(1_000, "job", Fake::default(), start);
+    let inner = pool.keep(age, want(1, None, Some("outer")), 1).unwrap();
+    assert_eq!(pool.free(), 2);
+    assert_eq!(pool.borrowed(inner), Some(1), "from the lender to come");
+    let outer = pool.keep(age, want(2, Some("outer"), None), 0).unwrap();
+    assert_eq!(pool.free(), 1);
+    assert_eq!(pool.borrowed(inner), Some(1));
+    pool.end(inner);
+    pool.end(outer);
+    assert_eq!(pool.free(), 3);
 }
 
 /// A part of a job gets one spare, and every free token once its reader

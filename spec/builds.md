@@ -863,9 +863,11 @@ The spec uses these words:
       request of its borrows, and the request waits only for the rest; one that
       borrows all it needs is granted at once, in a full pool too. The borrowed
       tokens count once, as the lender's. When the borrower ends, they go back
-      to the lender, which lends them again; when the lender ends first, as when
-      its `builds token` is killed, the borrower keeps them as its own until it
-      ends.
+      to the lender, which lends them at once to its requests that wait to
+      borrow. When the lender ends first, as when its `builds token` is killed,
+      the borrower borrows from the lender's own lender the tokens the lender
+      borrowed, and keeps the rest as its own until it ends. A waiting borrower
+      that then needs more tokens than the pool has is refused.
   - A job whose pool starts again, as when `builds install` starts a pool of new
     code, carries on and fails nothing. The old pool, which the service manager
     stops with SIGTERM, writes the tokens it handed each joined job (in its pipe

@@ -71,8 +71,11 @@
 //! waits for it, so its request lends its tokens: a request that names it as
 //! its lender borrows the lender's tokens that no other request borrows, and
 //! waits only for the rest. The borrowed tokens count once, as the lender's;
-//! they go back to the lender when the borrower ends, and stay the
-//! borrower's when the lender ends first.
+//! they go back to the lender when the borrower ends, which lends them to
+//! the requests that wait to borrow them. When the lender ends first, the
+//! borrower borrows from the lender's own lender the tokens the lender
+//! borrowed, and owns the rest; a waiting borrower that then needs more
+//! tokens than the pool has is refused (`Unlent`).
 //!
 //! rustc's code generation threads read their tokens from a FIFO, which the
 //! compiler wrapper makes for each compile and joins to the pool as a part
@@ -302,6 +305,15 @@ pub enum Refused {
     TooMany { need: u32 },
 }
 
+/// A waiting request that the pool refused when its lender ended, since it
+/// needs more tokens than the pool has without those it borrowed
+/// (`Pool::end`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Unlent {
+    pub request: Request,
+    pub need: u32,
+}
+
 /// A part of a job: a FIFO of one process of the job, which the pool serves
 /// as it serves the job's own, and whose tokens come back when the part ends
 /// (`Pool::join_part`).
@@ -500,13 +512,9 @@ struct Asked {
     count: u32,
     lends_as: Option<String>,
     borrows_from: Option<String>,
-    /// The tokens of its count that its lender's request holds for it.
-    borrowed: u32,
-    /// The request it borrows them from.
-    lender: Option<Request>,
-    /// The tokens a kept request says it borrowed from a lender that has not
-    /// kept its own yet: they count as its own until the lender keeps.
-    unclaimed: u32,
+    /// The tokens of its count that another request of its job holds for
+    /// it: None when it borrows none.
+    loan: Option<Loan>,
     /// The tokens of its count that it lends to requests that borrow them.
     lent: u32,
     granted: bool,
@@ -515,8 +523,44 @@ struct Asked {
 impl Asked {
     /// The tokens the pool counts for it beyond those it borrows.
     fn own(&self) -> u32 {
-        self.count - self.borrowed
+        match self.loan {
+            Some(Loan {
+                tokens,
+                from: Lender::Request(_),
+            }) => self.count - tokens,
+            _ => self.count,
+        }
     }
+
+    /// The tokens it borrows, from a lender that kept its tokens or one
+    /// that has not yet.
+    fn borrowed(&self) -> u32 {
+        self.loan.map_or(0, |loan| loan.tokens)
+    }
+
+    /// Whether it borrows from <lender>.
+    fn borrows_from_request(&self, lender: Request) -> bool {
+        matches!(self.loan, Some(Loan { from: Lender::Request(from), .. }) if from == lender)
+    }
+}
+
+/// Tokens of a request's count that another request of its job holds for
+/// it. It borrows at least one.
+#[derive(Clone, Copy, Debug)]
+struct Loan {
+    tokens: u32,
+    from: Lender,
+}
+
+/// The request that lends a loan's tokens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lender {
+    /// A granted request of the job, which counts the tokens as its own.
+    Request(Request),
+    /// The lender that a kept request names, which has not kept its own
+    /// tokens yet after the pool started again: the pool counts them as the
+    /// borrower's own until it does (`Pool::keep`).
+    Unkept,
 }
 
 /// The number of the job's own FIFO among its readers; a part's is higher.
@@ -612,19 +656,59 @@ impl<P: Pipe> Job<P> {
             .map(|(request, _)| *request)
     }
 
-    /// Lends <borrower> up to <count> of the tokens of <lender> that no
+    /// Lends <borrower> up to <count> more of the tokens of <lender> that no
     /// other request borrows, and returns how many.
     fn lend(&mut self, lender: Request, borrower: Request, count: u32) -> u32 {
-        let Some(lending) = self.requests.get_mut(&lender) else {
-            return 0;
-        };
+        let lending = self.requests.get_mut(&lender).expect("a lender is asked");
         let lent = count.min(lending.count - lending.lent);
         lending.lent += lent;
-        if let Some(asked) = self.requests.get_mut(&borrower) {
-            asked.borrowed = lent;
-            asked.lender = (lent > 0).then_some(lender);
+        let asked = self
+            .requests
+            .get_mut(&borrower)
+            .expect("a borrower is asked");
+        let before = match asked.loan {
+            Some(Loan {
+                tokens,
+                from: Lender::Request(from),
+            }) if from == lender => tokens,
+            _ => 0,
+        };
+        if before + lent > 0 {
+            asked.loan = Some(Loan {
+                tokens: before + lent,
+                from: Lender::Request(lender),
+            });
         }
         lent
+    }
+
+    /// Lends the tokens of <lender> that no request borrows to the requests
+    /// that wait to borrow from it, oldest first, and returns those it
+    /// lends all they need, which it grants.
+    fn lend_to_waiting(&mut self, lender: Request) -> Vec<Request> {
+        let Some(name) = self.requests[&lender].lends_as.clone() else {
+            return Vec::new();
+        };
+        let borrowers: Vec<Request> = self
+            .waiting
+            .iter()
+            .copied()
+            .filter(|waiting| self.requests[waiting].borrows_from.as_deref() == Some(name.as_str()))
+            .collect();
+        let mut granted = Vec::new();
+        for borrower in borrowers {
+            let need = self.requests[&borrower].own();
+            if self.lend(lender, borrower, need) < need {
+                break;
+            }
+            self.waiting.retain(|waiting| *waiting != borrower);
+            self.requests
+                .get_mut(&borrower)
+                .expect("listed above")
+                .granted = true;
+            granted.push(borrower);
+        }
+        granted
     }
 }
 
@@ -672,6 +756,8 @@ pub struct Pool<P> {
     newly_granted: Vec<Request>,
     /// The tries the last look turned down, which `turned_down` returns.
     newly_turned_down: Vec<Request>,
+    /// The waiting requests refused since the last call of `unlent`.
+    newly_unlent: Vec<Unlent>,
     requested: u64,
     parts: u64,
     minute: Minute,
@@ -693,6 +779,7 @@ impl<P: Pipe> Pool<P> {
             recent: VecDeque::new(),
             newly_granted: Vec::new(),
             newly_turned_down: Vec::new(),
+            newly_unlent: Vec::new(),
             requested: 0,
             parts: 0,
             minute: Minute::default(),
@@ -803,9 +890,7 @@ impl<P: Pipe> Pool<P> {
                 count: want.count,
                 lends_as: want.lends_as,
                 borrows_from: want.borrows_from,
-                borrowed: 0,
-                lender: None,
-                unclaimed: 0,
+                loan: None,
                 lent: 0,
                 granted: false,
             },
@@ -813,20 +898,17 @@ impl<P: Pipe> Pool<P> {
         if let Some(lender) = lender {
             job.lend(lender, request, want.count);
         }
-        let need = job.requests[&request].own();
+        let asked = job.requests.get_mut(&request).expect("inserted above");
+        let need = asked.own();
         if need > total {
             self.end(request);
             return Err(Refused::TooMany { need });
         }
         if need == 0 {
-            job_granted(self.jobs.get_mut(&age), request);
+            asked.granted = true;
             self.newly_granted.push(request);
         } else {
-            self.jobs
-                .get_mut(&age)
-                .expect("asked above")
-                .waiting
-                .push_back(request);
+            job.waiting.push_back(request);
         }
         Ok(request)
     }
@@ -863,9 +945,7 @@ impl<P: Pipe> Pool<P> {
                 count: 1,
                 lends_as: None,
                 borrows_from: None,
-                borrowed: 0,
-                lender: None,
-                unclaimed: 0,
+                loan: None,
                 lent: 0,
                 granted: false,
             },
@@ -878,8 +958,9 @@ impl<P: Pipe> Pool<P> {
     /// <borrowed> of them borrowed, which an earlier pool granted
     /// (token_request.rs): granted at once, even when no token is free, since
     /// its process runs on them. It borrows again from its lender when the
-    /// lender has kept its own, and until then counts them as its own; a
-    /// lender that keeps takes back the tokens its borrowers kept.
+    /// lender has kept its own, and until then counts them as its own
+    /// (`Lender::Unkept`); a lender that keeps takes back the tokens its
+    /// borrowers kept.
     pub fn keep(
         &mut self,
         age: Age,
@@ -903,10 +984,12 @@ impl<P: Pipe> Pool<P> {
             Asked {
                 count: want.count,
                 lends_as: want.lends_as,
+                // A kept request names a lender only when it borrows.
+                loan: (borrowed > 0 && want.borrows_from.is_some()).then_some(Loan {
+                    tokens: borrowed,
+                    from: Lender::Unkept,
+                }),
                 borrows_from: want.borrows_from,
-                borrowed: 0,
-                lender: None,
-                unclaimed: borrowed,
                 lent: 0,
                 granted: true,
             },
@@ -919,7 +1002,13 @@ impl<P: Pipe> Pool<P> {
                 .requests
                 .iter()
                 .filter(|(_, asked)| {
-                    asked.unclaimed > 0 && asked.borrows_from.as_deref() == Some(name.as_str())
+                    matches!(
+                        asked.loan,
+                        Some(Loan {
+                            from: Lender::Unkept,
+                            ..
+                        })
+                    ) && asked.borrows_from.as_deref() == Some(name.as_str())
                 })
                 .map(|(borrower, _)| *borrower)
                 .collect();
@@ -930,14 +1019,15 @@ impl<P: Pipe> Pool<P> {
         Ok(request)
     }
 
-    /// The tokens <request> borrows from its lender.
+    /// The tokens <request> borrows from its lender, whether or not the
+    /// lender has kept its own since the pool started again.
     pub fn borrowed(&self, request: Request) -> Option<u32> {
         Some(
             self.jobs
                 .get(&request.job)?
                 .requests
                 .get(&request)?
-                .borrowed,
+                .borrowed(),
         )
     }
 
@@ -1020,11 +1110,15 @@ impl<P: Pipe> Pool<P> {
             .map(|job| (job.held_seconds * 1000.0).round() as u64)
     }
 
-    /// Ends <request>: the tokens it was granted are free again, those it
-    /// borrowed go back to its lender, and each request that borrows its
-    /// tokens keeps them as its own. A request of a job that has left is
-    /// ended already.
+    /// Ends <request>: the tokens it was granted are free again, and those
+    /// it borrowed go back to its lender, which lends them to the requests
+    /// that wait to borrow them. Each request that borrows its tokens
+    /// borrows from its lender instead as many as it borrowed, and owns the
+    /// rest; one that waits and now needs more tokens than the pool has is
+    /// refused (`Unlent`). A request of a job that has left is ended
+    /// already.
     pub fn end(&mut self, request: Request) {
+        let total = self.total;
         let Some(job) = self.jobs.get_mut(&request.job) else {
             return;
         };
@@ -1033,18 +1127,52 @@ impl<P: Pipe> Pool<P> {
         let Some(asked) = job.requests.remove(&request) else {
             return;
         };
-        if let Some(lending) = asked
-            .lender
-            .and_then(|lender| job.requests.get_mut(&lender))
-        {
-            lending.lent -= asked.borrowed;
-        }
-        for borrower in job.requests.values_mut() {
-            if borrower.lender == Some(request) {
-                borrower.borrowed = 0;
-                borrower.lender = None;
+        let (lender, mut passing) = match asked.loan {
+            Some(Loan {
+                tokens,
+                from: Lender::Request(lender),
+            }) => (Some(lender), tokens),
+            _ => (None, 0),
+        };
+        let borrowers: Vec<Request> = job
+            .requests
+            .iter()
+            .filter(|(_, borrower)| borrower.borrows_from_request(request))
+            .map(|(borrower, _)| *borrower)
+            .collect();
+        for borrower in borrowers {
+            let asked = job.requests.get_mut(&borrower).expect("listed above");
+            let passed = asked.borrowed().min(passing);
+            let need = asked.count - passed;
+            if !asked.granted && need > total {
+                job.waiting.retain(|waiting| *waiting != borrower);
+                job.requests.remove(&borrower);
+                self.newly_unlent.push(Unlent {
+                    request: borrower,
+                    need,
+                });
+                continue;
             }
+            passing -= passed;
+            asked.loan = lender.filter(|_| passed > 0).map(|lender| Loan {
+                tokens: passed,
+                from: Lender::Request(lender),
+            });
         }
+        if let Some(lender) = lender {
+            job.requests
+                .get_mut(&lender)
+                .expect("a lender outlives no loan of its tokens")
+                .lent -= passing;
+            let granted = job.lend_to_waiting(lender);
+            self.newly_granted.extend(granted);
+        }
+    }
+
+    /// The waiting requests refused since the last call, since their lender
+    /// ended (`Unlent`).
+    pub fn unlent(&mut self) -> Vec<Unlent> {
+        std::mem::take(&mut self.newly_unlent)
     }
 
     /// The requests granted since the last call.
@@ -1460,24 +1588,14 @@ impl<P: Pipe> Pool<P> {
     }
 }
 
-/// Marks <request> of <job> granted.
-fn job_granted<P>(job: Option<&mut Job<P>>, request: Request) {
-    if let Some(asked) = job.and_then(|job| job.requests.get_mut(&request)) {
-        asked.granted = true;
-    }
-}
-
 /// Moves the tokens that the kept request <borrower> of <job> says it
 /// borrowed from <lender> back to <lender>, as many as <lender> has that no
 /// other request borrows; the rest stay <borrower>'s own.
 fn claim<P: Pipe>(job: &mut Job<P>, lender: Request, borrower: Request) {
-    let Some(unclaimed) = job.requests.get(&borrower).map(|asked| asked.unclaimed) else {
-        return;
-    };
-    job.lend(lender, borrower, unclaimed);
-    if let Some(asked) = job.requests.get_mut(&borrower) {
-        asked.unclaimed = 0;
-    }
+    let asked = job.requests.get_mut(&borrower).expect("a kept request");
+    let unkept = asked.borrowed();
+    asked.loan = None;
+    job.lend(lender, borrower, unkept);
 }
 
 /// <duration> as `12.3 s`.

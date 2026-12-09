@@ -660,7 +660,11 @@ step of an app build stands where its build started.
   - A request of a process that a `builds token` started borrows that `builds
     token`'s tokens first, since it only waits for its command (TAKING A CORE
     TOKEN FOR A COMMAND), and waits only for the rest; the borrowed tokens
-    count once. A borrower whose lender ends keeps the tokens it borrowed.
+    count once. A borrower that ends gives its borrowed tokens back to its
+    lender, which lends them to its next waiting borrower. A borrower whose
+    lender ends borrows what the lender borrowed from the lender's lender,
+    and keeps the rest; the pool refuses a waiting one that then needs more
+    tokens than the pool has.
   - A job's compiles do not read their tokens from the pipe. The compiler
     wrapper of each crate that a cargo run compiles asks the pool over its
     socket for one token, as a request of the job named by BUILDS_TOKENS, and
