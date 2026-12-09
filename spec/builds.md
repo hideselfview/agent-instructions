@@ -457,15 +457,16 @@ The spec uses these words:
   `builds`, changes. Settings that name the wrappers (`SWIFT_EXEC`, `CC`, `LD`)
   are not used: Xcode then turns explicit modules off, and it ignores a
   toolchain named by a path.
-- `builds install` writes an init script to `~/.gradle/init.d`, which every
-  Gradle run reads. When `BUILDS_TOKENS` is set, each task takes one token when
-  its own work starts and returns it when Gradle reports the task finished,
-  whether the task succeeded, failed or was skipped. A task that has no action
-  of its own, such as `assembleFullDebug` or `preBuild`, takes none, and neither
-  does a task that is up to date or comes from the cache, since none of them
-  runs an action. With `BUILDS_TOKENS` unset or empty the script does nothing. A
-  Kotlin compile takes 4 tokens, and the script starts the Kotlin compiler
-  daemon with `-XX:ActiveProcessorCount=4` (added to the daemon's own
+- `builds install` writes an init script to `~/.gradle/init.d` on this Mac and,
+  through `builds host setup-here`, on each host, which every Gradle run reads.
+  When `BUILDS_TOKENS` is set, each task takes one token when its own work
+  starts and returns it when Gradle reports the task finished, whether the task
+  succeeded, failed or was skipped. A task that has no action of its own, such
+  as `assembleFullDebug` or `preBuild`, takes none, and neither does a task that
+  is up to date or comes from the cache, since none of them runs an action. With
+  `BUILDS_TOKENS` unset or empty the script does nothing. A Kotlin compile takes
+  4 tokens, and the script starts the Kotlin compiler daemon with
+  `-XX:ActiveProcessorCount=4` (added to the daemon's own
   `kotlin.daemon.jvmargs`, else `org.gradle.jvmargs`), so the compiler's threads
   stay within the tokens it holds. The script reads the 4 tokens one task at a
   time, so two compiles that each hold part of their tokens never wait on each
