@@ -1270,10 +1270,13 @@
     "projects": [],
     "errors": []
    },
-   "simulator": {
-    "booted": 1,
-    "waiting": 3
-   }
+   "simulator": [
+    {
+     "host": "local",
+     "booted": 1,
+     "waiting": 3
+    }
+   ]
   },
   "lists": {
    "projects": [

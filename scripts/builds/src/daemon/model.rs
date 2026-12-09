@@ -1666,7 +1666,7 @@ impl Model {
         let running = super::core_jobs::running_items(&loaded)?;
         let ledger = crate::reservations::read(&self.places)?;
         let core_jobs = super::core_jobs::jobs(&ledger, &running, crate::job_claim::now_nanos());
-        let simulator = crate::simulator_devices::figure(&self.places, &ledger)?;
+        let simulator = crate::simulator_devices::figures(&self.places, &ledger)?;
         let folders: std::collections::HashMap<String, String> = state
             .sample
             .iter()
@@ -1681,7 +1681,7 @@ impl Model {
         for repo in &mut repos {
             repo.app_builds = super::app_builds::build(repo, &cores)?;
         }
-        let repo_of_path = repos
+        let repo_of_path: std::collections::HashMap<String, String> = repos
             .iter()
             .flat_map(|repo| {
                 repo.checkouts
@@ -1689,31 +1689,26 @@ impl Model {
                     .map(|checkout| (checkout.path.clone(), repo.name.clone()))
             })
             .collect();
-        // A repo in two projects, such as agent-instructions, has no project
-        // of its own: a job there goes under its worktree's claimed project.
-        let mut projects_of_repo: std::collections::HashMap<String, Vec<String>> =
-            std::collections::HashMap::new();
-        for store in crate::lists::store::stores(&self.places)? {
-            for repo in store.repos()? {
-                projects_of_repo
-                    .entry(repo)
-                    .or_default()
-                    .push(store.project.clone());
-            }
-        }
-        let project_of_repo = projects_of_repo
-            .into_iter()
-            .filter_map(|(repo, projects)| match projects.as_slice() {
-                [project] => Some((repo, project.clone())),
-                _ => None,
-            })
-            .collect();
+        // Each job's project by the rule the lists use: the project a
+        // worktree's claim names, else the one project that holds its repo
+        // (lists::store `lists_of`). A repo in two projects, such as
+        // agent-instructions, gives a job no project unless a claim names one.
+        let (_, snapshot) = self.lists.current();
         let mut project_of_path = std::collections::HashMap::new();
         for root in &state.roots {
             if let Some(live) = &root.live
-                && let Some(project) = live.claimed_project()?
+                && let Ok(Some(lists)) = checkout_lists(&snapshot, live, &live.repo())
             {
-                project_of_path.insert(root.top.display().to_string(), project);
+                project_of_path.insert(root.top.display().to_string(), lists.project.clone());
+            }
+        }
+        let mut project_of_repo = std::collections::HashMap::new();
+        for repo in repo_of_path.values() {
+            if let Ok(Some(lists)) =
+                // No claim speaks for a repo, so the top folder names nothing.
+                crate::lists::store::lists_of(&snapshot, Path::new(""), repo, None)
+            {
+                project_of_repo.insert(repo.clone(), lists.project.clone());
             }
         }
         let jobs = super::pool_jobs::page(
@@ -2279,8 +2274,9 @@ pub struct Page {
     /// The jobs table: every job joined to a host's token pool, and the jobs
     /// that wait in the core ledger for a host, by project.
     pub jobs: super::pool_jobs::JobsPage,
-    /// The simulator devices booted and the jobs that wait for one.
-    pub simulator: crate::simulator_devices::Figure,
+    /// For each host that keeps simulator devices, the devices booted there
+    /// and the jobs that wait for one and that it can take.
+    pub simulator: Vec<crate::simulator_devices::Figure>,
     pub repos: Vec<RepoPage>,
 }
 

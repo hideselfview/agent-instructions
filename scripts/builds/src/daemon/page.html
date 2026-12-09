@@ -210,7 +210,8 @@ h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
 /* The jobs table: each job joined to a host's token pool, under its project's heading. */
 .jobs-box { display: flex; flex-direction: column; gap: 6px; }
 .jobs-box h2, .section-head { margin: 0; font-size: 15px; font-weight: 600; }
-.jobs-sum { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 28px; margin: 4px 0 12px; }
+.jobs-head { display: flex; align-items: center; gap: 28px; margin-bottom: 12px; white-space: nowrap; }
+.jobs-sum { display: flex; align-items: center; gap: 28px; }
 .pool { display: flex; align-items: center; gap: 10px; }
 .pool .name { font: 500 12px var(--mono); color: var(--text); min-width: 44px; }
 .pool .cells { display: flex; gap: 3px; }
@@ -823,7 +824,7 @@ function jobsView() {
   const table = shown ? h("table", {class: "jobs"},
     h("tr", {}, h("th", {}, "project"), h("th", {}, "host"), h("th", {}, "agent"), h("th", {}, "job"), h("th", {class: "num"}, "cores"), h("th", {}, "status"), h("th", {class: "num"}, "waiting")),
     ...jobs.projects.flatMap(p => p.jobs.map(job => row(p.project, job)))) : null;
-  box.replaceChildren(h("h2", {}, "Jobs"), ...jobs.errors.map(e => h("div", {class: "error"}, "Token pool of " + e)), shown ? sumLine : null, table);
+  box.replaceChildren(h("div", {class: "jobs-head"}, h("h2", {}, "Jobs"), shown ? sumLine : null), ...jobs.errors.map(e => h("div", {class: "error"}, "Token pool of " + e)), table);
 }
 function checkoutNow(ab) {
   const now = ab.now, run = now.run;
@@ -1104,7 +1105,7 @@ function hostFigure(name, load, host, rates, memory, volume, simulator) {
     item("compressor", compressor, compressorTitle), item("swapping", swapping, swappingTitle),
     item("free", free, freeTitle),
     simulator ? item("ios sims", h("span", {class: "vl"}, String(simulator.booted), h("small", {class: "held"}, simulator.waiting + " waiting")),
-      "iOS simulator devices booted on " + name + ", and the steps that wait for one now. `builds simulator devices <count>` sets how many stay booted.") : h("div"));
+      "iOS simulator devices booted on " + name + ", and the steps that wait for one now and that " + name + " can take. `builds simulator devices <count>` sets how many stay booted.") : h("div"));
 }
 
 // ---- The app build wait figures: per lane, the median queue wait and a bar
@@ -1231,8 +1232,9 @@ function render() {
   document.getElementById("errors").replaceChildren(...errors.map(e => h("div", {class: "error"}, e)));
   if (!state) return;
   const rateOf = name => state.compile_cache.find(r => r.host === name);
-  const hostRows = [hostFigure("local", state.load, null, rateOf("local"), state.local_memory, state.volume, state.simulator),
-    ...state.hosts.map(host => hostFigure(host.name, host.load && {now: host.load, cores: host.cores, history: host.history}, host, rateOf(host.name), host.memory, null))];
+  const devicesOf = name => state.simulator.find(f => f.host === name);
+  const hostRows = [hostFigure("local", state.load, null, rateOf("local"), state.local_memory, state.volume, devicesOf("local")),
+    ...state.hosts.map(host => hostFigure(host.name, host.load && {now: host.load, cores: host.cores, history: host.history}, host, rateOf(host.name), host.memory, null, devicesOf(host.name)))];
   document.getElementById("top").replaceChildren(...hostRows,
     ...state.warm_stop_errors.map(([host, why]) => figure("bad line", why, h("div", {class: "row"}, h("span", {class: "h"}, host), h("span", {class: "v"}, "cannot stop unused devices or daemons")))),
     ...(state.compile_cache_error ? [figure("bad line", state.compile_cache_error, h("div", {class: "row"}, h("span", {class: "h"}, "cache"), h("span", {class: "v"}, "history not readable")))] : []));

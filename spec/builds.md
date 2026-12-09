@@ -658,12 +658,12 @@ The spec uses these words:
   from then on in each round, and boots one that crashed or that a process
   outside builds shut down. A host that keeps no simulator devices has a count
   of 0: the daemon shuts down each device that no job holds. The dashboard's row
-  for this Mac, the host that keeps the devices, shows "ios sims": the devices
-  booted now and the steps that wait for one now. When the daemon cannot boot or
-  shut one down, the dashboard's top bar names the host and shows the error
-  until a later round succeeds. When it cannot read the hosts or the lanes'
-  builds, it changes nothing, and the top bar shows that error for every host
-  until a later round reads them.
+  for each host that keeps devices shows "ios sims": the devices booted there
+  now and the steps that wait for one now and that the host can take. When the
+  daemon cannot boot or shut one down, the dashboard's top bar names the host
+  and shows the error until a later round succeeds. When it cannot read the
+  hosts or the lanes' builds, it changes nothing, and the top bar shows that
+  error for every host until a later round reads them.
 - builds logs every create, boot, shutdown and delete of its simulator devices
   on each host, with what asked for it: builds, with the job and the reason, or
   another process. Another process, such as xcodebuild, which shuts a device
@@ -1105,22 +1105,22 @@ The spec uses these words:
   checkout), the job (the command or step, with no path), the cores its
   processes hold, its status (running, or waiting when it holds no core and
   wants one) and how long it waited (so far while it waits, else before its
-  first core); a line above it draws each host's cores as one cell per core,
-  filled for each core a job holds, with the count held of the total. A lane
-  card names the title of the item, worktree and branch of the build that holds
-  a checkout and says whether its step runs or waits, and a list names every job
-  of the ledger, those that wait first, with the same fields, the host it runs
-  on, and for a waiting job how long it has waited and what it waits for on each
-  host that can take it. A waiting job's record in the ledger carries, for each
-  of its hosts, the reason its latest look found (as for the reasons above); the
-  job rewrites the record when one of these changes, and leaves it as it is
-  after a look that changes none. The dashboard names each host's reason: "waits
-  4m for the windows on m1", and for the other reasons "for the Gradle lock",
-  "for a simulator device", "behind a job ahead of it", "for a lock outside
-  builds" and "until builds resumes". When the reasons differ by host, it names
-  each host's: "waits 4m: m1 for a simulator device, local for the windows". A
-  job that has not looked yet reads "waits 0m for its first look at m1 or
-  local". Its buttons that change state work only from this Mac.
+  first core); the Jobs heading's row draws each host's cores as one cell per
+  core, filled for each core a job holds, with the count held of the total. A
+  lane card names the title of the item, worktree and branch of the build that
+  holds a checkout and says whether its step runs or waits, and a list names
+  every job of the ledger, those that wait first, with the same fields, the host
+  it runs on, and for a waiting job how long it has waited and what it waits for
+  on each host that can take it. A waiting job's record in the ledger carries,
+  for each of its hosts, the reason its latest look found (as for the reasons
+  above); the job rewrites the record when one of these changes, and leaves it
+  as it is after a look that changes none. The dashboard names each host's
+  reason: "waits 4m for the windows on m1", and for the other reasons "for the
+  Gradle lock", "for a simulator device", "behind a job ahead of it", "for a
+  lock outside builds" and "until builds resumes". When the reasons differ by
+  host, it names each host's: "waits 4m: m1 for a simulator device, local for
+  the windows". A job that has not looked yet reads "waits 0m for its first look
+  at m1 or local". Its buttons that change state work only from this Mac.
 
 ## Shared compile cache
 

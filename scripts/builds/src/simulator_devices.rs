@@ -93,32 +93,35 @@ pub fn booted_on(places: &Places, host: &str) -> Result<usize> {
         .count())
 }
 
-/// What the dashboard's simulator figure shows.
+/// What the dashboard's row for a host that keeps devices shows of them.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Figure {
-    /// The devices of builds booted now, on every host that keeps devices.
+    pub host: String,
+    /// The devices of builds booted now on <host>.
     pub booted: usize,
-    /// The jobs that wait for a simulator device now.
+    /// The jobs that wait for a simulator device now and that <host> can take.
     pub waiting: usize,
 }
 
-/// The simulator figure at <ledger>: the devices builds last saw booted, and
-/// the jobs in the ledger that wait for a device.
-pub fn figure(places: &Places, ledger: &crate::reservations::Ledger) -> Result<Figure> {
-    let mut booted = 0;
+/// The simulator figure of each host that keeps devices, at <ledger>: the
+/// devices builds last saw booted there, and the jobs in the ledger that wait
+/// for a device and that the host can take.
+pub fn figures(places: &Places, ledger: &crate::reservations::Ledger) -> Result<Vec<Figure>> {
+    let mut figures = Vec::new();
     for host in crate::host::all(places)? {
         if crate::host::keeps_simulators(places, &host.name)? {
-            booted += booted_on(places, &host.name)?;
+            figures.push(Figure {
+                booted: booted_on(places, &host.name)?,
+                waiting: ledger
+                    .waiting
+                    .iter()
+                    .filter(|waiter| waiter.things.simulator && waiter.hosts.contains(&host.name))
+                    .count(),
+                host: host.name,
+            });
         }
     }
-    Ok(Figure {
-        booted,
-        waiting: ledger
-            .waiting
-            .iter()
-            .filter(|waiter| waiter.things.simulator)
-            .count(),
-    })
+    Ok(figures)
 }
 
 /// How many of builds' devices are booted on <host> now, read with <run> as
