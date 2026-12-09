@@ -687,6 +687,11 @@ function hostFigure(name, load, host, rates, memory, volume, simulator) {
       "1, 5 and 15-minute load averages on " + load.cores + " cores; the line is the last ten minutes against the cores");
   }
   const none = h("span", {class: "vl"}, "\u2014");
+  const used = state.host_cpu ? state.host_cpu[name] : undefined;
+  const cpu = used === undefined ? none : h("span", {class: "vl"}, used + "%");
+  const cpuTitle = used === undefined
+    ? "Share of " + name + "'s cores in use: no reading yet"
+    : "Share of all " + name + "'s cores in use over one second, sampled every 30 seconds. Load counts threads that wait for a core too, so it can pass the cores while this stays under 100%.";
   const rate = rates && rates.windows.find(([window]) => window === "hour")[1];
   let cache = none, cacheTitle = "Share of " + name + "'s Rust compiles in the last hour that sccache answered from a cache: no history yet";
   if (rate) {
@@ -719,8 +724,8 @@ function hostFigure(name, load, host, rates, memory, volume, simulator) {
     free = h("span", {class: "vl"}, wholeSize(host.free_kib));
     freeTitle = "Free space on the disk of " + name + ", as its last probe read it";
   }
-  return h("div", {class: "fig hostrow", title: "Load, compile cache, memory and free space on " + name},
-    nameItem, loadItem,
+  return h("div", {class: "fig hostrow", title: "Load, CPU use, compile cache, memory and free space on " + name},
+    nameItem, loadItem, item("cpu", cpu, cpuTitle),
     item("cache", cache, cacheTitle), item("memory", pressure, pressureTitle),
     item("compressor", compressor, compressorTitle), item("swap", swapping, swappingTitle),
     item("free", free, freeTitle),

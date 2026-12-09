@@ -1181,33 +1181,35 @@ The spec uses these words:
   person first, on the stack.
 - The dashboard, at http://127.0.0.1:7787/, shows one row for each host (this
   Mac as local, then each other host), its figures in columns that line up from
-  one host to the next: its name and core count, its load, the share of its Rust
-  compiles in the last hour that sccache answered from a cache, its memory
-  pressure level (normal, warn or critical), the memory its compressor takes of
-  its total, the pages it swapped per second over the last minute and the free
-  space of its build volume (a Linux host shows no compressor or swapping), in
-  one band with the title, side by side while the band has room for them and one
-  under the other when it has not; a Needs attention box, closed until the
-  person opens it, with the count of its rows, that lists leftover work and each
-  held or kept worktree; the jobs table; under a Worktrees heading, each repo's
-  worktrees; and the lists. The jobs table is one table with a row for each job
-  joined to a host's token pool, each job placed in the pools of several hosts
-  and each job that waits in the ledger for a host, each project's rows together
-  and oldest first within it: the project (the one a worktree's claim names,
-  else the one project that holds the job's repo, else other, and other for a
-  worktree whose lists the dashboard cannot choose), the host (for a placed job
-  that waits, every host it waits on, joined by "or"), the agent (the worktree),
-  the job (the command or step, with no path), the cores its processes hold, its
-  status (running; waiting when it holds no core and wants one; starting for a
-  placed job that a pool granted a token, until it joins that pool) and how long
-  it waited (so far while it waits, else before its first core); the Jobs
-  heading's row draws each host's cores as one cell per core, filled for each
-  core a job holds, with the count held of the total. Every app build shows in
-  the jobs table, one row for each step that runs or waits. A waiting job's
-  record in the ledger carries, for each of its hosts, the reason its latest
-  look found (as for the reasons above); the job rewrites the record when one of
-  these changes, and leaves it as it is after a look that changes none. The
-  dashboard's buttons that change state work only from this Mac.
+  one host to the next: its name and core count, its load, the share of all its
+  cores in use over one second as the host sampler's last round read it, the
+  share of its Rust compiles in the last hour that sccache answered from a
+  cache, its memory pressure level (normal, warn or critical), the memory its
+  compressor takes of its total, the pages it swapped per second over the last
+  minute and the free space of its build volume (a Linux host shows no
+  compressor or swapping), in one band with the title, side by side while the
+  band has room for them and one under the other when it has not; a Needs
+  attention box, closed until the person opens it, with the count of its rows,
+  that lists leftover work and each held or kept worktree; the jobs table; under
+  a Worktrees heading, each repo's worktrees; and the lists. The jobs table is
+  one table with a row for each job joined to a host's token pool, each job
+  placed in the pools of several hosts and each job that waits in the ledger for
+  a host, each project's rows together and oldest first within it: the project
+  (the one a worktree's claim names, else the one project that holds the job's
+  repo, else other, and other for a worktree whose lists the dashboard cannot
+  choose), the host (for a placed job that waits, every host it waits on, joined
+  by "or"), the agent (the worktree), the job (the command or step, with no
+  path), the cores its processes hold, its status (running; waiting when it
+  holds no core and wants one; starting for a placed job that a pool granted a
+  token, until it joins that pool) and how long it waited (so far while it
+  waits, else before its first core); the Jobs heading's row draws each host's
+  cores as one cell per core, filled for each core a job holds, with the count
+  held of the total. Every app build shows in the jobs table, one row for each
+  step that runs or waits. A waiting job's record in the ledger carries, for
+  each of its hosts, the reason its latest look found (as for the reasons
+  above); the job rewrites the record when one of these changes, and leaves it
+  as it is after a look that changes none. The dashboard's buttons that change
+  state work only from this Mac.
 
 ## Shared compile cache
 

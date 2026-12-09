@@ -237,13 +237,16 @@ pub fn cmd_dashboard(tool: &Tool, args: &crate::args::Args) -> Result<()> {
         vec![exe.to_string_lossy().into_owned()],
     )?;
     crate::rust_stable::start(tool.places.clone())?;
-    crate::host_sample::start(tool.places.clone(), tool.ssh())?;
     let model = Model::start(
         tool.places.clone(),
         tool.system.clone(),
         tool.rules.clone(),
         runs,
     )?;
+    let sampled = model.clone();
+    crate::host_sample::start(tool.places.clone(), tool.ssh(), move |samples| {
+        sampled.host_samples(samples)
+    })?;
     fixes::start(
         tool.program.clone(),
         tool.places.home.clone(),

@@ -4,7 +4,7 @@
 //! is read again only when something it depends on changed, and every change
 //! moves `version`, which the page's streams wait on.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -220,6 +220,10 @@ struct PageRead {
     pools: Vec<super::pool_jobs::HostPool>,
     /// This Mac's memory, None before the first reading or while it fails.
     local_memory: Option<super::hosts::MemoryPage>,
+    /// Each host's share of all its cores in use, in whole percent, from the
+    /// host sampler's last round (host_sample.rs); a host that measured none
+    /// has no entry.
+    host_cpu: BTreeMap<String, u32>,
     /// Each host's Rust compile cache hit rates over the last hour, day and week.
     compile_cache: Vec<crate::sccache_history::HostRates>,
     compile_cache_error: Option<String>,
@@ -810,6 +814,20 @@ impl Model {
         let mut state = self.state.lock().expect("no panic holding it");
         if state.page.fix_error != failure {
             state.page.fix_error = failure;
+            self.changes.advance();
+        }
+    }
+
+    /// Keeps each host's CPU share from a round of the host sampler
+    /// (host_sample.rs `start`) for the host strip.
+    pub fn host_samples(&self, samples: &[crate::host_sample::Sample]) {
+        let cpu: BTreeMap<String, u32> = samples
+            .iter()
+            .filter_map(|sample| Some((sample.host.clone(), sample.cpu_used?)))
+            .collect();
+        let mut state = self.state.lock().expect("no panic holding it");
+        if state.page.host_cpu != cpu {
+            state.page.host_cpu = cpu;
             self.changes.advance();
         }
     }
@@ -1682,6 +1700,7 @@ impl Model {
                 .map(ToString::to_string),
             hosts: state.hosts,
             local_memory: state.local_memory,
+            host_cpu: state.host_cpu,
             compile_cache: state.compile_cache,
             compile_cache_error: state.compile_cache_error,
             warm_stop_errors: state.warm_stop_errors,
@@ -2159,6 +2178,9 @@ pub struct Page {
     pub fix_error: Option<String>,
     /// This Mac's memory, for its row of the host strip.
     pub local_memory: Option<super::hosts::MemoryPage>,
+    /// Each host's share of all its cores in use, in whole percent, by host
+    /// name (`local` for this Mac), for its row of the host strip.
+    pub host_cpu: BTreeMap<String, u32>,
     /// The jobs table: every job joined to a host's token pool, and the jobs
     /// that wait in the core ledger for a host, by project.
     pub jobs: super::pool_jobs::JobsPage,

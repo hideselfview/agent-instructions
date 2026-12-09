@@ -88,14 +88,11 @@ pub fn record(db: &mut Connection, at: i64, samples: &[Sample]) -> Result<()> {
     tx.commit().sql()
 }
 
-/// Asks every host about itself and writes the answers, as of <at>, to every
-/// project's store. A store that refuses the write is said and the others
-/// still get theirs.
-pub fn sample_once(places: &Places, ssh: &Ssh, at: i64) -> Result<()> {
+/// Asks every host about itself, writes the answers, as of <at>, to every
+/// project's store, and returns them. A store that refuses the write is said
+/// and the others still get theirs.
+pub fn sample_once(places: &Places, ssh: &Ssh, at: i64) -> Result<Vec<Sample>> {
     let stores = crate::lists::store::stores(places)?;
-    if stores.is_empty() {
-        return Ok(());
-    }
     let hosts = crate::host::all(places)?;
     let samples = samples_of(&crate::host::probe_all(places, ssh, hosts));
     for store in stores {
@@ -109,18 +106,22 @@ pub fn sample_once(places: &Places, ssh: &Ssh, at: i64) -> Result<()> {
             ));
         }
     }
-    Ok(())
+    Ok(samples)
 }
 
 /// Starts the daemon's thread that samples the hosts every `EVERY_SECONDS`
-/// seconds, the first sample at once.
-pub fn start(places: Places, ssh: Ssh) -> Result<()> {
+/// seconds, the first sample at once, and hands each round's samples to
+/// <taken> (the dashboard's host rows show each host's CPU share from them).
+pub fn start(places: Places, ssh: Ssh, taken: impl Fn(&[Sample]) + Send + 'static) -> Result<()> {
     std::thread::Builder::new()
         .name("builds-host-samples".into())
         .spawn(move || {
             loop {
-                if let Err(error) = sample_once(&places, &ssh, crate::app_timing::now()) {
-                    crate::output::note(format!("sampling the hosts: {}", error.text()));
+                match sample_once(&places, &ssh, crate::app_timing::now()) {
+                    Ok(samples) => taken(&samples),
+                    Err(error) => {
+                        crate::output::note(format!("sampling the hosts: {}", error.text()))
+                    }
                 }
                 std::thread::sleep(Duration::from_secs(EVERY_SECONDS));
             }

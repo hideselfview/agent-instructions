@@ -1742,7 +1742,7 @@ STATUS, FIXES AND THE DASHBOARD
       every 5 minutes and shows why a run failed, adds a queue item when a new stable Rust release
       is newer than a project's pin, and keeps every checkout's state
       current. The page shows each host's name and
-      cores, load, sccache hit rate over the last hour, memory pressure,
+      cores, load, the share of its cores in use, sccache hit rate over the last hour, memory pressure,
       compressor size, swapping, free space and, for a host that keeps them,
       the iOS simulator devices booted and waited for, in one band with the
       title, side by side while they fit; a Needs attention box, closed until
