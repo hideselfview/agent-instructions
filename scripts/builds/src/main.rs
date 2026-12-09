@@ -82,6 +82,7 @@ mod cargo_run_return;
 mod cargo_run_unit;
 mod cargo_run_usage;
 mod cargo_run_wait;
+mod cargo_token_runner;
 mod cargo_update;
 mod changelog_check;
 mod checkout;

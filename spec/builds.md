@@ -459,6 +459,14 @@ The spec uses these words:
   empty it takes no token and runs the command in its own place. It is the one
   way wrappers, scripts and helper programs take tokens, and it starts before
   anything else of builds does.
+  - On a Mac, `builds cargo test`, `bench` and `run` and
+    `builds cargo nextest run` and `list` pass cargo the `--config` argument
+    `target.'cfg(all())'.runner=["<builds>", "token", "--"]`, so each test
+    process, benchmark and program cargo runs from the code it built holds one
+    token while it runs. Build scripts and procedural macros run as part of a
+    compile and do not go through the runner. cargo refuses a second runner for
+    the target, so builds sets this runner on macOS only, leaving bae's Linux
+    runner alone.
 - Live builds runs under one rule, named by the first line of the file
   `live-rule` beside the lists' folder, or by the default name when the file
   does not exist:

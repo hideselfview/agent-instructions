@@ -1207,6 +1207,10 @@ fn run_here(
         .args(format.added())
         .args(verbosity.added())
         .args(&setup.config)
+        .args(crate::cargo_token_runner::config(
+            subcommand,
+            &crate::this_program()?,
+        ))
         .args(locked_flag(args))
         .args(&setup.linker)
         .args(&args[subcommand.len()..])

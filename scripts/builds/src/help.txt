@@ -634,6 +634,13 @@ With BUILDS_TOKENS unset or empty, `builds token` takes no token and runs the
 command in its own place. It starts before anything else of builds does, since
 wrappers start it for each compile.
 
+`builds cargo test`, `bench` and `run`, and `builds cargo nextest run` and
+`list`, on a Mac, give cargo the target runner `builds token --` (a --config
+argument, so no repo changes). Each test process, benchmark and program that
+cargo runs from the code it built then holds one token while it runs. Build
+scripts and procedural macros, which run as part of a compile, do not go
+through the runner.
+
 
 RUNNING OTHER HEAVY COMMANDS
 
