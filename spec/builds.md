@@ -462,15 +462,17 @@ The spec uses these words:
 - Live builds runs under one rule, named by the first line of the file
   `live-rule` beside the lists' folder, or by the default name when the file
   does not exist:
-  `apps-local+cargo-m1+devices-2+never-shut+idle-2048m+checkouts-mac-2+checkouts-ios-2+checkouts-android-2+mem-50+job-max-4g`.
+  `apps-local+cargo-m1+devices-2+device-wait-63s+device-idle-630s+never-shut+idle-2048m+checkouts-mac-2+checkouts-ios-2+checkouts-android-2+mem-50+job-max-4g`.
   The replay (below) takes the same words, so a rule that a replay ranks first
   goes live by changing that one line. Each operation, such as taking an app
   checkout, booking a step or a simulator round, reads the file when its ask
   starts, and a job keeps the rule its ask read while it waits; an edit applies
   to the next ask. A word sets one setting: where app builds run (`apps-local`,
   `apps-anywhere`) and where a cargo run prefers (`cargo-m1`, `cargo-anywhere`);
-  how many of this Mac's simulator devices stay booted (`devices-N`); whether an
-  idle device shuts down for a waiting job's memory (`never-shut`,
+  the most simulator devices a host keeps booted (`devices-N`), how long the
+  device line waits in total before a second boots (`device-wait-<N>s`), and how
+  long a second device idles before it shuts down (`device-idle-<N>s`); whether
+  an idle device shuts down for a waiting job's memory (`never-shut`,
   `shut-for-memory`); what a booted device that no job runs in books
   (`idle-<N>m`, in MiB, or `idle-measured`); how many app checkouts a lane of a
   platform has (`checkouts-<platform>-N`); what share of the memory a job, a
@@ -651,38 +653,46 @@ The spec uses these words:
 - A step leaves the devices it booted booted, and its Gradle daemon and Kotlin
   daemon running. The next step that leases a booted device skips the boot, and
   a step leases a booted device before any other. Each round, the builds daemon
-  keeps a warm device or daemon up while an app build that runs or waits in a
-  lane's queue will use it, and stops it once none will, with no idle timer; the
-  exception is this Mac's simulator devices, below. A build of an iOS lane that
-  runs test classes or shots will use a device, and a build of the android lane
-  will use the Gradle and Kotlin daemons, on the host of the checkout it holds
-  or, while it waits, on each host of a checkout it may take. On each host other
-  than this Mac that keeps simulator devices, the daemon keeps as many booted
-  devices as builds will use one there, or as simulator steps wait for the host
-  when more do, counting the devices runs lease, and stops the rest; it stops
-  the daemons when no build will use them and no step holds or waits for them.
-  On those hosts no other job's need for memory shuts one down. This Mac keeps
-  its simulator devices booted: the daemon never shuts one down on host local
-  for being idle, and still reads them each round and logs each change. Under
-  the live rule (`devices-2`, `never-shut`) the daemon boots builds-1 and
-  builds-2 at its start and each device it finds shut down at a later round, and
-  no device shuts down for a job that waits for memory; the job waits. Under a
-  rule with `shut-for-memory`, a device there shuts down only for a job that
-  waits for memory. When a waiting job has the cores it needs on this Mac and
-  its things are free, but not the memory, and it would fit if the booted
-  devices that no job runs in were shut down, builds first lets each waiting
-  simulator step that can start on such a device start there, ahead of the job
-  in line. Only when none can does builds shut down, for the job, the device
-  that no run has used for longest, writing why to the simulator log, and the
-  job then looks again. builds shuts down no device for a job that would not fit
-  even if those devices freed what the rule books for each: all the memory their
-  processes use, or the fixed share of a rule that books one. A device that
-  shuts down frees only what macOS counts it using, its compressed memory at its
-  compressed size, so a job may still lack room after one shuts down, and then
-  the next one shuts down. When the daemon cannot shut one down, the dashboard's
-  top bar names the host and shows the error until a later round succeeds. When
-  it cannot read the hosts or the lanes' builds, it shuts nothing down, and the
-  top bar shows that error for every host until a later round reads them.
+  keeps the Gradle and Kotlin daemons up while an app build that runs or waits
+  in a lane's queue will use them, on the host of the checkout it holds or,
+  while it waits, on each host of a checkout it may take, and stops them once no
+  build will use them and no step holds or waits for them, with no idle timer.
+- Each host that keeps simulator devices keeps one of builds' devices booted:
+  the daemon boots the lowest numbered one when it finds none booted and no run
+  leases one, and it never shuts down the last booted device for being idle. A
+  host that keeps none has the daemon shut down each device that no job holds.
+  Each host has a device line: the steps that wait for a device there, each with
+  how long it has waited. When the waits of the line add up to the rule's
+  threshold (`device-wait-<N>s`, 63 seconds under the live rule) and fewer
+  devices than the rule's maximum (`devices-N`, 2 under the live rule) are
+  booted or leased, the next step that leases a shut down device boots it, and
+  until then a step waits for a booted device. The line's total grows with each
+  step that waits, so several waiting steps boot a second device sooner than one
+  does, and a line with no step counts zero. The threshold is what a boot costs
+  the host: on this Mac a device took 20.5 seconds to become ready and burned
+  593 CPU-seconds in its first 2 minutes across 14 cores, 20.5 + 593 / 14, or 63
+  seconds, which the waiting steps must lose in total before a boot pays. The
+  daemon shuts down a device past the first that no run has leased for the
+  rule's idle time (`device-idle-<N>s`, 630 seconds under the live rule, 10
+  times the threshold), writing why to the simulator log, and shuts down no
+  device when it is the last one booted. No job's need for memory shuts a device
+  down under the live rule (`never-shut`). Under a rule with `shut-for-memory`,
+  a device on this Mac shuts down only for a job that waits for memory. When a
+  waiting job has the cores it needs on this Mac and its things are free, but
+  not the memory, and it would fit if the booted devices that no job runs in
+  were shut down, builds first lets each waiting simulator step that can start
+  on such a device start there, ahead of the job in line. Only when none can
+  does builds shut down, for the job, the device that no run has used for
+  longest, writing why to the simulator log, and the job then looks again.
+  builds shuts down no device for a job that would not fit even if those devices
+  freed what the rule books for each: all the memory their processes use, or the
+  fixed share of a rule that books one. A device that shuts down frees only what
+  macOS counts it using, its compressed memory at its compressed size, so a job
+  may still lack room after one shuts down, and then the next one shuts down.
+  When the daemon cannot shut one down, the dashboard's top bar names the host
+  and shows the error until a later round succeeds. When it cannot read the
+  hosts or the lanes' builds, it shuts nothing down, and the top bar shows that
+  error for every host until a later round reads them.
 - builds logs every create, boot, shutdown and delete of its simulator devices
   on each host, with what asked for it: builds, with the job and the reason, or
   another process. Another process, such as xcodebuild, which shuts a device

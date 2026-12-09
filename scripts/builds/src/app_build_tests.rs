@@ -2994,45 +2994,6 @@ fn a_lanes_process_names_its_repo_and_commit() {
     );
 }
 
-/// A lane's process runs picks when its command line names test classes or
-/// shots; other commands are no lane's.
-#[test]
-fn a_lanes_process_says_whether_it_runs_picks() {
-    let argv = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
-    let lane = [
-        "builds",
-        "app-build",
-        "bae",
-        "--lane",
-        "ios",
-        "abc123",
-        "--built-ref",
-        "work",
-    ];
-    assert_eq!(read(lane_runs_picks(&argv(&lane))), Some(Ok(false)));
-    assert_eq!(
-        read(lane_runs_picks(&argv(
-            &[&lane[..], &["--shots", "ios", "ios.welcome."]].concat()
-        ))),
-        Some(Ok(true))
-    );
-    assert_eq!(
-        read(lane_runs_picks(&argv(
-            &[&lane[..], &["--test", "ios", "WelcomeTests"]].concat()
-        ))),
-        Some(Ok(true))
-    );
-    assert_eq!(
-        read(lane_runs_picks(&argv(&[
-            "builds",
-            "app-build",
-            "bae",
-            "work"
-        ]))),
-        None
-    );
-}
-
 #[test]
 fn a_shots_run_of_a_lane_that_built_no_app_captures_none() {
     let scratch = crate::testing::Scratch::new("shots-no-capture");

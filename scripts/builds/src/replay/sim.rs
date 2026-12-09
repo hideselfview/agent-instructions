@@ -347,7 +347,7 @@ pub fn run(hosts: &[Host], jobs: &[Job], rule: Rule) -> Result<Replay> {
             .iter()
             .filter(|host| host.memory.keeps_simulators && host.capacity.host == crate::host::LOCAL)
             .map(|host| {
-                let devices = (1..=rule.devices_booted)
+                let devices = (1..=1)
                     .map(|number| Device {
                         name: crate::simulator::device_name(number),
                         booted: true,
@@ -631,6 +631,7 @@ impl Sim<'_> {
                         memory,
                         (self.devices_now(host), 0, 0),
                         self.rule,
+                        nanos(self.now),
                     )
                 })
                 .collect();

@@ -14,7 +14,7 @@
 //! time says when a run last used the device (`idle_since`).
 
 use std::path::PathBuf;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use crate::fail;
 use crate::fail::{Context, Result};
@@ -130,28 +130,17 @@ pub fn holder(places: &Places, host: &str, device: &str) -> Result<Option<String
     .holder()
 }
 
-/// The devices of <warm>, the booted devices no run leases in the order the
-/// stop keeps them, that the stop shuts down: those past the ones the
-/// <wanted> builds and steps will use, which the <leased> booted devices
-/// runs lease now serve first.
-fn to_stop(warm: &[String], leased: usize, wanted: usize) -> Vec<&str> {
-    warm.iter()
-        .skip(wanted.saturating_sub(leased))
-        .map(String::as_str)
-        .collect()
-}
-
 /// Compares <host>'s simulator devices with the states builds last saw of
 /// them, which writes each change that another process made to the host's
-/// simulator log (simulator_log.rs), and then stops what <host> keeps warm
-/// that no build will use, reaching it with <ssh>: the booted devices of
-/// builds past as many as <demand> counts builds that will use one there,
-/// or as simulator steps wait for the host when more do, and the Gradle and
-/// Kotlin daemons of builds when no build will use them (lane_demand.rs).
-/// The stop holds the devices and the daemons in the host's record while it
-/// acts (reservations.rs `hold_free`), which leaves the daemons while a step
-/// uses or waits for them. The stop of the devices and the stop of the
-/// daemons each run whether the other fails, and the errors of both return.
+/// simulator log (simulator_log.rs), and then keeps what <host> keeps warm to
+/// what <rule> says, reaching it with <ssh>: one booted device of builds
+/// always, a second one only while it is in use or has not idled for the
+/// rule's time (device_line.rs), and the Gradle and Kotlin daemons of builds
+/// only when a build will use them (lane_demand.rs). The stop holds the
+/// devices and the daemons in the host's record while it acts
+/// (reservations.rs `hold_free`), which leaves the daemons while a step uses
+/// or waits for them. The stop of the devices and the stop of the daemons
+/// each run whether the other fails, and the errors of both return.
 pub fn stop_unused(
     places: &Places,
     ssh: &crate::host::Ssh,
@@ -161,34 +150,14 @@ pub fn stop_unused(
     let mut run = |script: &str, what: &str| {
         crate::host::output_at(ssh, host, script, what).map_err(crate::fail::Fail::Message)
     };
-    let kept = if stops_idle_devices(&host.name) {
-        0
-    } else {
-        rule.devices_booted
-    };
-    let devices = stop_unused_devices(
-        places,
-        &host.name,
-        (demand.devices, kept),
-        stops_idle_devices(&host.name),
-        &mut run,
-    );
+    let keeps = crate::host::keeps_simulators(places, &host.name)?;
+    let devices = keep_devices(places, &host.name, (keeps, rule), &mut run);
     let daemons = if demand.gradle {
         Ok(())
     } else {
         stop_unused_daemons(places, &host.name, &mut run)
     };
     fail::both(devices, daemons)
-}
-
-/// Whether the stop shuts down the idle devices of <host>: every host's but
-/// this Mac's. This Mac keeps its devices booted, and shuts one down only for
-/// a waiting job's memory when the rule says so (reservations.rs
-/// `HostNow::devices_to_shut_down`), so no count or idle rule decides there;
-/// the round still reads its devices, logs each change, and boots the first
-/// `Rule::devices_booted` of them it finds shut down (`boot_shut_down`).
-pub fn stops_idle_devices(host: &str) -> bool {
-    host != crate::host::LOCAL
 }
 
 /// Shuts down the idle device that a waiting job has builds shut down to
@@ -234,72 +203,19 @@ fn stop_unused_daemons(
     }
 }
 
-/// Boots the first <kept> devices of <host> among <devices> (`builds-1` on)
-/// that are shut down, as the round finds them (at the daemon's start, and
-/// whenever another process shuts one down), so this Mac keeps them booted. A
-/// device a run leases is left to that run, which boots it when it finds it
-/// shut down. With none shut down it holds nothing: each hold changes the
-/// ledger, which wakes every job that waits.
-fn boot_shut_down(
+/// Keeps <host>'s simulator devices to <rule>, with <run> as for
+/// `simulator::ready`, when <keeps> says the host keeps simulator devices; a
+/// host that keeps none has every device that no run leases shut down. It
+/// reads the host's devices and logs each change. With none of builds' devices booted it boots the first (`boot_first`);
+/// with two or more booted it shuts down those that no run has used for the
+/// rule's idle time (`shut_down_unused`). With one booted it holds nothing:
+/// each hold changes the ledger, which wakes every job that waits.
+fn keep_devices(
     places: &Places,
     host: &str,
-    (devices, kept): (&[crate::simulator::Device], usize),
-    run: &mut dyn FnMut(&str, &str) -> Result<String>,
-    log: &crate::simulator_log::Log,
-) -> Result<()> {
-    let shut: Vec<&crate::simulator::Device> = devices
-        .iter()
-        .filter(|device| {
-            !device.booted
-                && crate::simulator::device_number(&device.name)
-                    .is_some_and(|number| number <= kept)
-        })
-        .collect();
-    if shut.is_empty() {
-        return Ok(());
-    }
-    let names: Vec<String> = shut.iter().map(|device| device.name.clone()).collect();
-    let what = "the builds daemon's boot of shut down simulator devices";
-    let upkeep = crate::reservations::hold_free(places, host, what, &names, false)?;
-    let free: Vec<String> = upkeep
-        .hold
-        .devices()
-        .iter()
-        .map(|lease| lease.device())
-        .collect();
-    let mut failures = Vec::new();
-    for device in shut.iter().filter(|device| free.contains(&device.name)) {
-        if let Err(error) = crate::simulator::boot(
-            run,
-            log,
-            &device.name,
-            &device.udid,
-            "the rule keeps it booted, and the builds daemon found it shut down",
-        ) {
-            failures.push(error.text());
-        }
-    }
-    if failures.is_empty() {
-        Ok(())
-    } else {
-        fail!("{}", failures.join("; "))
-    }
-}
-
-/// The simulator devices' part of `stop_unused`, where <wanted> builds will
-/// use a device on <host>. It reads the host's devices and logs each change
-/// whether or not <stopping> is set, and shuts devices down only when it is.
-/// With no more of builds' devices booted than <wanted>, it shuts none down
-/// (`to_stop`), so it holds nothing: each hold changes the ledger, which
-/// wakes every job that waits.
-fn stop_unused_devices(
-    places: &Places,
-    host: &str,
-    (wanted, kept): (usize, usize),
-    stopping: bool,
+    (keeps, rule): (bool, &crate::reservations::Rule),
     mut run: &mut dyn FnMut(&str, &str) -> Result<String>,
 ) -> Result<()> {
-    let what = "the builds daemon's stop of unused simulator devices";
     let log = crate::simulator_log::Log::new(places, host, "the builds daemon");
     let builds_devices: Vec<crate::simulator::Device> =
         match crate::simulator::read_devices_if_any(&mut run, &log)? {
@@ -309,16 +225,103 @@ fn stop_unused_devices(
                 .collect(),
             None => Vec::new(),
         };
-    if !stopping {
-        return boot_shut_down(places, host, (&builds_devices, kept), &mut run, &log);
+    let booted = builds_devices.iter().filter(|device| device.booted).count();
+    if !keeps {
+        return shut_down_unused(
+            places,
+            host,
+            (&builds_devices, booted),
+            (0, Duration::ZERO),
+            &mut run,
+            &log,
+        );
     }
-    if builds_devices.iter().filter(|device| device.booted).count() <= wanted {
+    match booted {
+        0 => boot_first(places, host, &builds_devices, &mut run, &log),
+        1 => Ok(()),
+        _ => shut_down_unused(
+            places,
+            host,
+            (&builds_devices, booted),
+            (1, rule.device_idle),
+            &mut run,
+            &log,
+        ),
+    }
+}
+
+/// Boots the lowest numbered of <devices>, all shut down, on <host>, so the
+/// host keeps one booted. When a run leases a device it boots it itself, so
+/// the round boots none while one is leased or reserved.
+fn boot_first(
+    places: &Places,
+    host: &str,
+    devices: &[crate::simulator::Device],
+    run: &mut dyn FnMut(&str, &str) -> Result<String>,
+    log: &crate::simulator_log::Log,
+) -> Result<()> {
+    let Some(first) = devices
+        .iter()
+        .min_by_key(|device| crate::simulator::device_number(&device.name))
+    else {
+        return Ok(());
+    };
+    let names: Vec<String> = devices.iter().map(|device| device.name.clone()).collect();
+    let what = "the builds daemon's boot of a shut down simulator device";
+    let upkeep = crate::reservations::hold_free(places, host, what, &names, false)?;
+    if !upkeep.left.is_empty() {
         return Ok(());
     }
-    let names: Vec<String> = builds_devices
-        .into_iter()
-        .map(|device| device.name)
+    crate::simulator::boot(
+        run,
+        log,
+        &first.name,
+        &first.udid,
+        "the host keeps one device booted, and the builds daemon found none",
+    )
+}
+
+/// Shuts down the devices of <devices>, <booted> of them booted, that no run
+/// has used for the rule's idle time and that no run leases, so that one stays
+/// booted (device_line.rs `idle_to_shut_down`). It holds nothing while none
+/// is idle, since each hold changes the ledger, which wakes every job that
+/// waits.
+fn shut_down_unused(
+    places: &Places,
+    host: &str,
+    (devices, booted): (&[crate::simulator::Device], usize),
+    (stays, idle_after): (usize, Duration),
+    run: &mut dyn FnMut(&str, &str) -> Result<String>,
+    log: &crate::simulator_log::Log,
+) -> Result<()> {
+    let now = SystemTime::now();
+    let mut idle = Vec::new();
+    for device in devices.iter().filter(|device| device.booted) {
+        let Some(number) = crate::simulator::device_number(&device.name) else {
+            continue;
+        };
+        if holder(places, host, &device.name)?.is_some() {
+            continue;
+        }
+        let since = idle_since(places, host, &device.name)?;
+        idle.push((
+            number,
+            since.map(|at| now.duration_since(at).unwrap_or_default()),
+        ));
+    }
+    let numbers = crate::device_line::idle_to_shut_down(booted, &idle, (stays, idle_after));
+    if numbers.is_empty() {
+        return Ok(());
+    }
+    let chosen: Vec<&crate::simulator::Device> = devices
+        .iter()
+        .filter(|device| {
+            crate::simulator::device_number(&device.name)
+                .is_some_and(|number| numbers.contains(&number))
+        })
         .collect();
+    let names: Vec<String> = chosen.iter().map(|device| device.name.clone()).collect();
+    let what = "the builds daemon's shutdown of idle simulator devices";
     let upkeep = crate::reservations::hold_free(places, host, what, &names, false)?;
     let free: Vec<String> = upkeep
         .hold
@@ -326,34 +329,15 @@ fn stop_unused_devices(
         .iter()
         .map(|lease| lease.device())
         .collect();
-    if free.is_empty() {
-        return Ok(());
-    }
-    let booted = crate::simulator::booted(&mut run, &log)?;
-    let leased = booted
-        .iter()
-        .filter(|device| {
-            crate::simulator::device_number(&device.name).is_some() && !free.contains(&device.name)
-        })
-        .count();
-    let mut warm: Vec<_> = booted
-        .iter()
-        .filter(|device| free.contains(&device.name))
-        .collect();
-    warm.sort_by_key(|device| crate::simulator::device_number(&device.name));
-    let names: Vec<String> = warm.iter().map(|device| device.name.clone()).collect();
-    let wanted = wanted.max(upkeep.device_waiters);
-    let stopping = to_stop(&names, leased, wanted);
-    for device in warm
-        .iter()
-        .filter(|device| stopping.contains(&device.name.as_str()))
-    {
+    for device in chosen.iter().filter(|device| free.contains(&device.name)) {
         crate::simulator::shut_down(
-            &mut run,
-            &log,
+            run,
+            log,
             (&device.name, &device.udid),
             &format!(
-                "no build that runs or waits will use it: {wanted} will use a device on host {host}, and runs lease {leased}"
+                "no run has used it for {} seconds, and {} stay booted on host {host}",
+                idle_after.as_secs(),
+                stays
             ),
         )?;
     }

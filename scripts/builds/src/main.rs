@@ -111,6 +111,7 @@ mod design_render;
 mod design_run;
 mod design_system_artifact;
 mod design_system_assets;
+mod device_line;
 mod discard;
 mod download;
 mod evict;

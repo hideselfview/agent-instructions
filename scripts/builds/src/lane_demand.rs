@@ -1,21 +1,18 @@
 //! What the app builds that run or wait in the lanes' queues will use on
-//! each host. The builds daemon keeps a warm thing, a booted simulator device
-//! or the Gradle and Kotlin daemons, up while such a build will use it, and
-//! stops it once none will (simulator_lock.rs `stop_unused`). A step that
-//! starts leaves the cores that the waiting builds will need when they take a
-//! checkout: the cores the first step of each books, which the build records
-//! when it starts to wait (`queued`, reservations.rs `start_cores`).
+//! each host. The builds daemon keeps the Gradle and Kotlin daemons up while
+//! such a build will use them, and stops them once none will
+//! (simulator_lock.rs `stop_unused`). A step that starts leaves the cores
+//! that the waiting builds will need when they take a checkout: the cores the
+//! first step of each books, which the build records when it starts to wait
+//! (`queued`, reservations.rs `start_cores`).
 //!
 //! A lane's build holds or waits for a ticket in the lane's queue (queue.rs),
-//! and its process's command line says what it runs (app_build.rs
-//! `lane_runs_picks`). A build of a lane that uses the simulator will use a
-//! device when it runs test classes or shots; a build of a lane whose steps
-//! use the Gradle daemons will use them. A build that holds a checkout will
-//! use them on the checkout's host, and a waiting build on each host of the
-//! lane's checkouts it may take. The devices count only on a host other than
-//! this Mac that keeps simulator devices (host.rs `keeps_simulators`): the
-//! daemon never shuts down a device on this Mac or on a host that keeps none,
-//! so no count decides anything there.
+//! and its process's command line says it is a lane's build (app_build.rs
+//! `lane_requested`). A build of a lane whose steps use the Gradle daemons
+//! will use them. A build that holds a checkout will use them on the
+//! checkout's host, and a waiting build on each host of the lane's checkouts
+//! it may take. Simulator devices have no count: how many are booted follows
+//! the jobs that wait for one (device_line.rs).
 
 use std::collections::BTreeMap;
 
@@ -27,8 +24,6 @@ use crate::places::Places;
 /// What the running and waiting builds will use on one host.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Demand {
-    /// How many builds will run a step in one of the host's devices.
-    pub devices: usize,
     /// Whether a build will run a step that uses the host's Gradle daemons.
     pub gradle: bool,
 }
@@ -36,15 +31,12 @@ pub struct Demand {
 /// What a lane's build uses of a host's warm things.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Uses {
-    pub device: bool,
     pub gradle: bool,
 }
 
 /// The demand on each host by name; a host no build will use is absent.
 pub fn read(places: &Places) -> Result<BTreeMap<String, Demand>> {
-    demand_of(&all_builds(places)?, &|host| {
-        crate::host::keeps_simulators(places, host)
-    })
+    Ok(demand_of(&all_builds(places)?))
 }
 
 /// One build in a lane's queue: what it uses and the app checkouts it holds
@@ -101,7 +93,6 @@ pub fn queued_of(builds: &[LaneBuild]) -> BTreeMap<String, Vec<u32>> {
 /// checkouts, each that waits in the lane's queue, and each that waits for
 /// the checkout its agent owns, which takes no ticket (lock.rs `acquire`).
 fn lane_builds(places: &Places, repo: &str, lane: Lane) -> Result<Vec<LaneBuild>> {
-    let platform = crate::app_platform::of(lane);
     let gradle = crate::reservations::Job::of_lane(lane) == crate::reservations::Job::Gradle;
     let queue = crate::queue::Queue::of(places, repo, lane);
     let entries = places.app_checkouts_of(repo, lane)?;
@@ -148,14 +139,11 @@ fn lane_builds(places: &Places, repo: &str, lane: Lane) -> Result<Vec<LaneBuild>
             Ok(None) => continue,
             Err(error) => fail!("{error}"),
         };
-        let Some(picks) = crate::app_build::lane_runs_picks(&argv) else {
+        if crate::app_build::lane_requested(&argv).is_none() {
             continue;
-        };
+        }
         builds.push(LaneBuild {
-            uses: Uses {
-                device: platform.uses_simulator() && picks?,
-                gradle,
-            },
+            uses: Uses { gradle },
             checkouts,
             waits,
         });
@@ -164,35 +152,20 @@ fn lane_builds(places: &Places, repo: &str, lane: Lane) -> Result<Vec<LaneBuild>
 }
 
 /// The demand of <builds> on each host, by name: a build counts once on each
-/// host it may use, where <keeps> says whether a host keeps simulator
-/// devices. A build counts a device only on a host other than this Mac that
-/// keeps them.
-pub fn demand_of(
-    builds: &[LaneBuild],
-    keeps: &dyn Fn(&str) -> Result<bool>,
-) -> Result<BTreeMap<String, Demand>> {
+/// host it may use.
+pub fn demand_of(builds: &[LaneBuild]) -> BTreeMap<String, Demand> {
     let mut demand: BTreeMap<String, Demand> = BTreeMap::new();
-    for build in builds {
-        let mut device_hosts = std::collections::BTreeSet::new();
-        let mut gradle_hosts = std::collections::BTreeSet::new();
-        for entry in &build.checkouts {
-            let host = crate::app_remote::host_of(entry);
-            if build.uses.device && crate::simulator_lock::stops_idle_devices(host) && keeps(host)?
-            {
-                device_hosts.insert(host);
-            }
-            if build.uses.gradle {
-                gradle_hosts.insert(host);
-            }
-        }
-        for host in device_hosts {
-            demand.entry(host.to_string()).or_default().devices += 1;
-        }
-        for host in gradle_hosts {
+    for build in builds.iter().filter(|build| build.uses.gradle) {
+        for host in build
+            .checkouts
+            .iter()
+            .map(|entry| crate::app_remote::host_of(entry))
+            .collect::<std::collections::BTreeSet<_>>()
+        {
             demand.entry(host.to_string()).or_default().gradle = true;
         }
     }
-    Ok(demand)
+    demand
 }
 
 #[cfg(test)]

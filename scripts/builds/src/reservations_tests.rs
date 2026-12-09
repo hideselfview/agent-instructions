@@ -759,6 +759,7 @@ fn now_of<'a>(
             .collect(),
         unseen_memory: 0,
         unseen_devices: 0,
+        device_line: (0, std::time::Duration::ZERO),
         rule: Rule::BASE,
     }
 }
@@ -912,6 +913,11 @@ fn a_job_in_the_simulator_leases_a_booted_device_first() {
     let scratch = Scratch::new("things-device");
     let places = scratch.places();
     let hosts = [capacity("mac", 14)];
+    std::fs::write(
+        places.live_rule_file(),
+        format!("{}+devices-3+device-wait-0s\n", Rule::DEFAULT_NAME),
+    )
+    .unwrap();
     saw(&places, &[("builds-1", false), ("builds-2", true)]);
     let first = take(&places, &in_simulator(&hosts, &roomy));
     let second = take(&places, &in_simulator(&hosts, &roomy));
@@ -927,6 +933,69 @@ fn a_job_in_the_simulator_leases_a_booted_device_first() {
         .map(|held| held.named.devices.clone())
         .collect();
     assert!(named.contains(&vec!["builds-3".to_string()]), "{named:?}");
+}
+
+/// With one device booted and in use, a second job in the simulator waits in
+/// the device line and holds nothing. Once the line's wait reaches the rule's
+/// threshold, with nothing else changing in the ledger, the job's wait ends
+/// and it leases the shut down device, which boots it.
+#[test]
+fn a_second_job_in_the_simulator_boots_a_second_device_after_the_line_waits() {
+    let scratch = Scratch::new("things-device-line");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 14)];
+    std::fs::write(
+        places.live_rule_file(),
+        format!("{}+devices-2+device-wait-1s\n", Rule::DEFAULT_NAME),
+    )
+    .unwrap();
+    saw(&places, &[("builds-1", true), ("builds-2", false)]);
+    let first = take(&places, &in_simulator(&hosts, &roomy));
+    assert_eq!(first.device(), Some("builds-1".to_string()));
+    let (waiter, started) = start_waiting(&places, &hosts, |hosts| Ask {
+        rule: Rule::named(&format!("{}+devices-2+device-wait-1s", Rule::DEFAULT_NAME)).unwrap(),
+        ..in_simulator(hosts, &roomy)
+    });
+    assert!(started.try_recv().is_err(), "the line has not waited long");
+    assert_eq!(read(&places).unwrap().reserved.len(), 1);
+    started.recv().unwrap();
+    assert_eq!(
+        waiter.join().unwrap().device(),
+        Some("builds-2".to_string()),
+        "the first device is still in use"
+    );
+    drop(first);
+}
+
+/// With the rule's maximum of one device, a second job waits for the first
+/// to end however long the line waits.
+#[test]
+fn a_rule_with_one_device_never_boots_a_second() {
+    let scratch = Scratch::new("things-device-one");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 14)];
+    std::fs::write(
+        places.live_rule_file(),
+        format!("{}+devices-1+device-wait-0s\n", Rule::DEFAULT_NAME),
+    )
+    .unwrap();
+    saw(&places, &[("builds-1", true), ("builds-2", false)]);
+    let first = take(&places, &in_simulator(&hosts, &roomy));
+    let (waiter, started) = start_waiting(&places, &hosts, |hosts| Ask {
+        rule: Rule::named(&format!("{}+devices-1+device-wait-0s", Rule::DEFAULT_NAME)).unwrap(),
+        ..in_simulator(hosts, &roomy)
+    });
+    assert!(
+        started
+            .recv_timeout(std::time::Duration::from_millis(500))
+            .is_err()
+    );
+    drop(first);
+    started.recv().unwrap();
+    assert_eq!(
+        waiter.join().unwrap().device(),
+        Some("builds-1".to_string())
+    );
 }
 
 /// The memory that running devices book limits how many run at once: a
@@ -1126,7 +1195,6 @@ fn the_stop_of_idle_things_holds_what_no_job_holds() {
         upkeep.left,
         [("builds-1".to_string(), Left::Reserved("a test".to_string()))]
     );
-    assert_eq!(upkeep.device_waiters, 0);
     let stop = upkeep.hold;
     assert_eq!(
         stop.devices()
@@ -1614,6 +1682,7 @@ fn this_mac_with_two_idle_devices<'a>(host: &'a Capacity, ledger: &'a Ledger) ->
         devices: vec![device("builds-1", at(200)), device("builds-2", at(100))],
         unseen_memory: 0,
         unseen_devices: 0,
+        device_line: (0, std::time::Duration::ZERO),
         rule: Rule::BASE,
     }
 }
@@ -2559,5 +2628,5 @@ fn an_idle_devices_fixed_share_books_as_it_is_under_mem() {
     assert_eq!(rule.idle_device, IdleDevice::Fixed(2 * GB));
     let base = Rule::named(Rule::DEFAULT_NAME).unwrap();
     assert_eq!(base.idle_device, IdleDevice::Fixed(2 * GB));
-    assert_eq!(base.devices_booted, 2);
+    assert_eq!(base.devices_max, 2);
 }

@@ -122,7 +122,7 @@ fn live_is_the_rule_the_live_rule_file_names() {
     let places = scratch.places();
     let live = rule_named(&places, "live").unwrap();
     assert!(live.apps_on_this_mac && live.cargo_off_this_mac);
-    assert_eq!(live.devices_booted, 2);
+    assert_eq!(live.devices_max, 2);
     assert!(!live.shuts_idle_devices);
     assert_eq!(live.idle_device, IdleDevice::Fixed(2048 << 20));
     let before = rule_named(&places, "before-2026-12-08").unwrap();
