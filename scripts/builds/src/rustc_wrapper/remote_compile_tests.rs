@@ -159,6 +159,36 @@ fn a_compile_reads_its_folder_its_dep_info_and_its_dependencies_metadata() {
     assert_eq!(found, expected);
 }
 
+/// A dependency that cargo built with no metadata file, as a crate whose types
+/// include a cdylib, gives its rlib; one with a metadata file gives that
+/// alone.
+#[test]
+fn a_dependency_with_no_metadata_file_gives_its_rlib() {
+    let scratch = Scratch::new("remote-compile-rlib");
+    let (piped, whole) = (scratch.dir.join("piped"), scratch.dir.join("whole"));
+    for (dir, names) in [
+        (&piped, &["libp-1.rmeta", "libp-1.rlib", "p-1.d"][..]),
+        (&whole, &["libw-2.rlib", "libw-2.dylib", "libw-2.a"][..]),
+    ] {
+        std::fs::create_dir_all(dir).unwrap();
+        for name in names {
+            std::fs::write(dir.join(name), "").unwrap();
+        }
+    }
+    let mut found = Vec::new();
+    libraries_in(&piped, &mut found).unwrap();
+    libraries_in(&whole, &mut found).unwrap();
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            piped.join("libp-1.rmeta"),
+            whole.join("libw-2.dylib"),
+            whole.join("libw-2.rlib")
+        ]
+    );
+}
+
 /// A compile whose dependencies' libraries share its output folder, as in
 /// cargo's layout of one `deps` folder, reads libraries builds cannot tell,
 /// and it stays.

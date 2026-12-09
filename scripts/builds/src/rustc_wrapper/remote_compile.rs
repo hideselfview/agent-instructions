@@ -21,8 +21,10 @@
 //! crate's folder, the sources and other files the dep-info of its last
 //! compile names, its build script's output folder, and its dependencies'
 //! metadata and procedural macros, each in the dependency's own output folder:
-//! a library's compile reads no dependency's rlib, as cargo's pipelined build
-//! starts it once its dependencies' metadata exists. A compile whose
+//! a library's compile reads a dependency's rlib only when cargo built it with
+//! no metadata file, as for a crate whose types include a `cdylib`, since
+//! cargo's pipelined build starts the compile once the others' metadata
+//! exists. A compile whose
 //! last compile left no dep-info, which would name the files it reads outside
 //! its folder, stays here, and so does one whose dependencies' libraries
 //! share its output folder, as in cargo's older layout of one `deps` folder.
@@ -346,18 +348,25 @@ fn all_files(
 
 /// Adds to <found> the files in <folder>, a dependency's own output folder
 /// (cargo's build-dir layout), that rustc reads for a library's compile: the
-/// dependency's metadata (`.rmeta`), or the procedural macro it loads
-/// (`.dylib`). It reads no `.rlib`, which only a link reads.
+/// dependency's metadata (`.rmeta`), else its `.rlib`, which holds the
+/// metadata of a crate that cargo built with no metadata file, and the
+/// procedural macro it loads (`.dylib`).
 fn libraries_in(folder: &Path, found: &mut Vec<PathBuf>) -> Result<()> {
+    let mut files = Vec::new();
     for entry in std::fs::read_dir(folder).context(|| format!("reading {}", folder.display()))? {
-        let path = entry
-            .context(|| format!("reading {}", folder.display()))?
-            .path();
-        if path
-            .extension()
-            .is_some_and(|extension| ["rmeta", "dylib"].iter().any(|kind| extension == *kind))
-        {
-            found.push(path);
+        files.push(
+            entry
+                .context(|| format!("reading {}", folder.display()))?
+                .path(),
+        );
+    }
+    let has = |path: &Path, kind: &str| path.extension().is_some_and(|extension| extension == kind);
+    for path in &files {
+        let read = has(path, "rmeta")
+            || has(path, "dylib")
+            || (has(path, "rlib") && !files.contains(&path.with_extension("rmeta")));
+        if read {
+            found.push(path.clone());
         }
     }
     Ok(())
