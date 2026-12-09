@@ -71,6 +71,7 @@ fn held_in(scratch: &Scratch) -> AppJob {
             joined_at: crate::app_timing::now(),
             worktree: None,
             person: false,
+            gradle: false,
         },
         app_place::Takes {
             allowed: app_place::Where::Anywhere,
@@ -192,6 +193,7 @@ fn steps_stop_at_the_first_failure() {
         ci_only: false,
         simulator: None,
         tests: None,
+        tool: crate::app_config::Tool::Script,
     };
     let steps = [
         step("a", &["touch", "a"]),
@@ -318,6 +320,7 @@ fn a_stored_step_with_kept_outputs_reserves_nothing_and_a_step_without_is_admitt
         ci_only: false,
         simulator: None,
         tests: None,
+        tool: crate::app_config::Tool::Script,
     };
     let mut runner = KeptOutputs {
         shots: any_store(&scratch),
@@ -421,6 +424,7 @@ fn a_step_in_the_simulator_on_another_mac_copies_its_checkout_before_it_leases_a
         ci_only: false,
         simulator: Some("iPhone".to_string()),
         tests: None,
+        tool: crate::app_config::Tool::Script,
     };
     let mut runner = OnThisMac {
         shots: any_store(&scratch),
@@ -447,6 +451,7 @@ fn a_build_whose_steps_all_have_kept_outputs_prepares_nothing() {
         ci_only: false,
         simulator: None,
         tests: None,
+        tool: crate::app_config::Tool::Script,
     };
     let mut runner = KeptOutputs {
         shots: any_store(&scratch),
@@ -479,6 +484,7 @@ fn a_step_that_fails_after_xcodebuild_said_it_cannot_start_is_the_hosts_failure(
         ci_only: false,
         simulator: None,
         tests: None,
+        tool: crate::app_config::Tool::Script,
     };
     let broken = step(format!("echo building; echo \"{said}\" >&2; exit 70"));
     assert_eq!(
@@ -558,6 +564,7 @@ fn a_step_past_its_limit_is_killed_with_what_it_started_and_fails_the_build() {
         ci_only: false,
         simulator: None,
         tests: None,
+        tool: crate::app_config::Tool::Script,
     };
     let after = Step {
         name: "after".to_string(),
@@ -570,6 +577,7 @@ fn a_step_past_its_limit_is_killed_with_what_it_started_and_fails_the_build() {
         ci_only: false,
         simulator: None,
         tests: None,
+        tool: crate::app_config::Tool::Script,
     };
     let started = std::time::Instant::now();
     let Err(Fail::Message(message)) = run_steps(
@@ -1477,6 +1485,7 @@ fn fake(name: &str, command: &[&str], limit: Option<Duration>) -> Step {
         ci_only: false,
         simulator: None,
         tests: None,
+        tool: crate::app_config::Tool::Script,
     }
 }
 
@@ -2545,6 +2554,7 @@ fn a_prefix_that_starts_no_shot_declared_at_the_merge_base_compares_with_no_run(
         ci_only: false,
         simulator: None,
         tests: None,
+        tool: crate::app_config::Tool::Script,
     };
     let command = store.local_command(&step);
     let at = command.iter().position(|word| word == "--empty-before");
@@ -3385,4 +3395,32 @@ fn a_stored_step_kept_here_stays() {
     let mut config = stored_and_not();
     config.steps[0].place = app_place::Where::Here;
     assert_eq!(movable(&config.steps[0]), None);
+}
+
+/// The android lane's steps as bae declares them: a bridge that runs cargo
+/// and a compile that runs Gradle.
+fn android_tools() -> Config {
+    parse_config(
+        "step android android-bridge ./bae-bridge/build-android.sh\nstep android android ./bae-android/compile-all.sh\nruns cargo android-bridge\nruns gradle android\n",
+    )
+    .unwrap()
+}
+
+/// A step that runs cargo asks for no Gradle daemons, whatever its lane, and
+/// is a cargo job.
+#[test]
+fn a_cargo_step_of_the_android_lane_asks_for_no_gradle_daemons() {
+    let config = android_tools();
+    let ask = ask_of(&config.steps[0]);
+    assert!(!ask.things.gradle);
+    assert_eq!(ask.job, crate::reservations::Job::Cargo);
+}
+
+/// A step that runs Gradle asks for its Mac's Gradle daemons.
+#[test]
+fn a_gradle_step_asks_for_the_gradle_daemons() {
+    let config = android_tools();
+    let ask = ask_of(&config.steps[1]);
+    assert!(ask.things.gradle);
+    assert_eq!(ask.job, crate::reservations::Job::Gradle);
 }

@@ -948,6 +948,13 @@ A repo's `.app-build` at its root says what its app builds run, one line each:
                     products folder)
   here <step>...    steps that never run on another host (bae's signed macos
                     step)
+  runs <tool> <step | test line | shots:<lane>>...
+                    the build tool each named step, test line or shots line
+                    runs: cargo, xcodebuild, gradle or script. A step waits
+                    only for what its tool uses: a gradle step for its Mac's
+                    Gradle daemons, and no other step for them. A step that
+                    no runs line names runs a script (bae: runs cargo
+                    android-bridge)
   opens-windows <lane>[:<name>]...
                     the test lines whose runs open windows (bae's mac:ui)
   ci-only <step>... steps that only CI runs, such as a whole test suite
@@ -1369,8 +1376,8 @@ builds keeps one record on this Mac for each host, of the things on it that
 one job at a time holds: each of its simulator devices by name, its Gradle
 daemons and its windows, and of who holds each. A job asks the record once
 for the things it uses (a simulator device for a simulator or shots step
-whatever the number of its scenes, the Gradle daemons for a step of the
-android lane, the windows for a step that opens them, and the windows alone
+whatever the number of its scenes, the Gradle daemons for a step that runs
+Gradle (a `runs gradle` line), the windows for a step that opens them, and the windows alone
 for `builds remote run` on a Mac). It gets all of them at once on one host, or
 waits holding none of them, and holds them until its last process exits. A job
 that uses none of them gets its place at once, unless builds is paused. Two

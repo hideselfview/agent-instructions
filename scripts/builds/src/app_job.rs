@@ -51,6 +51,9 @@ pub struct AppJob {
     /// Whether this build is the person's (`--person`, `build-app`): its
     /// steps stand first in line and run while builds is paused.
     pub person: bool,
+    /// Whether one of the build's steps runs Gradle (app_jobs.rs
+    /// `Running::gradle`).
+    gradle: bool,
     record: crate::app_jobs::Recorded,
 }
 
@@ -65,6 +68,8 @@ pub struct For<'a> {
     pub joined_at: i64,
     pub worktree: Option<String>,
     pub person: bool,
+    /// Whether one of the build's steps runs Gradle.
+    pub gradle: bool,
 }
 
 /// The name of the tree in the folder <folder> on <host>, as an app build's
@@ -90,6 +95,7 @@ impl AppJob {
                 host: of.host.name.clone(),
                 tree: tree.clone(),
                 worktree: of.worktree.clone(),
+                gradle: of.gradle,
                 step: None,
             },
         )?;
@@ -106,6 +112,7 @@ impl AppJob {
             joined_at: of.joined_at,
             worktree: of.worktree,
             person: of.person,
+            gradle: of.gradle,
             record,
         })
     }
@@ -125,6 +132,7 @@ impl AppJob {
                 joined_at: self.joined_at,
                 worktree: self.worktree.clone(),
                 person: self.person,
+                gradle: self.gradle,
             },
             self.takes.clone(),
         )

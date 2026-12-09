@@ -118,7 +118,9 @@ const SAY_EVERY_SECONDS: i64 = 60;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Job {
     Cargo,
-    /// Any other command an agent runs through `builds run` (adhoc_run.rs).
+    /// Any other command: one an agent runs through `builds run`
+    /// (adhoc_run.rs), or an app build's step that runs a script of no build
+    /// tool (app_config.rs `Tool::Script`).
     Run,
     Xcodebuild,
     Gradle,
@@ -126,16 +128,6 @@ pub enum Job {
 }
 
 impl Job {
-    /// The job of the largest step of an app build in <lane>: Gradle for the
-    /// android lane, xcodebuild for any other.
-    pub fn of_lane(lane: crate::lane::Lane) -> Job {
-        if lane == crate::lane::Lane::ANDROID {
-            Job::Gradle
-        } else {
-            Job::Xcodebuild
-        }
-    }
-
     fn word(self) -> &'static str {
         match self {
             Job::Cargo => "cargo",

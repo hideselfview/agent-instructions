@@ -10,6 +10,7 @@ fn running(lane: Lane, host: &str) -> Running {
         tree: "side-1".to_string(),
         worktree: None,
         step: None,
+        gradle: lane == Lane::ANDROID,
     }
 }
 

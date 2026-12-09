@@ -614,6 +614,7 @@ fn lane_steps_with(
             ci_only: false,
             // A run that reads its shots from the picture folder runs no app.
             simulator: simulator.filter(|_| !reads_pictures).map(str::to_string),
+            tool: run.picker.tool,
             tests: match kind {
                 PickKind::Class => Some(TestRun {
                     limits: run.picker.limits.clone(),
@@ -705,6 +706,7 @@ fn capture_step(
         ci_only: false,
         simulator: simulator.map(str::to_string),
         tests: None,
+        tool: picker.tool,
     })
 }
 
@@ -1143,11 +1145,11 @@ fn kind_of(step: &Step) -> StepKind {
     }
 }
 
-/// The things of its host that <step>, of <kind>, uses.
-fn things_of(step: &Step, kind: StepKind) -> crate::reservations::Things {
+/// The things of its host that <step> uses.
+fn things_of(step: &Step) -> crate::reservations::Things {
     crate::reservations::Things {
         simulator: step.simulator.is_some(),
-        gradle: uses_gradle(step, kind),
+        gradle: uses_gradle(step),
         window: step.window,
     }
 }
@@ -1155,23 +1157,20 @@ fn things_of(step: &Step, kind: StepKind) -> crate::reservations::Things {
 /// How <step> asks its host's record for what it needs (app_place.rs
 /// `StepAsk`).
 pub(crate) fn ask_of(step: &Step) -> app_place::StepAsk<'_> {
-    let kind = kind_of(step);
     app_place::StepAsk {
         step: &step.name,
-        job: job_of(step, kind),
-        things: things_of(step, kind),
+        job: job_of(step),
+        things: things_of(step),
     }
 }
 
-/// The job a step is: a step in the simulator or one that takes shots is a
-/// simulator job, one of the android lane is Gradle's, and any other is
-/// xcodebuild's.
-fn job_of(step: &Step, kind: StepKind) -> crate::reservations::Job {
-    use crate::reservations::Job;
-    if step.simulator.is_some() || kind == StepKind::Shots {
-        Job::Simulator
+/// The job a step is: a step in the simulator is a simulator job, and any
+/// other is the job of the build tool it runs (app_config.rs `Tool`).
+fn job_of(step: &Step) -> crate::reservations::Job {
+    if step.simulator.is_some() {
+        crate::reservations::Job::Simulator
     } else {
-        Job::of_lane(step.lane)
+        step.tool.job()
     }
 }
 
@@ -1198,10 +1197,10 @@ fn step_variables(
         .collect()
 }
 
-/// Whether <step> of <kind> uses the Gradle daemons, which it holds the
-/// host's Gradle lock for while it runs.
-fn uses_gradle(step: &Step, kind: StepKind) -> bool {
-    job_of(step, kind) == crate::reservations::Job::Gradle
+/// Whether <step> uses the Gradle daemons, which it holds the host's Gradle
+/// lock for while it runs: a step that runs Gradle, and no other.
+fn uses_gradle(step: &Step) -> bool {
+    step.tool == crate::app_config::Tool::Gradle
 }
 
 /// Makes this Mac's simulator device <device> of <device_type>, whose data
@@ -1501,7 +1500,7 @@ impl StepRunner for LocalSteps<'_> {
             keep,
             self.xcode_settings,
             &{
-                let mut variables = step_variables(reservation, simulator, uses_gradle(step, kind));
+                let mut variables = step_variables(reservation, simulator, uses_gradle(step));
                 variables.extend(tokens.variables());
                 if self.prepared {
                     variables.push((
@@ -2382,11 +2381,7 @@ fn run_remote_step(
             ]
         })
         .unwrap_or_default();
-    variables.extend(step_variables(
-        reservation,
-        simulator,
-        uses_gradle(step, kind),
-    ));
+    variables.extend(step_variables(reservation, simulator, uses_gradle(step)));
     let held = reservation.niced(with_variables(
         crate::token_pool_job::joined_there(job.0, job.1, None, held),
         &variables,
@@ -3797,6 +3792,7 @@ fn build_lane(
                 joined_at,
                 worktree: worktree.clone(),
                 person: request.of.person,
+                gradle: steps.iter().any(uses_gradle),
             },
             takes.clone(),
         )?;

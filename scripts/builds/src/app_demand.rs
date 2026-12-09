@@ -3,8 +3,8 @@
 //! them, and stops them once none will (simulator_lock.rs `stop_unused`).
 //!
 //! An app's build runs on the host it picked (app_place.rs) and records it
-//! while it runs (app_jobs.rs). A build of an app whose steps use the Gradle
-//! daemons will use them on that host. Simulator devices have no demand: how
+//! while it runs (app_jobs.rs). A build with a step that runs Gradle will use
+//! the Gradle daemons on that host. Simulator devices have no demand: how
 //! many are booted is the person's count (simulator_devices.rs).
 
 use std::collections::BTreeMap;
@@ -29,7 +29,7 @@ pub fn read(places: &Places) -> Result<BTreeMap<String, Demand>> {
 pub fn demand_of(running: &[Running]) -> BTreeMap<String, Demand> {
     let mut demand: BTreeMap<String, Demand> = BTreeMap::new();
     for build in running {
-        if crate::reservations::Job::of_lane(build.lane) == crate::reservations::Job::Gradle {
+        if build.gradle {
             demand.entry(build.host.clone()).or_default().gradle = true;
         }
     }

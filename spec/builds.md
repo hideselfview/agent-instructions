@@ -676,17 +676,24 @@ The spec uses these words:
   windows, and of who holds each. A job asks the record once for the things it
   uses (a simulator device, the Gradle daemons or the windows), gets all of them
   at once on one host or waits holding none, and holds them until its last
-  process exits. A job that uses none of them gets its place at once, unless
-  builds is paused. A simulator or shots step uses one device, whatever the
-  number of its scenes: it takes a booted device that no job holds first, then
-  another device builds knows, then a new one, among the first `devices-N`; it
-  takes one that is shut down, which boots it. Two jobs never share a device,
-  two jobs share the windows only when both share them, and every job shares the
-  Gradle daemons. Each thing has its own line: the jobs that wait for one thing
-  take it in this order, then by when they began to wait: the person's own job,
-  then the builds of items placed first in the queue, then every other job. A
-  job passes the jobs ahead of it that wait for things it does not use. When a
-  step that ran in a device ends, builds ends the apps that run in the device
+  process exits. An app build's step uses the Gradle daemons only when it runs
+  Gradle, which a `runs gradle` line of `.app-build` says, since builds cannot
+  tell a step's build tool from its script: bae's Android bridges run cargo, so
+  they wait for no Gradle daemons and may move to a Mac whose daemons another
+  build holds. A `runs` line names each step, test line or shots line with its
+  tool (cargo, xcodebuild, gradle or script), the job the step counts as in the
+  lines that name the jobs that wait; a step that no `runs` line names runs a
+  script. A job that uses none of them gets its place at once, unless builds is
+  paused. A simulator or shots step uses one device, whatever the number of its
+  scenes: it takes a booted device that no job holds first, then another device
+  builds knows, then a new one, among the first `devices-N`; it takes one that
+  is shut down, which boots it. Two jobs never share a device, two jobs share
+  the windows only when both share them, and every job shares the Gradle
+  daemons. Each thing has its own line: the jobs that wait for one thing take it
+  in this order, then by when they began to wait: the person's own job, then the
+  builds of items placed first in the queue, then every other job. A job passes
+  the jobs ahead of it that wait for things it does not use. When a step that
+  ran in a device ends, builds ends the apps that run in the device
   (`simctl terminate` of each) and uninstalls each app that is not Apple's
   (`simctl uninstall` of each bundle id of `simctl listapps` that is not
   `com.apple.*` and has `ApplicationType = User`), so an idle device holds only

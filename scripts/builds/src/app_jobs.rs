@@ -29,6 +29,9 @@ pub struct Running {
     pub tree: String,
     /// The worktree the build is for; None when it runs in none.
     pub worktree: Option<String>,
+    /// Whether one of the build's steps runs Gradle (app_config.rs `Tool`),
+    /// so that the build will use its Mac's Gradle daemons.
+    pub gradle: bool,
     /// The step it runs now, or that a host holds; None before its first
     /// step.
     pub step: Option<RunningStep>,

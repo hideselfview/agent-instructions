@@ -376,6 +376,9 @@ fn build_app(tool: &Tool, args: &crate::args::Args) -> Result<()> {
             joined_at,
             worktree: None,
             person: true,
+            gradle: crate::app_build::ask_of(platform.step(&first_config)?)
+                .things
+                .gradle,
         },
         takes,
     )?;

@@ -483,6 +483,9 @@ pub struct Picker {
     /// The limits of a `test-time` line for this line: how long a test and a
     /// step of a test may take (test_times.rs).
     pub limits: Option<TestLimits>,
+    /// The build tool its runs run, from the `runs` line that names the line;
+    /// `Tool::Script` when none does (`Tool`).
+    pub tool: Tool,
 }
 
 /// The time a test may take and the time a step of it may take, from a
@@ -662,6 +665,61 @@ pub struct Step {
     /// What reading a test run's times needs; None for a step that runs no
     /// tests.
     pub tests: Option<TestRun>,
+    /// The build tool the step runs, from the `runs` line that names it;
+    /// `Tool::Script` when none does.
+    pub tool: Tool,
+}
+
+/// The build tool an app build's step runs, which a `runs <tool> <name>...`
+/// line of `.app-build` names for a step, a test line (`android:core`) or a
+/// shots line (`shots:android`), since builds cannot tell it from a step's
+/// command: a script such as `./bae-bridge/build-android.sh` may run cargo,
+/// Gradle or xcodebuild. A step that no runs line names runs a script of no
+/// build tool. A step waits only for what its tool uses: a Gradle step holds
+/// its Mac's Gradle daemons (reservations.rs `Things::gradle`), and no other
+/// step does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
+    Cargo,
+    Xcodebuild,
+    Gradle,
+    /// A script that runs none of the build tools, such as a check.
+    Script,
+}
+
+impl Tool {
+    const ALL: [Tool; 4] = [Tool::Cargo, Tool::Xcodebuild, Tool::Gradle, Tool::Script];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Tool::Cargo => "cargo",
+            Tool::Xcodebuild => "xcodebuild",
+            Tool::Gradle => "gradle",
+            Tool::Script => "script",
+        }
+    }
+
+    fn parse(word: &str) -> Option<Tool> {
+        Tool::ALL.into_iter().find(|tool| tool.word() == word)
+    }
+
+    /// The job a step that runs this tool is, for the lines that name the
+    /// jobs that wait (reservations.rs `Job`).
+    pub fn job(self) -> crate::reservations::Job {
+        use crate::reservations::Job;
+        match self {
+            Tool::Cargo => Job::Cargo,
+            Tool::Xcodebuild => Job::Xcodebuild,
+            Tool::Gradle => Job::Gradle,
+            Tool::Script => Job::Run,
+        }
+    }
+}
+
+/// The word of a `runs` line that names the shots line of <lane>:
+/// `shots:android`.
+fn shots_word(lane: Lane) -> String {
+    format!("shots:{}", lane.word())
 }
 
 /// What a step that runs tests gives for reading how well they ran
@@ -783,6 +841,8 @@ pub fn parse_config(text: &str) -> Result<Config> {
     let mut results: Vec<(Lane, String)> = Vec::new();
     let mut built: Vec<(Lane, String)> = Vec::new();
     let mut here: Vec<String> = Vec::new();
+    // The `runs` lines: each word with the tool its line names.
+    let mut runs: Vec<(Tool, String)> = Vec::new();
     let mut ci_only: Vec<String> = Vec::new();
     let mut stored: Vec<(String, crate::step_store::Stored)> = Vec::new();
     let mut windowed: Vec<(Lane, Option<String>)> = Vec::new();
@@ -851,7 +911,27 @@ pub fn parse_config(text: &str) -> Result<Config> {
                     ci_only: false,
                     simulator: None,
                     tests: None,
+                    // A `runs` line that names the step sets it below.
+                    tool: Tool::Script,
                 });
+            }
+            ("runs", _) => {
+                let Some(tool) = Tool::parse(name) else {
+                    fail!(
+                        "{CONFIG}: {line:?}: a runs line starts with a build tool ({}), not {name:?}",
+                        Tool::ALL.map(Tool::word).join(", ")
+                    );
+                };
+                let named = words(value);
+                if named.is_empty() {
+                    fail!("{CONFIG}: the runs line for {name} names nothing");
+                }
+                for word in named {
+                    if runs.iter().any(|(_, other)| *other == word) {
+                        fail!("{CONFIG}: two runs lines name {word}");
+                    }
+                    runs.push((tool, word));
+                }
             }
             (keyword @ ("test" | "shots"), _) => {
                 let kind = if keyword == "test" {
@@ -895,6 +975,8 @@ pub fn parse_config(text: &str) -> Result<Config> {
                     command,
                     opens_windows,
                     limits: None,
+                    // A `runs` line that names the line sets it below.
+                    tool: Tool::Script,
                 });
             }
             ("shared-shot-display", _) => {
@@ -1138,6 +1220,34 @@ pub fn parse_config(text: &str) -> Result<Config> {
         match steps.iter_mut().find(|step| step.name == *name) {
             Some(step) => step.place = Where::Here,
             None => fail!("{CONFIG}: here names step {name}, which {CONFIG} does not name"),
+        }
+    }
+    for step in steps.iter_mut() {
+        if let Some((tool, _)) = runs.iter().find(|(_, word)| *word == step.name) {
+            step.tool = *tool;
+        }
+    }
+    for picker in pickers.iter_mut() {
+        let word = match picker.kind {
+            PickKind::Class => lane_and_program_word(picker.lane, picker.program.as_deref()),
+            PickKind::Shots => shots_word(picker.lane),
+        };
+        if let Some((tool, _)) = runs.iter().find(|(_, named)| *named == word) {
+            picker.tool = *tool;
+        }
+    }
+    for (_, word) in &runs {
+        let known = steps.iter().any(|step| step.name == *word)
+            || pickers.iter().any(|picker| match picker.kind {
+                PickKind::Class => {
+                    lane_and_program_word(picker.lane, picker.program.as_deref()) == *word
+                }
+                PickKind::Shots => shots_word(picker.lane) == *word,
+            });
+        if !known {
+            fail!(
+                "{CONFIG}: a runs line names {word}, which is no step, test line or shots line of {CONFIG}"
+            );
         }
     }
     for name in &ci_only {

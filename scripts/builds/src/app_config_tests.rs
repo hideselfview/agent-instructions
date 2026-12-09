@@ -108,6 +108,7 @@ fn step_lines_name_a_command_each_in_the_order_written() {
         ci_only: false,
         simulator: None,
         tests: None,
+        tool: crate::app_config::Tool::Script,
     };
     assert_eq!(
         config.steps,
@@ -195,6 +196,7 @@ fn a_test_line_gives_a_lane_the_command_that_runs_its_classes() {
                 command: words("./t.sh --run-only {class}"),
                 opens_windows: false,
                 limits: None,
+                tool: crate::app_config::Tool::Script,
             },
             Picker {
                 lane: Lane::ANDROID,
@@ -203,6 +205,7 @@ fn a_test_line_gives_a_lane_the_command_that_runs_its_classes() {
                 command: words("./g.sh --tests *{class}"),
                 opens_windows: false,
                 limits: None,
+                tool: crate::app_config::Tool::Script,
             },
         ]
     );
@@ -247,6 +250,7 @@ fn the_word_that_holds_the_class_appears_once_for_each_class() {
         command: words("./g.sh --tests *{class} --continue"),
         opens_windows: false,
         limits: None,
+        tool: crate::app_config::Tool::Script,
     };
     assert_eq!(
         test.command_for(&["FooTest"]),
@@ -830,4 +834,31 @@ fn stored_lines_need_a_named_step_inputs_and_outputs() {
     );
     assert!(parse_config("step android s ./a\nstored s inputs src\n").is_err());
     assert!(parse_config("step android s ./a\nstored s files src\n").is_err());
+}
+
+/// A runs line names the tool of a test line and of a shots line too.
+#[test]
+fn a_runs_line_names_the_tool_of_test_and_shots_lines() {
+    let config = parse_config(
+        "test android:core ./t {class}\nshots android ./s --select {select}\nruns gradle android:core shots:android\n",
+    )
+    .unwrap();
+    assert!(
+        config
+            .pickers
+            .iter()
+            .all(|picker| picker.tool == Tool::Gradle)
+    );
+}
+
+/// A runs line that names nothing the config declares is refused.
+#[test]
+fn a_runs_line_for_an_unknown_name_is_refused() {
+    assert!(parse_config("step android a ./a\nruns cargo b\n").is_err());
+}
+
+/// A runs line for a tool builds does not know is refused.
+#[test]
+fn a_runs_line_for_an_unknown_tool_is_refused() {
+    assert!(parse_config("step android a ./a\nruns make a\n").is_err());
 }
