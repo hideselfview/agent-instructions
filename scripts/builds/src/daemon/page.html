@@ -170,14 +170,18 @@ h1 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
 .pool .count { font: 500 12px var(--mono); color: var(--muted); }
 .jobs-card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 4px 16px 6px; }
 table.jobs { border-collapse: collapse; width: 100%; font-size: 12.5px; }
-.jobs tr:first-child + tr td { border-top: none; }
 .jobs th { text-align: left; font-weight: 600; color: var(--muted); padding: 6px 16px 6px 0; border-bottom: 1px solid var(--line); }
 .jobs td { padding: 7px 16px 7px 0; border-top: 1px solid var(--line-soft); vertical-align: baseline; }
-.jobs td:nth-child(2), .jobs td:nth-child(3) { font-family: var(--mono); white-space: nowrap; }
-.jobs th.num, .jobs td.num { text-align: right; font-family: var(--mono); }
-.jobs .st { font-size: 11.5px; font-weight: 600; padding: 2px 7px; border-radius: 6px; background: var(--line-soft); }
-.jobs .st.run { color: var(--accent); }
-.jobs .st.wait { color: var(--muted); }
+.jobs td.project, .jobs td.agent { font-family: var(--mono); white-space: nowrap; }
+/* The job text takes the width the other columns leave and wraps inside it, so the table never grows past its panel. */
+.jobs td.job { width: 100%; overflow-wrap: anywhere; }
+.jobs th.num, .jobs td.num { text-align: right; font-family: var(--mono); white-space: nowrap; }
+.jobs tr.jobs-host td { padding: 12px 0 4px; border-top: 1px solid var(--line); font-weight: 600; font-size: 13px; }
+.jobs tr:first-child + tr.jobs-host td { border-top: none; }
+.jobs tr.jobs-state td { padding: 8px 0 3px 12px; border-top: none; color: var(--muted); font-weight: 600; font-size: 11.5px; }
+.jobs tr.jobs-state + tr td { border-top: none; }
+.jobs tr.jobs-host + tr.jobs-state td { padding-top: 2px; }
+.jobs .n { margin-left: 8px; font: 500 11.5px var(--mono); color: var(--muted); }
 
 @media (max-width: 600px) {
   .page { padding: 0 16px 40px; gap: 16px; }
@@ -535,7 +539,7 @@ function worktreeCard(c) {
 }
 // The jobs table: each job joined to a host's token pool (state.jobs), and
 // each job that waits for a core on several hosts at once, with the hosts it
-// waits on, then the one it starts on, in one table with its project in a column, each project's rows together in the pool's order, with one line above it that
+// waits on, then the one it starts on, in one table grouped by host and, in each host, by state, with its project in a column, each project's rows together in the pool's order, with one line above it that
 // shows each host's cores, one cell per core, filled for each core a job holds.
 function waitedWords(ms) {
   return ms < 1000 ? "\u2014" : span(ms);
@@ -550,17 +554,30 @@ function jobsView() {
     h("span", {class: "cells"}, ...Array.from({length: pool.total}, (_, at) => h("span", {class: "cell" + (at < pool.held ? " held" : "")}))),
     h("span", {class: "count"}, pool.held + " / " + pool.total))));
   const row = (project, job) => h("tr", {},
-    h("td", {}, project), h("td", {}, job.host), h("td", {}, job.agent), h("td", {title: job.job}, job.job),
+    h("td", {class: "project"}, project), h("td", {class: "agent"}, job.agent), h("td", {class: "job", title: job.job}, job.job),
     h("td", {class: "num"}, String(job.tokens)),
-    // A placement that a pool granted says so in words, not in a pill: it
-    // holds its core until its job joins that pool.
-    h("td", {}, job.placing && !job.waiting
-      ? "starting"
-      : h("span", {class: "st " + (job.waiting ? "wait" : "run")}, job.waiting ? "waiting" : "running")),
     h("td", {class: "num", title: job.waiting ? "How long the job has waited for a core" : "How long the job waited for its first core"}, waitedWords(job.waited_ms)));
+  // Two nested layers of groups: each host (the pools' order, then the hosts a
+  // waiting job names, such as "local or m1"), and in it the jobs that run,
+  // those a pool granted a token that start, and those that wait. Each
+  // project's rows stay together in the pool's order within a group.
+  const rows = jobs.projects.flatMap(p => p.jobs.map(job => ({project: p.project, job})));
+  const hostNames = [...new Set([...jobs.pools.map(pool => pool.host), ...rows.map(r => r.job.host)])]
+    .filter(host => rows.some(r => r.job.host === host));
+  const stateOf = job => job.waiting ? "waiting" : job.placing ? "starting" : "running";
+  const groups = hostNames.flatMap(host => {
+    const ofHost = rows.filter(r => r.job.host === host);
+    return [h("tr", {class: "jobs-host"}, h("td", {colspan: 5}, h("span", {class: "name"}, host), h("span", {class: "n"}, String(ofHost.length)))),
+      ...["running", "starting", "waiting"].flatMap(state => {
+        const ofState = ofHost.filter(r => stateOf(r.job) === state);
+        return ofState.length === 0 ? [] : [
+          h("tr", {class: "jobs-state"}, h("td", {colspan: 5}, h("span", {class: "name"}, state), h("span", {class: "n"}, String(ofState.length)))),
+          ...ofState.map(r => row(r.project, r.job))];
+      })];
+  });
   const table = shown ? h("div", {class: "jobs-card"}, h("table", {class: "jobs"},
-    h("tr", {}, h("th", {}, "project"), h("th", {}, "host"), h("th", {}, "agent"), h("th", {}, "job"), h("th", {class: "num"}, "cores"), h("th", {}, "status"), h("th", {class: "num"}, "waiting")),
-    ...jobs.projects.flatMap(p => p.jobs.map(job => row(p.project, job))))) : null;
+    h("tr", {}, h("th", {}, "project"), h("th", {}, "agent"), h("th", {}, "job"), h("th", {class: "num"}, "cores"), h("th", {class: "num"}, "waiting")),
+    ...groups)) : null;
   box.replaceChildren(h("div", {class: "jobs-head"}, h("h2", {}, "Jobs"), shown ? sumLine : null), ...jobs.errors.map(e => h("div", {class: "error"}, "Token pool of " + e)), table);
 }
 // Puts <items> ({key, data, make}) in <parent> in order, keeping each

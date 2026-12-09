@@ -664,8 +664,9 @@ The spec uses these words:
     waits, else until its first token), and whether it is a placement.
     `builds token-pool jobs` prints that answer for this host's pool, which the
     dashboard runs on the other hosts over ssh. The dashboard's Jobs table shows
-    a job's placements as one row that waits on every host it names, and, once a
-    pool granted it a token, as that host's row, which starts.
+    a job's placements as one row that waits on every host it names (under a
+    host group named for them, such as "local or m1"), and, once a pool granted
+    it a token, as that host's row, which starts.
   - The pool cannot see a process that waits for a token, and a job's processes
     give tokens back into the job's own pipe. So 50 times a second, and as soon
     as a process gives a token back into a pipe the pool left empty, the pool
@@ -1278,22 +1279,28 @@ The spec uses these words:
   a Worktrees heading, each repo's worktrees; and the lists. The jobs table is
   one table with a row for each job joined to a host's token pool, each job
   placed in the pools of several hosts and each job that waits in the ledger for
-  a host, each project's rows together and oldest first within it: the project
-  (the one a worktree's claim names, else the one project that holds the job's
-  repo, else other, and other for a worktree whose lists the dashboard cannot
-  choose), the host (for a placed job that waits, every host it waits on, joined
-  by "or"), the agent (the worktree), the job (the command or step, with no
-  path), the cores its processes hold, its status (running; waiting when it
-  holds no core and wants one; starting for a placed job that a pool granted a
-  token, until it joins that pool) and how long it waited (so far while it
-  waits, else before its first core); the Jobs heading's row draws each host's
-  cores as one cell per core, filled for each core a job holds, with the count
-  held of the total. Every app build shows in the jobs table, one row for each
-  step that runs or waits. A waiting job's record in the ledger carries, for
-  each of its hosts, the reason its latest look found (as for the reasons
-  above); the job rewrites the record when one of these changes, and leaves it
-  as it is after a look that changes none. The dashboard's buttons that change
-  state work only from this Mac.
+  a host, in two nested layers of groups. The outer layer is a group for each
+  host, in the pools' order, then one for each set of hosts that a waiting job
+  names, joined by "or" (such as "local or m1"). The inner layer, in each host's
+  group, is a group for each state, in this order: running; starting, for a
+  placed job that a pool granted a token, until it joins that pool; waiting,
+  when it holds no core and wants one. A group's header names the host or the
+  state and counts its rows, and a host or state with no rows has no group. In a
+  group each project's rows are together and oldest first within it. A row shows
+  the project (the one a worktree's claim names, else the one project that holds
+  the job's repo, else other, and other for a worktree whose lists the dashboard
+  cannot choose), the agent (the worktree), the job (the command or step, with
+  no path), the cores its processes hold and how long it waited (so far while it
+  waits, else before its first core). The host and the state are in the group
+  headers, not in columns. The job's text wraps within its column, so the table
+  keeps the width of its panel at any text length and every column stays
+  visible; the Jobs heading's row draws each host's cores as one cell per core,
+  filled for each core a job holds, with the count held of the total. Every app
+  build shows in the jobs table, one row for each step that runs or waits. A
+  waiting job's record in the ledger carries, for each of its hosts, the reason
+  its latest look found (as for the reasons above); the job rewrites the record
+  when one of these changes, and leaves it as it is after a look that changes
+  none. The dashboard's buttons that change state work only from this Mac.
 
 ## Shared compile cache
 

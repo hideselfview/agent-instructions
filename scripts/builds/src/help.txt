@@ -692,8 +692,9 @@ they were granted. A cargo run's placement there keeps its token until the
 run has joined that pool (`token-pool join --placed`), so no younger job takes
 the core while the run sets up; an app build ends that placement too once it
 has its Mac (APP BUILDS). The Jobs table of the dashboard shows the
-placements of a job as one row that waits on every host it names, then as the
-row of the host that granted it a token, which starts.
+placements of a job as one row that waits on every host it names (under a host
+group named for them, such as "local or m1"), then as the row of the host that
+granted it a token, which starts.
 
 A job whose pool starts again carries on: it joins the new pool with its pipe
 and its start and keeps its place in line, a compile that holds a token tells
