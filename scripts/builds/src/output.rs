@@ -20,8 +20,6 @@
 //! every line (`keep_every_line`).
 
 #![expect(
-    clippy::print_stdout,
-    clippy::print_stderr,
     clippy::disallowed_methods,
     reason = "every print of builds is in this module"
 )]
@@ -123,9 +121,22 @@ fn ledger() -> MutexGuard<'static, Ledger> {
 
 fn print_line(stream: Stream, line: &str) {
     match stream {
-        Stream::Out => println!("{line}"),
-        Stream::Err => eprintln!("{line}"),
+        Stream::Out => out(format_args!("{line}\n")),
+        Stream::Err => err(format_args!("{line}\n")),
     }
+}
+
+/// Writes <text> to stdout. A stdout that nobody reads any more, such as the
+/// pipe of a caller that ended, takes nothing and fails nothing: the process
+/// goes on with its work, as it would with a reader. print! would panic there,
+/// and a panic while a drop prints aborts the process mid-work.
+fn out(text: std::fmt::Arguments) {
+    let _ = std::io::stdout().lock().write_fmt(text);
+}
+
+/// Writes <text> to stderr, as `out` does to stdout.
+fn err(text: std::fmt::Arguments) {
+    let _ = std::io::stderr().lock().write_fmt(text);
 }
 
 fn capped(site: Site, stream: Stream, message: &str) {
@@ -215,12 +226,12 @@ pub fn keep_every_line() {
 
 /// Output the caller asked for, as it is.
 pub fn answer(text: impl Display) {
-    print!("{text}");
+    out(format_args!("{text}"));
 }
 
 /// A line of the output the caller asked for.
 pub fn answer_line(line: impl Display) {
-    println!("{line}");
+    out(format_args!("{line}\n"));
 }
 
 /// Stdout, for a function that writes the output its caller asked for to a
@@ -232,17 +243,17 @@ pub fn answer_handle() -> std::io::Stdout {
 /// A line on stderr that another builds process reads, beside the same line
 /// of the answer on stdout.
 pub fn answer_line_on_stderr(line: impl AsRef<str>) {
-    eprintln!("{}", line.as_ref());
+    err(format_args!("{}\n", line.as_ref()));
 }
 
 /// Another program's output, as it printed it, on stderr.
 pub fn pass_through(output: impl AsRef<str>) {
-    eprint!("{}", output.as_ref());
+    err(format_args!("{}", output.as_ref()));
 }
 
 /// A line that a builds on a host printed, which capped its own lines there.
 pub fn relayed(line: impl AsRef<str>) {
-    eprintln!("{}", line.as_ref());
+    err(format_args!("{}\n", line.as_ref()));
 }
 
 /// Stdout, for copying another program's output to it.
