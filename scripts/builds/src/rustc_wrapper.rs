@@ -26,12 +26,27 @@
 //! variables with the folder left in: a crate that reads them gets only its
 //! own checkout's compile.
 //!
+//!
+//! sccache writes a cache hit by decompressing it, and rustc writes a file
+//! new, so each file takes its own blocks even when another file has the same
+//! bytes. The wrapper therefore runs sccache as a child, and when the compile
+//! succeeds it replaces each output file of the compile with a clone of the
+//! file in a content store (`clone_store`), or puts a clone of the output in
+//! the store when the store has no file with those bytes. Outputs with the
+//! same bytes, in any checkout or commit on the host, then share their disk
+//! blocks. The wrapper exits with sccache's exit code, and after a failed
+//! compile it changes no file. It finds the outputs from rustc's arguments:
+//! the files in `--out-dir` whose names start with the crate name and
+//! `-C extra-filename`.
+//!
 //! `~/.local/bin/builds-rustc` is a symlink to builds (`builds install`,
 //! `builds host setup`), and builds runs as the wrapper when started by that
 //! name.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
+
+pub mod clone_store;
 
 use crate::fail;
 use crate::fail::{Context, Result};
@@ -96,29 +111,121 @@ const BASEDIRS: &str = "SCCACHE_BASEDIRS";
 /// checkout's path, so it must not come from another checkout's compile.
 const VERBATIM: &str = "SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS";
 
+/// The files a compile of rustc's arguments <args> writes in its `--out-dir`:
+/// those named for its `--crate-name` and `-C extra-filename`, as `lib<name>
+/// <extra>.rlib`, `<name><extra>` or `<name><extra>.d`. None when <args> name
+/// no output folder or crate, as for `rustc -vV`.
+pub fn outputs(args: &[OsString]) -> Vec<PathBuf> {
+    let (mut out_dir, mut name, mut extra) = (None, None, String::new());
+    let mut words = args.iter().map(|arg| arg.to_string_lossy().into_owned());
+    while let Some(word) = words.next() {
+        let mut flag_value = |flag: &str| -> Option<String> {
+            if word == flag {
+                words.next()
+            } else {
+                word.strip_prefix(&format!("{flag}=")).map(str::to_string)
+            }
+        };
+        if let Some(value) = flag_value("--out-dir") {
+            out_dir = Some(value);
+        } else if let Some(value) = flag_value("--crate-name") {
+            name = Some(value);
+        } else if word == "-C" || word.starts_with("-Cextra-filename=") {
+            let setting = if word == "-C" {
+                words.next().unwrap_or_default()
+            } else {
+                word[2..].to_string()
+            };
+            if let Some(value) = setting.strip_prefix("extra-filename=") {
+                extra = value.to_string();
+            }
+        }
+    }
+    let (Some(out_dir), Some(name)) = (out_dir, name) else {
+        return Vec::new();
+    };
+    let stem = format!("{name}{extra}");
+    let Ok(entries) = std::fs::read_dir(&out_dir) else {
+        return Vec::new();
+    };
+    let mut found: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| {
+            let file = entry.file_name().to_string_lossy().into_owned();
+            file == stem
+                || file.starts_with(&format!("{stem}."))
+                || file.starts_with(&format!("lib{stem}."))
+        })
+        .map(|entry| entry.path())
+        .collect();
+    found.sort();
+    found
+}
+
+/// Runs <program>, sccache, with <args> (the compiler, then its arguments),
+/// the remap of <folder>, the current folder, and <added> (`added_arg`), with
+/// <folder> as its base folder, and waits for it. When it succeeds and <store>
+/// is some, shares its outputs through the store (`clone_store::share`).
+/// Returns its exit code.
+fn compile(
+    program: &OsStr,
+    args: &[OsString],
+    folder: &Path,
+    added: Option<OsString>,
+    store: Option<&Path>,
+) -> Result<u8> {
+    use std::os::unix::process::ExitStatusExt;
+    let status = std::process::Command::new(program)
+        .args(args)
+        .arg(folder_arg(folder))
+        .args(added)
+        .env(BASEDIRS, folder)
+        .env(VERBATIM, "CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH")
+        .status();
+    let status = match status {
+        Ok(status) => status,
+        Err(error) => fail!("running {}: {error}", program.to_string_lossy()),
+    };
+    if status.success() {
+        if let Some(store) = store {
+            clone_store::share(store, &outputs(args));
+        }
+        return Ok(0);
+    }
+    Ok(match (status.code(), status.signal()) {
+        (Some(code), _) => code as u8,
+        (None, Some(signal)) => 128u8.saturating_add(signal as u8),
+        (None, None) => 1,
+    })
+}
+
+/// The store for the files this process writes: the build volume's, when
+/// the volume has one.
+fn store() -> Option<PathBuf> {
+    let places = crate::places::Places::from_env().ok()?;
+    places.caches().is_dir().then(|| clone_store::root(&places))
+}
+
 /// Runs sccache with <args> (the compiler, then its arguments), the remap of
 /// the current folder and what `added_arg` adds for the OUT_DIR in this
-/// process's environment, in this process, with the current folder as
-/// sccache's base folder. `run` returns only when it cannot start sccache.
-pub fn run(args: &[OsString]) -> Result<std::convert::Infallible> {
-    use std::os::unix::process::CommandExt;
+/// process's environment, with the current folder as sccache's base folder.
+/// When it succeeds, shares the outputs through the clone store. Returns
+/// sccache's exit code, and fails only when it cannot start sccache.
+pub fn run(args: &[OsString]) -> Result<std::process::ExitCode> {
     let folder = std::env::current_dir().context(|| "reading the current folder".to_string())?;
     let out_dir = std::env::var_os("OUT_DIR").map(PathBuf::from);
     let added = added_arg(out_dir.as_deref())?;
     crate::output::finish();
-    let error = std::process::Command::new(SCCACHE)
-        .args(args)
-        .arg(folder_arg(&folder))
-        .args(added)
-        .env(BASEDIRS, &folder)
-        .env(VERBATIM, "CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH")
-        .exec();
-    fail!("running {SCCACHE}: {error}")
+    let store = store();
+    let code = compile(OsStr::new(SCCACHE), args, &folder, added, store.as_deref())?;
+    crate::output::finish();
+    Ok(std::process::ExitCode::from(code))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::capped_store;
     use crate::testing::Scratch;
 
     #[test]
@@ -161,5 +268,127 @@ mod tests {
             None
         );
         assert_eq!(cargo_env(Some(OsStr::new("")), home), None);
+    }
+
+    /// A stand-in for sccache: writes a 100000-byte `libx-abc.rlib` of zeros
+    /// in the `--out-dir` it is given, with the modification time 2001-09-09,
+    /// then exits with the code after `--exit`.
+    fn fake_sccache(scratch: &Scratch) -> PathBuf {
+        let script = scratch.dir.join("sccache");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\ncode=0\nwhile [ $# -gt 0 ]; do\n\
+             case \"$1\" in --out-dir) out=$2;; --exit) code=$2;; esac\n\
+             shift\ndone\n\
+             head -c 100000 /dev/zero > \"$out/libx-abc.rlib\"\n\
+             touch -t 200109090000 \"$out/libx-abc.rlib\"\n\
+             exit $code\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        script
+    }
+
+    fn rustc_args(out: &Path, exit: &str) -> Vec<OsString> {
+        ["rustc", "--crate-name", "x", "--out-dir"]
+            .iter()
+            .map(OsString::from)
+            .chain([
+                out.as_os_str().to_owned(),
+                "-C".into(),
+                "extra-filename=-abc".into(),
+                "--exit".into(),
+                exit.into(),
+            ])
+            .collect()
+    }
+
+    #[test]
+    fn a_compile_names_its_outputs_by_crate_and_extra_filename() {
+        let scratch = Scratch::new("rustc-wrapper-outputs");
+        let out = scratch.dir.join("deps");
+        std::fs::create_dir_all(&out).unwrap();
+        for name in [
+            "libx-abc.rlib",
+            "libx-abc.rmeta",
+            "x-abc.d",
+            "libx-def.rlib",
+            "libxy-abc.rlib",
+        ] {
+            std::fs::write(out.join(name), "").unwrap();
+        }
+        let args = rustc_args(&out, "0");
+        assert_eq!(
+            outputs(&args),
+            vec![
+                out.join("libx-abc.rlib"),
+                out.join("libx-abc.rmeta"),
+                out.join("x-abc.d")
+            ]
+        );
+        assert!(outputs(&["rustc".into(), "-vV".into()]).is_empty());
+    }
+
+    fn stored(store: &Path) -> usize {
+        capped_store::tops_in(store)
+            .unwrap()
+            .iter()
+            .map(|(_, prefix)| capped_store::entries_in(prefix).unwrap().len())
+            .sum()
+    }
+
+    #[test]
+    fn a_successful_compile_shares_its_output_and_a_failed_one_changes_nothing() {
+        use std::os::unix::fs::MetadataExt;
+        let scratch = Scratch::new("rustc-wrapper-compile");
+        let program = fake_sccache(&scratch);
+        let store = scratch.dir.join("store");
+        let folder = scratch.dir.join("checkout");
+        let (one, two, three) = (
+            scratch.dir.join("one"),
+            scratch.dir.join("two"),
+            scratch.dir.join("three"),
+        );
+        for dir in [&folder, &one, &two, &three] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let run = |out: &Path, exit: &str| {
+            compile(
+                program.as_os_str(),
+                &rustc_args(out, exit),
+                &folder,
+                None,
+                Some(&store),
+            )
+            .unwrap()
+        };
+        let rlib = |out: &Path| out.join("libx-abc.rlib");
+
+        assert_eq!(run(&three, "3"), 3, "the exit code is sccache's");
+        assert!(
+            !store.exists() || stored(&store) == 0,
+            "a failed compile stores nothing"
+        );
+        assert_eq!(std::fs::metadata(rlib(&three)).unwrap().len(), 100_000);
+
+        assert_eq!(run(&one, "0"), 0);
+        assert_eq!(stored(&store), 1);
+        let written = std::fs::metadata(rlib(&one)).unwrap().mtime();
+
+        assert_eq!(run(&two, "0"), 0);
+        assert_eq!(stored(&store), 1, "the same bytes are stored once");
+        let shared = std::fs::metadata(rlib(&two)).unwrap();
+        assert_eq!(
+            shared.mtime(),
+            written,
+            "the clone has the compile's file time"
+        );
+        assert_eq!(std::fs::read(rlib(&two)).unwrap(), vec![0u8; 100_000]);
+        assert_eq!(
+            std::fs::read_dir(&two).unwrap().count(),
+            1,
+            "no temporary file"
+        );
     }
 }

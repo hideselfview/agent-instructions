@@ -245,6 +245,18 @@ The spec uses these words:
   folder's path as text (`env!("CARGO_MANIFEST_DIR")`) is the exception: it
   holds its checkout's path, so sccache hashes that path and the crate comes
   only from its own checkout's compiles.
+- Files that `builds cargo` has rustc write share disk blocks with every file of
+  the same bytes that it wrote before on the host. builds' compiler wrapper runs
+  sccache, and after a successful compile it hashes each output file of the
+  compile that is at least 64 KiB. When the content store (`caches/clones` on
+  the build volume) has a file with that hash, the wrapper replaces the output
+  with a clone of the stored file that keeps the output's own modification time,
+  so cargo still finds it fresh. Otherwise it clones the output into the store.
+  It does this only on macOS and only when the output and the store are on one
+  volume. A step that fails leaves the output as the compiler wrote it and
+  prints one line why. The prune keeps the store under 16 GiB and deletes the
+  stored files least recently used first, which stops future sharing and frees
+  no blocks a clone still uses.
 - Only `cargo test`, `clippy`, `check` and `doc`, `cargo nextest run` and
   `list`, and `cargo mutants` may go to a host: every other subcommand, such as
   `build`, `run`, `bench`, `rustc` or `install`, stays on this Mac. Such a run's

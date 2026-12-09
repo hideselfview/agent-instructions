@@ -3,25 +3,26 @@
 //! and builds started by one of those names runs the program the name stands
 //! for (`run_as`).
 
-use std::convert::Infallible;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 use crate::fail::Result;
 
 /// A name builds runs under, and what it runs then.
 pub struct Link {
     pub name: &'static str,
-    /// Runs the program with its arguments in this process; returns only
-    /// when it cannot.
-    pub run: fn(&[OsString]) -> Result<Infallible>,
+    /// Runs the program with its arguments: it replaces this process or
+    /// returns the exit code this process ends with, and fails only when it
+    /// cannot start.
+    pub run: fn(&[OsString]) -> Result<ExitCode>,
 }
 
 /// Every name builds runs under besides its own.
 pub const LINKS: [Link; 2] = [
     Link {
         name: crate::linker::NAME,
-        run: crate::linker::run,
+        run: |args| crate::linker::run(args).map(|never| match never {}),
     },
     Link {
         name: crate::rustc_wrapper::NAME,
@@ -40,11 +41,16 @@ pub fn path(home: &Path, name: &str) -> PathBuf {
 }
 
 /// Runs the program that <program>, the path builds was started by, names
-/// when its file name is one of `LINKS`, with <args>, and fails when it
-/// cannot. None when builds was started by another name.
-pub fn run_as(program: &OsStr, args: &[OsString]) -> Option<crate::fail::Fail> {
+/// when its file name is one of `LINKS`, with <args>. Returns the exit code
+/// builds ends with, or None when builds was started by another name.
+pub fn run_as(program: &OsStr, args: &[OsString]) -> Option<ExitCode> {
     let name = Path::new(program).file_name()?;
     let link = LINKS.iter().find(|link| OsStr::new(link.name) == name)?;
-    let Err(fail) = (link.run)(args);
-    Some(fail)
+    Some(match (link.run)(args) {
+        Ok(code) => code,
+        Err(fail) => {
+            crate::output::note(fail.text());
+            ExitCode::from(1)
+        }
+    })
 }

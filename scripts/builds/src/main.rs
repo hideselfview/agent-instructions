@@ -365,9 +365,8 @@ fn run_program() -> ExitCode {
             Err(error) => exit_code_after(host_guard::COMMAND, error),
         };
     }
-    if let Some(fail) = links::run_as(&program, &args) {
-        output::note(fail.text());
-        return ExitCode::from(1);
+    if let Some(code) = links::run_as(&program, &args) {
+        return code;
     }
     let args: Vec<String> = match std::env::args_os()
         .skip(1)
