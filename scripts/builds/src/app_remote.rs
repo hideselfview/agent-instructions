@@ -964,11 +964,12 @@ cat .new"#,
             sh_quote(&self.locate()),
             shell_line(&paths)
         );
-        let host = self.host.name.clone();
-        self.unpack(
-            &script,
-            into,
-            &format!("the outputs of a step from host {host}"),
+        let mut tar = Command::new("tar");
+        tar.args(OUTPUTS_EXTRACT).arg("-C").arg(into);
+        crate::remote::pipe(
+            self.transport().command(&script)?,
+            tar,
+            &format!("the outputs of a step from host {}", self.host.name),
         )
     }
 
@@ -1002,9 +1003,11 @@ cat .new"#,
             .arg(from)
             .arg("--")
             .args(&here);
-        let receive = self
-            .transport()
-            .command(&format!("cd {} && tar -xf -", sh_quote(&self.locate())))?;
+        let receive = self.transport().command(&format!(
+            "cd {} && tar {}",
+            sh_quote(&self.locate()),
+            OUTPUTS_EXTRACT.join(" ")
+        ))?;
         crate::remote::pipe(
             tar,
             receive,
@@ -1035,6 +1038,13 @@ cat .new"#,
         })
     }
 }
+
+/// How tar unpacks a stored step's outputs in a worktree: `-P`, since a
+/// worktree's build folders are links to the build volume (`builds setup`),
+/// such as `BaeKit/Frameworks`, which tar otherwise refuses to unpack
+/// through. The archive holds only the relative paths that the store's
+/// matching found in the step's own worktree.
+const OUTPUTS_EXTRACT: [&str; 2] = ["-xPf", "-"];
 
 /// Replaces each of <paths> (folders of the checkout <worktree>) in the
 /// folder <into> on this Mac with the checkout's: <unpack> runs the script it
