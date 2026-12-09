@@ -170,7 +170,7 @@ fn arrived(
             crate::fail::Fail::Message(format!("printing what rustc printed: {error}"))
         })?;
     if let Some(store) = store {
-        super::clone_store::share(store, &super::outputs(args));
+        super::clone_store::share(store, &super::outputs(args)?);
     }
     let compile = Compile {
         key: key.text().to_string(),

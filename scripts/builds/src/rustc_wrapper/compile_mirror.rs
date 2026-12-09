@@ -97,7 +97,8 @@ pub struct Ran {
     pub stdout: String,
     pub stderr: String,
     /// The names of the outputs in the compile's output folder, which the
-    /// archive after this line holds when the compile passed.
+    /// archive after this line holds when the compile passed: at least one
+    /// then.
     pub outputs: Vec<String>,
 }
 
@@ -238,7 +239,6 @@ fn run(places: &Places, sender: &str) -> Result<()> {
     args.push(OsString::from(mapping.remap_arg()));
     let folder = PathBuf::from(mapping.to_mirror(&request.folder));
     std::fs::create_dir_all(&folder).context(|| format!("creating {}", folder.display()))?;
-    let outputs_of = |args: &[OsString]| super::outputs(args);
     if let Some(out_dir) = super::out_dir(&args) {
         std::fs::create_dir_all(&out_dir).context(|| format!("creating {}", out_dir.display()))?;
     }
@@ -258,7 +258,11 @@ fn run(places: &Places, sender: &str) -> Result<()> {
         .context(|| "running the compiler wrapper".to_string())?;
     let code = crate::fail::exit_code(output.status);
     let outputs = if code == 0 {
-        outputs_of(&args)
+        let outputs = super::outputs(&args)?;
+        if outputs.is_empty() {
+            fail!("the compile passed and wrote no outputs");
+        }
+        outputs
     } else {
         Vec::new()
     };
@@ -285,7 +289,7 @@ fn run(places: &Places, sender: &str) -> Result<()> {
     )
     .and_then(|()| stdout.flush())
     .context(|| "printing how the compile ended".to_string())?;
-    if code != 0 || outputs.is_empty() {
+    if code != 0 {
         return Ok(());
     }
     let out_dir = super::out_dir(&args).expect("a compile with outputs names its folder");

@@ -208,30 +208,29 @@ fn extra_filename(args: &[OsString]) -> String {
     extra
 }
 
-/// The files a compile of rustc's arguments <args> writes in its `--out-dir`:
+/// The files a compile of rustc's arguments <args> wrote in its `--out-dir`:
 /// those named for its `--crate-name` and `-C extra-filename`, as `lib<name>
 /// <extra>.rlib`, `<name><extra>` or `<name><extra>.d`. None when <args> name
-/// no output folder or crate, as for `rustc -vV`.
-pub fn outputs(args: &[OsString]) -> Vec<PathBuf> {
+/// no output folder or crate, as for `rustc -vV`. Fails when the folder does
+/// not read.
+pub fn outputs(args: &[OsString]) -> Result<Vec<PathBuf>> {
     let (Some(out_dir), Some(name)) = (out_dir(args), flag_value(args, "--crate-name")) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let stem = format!("{name}{}", extra_filename(args));
-    let Ok(entries) = std::fs::read_dir(&out_dir) else {
-        return Vec::new();
-    };
-    let mut found: Vec<PathBuf> = entries
-        .filter_map(|entry| entry.ok())
-        .filter(|entry| {
-            let file = entry.file_name().to_string_lossy().into_owned();
-            file == stem
-                || file.starts_with(&format!("{stem}."))
-                || file.starts_with(&format!("lib{stem}."))
-        })
-        .map(|entry| entry.path())
-        .collect();
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(&out_dir).context(|| format!("reading {}", out_dir.display()))? {
+        let entry = entry.context(|| format!("reading {}", out_dir.display()))?;
+        let file = entry.file_name().to_string_lossy().into_owned();
+        if file == stem
+            || file.starts_with(&format!("{stem}."))
+            || file.starts_with(&format!("lib{stem}."))
+        {
+            found.push(entry.path());
+        }
+    }
     found.sort();
-    found
+    Ok(found)
 }
 
 /// Runs <program>, sccache, with <args> (the compiler, then its arguments),
@@ -270,7 +269,7 @@ fn compile(
     };
     if status.success() {
         if let Some(store) = store {
-            clone_store::share(store, &outputs(args));
+            clone_store::share(store, &outputs(args)?);
         }
         return Ok(0);
     }
@@ -377,10 +376,13 @@ fn record_here(
     took: std::time::Duration,
     args: &[OsString],
 ) {
-    let out_bytes = outputs(args)
-        .iter()
-        .map(|output| std::fs::metadata(output).map(|meta| meta.len()))
-        .sum::<std::io::Result<u64>>();
+    let out_bytes = outputs(args).and_then(|outputs| {
+        outputs
+            .iter()
+            .map(|output| std::fs::metadata(output).map(|meta| meta.len()))
+            .sum::<std::io::Result<u64>>()
+            .context(|| "reading the compile's outputs".to_string())
+    });
     let added = match out_bytes {
         Ok(out_bytes) => compile_record::add(
             records,
@@ -394,9 +396,7 @@ fn record_here(
                 sent_bytes: None,
             },
         ),
-        Err(error) => Err(crate::fail::Fail::Message(format!(
-            "reading the compile's outputs: {error}"
-        ))),
+        Err(error) => Err(error),
     };
     if let Err(error) = added {
         crate::output::note(format!(
@@ -553,14 +553,16 @@ mod tests {
         }
         let args = rustc_args(&out, "0");
         assert_eq!(
-            outputs(&args),
+            outputs(&args).unwrap(),
             vec![
                 out.join("libx-abc.rlib"),
                 out.join("libx-abc.rmeta"),
                 out.join("x-abc.d")
             ]
         );
-        assert!(outputs(&["rustc".into(), "-vV".into()]).is_empty());
+        assert!(outputs(&["rustc".into(), "-vV".into()]).unwrap().is_empty());
+        std::fs::remove_dir_all(&out).unwrap();
+        assert!(outputs(&args).is_err(), "an output folder that is gone");
     }
 
     fn stored(store: &Path) -> usize {

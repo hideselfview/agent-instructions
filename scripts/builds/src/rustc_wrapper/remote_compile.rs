@@ -596,6 +596,12 @@ pub fn send(
             )
         })?;
         let got = if ran.code == 0 {
+            if ran.outputs.is_empty() {
+                fail!(
+                    "the compile on host {} passed and named no outputs",
+                    host.name
+                );
+            }
             bring_back(&mut stdout, args, &ran)?
         } else {
             0
