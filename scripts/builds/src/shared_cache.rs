@@ -265,7 +265,7 @@ pub fn serve(places: &Places, system: &crate::system::System, address: Ipv4Addr)
     let run = run_dir(places);
     let data = data_dir(&places.caches());
     let conf = run.join("httpd.conf");
-    let job_path = home.join(manager().job_file());
+    let job_path = home.join(format!("Library/LaunchAgents/{LABEL}.plist"));
     let log = home.join(LOG_FILE);
     for dir in [
         &run,

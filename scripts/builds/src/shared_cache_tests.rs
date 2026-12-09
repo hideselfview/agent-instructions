@@ -106,3 +106,11 @@ fn the_usage_counts_the_bytes_idle_for_an_hour_six_and_twelve() {
     assert_eq!(usage.bytes, 150);
     assert_eq!(usage.idle_bytes, [140, 120, 80]);
 }
+
+#[test]
+fn the_servers_job_is_a_file_of_its_own() {
+    let text = plist(Path::new("/v/.sccache-shared/httpd.conf"));
+    assert!(text.contains("<string>local.sccache-shared</string>"));
+    assert!(text.contains("<string>/v/.sccache-shared/httpd.conf</string>"));
+    assert_ne!(LABEL, crate::service_manager::LABEL);
+}
