@@ -641,6 +641,9 @@ cargo runs from the code it built then holds one token while it runs. Build
 scripts and procedural macros, which run as part of a compile, do not go
 through the runner.
 
+The comparison program that builds starts to compare a cached run's pictures
+again (`builds shots recheck`) runs under `builds token --` and holds one token.
+
 
 RUNNING OTHER HEAVY COMMANDS
 
@@ -657,6 +660,10 @@ booked jobs count as free.
       Books the job, runs the command in the folder it was given with its
       output and exit status passed through, and frees the booking when the
       command ends or a stop signal reaches builds.
+
+On this Mac the command runs under `builds token --count N --` (TAKING A CORE
+TOKEN FOR A COMMAND), N being --cores, or 1 without it, so it holds that many
+core tokens while it runs.
 
 --cores N books 1, 2 or 4 cores and --memory SIZE books that much memory
 (512M, 2G). With neither flag, the job books what the latest 20 measured

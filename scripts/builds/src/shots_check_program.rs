@@ -115,7 +115,11 @@ fn text(cached: &Run, program: &Run) -> String {
 /// Runs <program>, a builds program, as `builds shots recheck` over the
 /// report of <cached>, and returns the findings.json it prints.
 pub(crate) fn recheck(program: &Path, cached: &Cached) -> Result<String> {
-    let ran = Command::new(program)
+    // The comparison is a helper program: it holds a core token while it
+    // runs (token.rs), taken by this builds, since <program> may be older.
+    let ran = Command::new(crate::this_program()?)
+        .args(["token", "--"])
+        .arg(program)
         .args(["shots", "recheck", "--report"])
         .arg(cached.report())
         .stdin(Stdio::null())

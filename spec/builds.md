@@ -428,6 +428,9 @@ The spec uses these words:
     reaches builds, which passes the signal to the command's process group. The
     command runs under `nice` as every job of an agent does, with the job's
     variables, and its output and exit status pass through.
+  - With no `--host`, or `--host local`, the command runs under
+    `builds token --count N --`, N being `--cores` (1 without it), so it holds
+    that many core tokens while it runs.
   - `--cores N` books 1, 2 or 4 cores and `--memory SIZE` books that much memory
     (`512M`, `2G`). A figure the flags do not give is the figure of the job's
     name: the cores that 4 of every 5 of the last 20 measured runs of that name
@@ -467,6 +470,9 @@ The spec uses these words:
     compile and do not go through the runner. cargo refuses a second runner for
     the target, so builds sets this runner on macOS only, leaving bae's Linux
     runner alone.
+  - The comparison program that builds starts to compare a cached run's pictures
+    again (`builds shots recheck`, which `builds shots check-program` and the
+    cache lookups start) runs under `builds token --` and holds one token.
 - Live builds runs under one rule, named by the first line of the file
   `live-rule` beside the lists' folder, or by the default name when the file
   does not exist:

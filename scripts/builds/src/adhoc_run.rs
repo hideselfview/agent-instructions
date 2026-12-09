@@ -6,7 +6,9 @@
 //! books what `--cores` and `--memory` say, else what the latest measured
 //! runs of the command's name used (bookings.rs `run_use`); a name with no
 //! measured run needs both flags, since builds has no size to book by hand.
-//! The command runs under the nice value every job of an agent runs under,
+//! The command runs under `builds token --count N` (token.rs), N being
+//! `--cores`, or 1, so it holds that many core tokens while it runs, under
+//! the nice value every job of an agent runs under,
 //! with the reservation's variables (reservations.rs `Reservation::variables`),
 //! and its output and exit status pass through. A stop signal reaches the
 //! command's whole process group, and the booking ends with this process.
@@ -111,6 +113,8 @@ pub fn cmd_run(tool: &Tool, ssh: &Ssh, args: &Args) -> Result<()> {
         cores: Booking::of_flag(args, false)?,
         memory: args.value("memory")?.map(memory_bytes).transpose()?,
     };
+    // The command takes as many core tokens as --cores says, 1 without it.
+    let tokens = Booking::of_flag(args, false)?.map_or(1, |booking| booking.cores);
     let rule = crate::reservations::Rule::live(&tool.places)?;
     let weight = weight((&tool.places, &rule), &name, flags)?;
     let here = std::env::current_dir().context(|| "reading the working directory".to_string())?;
@@ -130,6 +134,7 @@ pub fn cmd_run(tool: &Tool, ssh: &Ssh, args: &Args) -> Result<()> {
                 what: &what,
                 standing,
                 weight: &weight,
+                tokens,
                 rule,
                 here: &here,
                 checkout: checkout.as_ref(),
@@ -157,6 +162,8 @@ struct Local<'a> {
     what: &'a str,
     standing: Standing,
     weight: &'a Weight,
+    /// The core tokens the command holds while it runs (token.rs).
+    tokens: u32,
     /// The live rule the job read when it started.
     rule: crate::reservations::Rule,
     here: &'a Path,
@@ -191,8 +198,12 @@ fn run_here(tool: &Tool, ssh: &Ssh, job: &Local) -> Result<()> {
         gradle: false,
         since: started_at,
     })?;
-    let mut start = std::process::Command::new(&job.command[0]);
-    start.args(&job.command[1..]).envs(reservation.variables());
+    // The command runs under `builds token`, which holds its core tokens.
+    let mut start = std::process::Command::new(crate::this_program()?);
+    start
+        .args(["token", "--count", &job.tokens.to_string(), "--"])
+        .args(job.command)
+        .envs(reservation.variables());
     crate::output::finish();
     let ran = crate::lock::run_in_group(start, &job.command[0]);
     let used = match metered.finish() {
