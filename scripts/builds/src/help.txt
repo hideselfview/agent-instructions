@@ -761,8 +761,8 @@ A SIGINT, SIGTERM or SIGHUP that reaches `builds token` goes to the command
 first. A signal that arrives while `builds token` waits for tokens gives back
 the tokens it got so far, runs nothing, and exits with 128 plus the signal.
 With BUILDS_TOKENS unset or empty, `builds token` takes no token and runs the
-command in its own place; with no pool beside the pipe it runs the command
-with no token. It starts before anything else of builds does.
+command in its own place; with no pool beside the pipe it says so and runs
+the command with no token. It starts before anything else of builds does.
 
 `builds cargo test`, `bench` and `run`, and `builds cargo nextest run` and
 `list`, on a Mac, give cargo the target runner `builds token --` (a --config

@@ -17,8 +17,8 @@
 //! tokens it got, runs nothing, and exits with 128 plus the signal. It exits
 //! with the command's code, or 128 plus the signal that ended the command.
 //! With `BUILDS_TOKENS` unset or empty it takes no token and becomes the
-//! command (exec); with no pool socket beside the job's FIFO it runs the
-//! command with no token, as a compile does.
+//! command (exec); with no pool socket beside the job's FIFO it says so and
+//! runs the command with no token, as a compile does.
 //!
 //! It runs before every other start-up step of builds (main.rs), because
 //! the target runner starts it for each test process: it opens no store and reads no
@@ -35,9 +35,6 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicI32, Ordering};
 
 use crate::token_request::{Held, Stop, Taken};
-
-/// The environment variable that holds the path of the job's FIFO.
-pub const VARIABLE: &str = "BUILDS_TOKENS";
 
 /// The command's word after `builds`.
 pub const COMMAND: &str = "token";
@@ -62,8 +59,7 @@ pub fn run(words: &[OsString]) -> i32 {
             return 2;
         }
     };
-    let fifo = std::env::var_os(VARIABLE).filter(|path| !path.is_empty());
-    let Some(fifo) = fifo else {
+    let Some(fifo) = crate::token_request::job_fifo(&|name| std::env::var_os(name)) else {
         let error = Command::new(&command[0]).args(&command[1..]).exec();
         return spawn_failed(&command[0], &error);
     };
@@ -75,13 +71,21 @@ pub fn run(words: &[OsString]) -> i32 {
         }
     };
     install_handlers();
-    let held = match take(Path::new(&fifo), count, stop) {
+    let held = match take(&fifo, count, stop) {
         Err(error) => {
             crate::output::warn(format!("builds token: taking a token: {}", error.text()));
             return 1;
         }
         Ok(Took::Stopped) => return 128 + STOPPED_BY.load(Ordering::SeqCst),
         Ok(Took::Held(held)) => held,
+        Ok(Took::NoPool) => {
+            crate::output::warn(format!(
+                "builds token: no token pool listens beside {}; runs {} with no token",
+                fifo.display(),
+                command[0].to_string_lossy()
+            ));
+            Vec::new()
+        }
     };
     let code = run_command(command);
     drop(held);
@@ -90,9 +94,10 @@ pub fn run(words: &[OsString]) -> i32 {
 
 /// What a wait for a process's tokens got.
 enum Took {
-    /// The tokens the pool granted; none when no pool listens beside the
-    /// FIFO.
+    /// The tokens the pool granted.
     Held(Vec<Held>),
+    /// No pool listens beside the FIFO: the command runs with no token.
+    NoPool,
     /// A stop signal came before the pool granted them all: the tokens
     /// granted so far went back.
     Stopped,
@@ -105,7 +110,7 @@ fn take(fifo: &Path, count: usize, stop: &Stop) -> crate::fail::Result<Took> {
     while held.len() < count {
         match crate::token_request::take_unless_stopped(fifo, stop)? {
             Taken::Held(token) => held.push(token),
-            Taken::NoPool => break,
+            Taken::NoPool => return Ok(Took::NoPool),
             Taken::Stopped => return Ok(Took::Stopped),
         }
     }

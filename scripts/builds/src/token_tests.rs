@@ -71,14 +71,14 @@ fn a_killed_holders_tokens_go_back_to_its_job() {
     });
 }
 
-/// With no pool socket beside the job's FIFO, the process takes no token
-/// and runs, as a compile does.
+/// With no pool socket beside the job's FIFO, the process takes no token,
+/// and `run` says so and runs the command, as a compile does.
 #[test]
 fn with_no_pool_the_command_runs_with_no_token() {
     let scratch = crate::testing::Scratch::new("tok-no-pool");
     let stop = Stop::new().unwrap();
-    let Took::Held(held) = take(&scratch.dir.join("jobs/1.0"), 3, &stop).unwrap() else {
-        panic!("nothing stops the wait");
-    };
-    assert!(held.is_empty());
+    assert!(matches!(
+        take(&scratch.dir.join("jobs/1.0"), 3, &stop).unwrap(),
+        Took::NoPool
+    ));
 }

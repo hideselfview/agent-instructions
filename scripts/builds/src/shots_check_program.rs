@@ -119,7 +119,7 @@ pub(crate) fn recheck(places: &Places, program: &Path, cached: &Cached) -> Resul
     // runs (token.rs), taken by this builds, since <program> may be older.
     // With no pool in the environment `builds token` only runs its command,
     // so then the program starts directly.
-    let pool = std::env::var_os(crate::token::VARIABLE).is_some_and(|pool| !pool.is_empty());
+    let pool = crate::token_request::job_fifo(&|name| std::env::var_os(name)).is_some();
     let mut start = if pool {
         let mut start = Command::new(&places.builds);
         start.args(["token", "--"]).arg(program);

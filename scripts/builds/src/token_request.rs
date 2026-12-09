@@ -104,6 +104,17 @@ impl Stop {
         // SAFETY: pipe made both descriptors, which nothing else owns.
         let (wake_read, wake_write) =
             unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+        // A process that holds a `Stop` while it runs a command, as `builds
+        // token` does, gives the command neither end.
+        for end in [&wake_read, &wake_write] {
+            // SAFETY: sets a flag of a descriptor this function owns.
+            if unsafe { libc::fcntl(end.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
+                fail!(
+                    "marking the pipe that stops a request close-on-exec: {}",
+                    std::io::Error::last_os_error()
+                );
+            }
+        }
         Ok(Stop {
             stopped: AtomicBool::new(false),
             wake_read,

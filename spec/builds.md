@@ -629,9 +629,9 @@ The spec uses these words:
   reaches it goes to the command first; one that arrives while it waits gives
   back the tokens it got, runs nothing and exits with 128 plus the signal. With
   `BUILDS_TOKENS` unset or empty it takes no token and runs the command in its
-  own place, and with no pool socket beside the job's pipe it runs the command
-  with no token. It is the one way wrappers, scripts and helper programs take
-  tokens, and it starts before anything else of builds does.
+  own place, and with no pool socket beside the job's pipe it says so and runs
+  the command with no token. It is the one way wrappers, scripts and helper
+  programs take tokens, and it starts before anything else of builds does.
   - On a Mac, `builds cargo test`, `bench` and `run` and
     `builds cargo nextest run` and `list` pass cargo the `--config` argument
     `target.'cfg(all())'.runner=["<builds>", "token", "--"]`, so each test

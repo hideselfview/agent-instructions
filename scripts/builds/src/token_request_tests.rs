@@ -103,3 +103,15 @@ fn a_stopped_request_ends_without_a_token() {
     drop(held);
     assert!(take(job.fifo()).unwrap().is_some());
 }
+
+/// A `Stop`'s pipe reaches no command that its process runs: both ends close
+/// on exec.
+#[test]
+fn a_stops_pipe_closes_on_exec() {
+    let stop = Stop::new().unwrap();
+    for end in [&stop.wake_read, &stop.wake_write] {
+        // SAFETY: reads the flags of a descriptor the stop owns.
+        let flags = unsafe { libc::fcntl(end.as_raw_fd(), libc::F_GETFD) };
+        assert_ne!(flags & libc::FD_CLOEXEC, 0);
+    }
+}
