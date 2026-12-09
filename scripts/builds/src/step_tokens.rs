@@ -251,8 +251,12 @@ impl Keeper {
         let (fifo, own, stopped) = (self.fifo.clone(), Arc::clone(&self.own), Arc::clone(&stop));
         let thread = std::thread::Builder::new()
             .name("held token".to_string())
-            .spawn(
-                move || match crate::token_request::take_unless_stopped(&fifo, &stopped) {
+            .spawn(move || {
+                match crate::token_request::take_unless_stopped(
+                    &fifo,
+                    &crate::token_pool::Want::one(),
+                    &stopped,
+                ) {
                     Ok(Taken::Held(token)) => own
                         .lock()
                         .expect("no panic holding it")
@@ -271,8 +275,8 @@ impl Keeper {
                             .failed
                             .get_or_insert(error.text());
                     }
-                },
-            )
+                }
+            })
             .map_err(|error| format!("starting a request for a token: {error}"))?;
         Ok(Waiting { stop, thread })
     }

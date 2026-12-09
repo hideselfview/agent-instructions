@@ -124,7 +124,9 @@ fn the_meter_gives_the_token_time_the_job_held() {
         since: crate::app_timing::now(),
     };
     let metered = Metered::start(watch, job.fifo()).unwrap();
-    let token = crate::token_request::take(job.fifo()).unwrap().unwrap();
+    let token = crate::token_request::take(job.fifo(), &crate::token_pool::Want::one())
+        .unwrap()
+        .unwrap();
     // The pool counts a held token at each of its looks.
     let socket = crate::token_pool::socket(&pool.dir);
     while crate::token_pool_serve::held(&socket, job.fifo())

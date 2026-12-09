@@ -8,10 +8,10 @@
 //! naming a FIFO of its own in the pool's folder (`jobs_dir`), and its
 //! commands get that FIFO in `BUILDS_TOKENS`, and as make's jobserver
 //! (`MAKEFLAGS` and `CARGO_MAKEFLAGS`) except for cargo's own. A make-style
-//! process of the job, such as rustc's code generation threads or a Gradle
-//! task, takes a token by reading a byte from the FIFO and gives it back by
-//! writing the byte back; the compiler wrappers and `builds token` ask the
-//! pool for theirs over the socket (below). The job
+//! process of the job takes a token by reading a byte from the FIFO and gives
+//! it back by writing the byte back, as rustc's code generation threads and
+//! Gradle's tasks do; the compiler wrappers and `builds token` ask the pool
+//! for theirs over the socket (below). The job
 //! stays joined while its connection stays open: the kernel closes the
 //! connection when the job's process exits, however it exits, and the pool
 //! then counts every token it handed the job as its own again, so a crashed
@@ -24,9 +24,9 @@
 //! FIFO the pool left empty (`Pool::step`), the pool takes every token out of
 //! every FIFO, then hands the free tokens out again, the oldest job first
 //! (`Age`):
-//!   - A job's waiting requests (below) get a token each first, then its
-//!     tries, each a request that takes a token only if the job's turn has
-//!     one free at this look (`Pool::try_ask`).
+//!   - A job's waiting requests (below) get their tokens first, then its
+//!     tries, each a request for one token that it takes only if the job's
+//!     turn has one free at this look (`Pool::try_ask`).
 //!   - A job whose processes took every token the pool last put in its FIFO
 //!     may have a process that waits for more: the job is hungry, and gets
 //!     every free token, so that no younger job gets one until it leaves
@@ -46,7 +46,8 @@
 //! A compile does not read its token from the FIFO. The compiler wrapper
 //! (rustc_wrapper.rs) of each crate that a `builds cargo` run compiles asks
 //! the pool over the socket for one token, as a request of the job the run
-//! joined (`Pool::ask`, token_request.rs), and waits for the pool's answer.
+//! joined (`Pool::ask`, `Want`, token_request.rs), and waits for the pool's
+//! answer.
 //! The pool grants the requests of the oldest job first, so a younger job's
 //! cargo, which starts every crate whose inputs are ready, never keeps a
 //! token that an older job's crate waits for. The wrapper gives the token
@@ -56,12 +57,24 @@
 //! extra code generation threads from the job's FIFO (`MAKEFLAGS`), with the
 //! granted token as its own.
 //!
+//! A request asks for a count of tokens, which the pool grants all at once
+//! and never in part, so two requests that each need most of the pool never
+//! hold part of it while they wait for each other. A request that needs more
+//! tokens than are free ends the hand-out, so no younger job takes the
+//! tokens it waits for and it is never passed over; the pool refuses one
+//! that needs more than it has (`Refused`).
+//!
 //! `builds token` (token.rs), which runs each wrapped Xcode tool, test
-//! process and helper program of a job, asks for its tokens in the same way,
-//! so each token it holds comes back when it ends, however it ends. A token
-//! that a process read from the FIFO stays out when the process is killed
-//! before it writes the token back, and the pool counts it as the job's until
-//! the job ends.
+//! process and helper program of a job, asks for its tokens in
+//! the same way, so each token it holds comes back when it ends, however it
+//! ends. A token that a process read from the FIFO stays out when the process
+//! is killed before it writes the token back, and the pool counts it as the
+//! job's until the job ends. While its command runs, a `builds token` only
+//! waits for it, so its request lends its tokens: a request that names it as
+//! its lender borrows the lender's tokens that no other request borrows, and
+//! waits only for the rest. The borrowed tokens count once, as the lender's;
+//! they go back to the lender when the borrower ends, and stay the
+//! borrower's when the lender ends first.
 //!
 //! The C and C++ compilers that cargo's build scripts start ask for their
 //! tokens in the same way, through the wrapper `builds cargo` names in the
@@ -131,7 +144,7 @@ pub const TOKEN: u8 = b'+';
 
 /// The version of what a job and the pool say to each other; a job of
 /// another version is refused.
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 
 /// The version of the pool's code: a hash of this file and of the pool's
 /// process (token_pool_serve.rs), so that `builds install` starts the pool
@@ -242,12 +255,45 @@ pub fn socket_of_fifo(fifo: &Path) -> Option<PathBuf> {
     Some(socket(fifo.parent()?.parent()?))
 }
 
-/// One request of a job for a token, which the pool grants once and the
-/// requester gives back by ending it (`Pool::ask`).
+/// One request of a job for its tokens, which the pool grants all at once
+/// and the requester gives back by ending it (`Pool::ask`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Request {
     pub job: Age,
     id: u64,
+}
+
+/// What a request asks of the pool.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Want {
+    /// The tokens it holds at once, which the pool grants together.
+    pub count: u32,
+    /// The name by which the requests that its holder's command makes borrow
+    /// its tokens, when its holder lends them (token.rs).
+    pub lends_as: Option<String>,
+    /// The name of the request whose tokens it borrows first: the request of
+    /// the `builds token` whose command started its process.
+    pub borrows_from: Option<String>,
+}
+
+impl Want {
+    /// One token, lent to no one and borrowed from no one.
+    pub fn one() -> Want {
+        Want {
+            count: 1,
+            lends_as: None,
+            borrows_from: None,
+        }
+    }
+}
+
+/// Why the pool refuses a request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// Its job has left the pool.
+    Ended,
+    /// It needs more tokens than the pool has, after those it borrows.
+    TooMany { need: u32 },
 }
 
 /// A job's FIFO as the pool reaches it.
@@ -363,72 +409,46 @@ enum Demand {
     },
 }
 
-/// A joined job, as the pool keeps it.
-struct Job<P> {
-    what: String,
+/// A job's FIFO, as the pool keeps it.
+struct Reader<P> {
     pipe: P,
-    /// The tokens the pool handed the job and has not taken back: in its
-    /// FIFO or held by its processes.
+    /// The tokens the pool handed through the FIFO and has not taken back:
+    /// in the FIFO or held by the processes that read it.
     handed: u32,
-    /// The tokens the pool put in its FIFO at the last look.
+    /// The tokens the pool put in the FIFO at the last look.
     put: u32,
-    /// The requests for a token that wait, oldest first.
-    waiting: VecDeque<Request>,
-    /// The tries that came since the last look, oldest first, each of which
-    /// the next look grants or turns down (`Pool::try_ask`).
-    trying: VecDeque<Request>,
-    /// The requests that hold a token.
-    granted: std::collections::BTreeSet<Request>,
-    /// Whether the pool could not take the tokens out of its FIFO at the
+    /// Whether the pool could not take the tokens out of the FIFO at the
     /// last look: the pool then puts none in.
     unread: bool,
     demand: Demand,
-    joined_at: Instant,
-    /// When the pool first saw its processes hold a token: None while it has
-    /// waited for its first.
-    first_held_at: Option<Instant>,
-    /// The most tokens its processes held at once at the pool's looks
-    /// (`step`), which miss a token taken and given back between two.
-    peak: u32,
-    /// The tokens its processes held at the pool's looks, times the time
-    /// since the look before: token-seconds.
-    held_seconds: f64,
-    /// The seconds, and the token-seconds its processes held, while an older
-    /// job was joined.
-    behind_seconds: f64,
-    held_behind_seconds: f64,
-    /// Since the last summary line: the token-seconds its processes held,
-    /// and the request-seconds its requests waited.
-    minute_held: f64,
-    minute_requests_waited: f64,
-    /// How long it was hungry while the pool put nothing in its FIFO.
-    waited: Duration,
 }
 
-impl<P: Pipe> Job<P> {
-    /// The tokens its processes hold: those they read from its FIFO and
-    /// those the pool granted its requests.
+impl<P: Pipe> Reader<P> {
+    /// The tokens its readers hold.
     fn held(&self) -> u32 {
-        self.handed.saturating_sub(self.put) + self.granted.len() as u32
+        self.handed.saturating_sub(self.put)
     }
 
-    /// Takes every token out of its FIFO back to the pool at <now>, sees
-    /// from what came back whether it is hungry, and returns how many more
-    /// tokens its processes hold than at the last look; an error when the
-    /// pool could not read its FIFO.
-    fn look(&mut self, now: Instant) -> std::io::Result<u32> {
-        let before = self.held();
+    /// Whether a reader of it may wait for a token now.
+    fn hungry(&self) -> bool {
+        matches!(self.demand, Demand::Hungry) && self.put == 0
+    }
+
+    /// Takes every token out of the FIFO back to the pool at <now>, and sees
+    /// from what came back whether its readers wait; an error when the pool
+    /// could not read it.
+    fn look(&mut self, now: Instant) -> std::io::Result<()> {
         let back = match self.pipe.drain() {
             Ok(back) => back,
             Err(error) => {
-                // The tokens the pool put in its FIFO stay counted there.
+                // The tokens the pool put in the FIFO stay counted there.
                 self.unread = true;
                 return Err(error);
             }
         };
         self.unread = false;
-        // A token the pool did not hand the job, such as one an earlier pool
-        // handed it, leaves the job with none of the pool's.
+        // A token the pool did not hand, such as one an earlier pool handed,
+        // leaves none of the pool's.
         self.handed = self.handed.saturating_sub(back);
         if back == 0 && self.put > 0 {
             self.demand = Demand::Hungry;
@@ -456,8 +476,130 @@ impl<P: Pipe> Job<P> {
             }
         }
         self.put = 0;
+        Ok(())
+    }
+}
+
+/// A request of a job, as the pool keeps it.
+struct Asked {
+    count: u32,
+    lends_as: Option<String>,
+    borrows_from: Option<String>,
+    /// The tokens of its count that its lender's request holds for it.
+    borrowed: u32,
+    /// The request it borrows them from.
+    lender: Option<Request>,
+    /// The tokens a kept request says it borrowed from a lender that has not
+    /// kept its own yet: they count as its own until the lender keeps.
+    unclaimed: u32,
+    /// The tokens of its count that it lends to requests that borrow them.
+    lent: u32,
+    granted: bool,
+}
+
+impl Asked {
+    /// The tokens the pool counts for it beyond those it borrows.
+    fn own(&self) -> u32 {
+        self.count - self.borrowed
+    }
+}
+
+/// A joined job, as the pool keeps it.
+struct Job<P> {
+    what: String,
+    /// Its FIFO.
+    own: Reader<P>,
+    /// The requests that wait, oldest first.
+    waiting: VecDeque<Request>,
+    /// The tries that came since the last look, oldest first, each of which
+    /// the next look grants or turns down (`Pool::try_ask`).
+    trying: VecDeque<Request>,
+    /// Each request, waiting, trying or granted.
+    requests: BTreeMap<Request, Asked>,
+    joined_at: Instant,
+    /// When the pool first saw its processes hold a token: None while it has
+    /// waited for its first.
+    first_held_at: Option<Instant>,
+    /// The most tokens its processes held at once at the pool's looks
+    /// (`step`), which miss a token taken and given back between two.
+    peak: u32,
+    /// The tokens its processes held at the pool's looks, times the time
+    /// since the look before: token-seconds.
+    held_seconds: f64,
+    /// The seconds, and the token-seconds its processes held, while an older
+    /// job was joined.
+    behind_seconds: f64,
+    held_behind_seconds: f64,
+    /// Since the last summary line: the token-seconds its processes held,
+    /// and the request-seconds its requests waited.
+    minute_held: f64,
+    minute_requests_waited: f64,
+    /// How long it was hungry while the pool put nothing in its FIFO.
+    waited: Duration,
+}
+
+impl<P: Pipe> Job<P> {
+    /// The tokens its processes hold: those they read from its FIFO and
+    /// those the pool granted its requests, beyond those they borrow.
+    fn held(&self) -> u32 {
+        self.own.held()
+            + self
+                .requests
+                .values()
+                .filter(|asked| asked.granted)
+                .map(Asked::own)
+                .sum::<u32>()
+    }
+
+    /// The tokens the pool counts as the job's: those it handed through its
+    /// FIFO and those of its granted requests.
+    fn counted(&self) -> u32 {
+        self.own.handed
+            + self
+                .requests
+                .values()
+                .filter(|asked| asked.granted)
+                .map(Asked::own)
+                .sum::<u32>()
+    }
+
+    /// Whether a process of the job may wait for a token: a request waits,
+    /// or its processes took every token the pool put in its FIFO.
+    fn wants(&self) -> bool {
+        !self.waiting.is_empty() || self.own.hungry()
+    }
+
+    /// Takes every token out of its FIFO back to the pool at <now>, and
+    /// returns how many more tokens its processes hold than at the last
+    /// look; an error when the pool could not read its FIFO.
+    fn look(&mut self, now: Instant) -> std::io::Result<u32> {
+        let before = self.held();
+        self.own.look(now)?;
         self.peak = self.peak.max(self.held());
         Ok(self.held().saturating_sub(before))
+    }
+
+    /// The granted request that lends its tokens as <name>.
+    fn lender_named(&self, name: &str) -> Option<Request> {
+        self.requests
+            .iter()
+            .find(|(_, asked)| asked.granted && asked.lends_as.as_deref() == Some(name))
+            .map(|(request, _)| *request)
+    }
+
+    /// Lends <borrower> up to <count> of the tokens of <lender> that no
+    /// other request borrows, and returns how many.
+    fn lend(&mut self, lender: Request, borrower: Request, count: u32) -> u32 {
+        let Some(lending) = self.requests.get_mut(&lender) else {
+            return 0;
+        };
+        let lent = count.min(lending.count - lending.lent);
+        lending.lent += lent;
+        if let Some(asked) = self.requests.get_mut(&borrower) {
+            asked.borrowed = lent;
+            asked.lender = (lent > 0).then_some(lender);
+        }
+        lent
     }
 }
 
@@ -550,14 +692,16 @@ impl<P: Pipe> Pool<P> {
             age,
             Job {
                 what: what.to_string(),
-                pipe,
-                handed: 0,
-                put: 0,
+                own: Reader {
+                    pipe,
+                    handed: 0,
+                    put: 0,
+                    unread: false,
+                    demand: Demand::Hungry,
+                },
                 waiting: VecDeque::new(),
                 trying: VecDeque::new(),
-                granted: std::collections::BTreeSet::new(),
-                unread: false,
-                demand: Demand::Hungry,
+                requests: BTreeMap::new(),
                 joined_at: now,
                 first_held_at: None,
                 peak: 0,
@@ -604,71 +748,184 @@ impl<P: Pipe> Pool<P> {
             on_average(job.held_seconds, ran.as_secs_f64()),
             job.peak,
             seconds(job.waited),
-            crate::text::counted((job.handed as usize) + job.granted.len(), "token", "tokens"),
+            crate::text::counted(job.counted() as usize, "token", "tokens"),
         ))
     }
 
-    /// Adds a request of the job at <age> for a token, which the pool grants
-    /// at a look (`step`) when the job's turn comes. None when no such job
-    /// is joined.
-    pub fn ask(&mut self, age: Age) -> Option<Request> {
-        let (job, request) = self.new_request(age)?;
-        job.waiting.push_back(request);
-        Some(request)
-    }
-
-    /// A new request of the joined job at <age>, with the job, which the
-    /// caller adds it to; None when no such job is joined.
-    fn new_request(&mut self, age: Age) -> Option<(&mut Job<P>, Request)> {
-        let job = self.jobs.get_mut(&age)?;
-        self.requested += 1;
-        Some((
-            job,
-            Request {
-                job: age,
-                id: self.requested,
+    /// Adds a request of the job at <age> for <want>'s tokens. It borrows
+    /// first the tokens of the lender it names that no other request
+    /// borrows, and the pool grants it the rest all at once at a look
+    /// (`step`) when its turn comes, or at once when it borrows them all.
+    pub fn ask(&mut self, age: Age, want: Want) -> std::result::Result<Request, Refused> {
+        let total = self.total;
+        let request = self.new_request(age)?;
+        let job = self
+            .jobs
+            .get_mut(&age)
+            .expect("a new request's job is joined");
+        let lender = want
+            .borrows_from
+            .as_deref()
+            .and_then(|name| job.lender_named(name));
+        job.requests.insert(
+            request,
+            Asked {
+                count: want.count,
+                lends_as: want.lends_as,
+                borrows_from: want.borrows_from,
+                borrowed: 0,
+                lender: None,
+                unclaimed: 0,
+                lent: 0,
+                granted: false,
             },
-        ))
+        );
+        if let Some(lender) = lender {
+            job.lend(lender, request, want.count);
+        }
+        let need = job.requests[&request].own();
+        if need > total {
+            self.end(request);
+            return Err(Refused::TooMany { need });
+        }
+        if need == 0 {
+            job_granted(self.jobs.get_mut(&age), request);
+            self.newly_granted.push(request);
+        } else {
+            self.jobs
+                .get_mut(&age)
+                .expect("asked above")
+                .waiting
+                .push_back(request);
+        }
+        Ok(request)
     }
 
-    /// Adds a try of the job at <age> for a token: a request that the next
-    /// look (`step`) grants when the job's turn comes with a token free, after
-    /// the job's waiting requests, and else turns down, so that it never
-    /// waits for a token another job gives back. A process that can use as
-    /// many tokens as it gets, and must know how many before it starts, such
-    /// as a test program's threads (token.rs), takes its extra tokens so.
-    /// None when no such job is joined.
-    pub fn try_ask(&mut self, age: Age) -> Option<Request> {
-        let (job, request) = self.new_request(age)?;
+    /// A new request of the joined job at <age>, which the caller adds to
+    /// the job; `Refused::Ended` when no such job is joined.
+    fn new_request(&mut self, age: Age) -> std::result::Result<Request, Refused> {
+        if !self.jobs.contains_key(&age) {
+            return Err(Refused::Ended);
+        }
+        self.requested += 1;
+        Ok(Request {
+            job: age,
+            id: self.requested,
+        })
+    }
+
+    /// Adds a try of the job at <age> for a token: a request for one token
+    /// that the next look (`step`) grants when the job's turn comes with a
+    /// token free, after the job's waiting requests, and else turns down, so
+    /// that it never waits for a token another job gives back. A process
+    /// that can use as many tokens as it gets, and must know how many before
+    /// it starts, such as a test program's threads (token.rs), takes its
+    /// extra tokens so.
+    pub fn try_ask(&mut self, age: Age) -> std::result::Result<Request, Refused> {
+        let request = self.new_request(age)?;
+        let job = self
+            .jobs
+            .get_mut(&age)
+            .expect("a new request's job is joined");
+        job.requests.insert(
+            request,
+            Asked {
+                count: 1,
+                lends_as: None,
+                borrows_from: None,
+                borrowed: 0,
+                lender: None,
+                unclaimed: 0,
+                lent: 0,
+                granted: false,
+            },
+        );
         job.trying.push_back(request);
-        Some(request)
+        Ok(request)
     }
 
-    /// Adds a request of the job at <age> that holds a token already, one
-    /// an earlier pool granted (token_request.rs): granted at once, even when
-    /// no token is free, since its compile runs on it. None when no such job
-    /// is joined.
-    pub fn keep(&mut self, age: Age) -> Option<Request> {
-        let (job, request) = self.new_request(age)?;
-        job.granted.insert(request);
-        Some(request)
+    /// Adds a request of the job at <age> that holds <want>'s tokens already,
+    /// <borrowed> of them borrowed, which an earlier pool granted
+    /// (token_request.rs): granted at once, even when no token is free, since
+    /// its process runs on them. It borrows again from its lender when the
+    /// lender has kept its own, and until then counts them as its own; a
+    /// lender that keeps takes back the tokens its borrowers kept.
+    pub fn keep(
+        &mut self,
+        age: Age,
+        want: Want,
+        borrowed: u32,
+    ) -> std::result::Result<Request, Refused> {
+        let request = self.new_request(age)?;
+        let job = self
+            .jobs
+            .get_mut(&age)
+            .expect("a new request's job is joined");
+        let borrowed = borrowed.min(want.count);
+        let lender = want
+            .borrows_from
+            .as_deref()
+            .filter(|_| borrowed > 0)
+            .and_then(|name| job.lender_named(name));
+        let lends_as = want.lends_as.clone();
+        job.requests.insert(
+            request,
+            Asked {
+                count: want.count,
+                lends_as: want.lends_as,
+                borrows_from: want.borrows_from,
+                borrowed: 0,
+                lender: None,
+                unclaimed: borrowed,
+                lent: 0,
+                granted: true,
+            },
+        );
+        if let Some(lender) = lender {
+            claim(job, lender, request);
+        }
+        if let Some(name) = lends_as {
+            let borrowers: Vec<Request> = job
+                .requests
+                .iter()
+                .filter(|(_, asked)| {
+                    asked.unclaimed > 0 && asked.borrows_from.as_deref() == Some(name.as_str())
+                })
+                .map(|(borrower, _)| *borrower)
+                .collect();
+            for borrower in borrowers {
+                claim(job, request, borrower);
+            }
+        }
+        Ok(request)
     }
 
-    /// Counts <tokens> that an earlier pool handed the job at <age>, in its
-    /// FIFO or held by its processes, as handed by this pool: those in the
-    /// FIFO come back at the next look, and the others when the processes
-    /// give them back.
+    /// The tokens <request> borrows from its lender.
+    pub fn borrowed(&self, request: Request) -> Option<u32> {
+        Some(
+            self.jobs
+                .get(&request.job)?
+                .requests
+                .get(&request)?
+                .borrowed,
+        )
+    }
+
+    /// Counts <tokens> that an earlier pool handed the job at <age> through
+    /// its FIFO, in the FIFO or held by its processes, as handed by this
+    /// pool: those in the FIFO come back at the next look, and the others
+    /// when the processes give them back.
     pub fn adopt(&mut self, age: Age, tokens: u32) {
         if let Some(job) = self.jobs.get_mut(&age) {
-            job.handed += tokens;
+            job.own.handed += tokens;
         }
     }
 
-    /// The tokens this pool handed the job at <age> and has not taken back,
-    /// in its FIFO or held by its processes, not counting its granted
-    /// requests: what a later pool adopts (`adopt`).
+    /// The tokens this pool handed the job at <age> through its FIFO and has
+    /// not taken back, in the FIFO or held by its processes: what a later
+    /// pool adopts (`adopt`).
     pub fn handed(&self, age: Age) -> Option<u32> {
-        self.jobs.get(&age).map(|job| job.handed)
+        self.jobs.get(&age).map(|job| job.own.handed)
     }
 
     /// The token-milliseconds the processes of the job at <age> held since
@@ -680,13 +937,30 @@ impl<P: Pipe> Pool<P> {
             .map(|job| (job.held_seconds * 1000.0).round() as u64)
     }
 
-    /// Ends <request>: its token, when it was granted one, is free again.
-    /// A request of a job that has left is ended already.
+    /// Ends <request>: the tokens it was granted are free again, those it
+    /// borrowed go back to its lender, and each request that borrows its
+    /// tokens keeps them as its own. A request of a job that has left is
+    /// ended already.
     pub fn end(&mut self, request: Request) {
-        if let Some(job) = self.jobs.get_mut(&request.job) {
-            job.waiting.retain(|waiting| *waiting != request);
-            job.trying.retain(|trying| *trying != request);
-            job.granted.remove(&request);
+        let Some(job) = self.jobs.get_mut(&request.job) else {
+            return;
+        };
+        job.waiting.retain(|waiting| *waiting != request);
+        job.trying.retain(|trying| *trying != request);
+        let Some(asked) = job.requests.remove(&request) else {
+            return;
+        };
+        if let Some(lending) = asked
+            .lender
+            .and_then(|lender| job.requests.get_mut(&lender))
+        {
+            lending.lent -= asked.borrowed;
+        }
+        for borrower in job.requests.values_mut() {
+            if borrower.lender == Some(request) {
+                borrower.borrowed = 0;
+                borrower.lender = None;
+            }
         }
     }
 
@@ -797,9 +1071,7 @@ impl<P: Pipe> Pool<P> {
                 .iter()
                 .map(|(age, job)| {
                     let held = job.held();
-                    let wants = (matches!(job.demand, Demand::Hungry) && job.put == 0)
-                        || !job.waiting.is_empty();
-                    let waiting = held == 0 && wants;
+                    let waiting = held == 0 && job.wants();
                     let until = if waiting {
                         now
                     } else {
@@ -842,11 +1114,7 @@ impl<P: Pipe> Pool<P> {
 
     /// The tokens no job holds.
     fn free(&self) -> u32 {
-        let handed: u32 = self
-            .jobs
-            .values()
-            .map(|job| job.handed + job.granted.len() as u32)
-            .sum();
+        let handed: u32 = self.jobs.values().map(Job::counted).sum();
         let placed = self
             .placings
             .values()
@@ -862,8 +1130,9 @@ impl<P: Pipe> Pool<P> {
     pub fn drained(&self) -> Vec<RawFd> {
         self.jobs
             .values()
-            .filter(|job| job.put == 0 && !job.unread)
-            .filter_map(|job| job.pipe.fd())
+            .map(|job| &job.own)
+            .filter(|reader| reader.put == 0 && !reader.unread)
+            .filter_map(|reader| reader.pipe.fd())
             .collect()
     }
 
@@ -905,7 +1174,10 @@ impl<P: Pipe> Pool<P> {
         // A try waits for no later look: each this look did not grant is
         // turned down.
         for job in self.jobs.values_mut() {
-            self.newly_turned_down.extend(job.trying.drain(..));
+            for tried in job.trying.drain(..) {
+                job.requests.remove(&tried);
+                self.newly_turned_down.push(tried);
+            }
         }
         let seconds = elapsed.as_secs_f64();
         let mut held = 0;
@@ -921,7 +1193,7 @@ impl<P: Pipe> Pool<P> {
                 job.behind_seconds += seconds;
                 job.held_behind_seconds += f64::from(holds) * seconds;
             }
-            if (matches!(job.demand, Demand::Hungry) && job.put == 0) || !job.waiting.is_empty() {
+            if job.wants() {
                 job.waited += elapsed;
                 self.minute.waited += seconds;
             }
@@ -966,10 +1238,12 @@ impl<P: Pipe> Pool<P> {
     }
 
     /// Hands the free tokens out at <now>, the oldest job or placement
-    /// first: a job's waiting requests get a token each, then its tries,
-    /// then a hungry job
-    /// gets every free token and another job one spare, unless it waits for
-    /// its next (`Demand::Sated`); a placement that waits gets one.
+    /// first: a job's waiting requests get their tokens, all of a request's
+    /// at once, then its tries one token each, then a hungry job gets every
+    /// free token and another job one spare, unless it waits for its next
+    /// (`Demand::Sated`); a placement that waits gets one. A request that
+    /// needs more tokens than are free ends the hand-out, so that no younger
+    /// job takes the tokens it waits for.
     fn hand_out(&mut self, now: Instant) {
         let mut free = self.free();
         // The jobs and the placements that wait, in one line by age.
@@ -997,10 +1271,28 @@ impl<P: Pipe> Pool<P> {
                 continue;
             }
             let job = self.jobs.get_mut(&age).expect("listed above");
+            while let Some(request) = job.waiting.front().copied() {
+                let asked = job
+                    .requests
+                    .get_mut(&request)
+                    .expect("a waiting request is asked");
+                let need = asked.own();
+                if need > free {
+                    return;
+                }
+                job.waiting.pop_front();
+                asked.granted = true;
+                self.newly_granted.push(request);
+                self.recent.push_back((now, age, need));
+                free -= need;
+            }
             while free > 0
-                && let Some(request) = job.waiting.pop_front().or_else(|| job.trying.pop_front())
+                && let Some(request) = job.trying.pop_front()
             {
-                job.granted.insert(request);
+                job.requests
+                    .get_mut(&request)
+                    .expect("a try is asked")
+                    .granted = true;
                 self.newly_granted.push(request);
                 self.recent.push_back((now, age, 1));
                 free -= 1;
@@ -1008,10 +1300,11 @@ impl<P: Pipe> Pool<P> {
             if free == 0 {
                 break;
             }
-            if job.unread {
+            let reader = &mut job.own;
+            if reader.unread {
                 continue;
             }
-            let offer = match job.demand {
+            let offer = match reader.demand {
                 Demand::Hungry => free,
                 Demand::Sated { next_offer, .. } if now >= next_offer => 1,
                 Demand::Sated { .. } => 0,
@@ -1019,9 +1312,9 @@ impl<P: Pipe> Pool<P> {
             if offer == 0 {
                 continue;
             }
-            job.put = job.pipe.give(offer);
-            job.handed += job.put;
-            free -= job.put;
+            reader.put = reader.pipe.give(offer);
+            reader.handed += reader.put;
+            free -= reader.put;
         }
     }
 
@@ -1077,6 +1370,26 @@ impl<P: Pipe> Pool<P> {
             }
             _ => None,
         }
+    }
+}
+
+/// Marks <request> of <job> granted.
+fn job_granted<P>(job: Option<&mut Job<P>>, request: Request) {
+    if let Some(asked) = job.and_then(|job| job.requests.get_mut(&request)) {
+        asked.granted = true;
+    }
+}
+
+/// Moves the tokens that the kept request <borrower> of <job> says it
+/// borrowed from <lender> back to <lender>, as many as <lender> has that no
+/// other request borrows; the rest stay <borrower>'s own.
+fn claim<P: Pipe>(job: &mut Job<P>, lender: Request, borrower: Request) {
+    let Some(unclaimed) = job.requests.get(&borrower).map(|asked| asked.unclaimed) else {
+        return;
+    };
+    job.lend(lender, borrower, unclaimed);
+    if let Some(asked) = job.requests.get_mut(&borrower) {
+        asked.unclaimed = 0;
     }
 }
 

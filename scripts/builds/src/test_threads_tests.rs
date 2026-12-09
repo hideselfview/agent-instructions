@@ -85,7 +85,10 @@ fn threads_seen(fifo: &Path, scratch: &Path, threads: &str) -> String {
     // SAFETY: the variable names a file of this test's own, and no other
     // thread of the test program reads it.
     unsafe { std::env::set_var(SEEN, &seen) };
-    assert_eq!(crate::token::run_test_program(fifo, &command, None, 14), 0);
+    assert_eq!(
+        crate::token::run_test_program(fifo, &command, None, None, 14),
+        0
+    );
     std::fs::read_to_string(&seen).unwrap()
 }
 
@@ -97,7 +100,9 @@ fn a_test_program_runs_a_thread_for_each_token_it_gets() {
     let pool = crate::testing::TokenPool::start_at(crate::testing::test_dir("tt-run"), 3);
     let scratch = crate::testing::Scratch::new("test-threads-run");
     let job = crate::token_pool_job::Joined::join(&pool.dir, 1_000, "job").unwrap();
-    let first = crate::token_request::take(job.fifo()).unwrap().unwrap();
+    let first = crate::token_request::take(job.fifo(), &crate::token_pool::Want::one())
+        .unwrap()
+        .unwrap();
     let ran = |args: &str| {
         format!("--exact test_threads::tests::writes_the_threads_it_runs_with --ignored {args}")
     };
@@ -111,8 +116,12 @@ fn a_test_program_runs_a_thread_for_each_token_it_gets() {
         format!("2 {}", ran("--test-threads=2"))
     );
     let others = [
-        crate::token_request::take(job.fifo()).unwrap().unwrap(),
-        crate::token_request::take(job.fifo()).unwrap().unwrap(),
+        crate::token_request::take(job.fifo(), &crate::token_pool::Want::one())
+            .unwrap()
+            .unwrap(),
+        crate::token_request::take(job.fifo(), &crate::token_pool::Want::one())
+            .unwrap()
+            .unwrap(),
     ];
     assert_eq!(
         threads_seen(job.fifo(), &scratch.dir, "--test-threads=8"),

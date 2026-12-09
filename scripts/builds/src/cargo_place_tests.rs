@@ -1188,7 +1188,11 @@ fn a_run_goes_to_a_free_host_whose_folder_is_cold() {
     r.scratch.run_token_pool();
     let holder = crate::token_pool_job::Joined::join(&places.token_pool, 500, "holder").unwrap();
     let _held: Vec<_> = (0..4)
-        .map(|_| crate::token_request::take(holder.fifo()).unwrap().unwrap())
+        .map(|_| {
+            crate::token_request::take(holder.fifo(), &crate::token_pool::Want::one())
+                .unwrap()
+                .unwrap()
+        })
         .collect();
     let started = std::time::Instant::now();
     let Choice::On(picked, _, _) =

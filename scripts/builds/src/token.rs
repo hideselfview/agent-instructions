@@ -4,15 +4,23 @@
 //! threads (test_threads.rs).
 //!
 //! The job is the one whose FIFO is in `BUILDS_TOKENS`. This process asks
-//! the job's pool for each token over the pool's socket, as a request of the
-//! job (token_request.rs), one after the other, waiting until the pool grants
-//! each, then runs the command with the same standard streams and
-//! environment. Each token stays this process's until it ends: it holds the
-//! request's connection open, and the kernel closes the connection when the
-//! process ends, by an exit, a signal or SIGKILL, so the pool counts the
-//! token as free again however the process ends. A token read from the FIFO
-//! instead stays lost when its reader is killed before it writes it back, and
-//! the pool then counts it as held by the job until the job ends.
+//! the job's pool for its N tokens over the pool's socket, as one request of
+//! the job (token_request.rs), which the pool grants all at once, then runs
+//! the command with the same standard streams and environment. The tokens
+//! stay this process's until it ends: it holds the request's connection open,
+//! and the kernel closes the connection when the process ends, by an exit, a
+//! signal or SIGKILL, so the pool counts the tokens as free again however
+//! the process ends. A token read from the FIFO instead stays lost when its
+//! reader is killed before it writes it back, and the pool then counts it as
+//! held by the job until the job ends.
+//!
+//! While the command runs, this process only waits for it, so it lends its
+//! tokens to the requests the command's processes make: the command gets
+//! the request's name in `BUILDS_TOKEN_LENDER` (token_request.rs `LENDER`),
+//! and the pool lends its tokens to one such request at a time, which waits
+//! only for the tokens it needs beyond them. A `builds token` started inside
+//! another one, as a `builds run` inside a job runs its command, thus runs on
+//! the outer one's token, and borrows from it in turn.
 //!
 //! A SIGINT, SIGTERM or SIGHUP goes to the command first. One that comes
 //! while this process waits for a token ends the wait: it gives back the
@@ -36,7 +44,8 @@ use std::process::Command;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicI32, Ordering};
 
-use crate::token_request::{Held, Stop, Taken};
+use crate::token_pool::Want;
+use crate::token_request::{Stop, Taken};
 
 /// The command's word after `builds`.
 pub const COMMAND: &str = "token";
@@ -55,8 +64,8 @@ const USAGE: &str = "usage: builds token [--count N | --test-threads] -- <comman
 /// How many tokens a run takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tokens {
-    /// This many, waiting for each.
-    Count(usize),
+    /// This many, all at once.
+    Count(u32),
     /// One, waiting for it, and one more for each further thread of the
     /// test program that the pool has free at once (test_threads.rs).
     TestThreads,
@@ -87,60 +96,52 @@ pub fn run(words: &[OsString]) -> i32 {
         Tokens::Count(count) => count,
         Tokens::TestThreads => 1,
     };
-    let held = match take(&fifo, count, stop) {
+    let want = want(count, &|name| std::env::var_os(name));
+    match crate::token_request::take_unless_stopped(&fifo, &want, stop) {
         Err(error) => {
-            crate::output::warn(format!("builds token: taking a token: {}", error.text()));
-            return 1;
+            crate::output::warn(format!("builds token: taking tokens: {}", error.text()));
+            1
         }
-        Ok(Took::Stopped) => return 128 + STOPPED_BY.load(Ordering::SeqCst),
-        Ok(Took::Held(held)) if tokens == Tokens::TestThreads => {
-            let code = run_test_program(
-                &fifo,
-                command,
-                std::env::var_os(crate::test_threads::VARIABLE).as_deref(),
-                crate::procs::cores(),
-            );
+        Ok(Taken::Stopped) => 128 + STOPPED_BY.load(Ordering::SeqCst),
+        Ok(Taken::Held(held)) => {
+            let lends_as = want.lends_as.as_deref();
+            let code = match tokens {
+                Tokens::Count(_) => run_command(command, lends_as, None),
+                Tokens::TestThreads => run_test_program(
+                    &fifo,
+                    command,
+                    lends_as,
+                    std::env::var_os(crate::test_threads::VARIABLE).as_deref(),
+                    crate::procs::cores(),
+                ),
+            };
             drop(held);
-            return code;
+            code
         }
-        Ok(Took::Held(held)) => held,
-        Ok(Took::NoPool) => {
+        Ok(Taken::NoPool) => {
             crate::output::warn(format!(
                 "builds token: no token pool listens beside {}; runs {} with no token",
                 fifo.display(),
                 command[0].to_string_lossy()
             ));
-            Vec::new()
-        }
-    };
-    let code = run_command(command, None);
-    drop(held);
-    code
-}
-
-/// What a wait for a process's tokens got.
-enum Took {
-    /// The tokens the pool granted.
-    Held(Vec<Held>),
-    /// No pool listens beside the FIFO: the command runs with no token.
-    NoPool,
-    /// A stop signal came before the pool granted them all: the tokens
-    /// granted so far went back.
-    Stopped,
-}
-
-/// Takes <count> tokens of the job whose FIFO is <fifo>, one request after
-/// the other, until <stop> stops the wait.
-fn take(fifo: &Path, count: usize, stop: &Stop) -> crate::fail::Result<Took> {
-    let mut held = Vec::with_capacity(count);
-    while held.len() < count {
-        match crate::token_request::take_unless_stopped(fifo, stop)? {
-            Taken::Held(token) => held.push(token),
-            Taken::NoPool => return Ok(Took::NoPool),
-            Taken::Stopped => return Ok(Took::Stopped),
+            run_command(command, None, None)
         }
     }
-    Ok(Took::Held(held))
+}
+
+/// What this process asks the pool for: <count> tokens, lent to its
+/// command's requests under a name of its own, and borrowed first from the
+/// `builds token` whose command started it, as <env> reads the environment.
+fn want(count: u32, env: &dyn Fn(&str) -> Option<OsString>) -> Want {
+    Want {
+        count,
+        lends_as: Some(format!(
+            "{}.{}",
+            std::process::id(),
+            crate::job_claim::now_nanos()
+        )),
+        borrows_from: crate::token_request::borrowed_from(env),
+    }
 }
 
 /// The tokens and the command that <words> name.
@@ -184,13 +185,15 @@ fn parse(words: &[OsString]) -> Result<(Tokens, &[OsString]), String> {
     Err(format!("no -- and command\n{USAGE}"))
 }
 
-fn number(word: &std::ffi::OsStr) -> Result<usize, String> {
-    crate::test_threads::count(word).ok_or_else(|| {
-        format!(
-            "--count needs a whole number of at least 1, not {}",
-            word.to_string_lossy()
-        )
-    })
+fn number(word: &std::ffi::OsStr) -> Result<u32, String> {
+    crate::test_threads::count(word)
+        .and_then(|count| u32::try_from(count).ok())
+        .ok_or_else(|| {
+            format!(
+                "--count needs a whole number of at least 1, not {}",
+                word.to_string_lossy()
+            )
+        })
 }
 
 extern "C" fn pass_on(signal: libc::c_int) {
@@ -218,25 +221,26 @@ fn install_handlers() {
 }
 
 /// Runs the test program <command> of the job whose FIFO is <fifo>, which
-/// holds the run's first token, with a thread for that token and for each
-/// more token the pool has free for the job now (test_threads.rs), up to the
-/// threads it asks for: its argument, else <set> (`RUST_TEST_THREADS`), else
-/// the host's <cores>. With <set> a value the harness refuses, the program
-/// runs as it was given.
+/// holds the run's first token, lent to its processes as <lends_as>, with a
+/// thread for that token and for each more token the pool has free for the
+/// job now (test_threads.rs), up to the threads it asks for: its argument,
+/// else <set> (`RUST_TEST_THREADS`), else the host's <cores>. With <set> a
+/// value the harness refuses, the program runs as it was given.
 pub fn run_test_program(
     fifo: &Path,
     command: &[OsString],
+    lends_as: Option<&str>,
     set: Option<&std::ffi::OsStr>,
     cores: usize,
 ) -> i32 {
     let Some(limit) = crate::test_threads::limit(&command[1..], set, cores) else {
-        return run_command(command, None);
+        return run_command(command, lends_as, None);
     };
     let limit = match crate::test_threads::runs_the_harness(Path::new(&command[0])) {
         Ok(true) => limit,
         // A doctest's program or a `harness = false` target runs threads
         // of its own, which no count of test threads sets.
-        Ok(false) => return run_command(command, None),
+        Ok(false) => return run_command(command, lends_as, None),
         Err(error) => {
             crate::output::warn(format!(
                 "builds token: the test program runs on one thread: {}",
@@ -249,21 +253,26 @@ pub fn run_test_program(
     let threads = 1 + extra.len();
     let code = run_command(
         &crate::test_threads::with_threads(command, threads),
+        lends_as,
         Some(threads),
     );
     drop(extra);
     code
 }
 
-/// Runs the command to its end, with `RUST_TEST_THREADS` set to <threads>
-/// when given; returns the code this process exits with.
-fn run_command(command: &[OsString], threads: Option<usize>) -> i32 {
-    let mut program = Command::new(&command[0]);
-    program.args(&command[1..]);
-    if let Some(threads) = threads {
-        program.env(crate::test_threads::VARIABLE, threads.to_string());
+/// Runs the command to its end, lending it this process's tokens as
+/// <lends_as> when it holds any, and with `RUST_TEST_THREADS` set to
+/// <threads> when given; returns the code this process exits with.
+fn run_command(command: &[OsString], lends_as: Option<&str>, threads: Option<usize>) -> i32 {
+    let mut start = Command::new(&command[0]);
+    start.args(&command[1..]);
+    if let Some(name) = lends_as {
+        start.env(crate::token_request::LENDER, name);
     }
-    let mut child = match program.spawn() {
+    if let Some(threads) = threads {
+        start.env(crate::test_threads::VARIABLE, threads.to_string());
+    }
+    let mut child = match start.spawn() {
         Ok(child) => child,
         Err(error) => return spawn_failed(&command[0], &error),
     };

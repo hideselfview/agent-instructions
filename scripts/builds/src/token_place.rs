@@ -74,11 +74,12 @@ pub enum Way {
     /// With this command, `builds token-pool place` on another host, whose
     /// output says what the pool answered.
     Command(Command),
-    /// As a request for a token of the joined job whose FIFO this is, in
-    /// this Mac's pool, which had this to give (token_request.rs): a crate's
-    /// compile that may go to another host waits for its own job's token
-    /// here, which the job keeps once granted (`Placed::held`).
-    Request(PathBuf, Spare),
+    /// As a request for what the `Want` asks of the joined job whose FIFO
+    /// this is, in this Mac's pool, which had this to give
+    /// (token_request.rs): a crate's compile that may go to another host
+    /// waits for its own job's token here, which the job keeps once granted
+    /// (`Placed::held`).
+    Request(PathBuf, crate::token_pool::Want, Spare),
 }
 
 /// One host's placement while it lasts: dropping it ends the placement, and
@@ -126,7 +127,7 @@ impl Waiter {
                     thread: Some(thread),
                 })
             }
-            Way::Request(fifo, spare) => {
+            Way::Request(fifo, want, spare) => {
                 let request = Arc::new(Requested {
                     stop: crate::token_request::Stop::new()?,
                     held: Mutex::new(None),
@@ -134,7 +135,7 @@ impl Waiter {
                 let there = request.clone();
                 let thread = std::thread::spawn(move || {
                     tell(Heard::Placed(spare, false));
-                    match crate::token_request::take_unless_stopped(&fifo, &there.stop) {
+                    match crate::token_request::take_unless_stopped(&fifo, &want, &there.stop) {
                         Ok(crate::token_request::Taken::Held(held)) => {
                             *there.held.lock().expect("no thread panicked holding it") = Some(held);
                             tell(Heard::Granted);

@@ -293,7 +293,13 @@ fn a_compile_takes_a_token_of_the_pool_and_gives_it_back() {
     });
     let (send, receive) = std::sync::mpsc::channel();
     let fifo = job.fifo().to_path_buf();
-    std::thread::spawn(move || send.send(crate::token_request::take(&fifo).unwrap().is_some()));
+    std::thread::spawn(move || {
+        send.send(
+            crate::token_request::take(&fifo, &crate::token_pool::Want::one())
+                .unwrap()
+                .is_some(),
+        )
+    });
     assert_eq!(receive.recv_timeout(BOUND), Ok(true), "the token came back");
 }
 
@@ -305,7 +311,9 @@ fn a_compile_whose_caller_holds_a_token_takes_none() {
     let stand_in = StandIn::new(&scratch, &["x"]);
     let pool = crate::testing::TokenPool::start_at(crate::testing::test_dir("cc-held"), 1);
     let job = crate::token_pool_job::Joined::join(&pool.dir, 1_000, "a job").unwrap();
-    let _held = crate::token_request::take(job.fifo()).unwrap().unwrap();
+    let _held = crate::token_request::take(job.fifo(), &crate::token_pool::Want::one())
+        .unwrap()
+        .unwrap();
     std::thread::scope(|scope| {
         let (args, fifo) = (stand_in.args("x"), job.fifo());
         let compile = scope.spawn(move || compile(&args, Some(fifo), true));

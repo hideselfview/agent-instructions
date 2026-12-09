@@ -115,25 +115,50 @@ fn a_join_reads_back_what_a_job_sent() {
     );
 }
 
-/// A take, a try and a keep name the FIFO of their job, and read back as
-/// they were written.
+/// A take, a try and a keep name the FIFO of their job and what they
+/// want, and read back as they were written.
 #[test]
-fn a_take_a_try_and_a_keep_read_back_the_fifo_they_named() {
+fn a_take_a_try_and_a_keep_read_back_what_they_named() {
     let fifo = Path::new("/v/.token-pool/jobs/77.0");
+    let want = Want {
+        count: 3,
+        lends_as: Some("12.34".to_string()),
+        borrows_from: None,
+    };
     assert_eq!(
-        parse_ask(&take_line(fifo)).unwrap(),
-        (Ask::Take, fifo.to_path_buf())
+        parse_ask(&take_line(fifo, &want)).unwrap(),
+        AskLine {
+            ask: Ask::Take,
+            want: want.clone(),
+            fifo: fifo.to_path_buf()
+        }
     );
     assert_eq!(
         parse_ask(&try_line(fifo)).unwrap(),
-        (Ask::Try, fifo.to_path_buf())
+        AskLine {
+            ask: Ask::Try,
+            want: Want::one(),
+            fifo: fifo.to_path_buf()
+        }
     );
+    let borrowing = Want {
+        count: 2,
+        lends_as: None,
+        borrows_from: Some("12.34".to_string()),
+    };
     assert_eq!(
-        parse_ask(&keep_line(fifo)).unwrap(),
-        (Ask::Keep, fifo.to_path_buf())
+        parse_ask(&keep_line(fifo, &borrowing, 1)).unwrap(),
+        AskLine {
+            ask: Ask::Keep { borrowed: 1 },
+            want: borrowing,
+            fifo: fifo.to_path_buf()
+        }
     );
-    assert!(parse_ask("take 0 /f\n").is_err(), "another protocol");
-    assert!(parse_ask("join 1 2 3 /f\tx\n").is_err());
+    assert_eq!(parse_granted(&granted_answer(2)), Some(2));
+    assert!(parse_ask("take 1 1 - - /f\n").is_err(), "another protocol");
+    assert!(parse_ask("take 2 0 - - /f\n").is_err(), "no token");
+    assert!(parse_ask("take 2 /f\n").is_err(), "no count");
+    assert!(parse_ask("join 2 2 3 /f\tx\n").is_err());
 }
 
 /// The tokens a job holds in the pool's `jobs` answer, once it holds
@@ -174,7 +199,9 @@ fn request<'scope>(
 ) -> std::sync::mpsc::Receiver<()> {
     let (granted, waited) = std::sync::mpsc::channel();
     scope.spawn(move || {
-        let token = crate::token_request::take(job.fifo()).unwrap().unwrap();
+        let token = crate::token_request::take(job.fifo(), &crate::token_pool::Want::one())
+            .unwrap()
+            .unwrap();
         granted.send(()).unwrap();
         drop(token);
     });
@@ -223,7 +250,9 @@ fn a_job_whose_pool_starts_again_keeps_its_fifo_tokens_and_its_waiting_request()
 fn a_compile_keeps_its_token_when_its_pool_starts_again() {
     let mut pool = running("tp-again-keep", 1);
     let job = Joined::join(&pool.dir, 1_000, "job").unwrap();
-    let compile = crate::token_request::take(job.fifo()).unwrap().unwrap();
+    let compile = crate::token_request::take(job.fifo(), &crate::token_pool::Want::one())
+        .unwrap()
+        .unwrap();
     job_holds(&pool, "job", 1);
     pool.restart();
     joined_again(&pool, "job");
@@ -249,13 +278,17 @@ fn a_closed_request_gives_its_token_to_the_oldest_jobs_waiting_request() {
     let pool = running("tp-take", 1);
     let old = Joined::join(&pool.dir, 1_000, "old").unwrap();
     let young = Joined::join(&pool.dir, 2_000, "young").unwrap();
-    let held = crate::token_request::take(young.fifo()).unwrap().unwrap();
+    let held = crate::token_request::take(young.fifo(), &crate::token_pool::Want::one())
+        .unwrap()
+        .unwrap();
     let (granted, order) = std::sync::mpsc::channel();
     std::thread::scope(|scope| {
         for (name, fifo) in [("young", young.fifo()), ("old", old.fifo())] {
             let granted = granted.clone();
             scope.spawn(move || {
-                let token = crate::token_request::take(fifo).unwrap().unwrap();
+                let token = crate::token_request::take(fifo, &crate::token_pool::Want::one())
+                    .unwrap()
+                    .unwrap();
                 granted.send(name).unwrap();
                 std::thread::sleep(Duration::from_millis(300));
                 drop(token);
@@ -276,7 +309,9 @@ fn a_closed_request_gives_its_token_to_the_oldest_jobs_waiting_request() {
 fn a_try_gets_a_free_token_or_comes_back_busy() {
     let pool = running("tp-try", 2);
     let job = Joined::join(&pool.dir, 1_000, "job").unwrap();
-    let _first = crate::token_request::take(job.fifo()).unwrap().unwrap();
+    let _first = crate::token_request::take(job.fifo(), &crate::token_pool::Want::one())
+        .unwrap()
+        .unwrap();
     let tried = crate::token_request::take_if_free(job.fifo()).unwrap();
     assert!(tried.is_some(), "the pool's second token is free");
     job_holds(&pool, "job", 2);

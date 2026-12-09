@@ -7,19 +7,22 @@
 //! (`join_line`), and the pool answers `joined <tokens>`, or `refused
 //! <why>`; the job then keeps the connection open and sends nothing, and the
 //! pool counts the job's tokens as free again once the connection closes.
-//! A process of a joined job asks for one token with `take <protocol> <fifo>`
-//! (`take_line`), naming the FIFO of its job; the pool answers `granted` when
-//! the job's turn comes, or `refused <why>`, and the process keeps the
-//! connection open while it uses the token. The token is free again once the
-//! connection closes.
+//! A process of a joined job asks for its tokens with `take <protocol>
+//! <count> <lends_as> <borrows_from> <fifo>` (`take_line`), naming the FIFO
+//! of its job, the name by which it lends its tokens to the requests its
+//! command makes and the name of the request it borrows from, each `-` for
+//! none (token_pool.rs `Want`). The pool answers `granted <borrowed>`, the
+//! tokens it borrowed, once it grants all of them, or `refused <why>`, and
+//! the process keeps the connection open while it uses the tokens. They are
+//! free again once the connection closes.
+//! A process that holds tokens an earlier pool granted, as a compile does
+//! when the pool starts again, says so with `keep <protocol> <count>
+//! <lends_as> <borrows_from> <borrowed> <fifo>` (`keep_line`); the pool
+//! counts them as the job's and answers `granted <borrowed>` at once.
 //! A process of a joined job that can use as many tokens as it gets asks for
 //! each extra one with `try <protocol> <fifo>` (`try_line`); the pool answers
-//! `granted` at its next look when the job's turn has a token free, and else
-//! `busy`, and closes the connection (`Pool::try_ask`).
-//! A process that holds a token an earlier pool granted, as a compile does
-//! when the pool starts again, says so with `keep <protocol> <fifo>`
-//! (`keep_line`); the pool counts the token as the job's and answers
-//! `granted` at once.
+//! `granted 0` at its next look when the job's turn has a token free, and
+//! else `busy`, and closes the connection (`Pool::try_ask`).
 //! A job that may start on several hosts asks each host's pool for a token
 //! to start with: `place <protocol> <started_ms> <name>\t<what>`
 //! (`place_line`). The pool answers `placed <free> <waiting>` at once, what it
@@ -60,7 +63,7 @@ use std::time::{Duration, Instant};
 use crate::fail;
 use crate::fail::{Context, Result};
 use crate::host_memory::Pressure;
-use crate::token_pool::{Age, CODE, Fifo, PROTOCOL, Pool, Request, TICK};
+use crate::token_pool::{Age, CODE, Fifo, PROTOCOL, Pool, Refused, Request, TICK, Want};
 
 /// What a job asks the pool when it joins: `join <protocol> <started_ms>
 /// <pid> <fifo>\t<what>`.
@@ -72,10 +75,9 @@ pub fn join_line(started_ms: i64, pid: u32, fifo: &Path, what: &str) -> String {
     )
 }
 
-/// What a process of a joined job asks the pool for one token: `take
-/// <protocol> <fifo>`, naming the FIFO of its job.
-pub fn take_line(fifo: &Path) -> String {
-    format!("take {PROTOCOL} {}\n", fifo.display())
+/// A name of a request, or `-` for none.
+fn name_word(name: &Option<String>) -> &str {
+    name.as_deref().unwrap_or("-")
 }
 
 /// What a process of a joined job asks the pool for one token that the
@@ -85,10 +87,42 @@ pub fn try_line(fifo: &Path) -> String {
     format!("try {PROTOCOL} {}\n", fifo.display())
 }
 
-/// What a process that holds a token an earlier pool granted tells the
-/// pool: `keep <protocol> <fifo>`, naming the FIFO of its job.
-pub fn keep_line(fifo: &Path) -> String {
-    format!("keep {PROTOCOL} {}\n", fifo.display())
+/// What a process of a joined job asks the pool for <want>'s tokens: `take
+/// <protocol> <count> <lends_as> <borrows_from> <fifo>`, naming the FIFO of
+/// its job.
+pub fn take_line(fifo: &Path, want: &Want) -> String {
+    format!(
+        "take {PROTOCOL} {} {} {} {}\n",
+        want.count,
+        name_word(&want.lends_as),
+        name_word(&want.borrows_from),
+        fifo.display()
+    )
+}
+
+/// What a process that holds <want>'s tokens, <borrowed> of them borrowed,
+/// which an earlier pool granted, tells the pool: `keep <protocol> <count>
+/// <lends_as> <borrows_from> <borrowed> <fifo>`, naming the FIFO of its job.
+pub fn keep_line(fifo: &Path, want: &Want, borrowed: u32) -> String {
+    format!(
+        "keep {PROTOCOL} {} {} {} {borrowed} {}\n",
+        want.count,
+        name_word(&want.lends_as),
+        name_word(&want.borrows_from),
+        fifo.display()
+    )
+}
+
+/// What the pool answers a request it grants, which borrowed <borrowed> of
+/// its tokens: `granted <borrowed>`.
+pub fn granted_answer(borrowed: u32) -> String {
+    format!("granted {borrowed}\n")
+}
+
+/// Reads the answer `granted_answer` wrote, and returns the tokens the
+/// request borrowed.
+pub fn parse_granted(answer: &str) -> Option<u32> {
+    answer.strip_prefix("granted ")?.trim().parse().ok()
 }
 
 /// What a job that may start here asks the pool: `place <protocol>
@@ -275,37 +309,87 @@ pub fn release(socket: &Path, name: &str) -> Result<()> {
     }
 }
 
-/// Whether a process asks for a token, tries for one, or keeps one it
-/// holds.
+/// Whether a process asks for tokens, tries for one, or keeps those it
+/// holds, with the tokens it says it borrowed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ask {
     Take,
     Try,
-    Keep,
+    Keep { borrowed: u32 },
 }
 
-/// Reads a line `take_line`, `try_line` or `keep_line` wrote, and returns what it asks
-/// and the FIFO it names; fails, saying why, for any other line.
-pub fn parse_ask(line: &str) -> Result<(Ask, PathBuf)> {
+/// A request's line, as the pool reads it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct AskLine {
+    pub ask: Ask,
+    pub want: Want,
+    pub fifo: PathBuf,
+}
+
+/// Reads a line `take_line`, `try_line` or `keep_line` wrote; fails,
+/// saying why, for any other line. A try asks for one token, lent to no one
+/// and borrowed from no one.
+pub fn parse_ask(line: &str) -> Result<AskLine> {
     let line = line.trim_end_matches('\n');
-    let (ask, rest) = if let Some(rest) = line.strip_prefix("take ") {
-        (Ask::Take, rest)
-    } else if let Some(rest) = line.strip_prefix("try ") {
-        (Ask::Try, rest)
+    if let Some(rest) = line.strip_prefix("try ") {
+        let Some((protocol, fifo)) = rest.split_once(' ') else {
+            fail!("a try is `try <protocol> <fifo>`: {line:?}");
+        };
+        if protocol != PROTOCOL.to_string() {
+            fail!("the process speaks protocol {protocol} and this pool speaks {PROTOCOL}");
+        }
+        return Ok(AskLine {
+            ask: Ask::Try,
+            want: Want::one(),
+            fifo: PathBuf::from(fifo),
+        });
+    }
+    let (keep, rest) = if let Some(rest) = line.strip_prefix("take ") {
+        (false, rest)
     } else if let Some(rest) = line.strip_prefix("keep ") {
-        (Ask::Keep, rest)
+        (true, rest)
     } else {
         fail!(
             "the pool takes `join`, `take`, `try`, `keep`, `held`, `place`, `release`, `jobs` or `hello`, not {line:?}"
         );
     };
-    let Some((protocol, fifo)) = rest.split_once(' ') else {
-        fail!("a take, a try or a keep is `<word> <protocol> <fifo>`: {line:?}");
-    };
-    if protocol != PROTOCOL.to_string() {
-        fail!("the process speaks protocol {protocol} and this pool speaks {PROTOCOL}");
+    let words = if keep { 6 } else { 5 };
+    let parts: Vec<&str> = rest.splitn(words, ' ').collect();
+    if parts.len() != words {
+        fail!(
+            "a take is `take <protocol> <count> <lends_as> <borrows_from> <fifo>`, and a keep `keep <protocol> <count> <lends_as> <borrows_from> <borrowed> <fifo>`: {line:?}"
+        );
     }
-    Ok((ask, PathBuf::from(fifo)))
+    if parts[0] != PROTOCOL.to_string() {
+        fail!(
+            "the process speaks protocol {} and this pool speaks {PROTOCOL}",
+            parts[0]
+        );
+    }
+    let Ok(count) = parts[1].parse::<u32>() else {
+        fail!("a request's count is a number: {line:?}");
+    };
+    if count == 0 {
+        fail!("a request asks for at least one token: {line:?}");
+    }
+    let name = |word: &str| (word != "-").then(|| word.to_string());
+    let ask = if keep {
+        let Ok(borrowed) = parts[4].parse() else {
+            fail!("a keep's borrowed tokens are a number: {line:?}");
+        };
+        Ask::Keep { borrowed }
+    } else {
+        Ask::Take
+    };
+    Ok(AskLine {
+        ask,
+        want: Want {
+            count,
+            lends_as: name(parts[2]),
+            borrows_from: name(parts[3]),
+        },
+        fifo: PathBuf::from(parts[words - 1]),
+    })
 }
 
 /// A job's ask to join, as the pool reads it.
@@ -743,8 +827,9 @@ pub fn run(
             let Some(one) = asked.iter_mut().find(|one| one.request == request) else {
                 continue;
             };
-            if let Err(error) = one.stream.write_all(b"granted\n") {
-                log(&format!("granting a token failed: {error}"))?;
+            let borrowed = pool.borrowed(request).unwrap_or(0);
+            if let Err(error) = one.stream.write_all(granted_answer(borrowed).as_bytes()) {
+                log(&format!("granting a request its tokens failed: {error}"))?;
                 pool.end(request);
                 one.stream.shutdown(std::net::Shutdown::Both).ok();
             }
@@ -959,10 +1044,10 @@ fn welcome(
     }))
 }
 
-/// Adds the request for a token that <line> makes, for the joined job whose
+/// Adds the request for tokens that <line> makes, for the joined job whose
 /// FIFO it names, and keeps its connection <stream>. The pool answers
 /// `granted` when the request's turn comes (`run`), or at once for a keep,
-/// whose process holds its token already; a try it answers `granted` or
+/// whose process holds its tokens already; a try it answers `granted 0` or
 /// `busy` at its next look.
 fn take(
     pool: &mut Pool<Fifo>,
@@ -971,31 +1056,38 @@ fn take(
     line: &str,
     log: &mut dyn FnMut(&str) -> Result<()>,
 ) -> Result<Welcomed> {
-    let request = parse_ask(line).and_then(|(ask, fifo)| {
-        let Some(client) = clients.iter().find(|client| client.fifo == fifo) else {
-            fail!("no job joined with the FIFO {}", fifo.display());
+    let request = parse_ask(line).and_then(|asked| {
+        let Some(client) = clients.iter().find(|client| client.fifo == asked.fifo) else {
+            fail!("no job joined with the FIFO {}", asked.fifo.display());
         };
-        let request = match ask {
-            Ask::Take => pool.ask(client.age),
+        let count = asked.want.count;
+        let request = match asked.ask {
+            Ask::Take => pool.ask(client.age, asked.want),
             Ask::Try => pool.try_ask(client.age),
-            Ask::Keep => pool.keep(client.age),
+            Ask::Keep { borrowed } => pool.keep(client.age, asked.want, borrowed),
         };
         match request {
-            Some(request) => Ok((ask, request)),
-            None => fail!("the job of the FIFO {} has ended", fifo.display()),
+            Ok(request) => Ok((asked.ask, request)),
+            Err(Refused::Ended) => fail!("the job of the FIFO {} has ended", asked.fifo.display()),
+            Err(Refused::TooMany { need }) => fail!(
+                "the request asks for {count} tokens and needs {need} beyond those it borrows, and the pool has {}",
+                pool.total()
+            ),
         }
     });
     match request {
         Ok((ask, request)) => {
             let kept = match ask {
                 Ask::Take | Ask::Try => Ok(()),
-                Ask::Keep => stream.write_all(b"granted\n"),
+                Ask::Keep { .. } => {
+                    stream.write_all(granted_answer(pool.borrowed(request).unwrap_or(0)).as_bytes())
+                }
             }
             .and_then(|()| stream.set_nonblocking(true));
             match kept {
                 Ok(()) => Ok(Welcomed::Asked(Asked { stream, request })),
                 Err(error) => {
-                    log(&format!("keeping a request for a token failed: {error}"))?;
+                    log(&format!("keeping a request for tokens failed: {error}"))?;
                     pool.end(request);
                     Ok(Welcomed::Neither)
                 }

@@ -39,8 +39,9 @@ pub fn take_or_send(
     store: Option<&Path>,
     process: &super::Process,
 ) -> Result<Took> {
-    let here = || Ok(Took::Here(crate::token_request::take(fifo)?));
     let env = |name: &str| process.var(name);
+    let want = crate::token_request::one_token(&env);
+    let here = || Ok(Took::Here(crate::token_request::take(fifo, &want)?));
     let (Some(offer), Some(key), Some(records)) = (Offer::from_env(&env)?, key, records) else {
         return here();
     };
@@ -89,7 +90,7 @@ pub fn take_or_send(
     let name = crate::token_place::new_name();
     let what = format!("compile of {} for {}", key.text(), offer.what);
     let mut ways = vec![(
-        crate::token_place::Way::Request(fifo.to_path_buf(), spare),
+        crate::token_place::Way::Request(fifo.to_path_buf(), want.clone(), spare),
         crate::token_place::Extra(plan.here),
     )];
     for (host, there) in hosts.iter().zip(&plan.there) {

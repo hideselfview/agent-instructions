@@ -653,6 +653,14 @@ step of an app build stands where its build started.
     spares for 100 ms, it waits twice as long for its next spare each time, up
     to 1.6 s.
   - The pool takes only tokens that no process has read.
+  - A request asks for a count of tokens, and the pool grants all of them at
+    once, never part of them. A request that needs more tokens than are free
+    stops the hand-out, so no younger job takes the tokens it waits for. The
+    pool refuses a request for more tokens than it has.
+  - A request of a process that a `builds token` started borrows that `builds
+    token`'s tokens first, since it only waits for its command (TAKING A CORE
+    TOKEN FOR A COMMAND), and waits only for the rest; the borrowed tokens
+    count once. A borrower whose lender ends keeps the tokens it borrowed.
   - A job's compiles do not read their tokens from the pipe. The compiler
     wrapper of each crate that a cargo run compiles asks the pool over its
     socket for one token, as a request of the job named by BUILDS_TOKENS, and
@@ -745,18 +753,23 @@ writes the pipe: only make-style tools (rustc's code generation threads, which
 read MAKEFLAGS, and Gradle's tasks) take a token by reading a byte from it.
 
   {token}
-      Asks the job's token pool for N tokens (1 without --count), one after
-      the other, waiting until the pool grants each, runs the command with the
-      same standard streams and environment, and holds the tokens until the
-      command ends. It exits with the command's exit code, or with 128 plus
-      the signal that ended the command. With --test-threads it runs a test
-      program with a test thread for each token it holds (below).
+      Asks the job's token pool for N tokens (1 without --count) as one
+      request, waits until the pool grants them all at once, runs the command
+      with the same standard streams and environment, and holds the tokens
+      until the command ends. It exits with the command's exit code, or with
+      128 plus the signal that ended the command. With --test-threads it
+      runs a test program with a test thread for each token it holds
+      (below).
 
-`builds token` holds each token as an open connection to the pool, which the
+`builds token` holds its tokens as an open connection to the pool, which the
 kernel closes when `builds token` ends, however it ends, SIGKILL included, so
-the pool counts the token as free again at once. A byte read from the pipe by
-a process that is killed before it writes it back stays out until the job
-ends.
+the pool counts them as free again at once. A byte read from the pipe by a
+process that is killed before it writes it back stays out until the job ends.
+
+While the command runs, `builds token` lends its tokens to the requests of
+the command's processes, which get the request's name in BUILDS_TOKEN_LENDER:
+a `builds token` or a compile inside it runs on the outer token first, so a
+`builds run` inside a job starts at once in a full pool.
 
 A SIGINT, SIGTERM or SIGHUP that reaches `builds token` goes to the command
 first. A signal that arrives while `builds token` waits for tokens gives back
@@ -850,7 +863,9 @@ cores that the pool counts as free.
       and ends both when the command ends or a stop signal reaches builds.
 
 On this Mac the command runs under `builds token --` (TAKING A CORE TOKEN FOR
-A COMMAND), so it holds one core token of the job's while it runs.
+A COMMAND), so it holds one core token of the job's while it runs. A `builds
+run` inside a job joins that job, and its command borrows the outer command's
+token, so it starts at once.
 
 A command that takes more core tokens itself, such as a make or a wrapper
 that runs `builds token`, keeps its processes within the job's tokens. builds

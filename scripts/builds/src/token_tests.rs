@@ -16,10 +16,14 @@ fn killed_holder() {
         return;
     };
     let stop = Stop::new().unwrap();
-    let Took::Held(held) = take(Path::new(&fifo), 2, &stop).unwrap() else {
+    let Taken::Held(_held) = crate::token_request::take_unless_stopped(
+        std::path::Path::new(&fifo),
+        &want(2, &|_| None),
+        &stop,
+    )
+    .unwrap() else {
         panic!("nothing stops the holder's wait");
     };
-    assert_eq!(held.len(), 2);
     println!(" held");
     loop {
         std::thread::park();
@@ -60,7 +64,9 @@ fn a_killed_holders_tokens_go_back_to_its_job() {
     let (granted, got) = std::sync::mpsc::channel();
     std::thread::scope(|scope| {
         scope.spawn(|| {
-            let token = crate::token_request::take(job.fifo()).unwrap().unwrap();
+            let token = crate::token_request::take(job.fifo(), &crate::token_pool::Want::one())
+                .unwrap()
+                .unwrap();
             granted.send(()).unwrap();
             drop(token);
         });
@@ -78,7 +84,63 @@ fn with_no_pool_the_command_runs_with_no_token() {
     let scratch = crate::testing::Scratch::new("tok-no-pool");
     let stop = Stop::new().unwrap();
     assert!(matches!(
-        take(&scratch.dir.join("jobs/1.0"), 3, &stop).unwrap(),
-        Took::NoPool
+        crate::token_request::take_unless_stopped(
+            &scratch.dir.join("jobs/1.0"),
+            &want(3, &|_| None),
+            &stop
+        )
+        .unwrap(),
+        Taken::NoPool
     ));
+}
+
+/// A `builds token` asks for its count, lends its tokens under a name of
+/// its own, and borrows from the lender its environment names.
+#[test]
+fn a_builds_token_lends_its_tokens_and_borrows_from_the_one_above_it() {
+    let env = |name: &str| {
+        (name == crate::token_request::LENDER).then(|| std::ffi::OsString::from("7.42"))
+    };
+    let wanted = want(2, &env);
+    assert_eq!(wanted.count, 2);
+    assert_eq!(wanted.borrows_from.as_deref(), Some("7.42"));
+    let name = wanted.lends_as.unwrap();
+    assert!(
+        name.starts_with(&format!("{}.", std::process::id())),
+        "{name}"
+    );
+    assert_eq!(want(1, &|_| None).borrows_from, None);
+}
+
+/// In a full pool, a request of a process that a `builds token` started,
+/// such as a nested `builds run`'s, starts at once on the outer one's token.
+#[test]
+fn a_nested_request_starts_at_once_in_a_full_pool() {
+    let pool = crate::testing::TokenPool::start_at(crate::testing::test_dir("tok-nested"), 1);
+    let job = crate::token_pool_job::Joined::join(&pool.dir, 1_000, "job").unwrap();
+    let outer = crate::token_pool::Want {
+        count: 1,
+        lends_as: Some("outer".to_string()),
+        borrows_from: None,
+    };
+    let _outer = crate::token_request::take(job.fifo(), &outer)
+        .unwrap()
+        .unwrap();
+    let (granted, got) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let inner = crate::token_pool::Want {
+                count: 1,
+                lends_as: None,
+                borrows_from: Some("outer".to_string()),
+            };
+            let token = crate::token_request::take(job.fifo(), &inner)
+                .unwrap()
+                .unwrap();
+            granted.send(()).unwrap();
+            drop(token);
+        });
+        got.recv_timeout(Duration::from_secs(10))
+            .expect("the nested request runs on the outer token");
+    });
 }

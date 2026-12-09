@@ -1,17 +1,23 @@
-//! A request for one core token over the token pool's socket
-//! (token_pool.rs): how the compiler wrapper (rustc_wrapper.rs) takes the
-//! token of each crate it compiles, the C compiler wrapper (cc_wrapper.rs)
-//! the token of each compile a build script starts, and `builds token`
-//! (token.rs) the tokens of the command it runs.
+//! A request for core tokens over the token pool's socket (token_pool.rs):
+//! how the compiler wrapper (rustc_wrapper.rs) takes the token of each crate
+//! it compiles, the C compiler wrapper (cc_wrapper.rs) the token of each
+//! compile a build script starts, and `builds token` (token.rs) the tokens
+//! of the command it runs.
 //!
 //! The wrapper learns the job it runs for from `BUILDS_TOKENS`, the FIFO of
 //! the job its `builds cargo` run joined, which is in the jobs folder of the
 //! pool beside the pool's socket (`token_pool::socket_of_fifo`). It sends the
-//! pool a `take` naming the FIFO (`token_pool_serve::take_line`), and waits
-//! until the pool answers `granted`, which the pool does for the oldest job's
-//! requests first. The token is the wrapper's until the `Held` drops, which
-//! closes the connection: the kernel closes it too when the wrapper is
-//! killed, so a compile that crashes never keeps a token.
+//! pool a `take` naming the FIFO and what it wants (`token_pool::Want`,
+//! `token_pool_serve::take_line`), and waits until the pool answers
+//! `granted`, which the pool does for the oldest job's requests first, with
+//! all of a request's tokens at once. The tokens are the wrapper's until the
+//! `Held` drops, which closes the connection: the kernel closes it too when
+//! the wrapper is killed, so a compile that crashes never keeps a token.
+//!
+//! A process that a `builds token` started borrows that `builds token`'s
+//! tokens first: `LENDER` names its request, and the pool lends them to one
+//! request at a time while the `builds token` waits for its command
+//! (`borrowed_from`).
 //!
 //! With no `BUILDS_TOKENS`, or no socket beside the job's FIFO, the compile
 //! takes no token.
@@ -21,7 +27,7 @@
 //! once the job has joined it again (token_pool_job.rs). A `Held` token tells
 //! the new pool that the compile holds it, with a `keep` the pool grants at
 //! once (token_pool_serve.rs `keep_line`), so the new pool counts it as the
-//! job's (token_pool_link.rs `Kept`). A request fails only when no pool takes
+//! job's (token_pool_link.rs `Kept`), with the tokens it borrowed. A request fails only when no pool takes
 //! it for `ANSWER_WITHIN` from the moment a pool last had it (`Away`).
 
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
@@ -32,13 +38,37 @@ use std::time::{Duration, Instant};
 
 use crate::fail;
 use crate::fail::Result;
+use crate::token_pool::Want;
 use crate::token_pool_link::{Again, Answer, Away, Kept, TRY_EVERY};
 
 /// How long a request tries again while no pool takes it: as long as a pool
 /// that `builds install` starts again may be away.
 const ANSWER_WITHIN: Duration = crate::token_pool_service::AWAY_LIMIT;
 
-/// One token of a job, until the value drops.
+/// The variable that names the request of the `builds token` whose command
+/// a process runs in, whose tokens the process's own requests borrow first
+/// (token.rs).
+pub const LENDER: &str = "BUILDS_TOKEN_LENDER";
+
+/// The lender of the requests of a process, as <env> reads its environment:
+/// `LENDER`, when it is set and not empty.
+pub fn borrowed_from(env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Option<String> {
+    env(LENDER)
+        .and_then(|name| name.into_string().ok())
+        .filter(|name| !name.is_empty())
+}
+
+/// One token, borrowed first from the lender <env> names (`borrowed_from`):
+/// what a compile asks for.
+pub fn one_token(env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Want {
+    Want {
+        count: 1,
+        lends_as: None,
+        borrows_from: borrowed_from(env),
+    }
+}
+
+/// The tokens of a request, until the value drops.
 pub struct Held {
     _connection: Kept,
 }
@@ -53,7 +83,8 @@ pub fn job_fifo(env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Option<Path
 
 /// How one try to take a token ended.
 enum Tried {
-    Granted(UnixStream),
+    /// Granted, with the tokens it borrowed.
+    Granted(UnixStream, u32),
     /// A pool took the request and ended it, for this reason: it stopped.
     Lost(String),
     /// No pool took the request, for this reason: none listens, or the job
@@ -61,11 +92,12 @@ enum Tried {
     Away(String),
 }
 
-/// Takes one token of the job whose FIFO is <fifo>, waiting until the pool
-/// grants it. None when no pool listens beside the FIFO. Fails when the pool
-/// refuses the job, or when no pool takes the request for `ANSWER_WITHIN`.
-pub fn take(fifo: &Path) -> Result<Option<Held>> {
-    Ok(match take_unless_stopped(fifo, &Stop::new()?)? {
+/// Takes <want>'s tokens of the job whose FIFO is <fifo>, waiting until
+/// the pool grants them. None when no pool listens beside the FIFO. Fails
+/// when the pool refuses the request, or when no pool takes it for
+/// `ANSWER_WITHIN`.
+pub fn take(fifo: &Path, want: &Want) -> Result<Option<Held>> {
+    Ok(match take_unless_stopped(fifo, want, &Stop::new()?)? {
         Taken::Held(held) => Some(held),
         Taken::NoPool => None,
         Taken::Stopped => unreachable!("nothing stops the request"),
@@ -134,14 +166,14 @@ impl Stop {
 
 /// `take`, which ends without a token once another thread calls
 /// <stop>'s `Stop::stop`.
-pub fn take_unless_stopped(fifo: &Path, stop: &Stop) -> Result<Taken> {
+pub fn take_unless_stopped(fifo: &Path, want: &Want, stop: &Stop) -> Result<Taken> {
     let Some(socket) = crate::token_pool::socket_of_fifo(fifo) else {
         return Ok(Taken::NoPool);
     };
     if !socket.exists() {
         return Ok(Taken::NoPool);
     }
-    let line = crate::token_pool_serve::take_line(fifo);
+    let line = crate::token_pool_serve::take_line(fifo, want);
     let mut away = Away::default();
     loop {
         if stop.stopped() {
@@ -150,10 +182,10 @@ pub fn take_unless_stopped(fifo: &Path, stop: &Stop) -> Result<Taken> {
         let why = match try_take(&socket, &line, Some(stop.wake_read.as_raw_fd()))? {
             // A token granted after the stop goes back as its connection
             // drops here.
-            Tried::Granted(_) if stop.stopped() => return Ok(Taken::Stopped),
-            Tried::Granted(connection) => {
-                let keep = crate::token_pool_serve::keep_line(fifo);
-                let kept = Kept::new(connection, socket, "a compile's token", move |socket| {
+            Tried::Granted(..) if stop.stopped() => return Ok(Taken::Stopped),
+            Tried::Granted(connection, borrowed) => {
+                let keep = crate::token_pool_serve::keep_line(fifo, want, borrowed);
+                let kept = Kept::new(connection, socket, "a request's tokens", move |socket| {
                     try_keep(socket, &keep)
                 })?;
                 return Ok(Taken::Held(Held { _connection: kept }));
@@ -189,8 +221,10 @@ pub fn take_if_free(fifo: &Path) -> Result<Option<Held>> {
     };
     let line = crate::token_pool_serve::try_line(fifo);
     let answer = match crate::token_pool_link::ask(&socket, &line, Some(ANSWER_WITHIN))? {
-        Answer::Answered(stream, answer) if answer == "granted" => {
-            let keep = crate::token_pool_serve::keep_line(fifo);
+        Answer::Answered(stream, answer)
+            if crate::token_pool_serve::parse_granted(&answer).is_some() =>
+        {
+            let keep = crate::token_pool_serve::keep_line(fifo, &Want::one(), 0);
             let kept = Kept::new(stream, socket, "a tried token", move |socket| {
                 try_keep(socket, &keep)
             })?;
@@ -220,10 +254,10 @@ fn not_joined_yet(why: &str) -> bool {
 /// A byte on <wake> ends the wait (`Stop`).
 fn try_take(socket: &Path, line: &str, wake: Option<RawFd>) -> Result<Tried> {
     let answer = match crate::token_pool_link::ask_unless_woken(socket, line, None, wake)? {
-        Answer::Answered(stream, answer) if answer == "granted" => {
-            return Ok(Tried::Granted(stream));
-        }
-        Answer::Answered(_, answer) => answer,
+        Answer::Answered(stream, answer) => match crate::token_pool_serve::parse_granted(&answer) {
+            Some(borrowed) => return Ok(Tried::Granted(stream, borrowed)),
+            None => answer,
+        },
         Answer::Unreached(why) => return Ok(Tried::Away(why)),
         Answer::Ended(why) => return Ok(Tried::Lost(why)),
     };
@@ -234,17 +268,19 @@ fn try_take(socket: &Path, line: &str, wake: Option<RawFd>) -> Result<Tried> {
             socket.display()
         ),
         None => fail!(
-            "the token pool at {} answered {answer:?} to a request for a token",
+            "the token pool at {} answered {answer:?} to a request for tokens",
             socket.display()
         ),
     }
 }
 
-/// Tells the pool at <socket> with <line> that this compile holds a token
+/// Tells the pool at <socket> with <line> that this process holds tokens
 /// that an earlier pool granted, once the job has joined it.
 fn try_keep(socket: &Path, line: &str) -> Result<Again> {
     let answer = match crate::token_pool_link::ask(socket, line, Some(ANSWER_WITHIN))? {
-        Answer::Answered(stream, answer) if answer == "granted" => {
+        Answer::Answered(stream, answer)
+            if crate::token_pool_serve::parse_granted(&answer).is_some() =>
+        {
             return Ok(Again::Kept(stream));
         }
         Answer::Answered(_, answer) => answer,
@@ -253,7 +289,7 @@ fn try_keep(socket: &Path, line: &str) -> Result<Again> {
     match answer.strip_prefix("refused ") {
         Some(why) if not_joined_yet(why) => Ok(Again::NotYet(why.to_string())),
         _ => fail!(
-            "the token pool at {} answered {answer:?} to a compile that keeps its token",
+            "the token pool at {} answered {answer:?} to a process that keeps its tokens",
             socket.display()
         ),
     }

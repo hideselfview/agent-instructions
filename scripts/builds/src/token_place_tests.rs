@@ -301,7 +301,11 @@ fn a_request_races_a_placement(frees: usize, name: &str) {
             place_among(
                 vec![
                     (
-                        Way::Request(job.fifo().to_path_buf(), spare),
+                        Way::Request(
+                            job.fifo().to_path_buf(),
+                            crate::token_pool::Want::one(),
+                            spare,
+                        ),
                         Extra::default(),
                     ),
                     (
@@ -335,7 +339,11 @@ fn a_request_races_a_placement(frees: usize, name: &str) {
             // The request stopped, so the token that frees here goes to the
             // job's next request.
             give_back(held[0].take().unwrap());
-            assert!(crate::token_request::take(job.fifo()).unwrap().is_some());
+            assert!(
+                crate::token_request::take(job.fifo(), &crate::token_pool::Want::one())
+                    .unwrap()
+                    .is_some()
+            );
         }
     }
 }

@@ -298,3 +298,20 @@ fn a_bad_command_line_is_refused() {
         assert_eq!(status.code(), Some(2), "{words:?}");
     }
 }
+
+/// In a pool of one token, a `builds token` that another one's command
+/// runs, as a `builds run` inside a job runs its command, runs at once on
+/// the outer one's token.
+#[test]
+fn a_builds_token_inside_another_runs_on_its_token_in_a_full_pool() {
+    let pool = Pool::start("token-nested", 1);
+    let mut job = pool.job(&format!(
+        "\"$B\" token -- \"$B\" token -- touch \"$D/ran\"; echo $? > \"$D/code\"; {}",
+        await_file("end")
+    ));
+    assert_eq!(read_when_there(&pool.file("code")), "0");
+    assert!(pool.file("ran").exists());
+    pool.wait_held(0);
+    std::fs::write(pool.file("end"), "").unwrap();
+    assert!(job.wait().unwrap().success());
+}

@@ -253,7 +253,10 @@ fn compile(args: &[OsString], fifo: Option<&Path>, held: bool) -> Result<u8> {
         fail!("usage: {NAME} <compiler> [<args>...]");
     };
     let _token = match fifo.filter(|_| !held) {
-        Some(fifo) => crate::token_request::take(fifo)?,
+        Some(fifo) => crate::token_request::take(
+            fifo,
+            &crate::token_request::one_token(&|name| std::env::var_os(name)),
+        )?,
         None => None,
     };
     let status = std::process::Command::new(program)

@@ -265,11 +265,11 @@ fn the_count_stays_exact_under_random_takes_returns_and_ends() {
             for (pipe, age, held) in jobs {
                 let job = &pool.jobs[age];
                 assert_eq!(
-                    job.handed,
+                    job.counted(),
                     held + pipe.0.get(),
                     "seed {seed}, {when}: a job's tokens are those its processes hold and those in its FIFO"
                 );
-                handed += job.handed;
+                handed += job.counted();
             }
             assert_eq!(pool.free() + handed, TOTAL, "seed {seed}, {when}");
         };
@@ -393,8 +393,8 @@ fn an_older_jobs_request_is_granted_before_a_younger_jobs() {
     let (young_pipe, old_pipe) = (Fake::default(), Fake::default());
     let (young, _) = pool.join(2_000, "young", young_pipe, start);
     let (old, _) = pool.join(1_000, "old", old_pipe, start);
-    let asked_by_young = pool.ask(young).unwrap();
-    let asked_by_old = pool.ask(old).unwrap();
+    let asked_by_young = pool.ask(young, Want::one()).unwrap();
+    let asked_by_old = pool.ask(old, Want::one()).unwrap();
     pool.step(start, Pressure::Normal);
     assert_eq!(pool.granted(), [asked_by_old]);
     assert_eq!(pool.free(), 0);
@@ -418,9 +418,9 @@ fn an_ended_request_gives_its_token_back() {
     let mut pool: Pool<Fake> = Pool::new(2);
     let (age, _) = pool.join(1_000, "job", Fake::default(), start);
     let (first, second, third) = (
-        pool.ask(age).unwrap(),
-        pool.ask(age).unwrap(),
-        pool.ask(age).unwrap(),
+        pool.ask(age, Want::one()).unwrap(),
+        pool.ask(age, Want::one()).unwrap(),
+        pool.ask(age, Want::one()).unwrap(),
     );
     pool.step(start, Pressure::Normal);
     assert_eq!(
@@ -440,7 +440,7 @@ fn an_ended_request_gives_its_token_back() {
     let line = pool.leave(age, after(start, 20)).unwrap();
     assert!(line.ends_with(", and 1 token came back"), "{line}");
     assert_eq!(pool.free(), 2);
-    assert_eq!(pool.ask(age), None);
+    assert_eq!(pool.ask(age, Want::one()), Err(Refused::Ended));
     pool.end(second);
     assert_eq!(pool.free(), 2);
 }
@@ -453,7 +453,7 @@ fn a_try_takes_a_free_token_at_the_next_look_or_is_turned_down() {
     let start = Instant::now();
     let mut pool: Pool<Fake> = Pool::new(3);
     let (age, _) = pool.join(1_000, "job", Fake::default(), start);
-    let asked = pool.ask(age).unwrap();
+    let asked = pool.ask(age, Want::one()).unwrap();
     let tries: Vec<Request> = (0..3).map(|_| pool.try_ask(age).unwrap()).collect();
     pool.step(start, Pressure::Normal);
     assert_eq!(
@@ -506,7 +506,7 @@ fn no_request_is_granted_while_the_pressure_is_not_normal() {
     let start = Instant::now();
     let mut pool: Pool<Fake> = Pool::new(1);
     let (age, _) = pool.join(1_000, "job", Fake::default(), start);
-    let asked = pool.ask(age).unwrap();
+    let asked = pool.ask(age, Want::one()).unwrap();
     pool.step(start, Pressure::Warning);
     assert!(pool.granted().is_empty());
     pool.step(after(start, 20), Pressure::Normal);
@@ -540,4 +540,217 @@ fn the_pool_says_each_jobs_tokens_and_how_long_it_waited() {
         "{now:?}"
     );
     assert_eq!(now.jobs[0].started_ms, 1_000);
+}
+
+/// <count> tokens, lent as <lends_as> and borrowed from <borrows_from>.
+fn want(count: u32, lends_as: Option<&str>, borrows_from: Option<&str>) -> Want {
+    Want {
+        count,
+        lends_as: lends_as.map(str::to_string),
+        borrows_from: borrows_from.map(str::to_string),
+    }
+}
+
+/// The tokens the pool says the job at <age> holds at <now>.
+fn tokens_of(pool: &Pool<Fake>, age: Age, now: Instant) -> u32 {
+    let job = &pool.jobs[&age];
+    pool.now(now)
+        .jobs
+        .into_iter()
+        .find(|seen| seen.what == job.what)
+        .map_or(0, |seen| seen.tokens)
+}
+
+/// A request for several tokens gets none of them until all are free, and
+/// then all at once.
+#[test]
+fn a_request_for_several_tokens_gets_all_of_them_at_once() {
+    let start = Instant::now();
+    let mut pool: Pool<Fake> = Pool::new(3);
+    let (old, _) = pool.join(1_000, "old", Fake::default(), start);
+    let (young, _) = pool.join(2_000, "young", Fake::default(), start);
+    let first = pool.ask(old, Want::one()).unwrap();
+    let several = pool.ask(young, want(3, None, None)).unwrap();
+    pool.step(start, Pressure::Normal);
+    assert_eq!(pool.granted(), [first]);
+    assert_eq!(
+        tokens_of(&pool, young, start),
+        0,
+        "it needs three, and holds none of the two"
+    );
+    pool.end(first);
+    // The old job may hold a spare in its FIFO for a few looks, and then
+    // the young job's request gets all three.
+    let granted = (1..200).find_map(|look| {
+        pool.step(after(start, 20 * look), Pressure::Normal);
+        pool.granted().first().copied()
+    });
+    assert_eq!(granted, Some(several));
+    assert_eq!(pool.free(), 0);
+}
+
+/// Two requests that each need most of the pool never hold part of what
+/// they need while they wait, so neither waits for the other: the first is
+/// granted, and the second once the first ends.
+#[test]
+fn two_requests_for_several_tokens_never_wait_on_each_other() {
+    let start = Instant::now();
+    let mut pool: Pool<Fake> = Pool::new(3);
+    let (one, _) = pool.join(1_000, "one", Fake::default(), start);
+    let (two, _) = pool.join(2_000, "two", Fake::default(), start);
+    let first = pool.ask(one, want(2, None, None)).unwrap();
+    let second = pool.ask(two, want(2, None, None)).unwrap();
+    pool.step(start, Pressure::Normal);
+    assert_eq!(pool.granted(), [first]);
+    assert_eq!(tokens_of(&pool, two, start), 0);
+    pool.end(first);
+    pool.step(after(start, 20), Pressure::Normal);
+    assert_eq!(pool.granted(), [second]);
+}
+
+/// An older request that waits for several tokens keeps the free ones from
+/// younger jobs, so it is never passed over.
+#[test]
+fn a_request_that_waits_for_several_tokens_keeps_younger_jobs_from_the_free_ones() {
+    let start = Instant::now();
+    let mut pool: Pool<Fake> = Pool::new(3);
+    let (holder, _) = pool.join(500, "holder", Fake::default(), start);
+    let (old, _) = pool.join(1_000, "old", Fake::default(), start);
+    let young_pipe = Fake::default();
+    let (young, _) = pool.join(2_000, "young", young_pipe.clone(), start);
+    let held = pool.ask(holder, Want::one()).unwrap();
+    pool.step(start, Pressure::Normal);
+    pool.granted();
+    // The holder's own FIFO is hungry and takes the other two; it gives
+    // them back untaken at the next look.
+    let several = pool.ask(old, want(3, None, None)).unwrap();
+    let one = pool.ask(young, Want::one()).unwrap();
+    for look in 1..20 {
+        pool.step(after(start, 20 * look), Pressure::Normal);
+        assert!(pool.granted().is_empty(), "look {look}");
+        assert_eq!(young_pipe.0.get(), 0, "look {look}");
+    }
+    pool.end(held);
+    let granted: Vec<Request> = (20..200)
+        .flat_map(|look| {
+            pool.step(after(start, 20 * look), Pressure::Normal);
+            pool.granted()
+        })
+        .take(1)
+        .collect();
+    assert_eq!(granted, [several]);
+    assert_eq!(tokens_of(&pool, young, after(start, 4_000)), 0);
+    pool.end(several);
+    let granted = (200..400).find_map(|look| {
+        pool.step(after(start, 20 * look), Pressure::Normal);
+        pool.granted().first().copied()
+    });
+    assert_eq!(granted, Some(one));
+}
+
+/// A request for more tokens than the pool has is refused at once.
+#[test]
+fn a_request_for_more_tokens_than_the_pool_has_is_refused() {
+    let start = Instant::now();
+    let mut pool: Pool<Fake> = Pool::new(2);
+    let (age, _) = pool.join(1_000, "job", Fake::default(), start);
+    assert_eq!(
+        pool.ask(age, want(3, None, None)),
+        Err(Refused::TooMany { need: 3 })
+    );
+    assert!(pool.jobs[&age].requests.is_empty());
+}
+
+/// A request of a process that a `builds token` started borrows that
+/// `builds token`'s token, which only waits for it: it is granted at once in
+/// a full pool, and gives the token back to its lender when it ends, which
+/// lends it again.
+#[test]
+fn a_nested_request_runs_on_its_lenders_token_in_a_full_pool() {
+    let start = Instant::now();
+    let mut pool: Pool<Fake> = Pool::new(1);
+    let (age, _) = pool.join(1_000, "job", Fake::default(), start);
+    let outer = pool.ask(age, want(1, Some("outer"), None)).unwrap();
+    pool.step(start, Pressure::Normal);
+    assert_eq!(pool.granted(), [outer]);
+    let inner = pool.ask(age, want(1, None, Some("outer"))).unwrap();
+    assert_eq!(pool.granted(), [inner], "granted at once");
+    assert_eq!(pool.borrowed(inner), Some(1));
+    assert_eq!(pool.free(), 0);
+    assert_eq!(tokens_of(&pool, age, start), 1, "one token for the two");
+    let sibling = pool.ask(age, want(1, None, Some("outer"))).unwrap();
+    pool.step(after(start, 20), Pressure::Normal);
+    assert!(
+        pool.granted().is_empty(),
+        "the lender lends its one token to one request at a time"
+    );
+    pool.end(inner);
+    assert_eq!(pool.free(), 0, "the token went back to the lender");
+    pool.end(sibling);
+    let again = pool.ask(age, want(1, None, Some("outer"))).unwrap();
+    assert_eq!(pool.granted(), [again], "lent again");
+}
+
+/// A borrower whose lender ends, as when the `builds token` above it is
+/// killed, keeps the token it runs on; it comes back when the borrower ends.
+#[test]
+fn a_borrower_keeps_its_token_when_its_lender_ends() {
+    let start = Instant::now();
+    let mut pool: Pool<Fake> = Pool::new(2);
+    let (age, _) = pool.join(1_000, "job", Fake::default(), start);
+    let outer = pool.ask(age, want(2, Some("outer"), None)).unwrap();
+    pool.step(start, Pressure::Normal);
+    assert_eq!(pool.granted(), [outer]);
+    let inner = pool.ask(age, want(1, None, Some("outer"))).unwrap();
+    pool.end(outer);
+    assert_eq!(pool.free(), 1, "the lender's other token is free");
+    assert_eq!(pool.borrowed(inner), Some(0), "the borrower owns its token");
+    pool.end(inner);
+    assert_eq!(pool.free(), 2);
+}
+
+/// A borrower that needs more tokens than its lender has borrows them all
+/// and waits only for the rest.
+#[test]
+fn a_borrower_waits_only_for_the_tokens_its_lender_lacks() {
+    let start = Instant::now();
+    let mut pool: Pool<Fake> = Pool::new(2);
+    let (age, _) = pool.join(1_000, "job", Fake::default(), start);
+    let outer = pool.ask(age, want(1, Some("outer"), None)).unwrap();
+    pool.step(start, Pressure::Normal);
+    pool.granted();
+    let inner = pool.ask(age, want(2, None, Some("outer"))).unwrap();
+    assert_eq!(pool.borrowed(inner), Some(1));
+    pool.step(after(start, 20), Pressure::Normal);
+    assert_eq!(pool.granted(), [inner]);
+    assert_eq!(pool.free(), 0);
+    assert_eq!(tokens_of(&pool, age, after(start, 20)), 2);
+    pool.end(outer);
+    pool.end(inner);
+    assert_eq!(pool.free(), 2);
+}
+
+/// After the pool starts again, a lender and its borrower that keep their
+/// tokens count each token once, whichever keeps first.
+#[test]
+fn a_lender_and_its_borrower_that_keep_count_each_token_once() {
+    let start = Instant::now();
+    for lender_first in [true, false] {
+        let mut pool: Pool<Fake> = Pool::new(3);
+        let (age, _) = pool.join(1_000, "job", Fake::default(), start);
+        let keep_lender = |pool: &mut Pool<Fake>| pool.keep(age, want(2, Some("outer"), None), 0);
+        let keep_borrower = |pool: &mut Pool<Fake>| pool.keep(age, want(1, None, Some("outer")), 1);
+        let (outer, inner) = if lender_first {
+            let outer = keep_lender(&mut pool).unwrap();
+            (outer, keep_borrower(&mut pool).unwrap())
+        } else {
+            let inner = keep_borrower(&mut pool).unwrap();
+            (keep_lender(&mut pool).unwrap(), inner)
+        };
+        assert_eq!(pool.free(), 1, "lender first: {lender_first}");
+        assert_eq!(pool.borrowed(inner), Some(1));
+        pool.end(inner);
+        pool.end(outer);
+        assert_eq!(pool.free(), 3);
+    }
 }

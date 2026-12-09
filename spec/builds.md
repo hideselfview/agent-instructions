@@ -620,7 +620,10 @@ The spec uses these words:
     every job of an agent does, with the job's variables, and its output and
     exit status pass through.
   - With no `--host`, or `--host local`, the command runs under
-    `builds token --`, so it holds one core token of the job's while it runs.
+    `builds token --`, so it holds one core token of the job's while it runs. A
+    `builds run` inside a job (with `BUILDS_TOKENS` set) joins that job, and its
+    command borrows the token of the `builds token` that runs the outer command
+    (below), so it starts at once in a full pool.
   - With no `--host`, or `--host local`, the command runs on this Mac in the
     folder it was given. With `--host <name>` for another host, builds reserves
     the job's place there and runs the command as `builds remote run --working`
@@ -632,21 +635,27 @@ The spec uses these words:
     programs the command needs there.
 - `builds token [--count N | --test-threads] -- <command>...` runs a command
   while it holds N core tokens (1 without `--count`) of the job whose pipe is in
-  `BUILDS_TOKENS`. It asks the job's pool for each token over the pool's socket,
-  as a request of the job, one after the other, as a compile's wrapper does
-  (below), and waits until the pool grants each. It then runs the command with
-  the same standard streams and environment, and holds each request's connection
-  open until the command ends. The kernel closes those connections when
-  `builds token` ends, however it ends, SIGKILL included, so the pool counts its
-  tokens as free again at once: no token that `builds token` took stays out
-  after it ended, so the job's next tool never waits for one. It exits with the
-  command's code, or 128 plus the signal that ended the command. A SIGINT,
-  SIGTERM or SIGHUP that reaches it goes to the command first; one that arrives
-  while it waits gives back the tokens it got, runs nothing and exits with 128
-  plus the signal. With `BUILDS_TOKENS` unset or empty it takes no token and
-  runs the command in its own place, and with no pool socket beside the job's
-  pipe it says so and runs the command with no token. It is the one way
-  wrappers, scripts and helper programs take tokens, and it starts before
+  `BUILDS_TOKENS`.
+  It asks the job's pool for its N tokens over the pool's socket, as one request
+  of the job, as a compile's wrapper does (below), and waits until the pool
+  grants them, all at once. It then runs the command with the same standard
+  streams and environment, and holds the request's connection open until the
+  command ends. The kernel closes that connection when `builds token` ends,
+  however it ends, SIGKILL included, so the pool counts its tokens as free again
+  at once: no token that `builds token` took stays out after it ended, so the
+  job's next tool never waits for one. While the command runs, `builds token`
+  only waits for it, so it lends its tokens to the requests that the command's
+  processes make: the command gets the request's name in `BUILDS_TOKEN_LENDER`,
+  and each request of a process with that variable names it as its lender
+  (below). A `builds token` that a command of another one starts, such as the
+  one a `builds run` inside a job runs, thus runs on the outer one's token. It
+  exits with the command's code, or 128 plus the signal that ended the command.
+  A SIGINT, SIGTERM or SIGHUP that reaches it goes to the command first; one
+  that arrives while it waits gives back the tokens it got, runs nothing and
+  exits with 128 plus the signal. With `BUILDS_TOKENS` unset or empty it takes
+  no token and runs the command in its own place, and with no pool socket beside
+  the job's pipe it says so and runs the command with no token. It is the one
+  way wrappers, scripts and helper programs take tokens, and it starts before
   anything else of builds does.
   - On a Mac, `builds cargo bench` and `run` and `builds cargo nextest run` and
     `list` pass cargo the `--config` argument
@@ -824,12 +833,27 @@ The spec uses these words:
       Mac waits for that Mac's token at the same time, as a placement in its
       pool, and ends its request here when it goes, or its placement there when
       it stays.
-    - A try (`try <protocol> <pipe>`) asks for a token that the pool grants only
-      at its next look: it grants a job's tries after the job's waiting requests
-      and before it hands the job's pipe any token, while tokens are free for
-      the job, and answers every other try `busy` at that look. A granted try
-      holds its token as a request does. `builds token --test-threads` takes a
-      test program's extra tokens so.
+    - A try (`try <protocol> <pipe>`) asks for one token that the pool grants
+      only at its next look: it grants a job's tries after the job's waiting
+      requests and before it hands the job's pipe any token, while tokens are
+      free for the job, and answers every other try `busy` at that look. A
+      granted try holds its token as a request does. `builds token
+      --test-threads` takes a test program's extra tokens so.
+    - A request asks for a count of tokens, which the pool grants all at once,
+      never part of them, so two requests that each need most of the pool never
+      wait on each other. A request that needs more tokens than are free stops
+      the hand-out: no younger job's request, pipe or placement gets a token
+      until it is granted, so it is never passed over. The pool refuses a
+      request that needs more tokens than it has.
+    - A request names its lender: the request of the `builds token` whose
+      command started its process (`BUILDS_TOKEN_LENDER`), which only waits for
+      that command. The pool lends the request the lender's tokens that no other
+      request of its borrows, and the request waits only for the rest; one that
+      borrows all it needs is granted at once, in a full pool too. The borrowed
+      tokens count once, as the lender's. When the borrower ends, they go back
+      to the lender, which lends them again; when the lender ends first, as when
+      its `builds token` is killed, the borrower keeps them as its own until it
+      ends.
   - A job whose pool starts again, as when `builds install` starts a pool of new
     code, carries on and fails nothing. The old pool, which the service manager
     stops with SIGTERM, writes the tokens it handed each joined job (in its pipe
@@ -838,7 +862,9 @@ The spec uses these words:
     its pipe and its start, keeps its place in line, and the new pool counts
     those tokens as the job's. A compile that holds a granted token tells the
     new pool with a `keep`, which the pool grants at once and counts as the
-    job's, and so does a `builds token` that holds one. A request that waited
+    job's, and so does a `builds token` that holds its tokens; a keep says how
+    many it borrowed and from which lender, and the new pool counts them once,
+    as the lender's, whichever of the two keeps first. A request that waited
     asks the new pool again. A joined job joins again for as long as it runs; a
     job that starts while no pool answers, and a request, try again for 30
     seconds from the moment a pool last had them, and only then fail. A pool

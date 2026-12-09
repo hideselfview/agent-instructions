@@ -25,7 +25,7 @@ fn the_job_is_the_fifo_in_builds_tokens() {
 fn a_request_with_no_pool_takes_no_token() {
     let scratch = crate::testing::Scratch::new("tr-no-pool");
     assert!(
-        take(&scratch.dir.join("jobs").join("1.0"))
+        take(&scratch.dir.join("jobs").join("1.0"), &Want::one())
             .unwrap()
             .is_none()
     );
@@ -37,11 +37,11 @@ fn a_request_with_no_pool_takes_no_token() {
 fn a_request_holds_its_token_until_it_drops() {
     let pool = crate::testing::TokenPool::start_at(crate::testing::test_dir("tr-hold"), 1);
     let job = crate::token_pool_job::Joined::join(&pool.dir, 1_000, "job").unwrap();
-    let first = take(job.fifo()).unwrap().unwrap();
+    let first = take(job.fifo(), &Want::one()).unwrap().unwrap();
     let (done, waited) = std::sync::mpsc::channel();
     std::thread::scope(|scope| {
         scope.spawn(|| {
-            let second = take(job.fifo()).unwrap().unwrap();
+            let second = take(job.fifo(), &Want::one()).unwrap().unwrap();
             done.send(()).unwrap();
             drop(second);
         });
@@ -82,11 +82,11 @@ fn a_stopped_request_ends_without_a_token() {
     let pool = crate::testing::TokenPool::start_at(crate::testing::test_dir("tr-stop"), 1);
     let holder = crate::token_pool_job::Joined::join(&pool.dir, 1_000, "holder").unwrap();
     let job = crate::token_pool_job::Joined::join(&pool.dir, 2_000, "job").unwrap();
-    let held = take(holder.fifo()).unwrap().unwrap();
+    let held = take(holder.fifo(), &Want::one()).unwrap().unwrap();
     let stop = Stop::new().unwrap();
     let socket = crate::token_pool::socket(&pool.dir);
     std::thread::scope(|scope| {
-        let waiting = scope.spawn(|| take_unless_stopped(job.fifo(), &stop).unwrap());
+        let waiting = scope.spawn(|| take_unless_stopped(job.fifo(), &Want::one(), &stop).unwrap());
         // The pool shows the job waiting once its request reached it.
         while !crate::token_pool_serve::jobs(&socket)
             .unwrap()
@@ -101,7 +101,7 @@ fn a_stopped_request_ends_without_a_token() {
         assert!(matches!(waiting.join().unwrap(), Taken::Stopped));
     });
     drop(held);
-    assert!(take(job.fifo()).unwrap().is_some());
+    assert!(take(job.fifo(), &Want::one()).unwrap().is_some());
 }
 
 /// A `Stop`'s pipe reaches no command that its process runs: both ends close
