@@ -780,7 +780,10 @@ the host's cores): the pool grants a try only when it has a token free for
 the job at its next look, and else answers busy, so the runner never waits for
 another job's token. The program then runs with RUST_TEST_THREADS, and its
 --test-threads argument, set to the tokens the runner holds. On a busy host a
-test program may run its tests on one thread.
+test program may run its tests on one thread. A doctest's program and a target
+with `harness = false` run threads of their own: the runner tells them by
+their symbol table, which lacks the harness's entry, and runs them as they
+were given, on one token.
 
 A `builds cargo` run that reserves its own place records the CPU time of every
 process cargo starts, the compiles that sccache's server runs for it
@@ -1413,10 +1416,11 @@ Each host's token pool hands out its cores (THE TOKEN POOL), and no job books
 cores or memory. Every `builds cargo` and `builds lake` run, every step of an
 app build, every `builds run` and every `builds simulator run` joins the pool
 of the host its commands run on, and its tools run with every core of that
-host: cargo's jobs, and `BUILDS_CORES` for a step's commands, which pass it to
-xcodebuild's `-jobs`, Gradle's `--max-workers` and the test threads. A test
-program that `builds cargo test` runs gets one test thread for each token it
-holds (TAKING A CORE TOKEN FOR A COMMAND). The job's pipe, which its commands get in BUILDS_TOKENS, and as
+host: cargo's jobs and test threads, and `BUILDS_CORES` for a step's
+commands, which pass it to xcodebuild's `-jobs`, Gradle's `--max-workers` and
+the test threads. On a Mac, a test program that `builds cargo test` runs then
+gets one test thread for each token it holds, up to that count (TAKING A CORE
+TOKEN FOR A COMMAND). The job's pipe, which its commands get in BUILDS_TOKENS, and as
 make's jobserver in MAKEFLAGS and CARGO_MAKEFLAGS for every command but cargo,
 limits how many of their processes run at once. cargo makes a jobserver of its
 own, of -j the host's cores, and the compiler wrapper of each crate takes the

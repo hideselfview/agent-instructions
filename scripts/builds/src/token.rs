@@ -94,7 +94,12 @@ pub fn run(words: &[OsString]) -> i32 {
         }
         Ok(Took::Stopped) => return 128 + STOPPED_BY.load(Ordering::SeqCst),
         Ok(Took::Held(held)) if tokens == Tokens::TestThreads => {
-            let code = run_test_program(&fifo, command);
+            let code = run_test_program(
+                &fifo,
+                command,
+                std::env::var_os(crate::test_threads::VARIABLE).as_deref(),
+                crate::procs::cores(),
+            );
             drop(held);
             return code;
         }
@@ -180,13 +185,12 @@ fn parse(words: &[OsString]) -> Result<(Tokens, &[OsString]), String> {
 }
 
 fn number(word: &std::ffi::OsStr) -> Result<usize, String> {
-    match word.to_string_lossy().parse::<usize>() {
-        Ok(count) if count >= 1 => Ok(count),
-        _ => Err(format!(
+    crate::test_threads::count(word).ok_or_else(|| {
+        format!(
             "--count needs a whole number of at least 1, not {}",
             word.to_string_lossy()
-        )),
-    }
+        )
+    })
 }
 
 extern "C" fn pass_on(signal: libc::c_int) {
@@ -215,10 +219,32 @@ fn install_handlers() {
 
 /// Runs the test program <command> of the job whose FIFO is <fifo>, which
 /// holds the run's first token, with a thread for that token and for each
-/// more token the pool has free for the job now (test_threads.rs).
-pub fn run_test_program(fifo: &Path, command: &[OsString]) -> i32 {
-    let set = std::env::var_os(crate::test_threads::VARIABLE);
-    let limit = crate::test_threads::limit(&command[1..], set.as_deref(), crate::procs::cores());
+/// more token the pool has free for the job now (test_threads.rs), up to the
+/// threads it asks for: its argument, else <set> (`RUST_TEST_THREADS`), else
+/// the host's <cores>. With <set> a value the harness refuses, the program
+/// runs as it was given.
+pub fn run_test_program(
+    fifo: &Path,
+    command: &[OsString],
+    set: Option<&std::ffi::OsStr>,
+    cores: usize,
+) -> i32 {
+    let Some(limit) = crate::test_threads::limit(&command[1..], set, cores) else {
+        return run_command(command, None);
+    };
+    let limit = match crate::test_threads::runs_the_harness(Path::new(&command[0])) {
+        Ok(true) => limit,
+        // A doctest's program or a `harness = false` target runs threads
+        // of its own, which no count of test threads sets.
+        Ok(false) => return run_command(command, None),
+        Err(error) => {
+            crate::output::warn(format!(
+                "builds token: the test program runs on one thread: {}",
+                error.text()
+            ));
+            1
+        }
+    };
     let extra = crate::test_threads::try_extra(fifo, limit - 1);
     let threads = 1 + extra.len();
     let code = run_command(

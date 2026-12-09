@@ -15,6 +15,13 @@
 //! The program may run as many threads as its `--test-threads` argument
 //! says, else `RUST_TEST_THREADS`, else the host's cores
 //! (`std::thread::available_parallelism`, which the harness reads too).
+//!
+//! `cargo test` also runs programs that the harness did not build through the
+//! runner: each doctest's program, and a test target with `harness = false`.
+//! Such a program runs its own threads, whatever `RUST_TEST_THREADS` says, so
+//! the runner tries for no more tokens for it. A program is the harness's when
+//! its symbol table names the harness's entry, `test::test_main_static`
+//! (`runs_the_harness`).
 
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
@@ -31,14 +38,17 @@ pub const VARIABLE: &str = "RUST_TEST_THREADS";
 
 /// The most threads the test program <args> may run: the value of its
 /// `--test-threads` argument, else <set> (`RUST_TEST_THREADS`), else
-/// <cores>, and 1 at least. A value that is no whole number counts as unset,
-/// and the harness then refuses it itself.
-pub fn limit(args: &[OsString], set: Option<&OsStr>, cores: usize) -> usize {
-    argument(args)
-        .map(|(_, value)| value)
-        .or_else(|| set.and_then(number))
-        .unwrap_or(cores)
-        .max(1)
+/// <cores>, and 1 at least. None when no argument gives the count and <set>
+/// is no whole number of at least 1: the harness refuses that value itself,
+/// so the program runs with it as it was given.
+pub fn limit(args: &[OsString], set: Option<&OsStr>, cores: usize) -> Option<usize> {
+    if let Some((_, value)) = argument(args) {
+        return Some(value);
+    }
+    match set {
+        Some(set) => count(set),
+        None => Some(cores.max(1)),
+    }
 }
 
 /// The `--test-threads` argument of <args>: where its value is, as the
@@ -53,14 +63,14 @@ fn argument(args: &[OsString]) -> Option<((usize, bool), usize)> {
             break;
         }
         if word == FLAG.as_bytes() {
-            if let Some(value) = args.get(at + 1).and_then(|value| number(value)) {
+            if let Some(value) = args.get(at + 1).and_then(|value| count(value)) {
                 found = Some(((at + 1, false), value));
             }
             at += 2;
             continue;
         }
         if let Some(value) = word.strip_prefix(format!("{FLAG}=").as_bytes())
-            && let Some(value) = number(OsStr::from_bytes(value))
+            && let Some(value) = count(OsStr::from_bytes(value))
         {
             found = Some(((at, true), value));
         }
@@ -69,11 +79,80 @@ fn argument(args: &[OsString]) -> Option<((usize, bool), usize)> {
     found
 }
 
-fn number(word: &OsStr) -> Option<usize> {
+/// The whole number of at least 1 that <word> is, as a count of threads or
+/// tokens; None for any other word.
+pub fn count(word: &OsStr) -> Option<usize> {
     word.to_str()?
         .parse::<usize>()
         .ok()
         .filter(|count| *count >= 1)
+}
+
+/// The part of the harness entry's name that every symbol name rustc gives
+/// it contains, in the legacy and the v0 mangling alike.
+const HARNESS_ENTRY: &[u8] = b"4test16test_main_static";
+
+/// The magic number of a 64-bit Mach-O file, in the byte order of an arm64
+/// or x86_64 Mac.
+const MACH_O_64: u32 = 0xfeed_facf;
+
+/// The load command that gives a Mach-O file's symbol table.
+const LC_SYMTAB: u32 = 0x2;
+
+/// Whether the program at <path> runs the test harness: whether its symbol
+/// table's names include the harness entry. A file that is no 64-bit Mach-O
+/// file, such as a script, runs no harness. Fails when the file does not
+/// read, or when its load commands or its symbol table lie outside it.
+pub fn runs_the_harness(path: &Path) -> crate::fail::Result<bool> {
+    use crate::fail::Context;
+    use std::os::unix::fs::FileExt;
+    let file = std::fs::File::open(path).context(|| format!("opening {}", path.display()))?;
+    let read = |at: u64, length: usize| -> crate::fail::Result<Vec<u8>> {
+        let mut bytes = vec![0u8; length];
+        file.read_exact_at(&mut bytes, at)
+            .context(|| format!("reading {} bytes at {at} of {}", length, path.display()))?;
+        Ok(bytes)
+    };
+    let word = |bytes: &[u8], at: usize| {
+        u32::from_le_bytes(bytes[at..at + 4].try_into().expect("four bytes"))
+    };
+    let length = file
+        .metadata()
+        .context(|| format!("reading {}", path.display()))?
+        .len();
+    if length < 32 {
+        return Ok(false);
+    }
+    // mach_header_64: magic, cputype, cpusubtype, filetype, ncmds,
+    // sizeofcmds, flags, reserved.
+    let header = read(0, 32)?;
+    if word(&header, 0) != MACH_O_64 {
+        return Ok(false);
+    }
+    let commands = read(32, word(&header, 20) as usize)?;
+    let mut at = 0;
+    for _ in 0..word(&header, 16) {
+        if at + 8 > commands.len() {
+            crate::fail!("{}'s load commands end before their count", path.display());
+        }
+        let (command, size) = (word(&commands, at), word(&commands, at + 4) as usize);
+        if command == LC_SYMTAB {
+            if at + 24 > commands.len() {
+                crate::fail!("{}'s symbol table command is cut short", path.display());
+            }
+            // symtab_command: cmd, cmdsize, symoff, nsyms, stroff, strsize.
+            let (start, size) = (word(&commands, at + 16), word(&commands, at + 20));
+            let names = read(u64::from(start), size as usize)?;
+            return Ok(names
+                .windows(HARNESS_ENTRY.len())
+                .any(|window| window == HARNESS_ENTRY));
+        }
+        if size < 8 {
+            crate::fail!("{} has a load command of {size} bytes", path.display());
+        }
+        at += size;
+    }
+    Ok(false)
 }
 
 /// <command> (the test program, then its arguments) with its

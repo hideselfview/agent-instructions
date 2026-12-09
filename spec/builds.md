@@ -469,11 +469,13 @@ The spec uses these words:
   out. Every `builds cargo` and `builds lake` run, each step of an app build,
   each `builds run` job and each `builds simulator run` joins the pool of the
   host its commands run on, and its tools run with every core of that host:
-  cargo's jobs, and `BUILDS_CORES` for a step's commands, which pass it to
-  xcodebuild's `-jobs`, Gradle's `--max-workers` and the test threads. A test
-  program that `builds cargo test` runs gets as many test threads as it holds
-  tokens (below). The job's pipe, which its commands get in `BUILDS_TOKENS`, and
-  as make's jobserver in `MAKEFLAGS=--jobserver-auth=fifo:<pipe>` and
+  cargo's jobs and test threads (`RUST_TEST_THREADS` and `NEXTEST_TEST_THREADS`,
+  unless the caller set them), and `BUILDS_CORES` for a step's commands, which
+  pass it to xcodebuild's `-jobs`, Gradle's `--max-workers` and the test
+  threads. On a Mac, a test program that `builds cargo test` runs then gets as
+  many test threads as it holds tokens, up to that count (below). The job's
+  pipe, which its commands get in `BUILDS_TOKENS`, and as make's jobserver in
+  `MAKEFLAGS=--jobserver-auth=fifo:<pipe>` and
   `CARGO_MAKEFLAGS=-j --jobserver-auth=fifo:<pipe>` for every command but cargo,
   limits how many of their processes run at once. cargo gets no such jobserver:
   it makes one of its own, of `-j` the host's cores (plus those of the Macs that
@@ -483,10 +485,10 @@ The spec uses these words:
   wrapper gives rustc the job's pipe as its jobserver, so the token it took is
   rustc's own, and rustc's extra code generation threads read tokens from the
   pipe. sccache's server runs rustc with the wrapper's `MAKEFLAGS`, so a rustc
-  that the server runs takes its threads' tokens from the pipe too. In a step of an app build, the
-  step's hold takes a token for each core that the step's processes keep busy
-  beyond the tokens they hold (below). `.app-build` lists no `cores` line, and
-  builds refuses one.
+  that the server runs takes its threads' tokens from the pipe too. In a step of
+  an app build, the step's hold takes a token for each core that the step's
+  processes keep busy beyond the tokens they hold (below). `.app-build` lists no
+  `cores` line, and builds refuses one.
   - Some of a step's processes take no token of their own: the app under test
     and its test runner, the processes of the simulator device the step runs in,
     Xcode's build service and Swift driver, and the threads that a tool runs
@@ -565,13 +567,13 @@ The spec uses these words:
   CPU time over the wall time is the cores the run used, and the token time over
   the wall time the tokens it held, so the cores that a run uses beyond its
   tokens, such as the work a build script does in its own process, show beside
-  them. A run on another host measures cargo there and
-  passes the figures back to the run here. A run inside a step's or a job's
-  reservation records none, since that job's own figures count its cargo, and
-  neither does a run that a stop signal ended. A run whose pool does not say
-  what its job held, or whose pool started again while cargo ran, so that no one
-  pool counted all its tokens, records none either and says why on stderr, and
-  cargo runs all the same.
+  them. A run on another host measures cargo there and passes the figures back
+  to the run here. A run inside a step's or a job's reservation records none,
+  since that job's own figures count its cargo, and neither does a run that a
+  stop signal ended. A run whose pool does not say what its job held, or whose
+  pool started again while cargo ran, so that no one pool counted all its
+  tokens, records none either and says why on stderr, and cargo runs all the
+  same.
 - builds records why each build compiled. For each `builds cargo` run of
   `build`, `check`, `clippy`, `doc`, `rustc`, `rustdoc`, `test` or `bench` whose
   stderr passes through builds (a run whose stderr is a terminal prints its
@@ -651,11 +653,17 @@ The spec uses these words:
     then runs with `RUST_TEST_THREADS` set to the tokens it holds, and with that
     count in place of the value of its `--test-threads` argument. A try that
     fails, as when the pool stops, holds no token, and `builds token` says why
-    on stderr. With no pool beside the job's pipe the program runs with the
-    threads it asks for. Build scripts and procedural macros run as part of a
-    compile and do not go through the runner. cargo refuses a second runner for
-    the target, so builds sets this runner on macOS only, leaving bae's Linux
-    runner alone.
+    on stderr. With no pool beside the job's pipe, or with a `RUST_TEST_THREADS`
+    that the harness refuses, the program runs as it was given. cargo also runs
+    each doctest's program and each target with `harness = false` through the
+    runner: such a program runs threads of its own, and `builds token` tells it
+    from the harness's by its symbol table, which names the harness's entry
+    (`test::test_main_static`) only in a program the harness built. It runs a
+    program whose table names no such entry as it was given, on its one token,
+    and one whose file it cannot read that far on one test thread, saying why on
+    stderr. Build scripts and procedural macros run as part of a compile and do
+    not go through the runner. cargo refuses a second runner for the target, so
+    builds sets this runner on macOS only, leaving bae's Linux runner alone.
   - The comparison program that builds starts to compare a cached run's pictures
     again (`builds shots recheck`, which `builds shots check-program` and the
     cache lookups start) runs under `builds token --` and holds one token.
