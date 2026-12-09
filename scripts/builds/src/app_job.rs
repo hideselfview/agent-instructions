@@ -67,13 +67,20 @@ pub struct For<'a> {
     pub person: bool,
 }
 
+/// The name of the tree in the folder <folder> on <host>, as an app build's
+/// run records it: the folder's name for a tree on this Mac, and
+/// `<host>:<folder>` for one on another Mac.
+pub fn tree_name(host: &Host, folder: &str) -> String {
+    match &host.target {
+        None => folder.to_string(),
+        Some(_) => format!("{}:{folder}", host.name),
+    }
+}
+
 impl AppJob {
     /// The job <of> says, which writes its record (app_jobs.rs).
     pub fn new(places: &Places, ssh: &Ssh, of: For, takes: Takes) -> Result<AppJob> {
-        let tree = match &of.host.target {
-            None => of.name.to_string(),
-            Some(_) => format!("{}:{}", of.host.name, of.name),
-        };
+        let tree = tree_name(&of.host, of.name);
         let record = crate::app_jobs::Recorded::start(
             places,
             crate::app_jobs::Running {

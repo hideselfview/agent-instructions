@@ -883,8 +883,8 @@ last and this Mac on a tie, as it does when no pool takes its placement.
 A stored step (one with `stored` lines, such as a bridge) that the store does
 not answer here is placed on its own, among the build's Mac and the other, as
 a build is (the Macs where the things it uses are free now, when any are): it
-runs where it would finish first, counting a cold tree on a Mac that has not
-run it in 7 days and the copy of its outputs, in the build's job worktree
+runs where it would finish first, counting a cold tree when its worktree there
+has not run it in 7 days and the copy of its outputs, in the build's job worktree
 there, and its declared outputs come back to the build's worktree. Every other
 step reads the compile tree of the steps before it, so it runs in the build's
 worktree.

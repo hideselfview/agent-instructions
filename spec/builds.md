@@ -843,15 +843,17 @@ The spec uses these words:
   own store; then builds copies the outputs its `stored` lines declare to the
   build's worktree. On the other Mac the step's time grows by the copy of its
   outputs, at the rate the link copies (1.7 GB of the iOS bridge's outputs in
-  2.1 s), and, when that Mac has not run the step in the last 7 days, by what a
-  cold tree adds: the average of the step's first run in a worktree, less that
-  of a run after the same worktree ran it, over its last 500 passed runs. A step
-  the repo keeps here, one that opens windows and one in the simulator does not
-  move on its own. Every other step reads the compile tree of the steps before
-  it, such as the dependency files Xcode wrote that the screen field check
-  reads, which no line of `.app-build` declares, so it runs in the build's
-  worktree: on the other Mac it would find a cold tree, and the soonest finish
-  would keep it with the steps before it anyway.
+  2.1 s), and, when the worktree it would run in there has not run the step in
+  the last 7 days (each worktree compiles into its own build folders, so another
+  worktree on the same Mac does not count), by what a cold tree adds: the
+  average of the step's first run in a worktree, less that of a run after the
+  same worktree ran it, over its last 500 passed runs. A step the repo keeps
+  here, one that opens windows and one in the simulator does not move on its
+  own. Every other step reads the compile tree of the steps before it, such as
+  the dependency files Xcode wrote that the screen field check reads, which no
+  line of `.app-build` declares, so it runs in the build's worktree: on the
+  other Mac it would find a cold tree, and the soonest finish would keep it with
+  the steps before it anyway.
 - A build whose steps change a file of the commit it builds, or add one that no
   ignore rule covers, fails and names the files; in a job worktree builds also
   puts the worktree back on its commit, and in the worktree it was run from

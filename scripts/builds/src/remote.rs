@@ -434,17 +434,38 @@ fn pipe_within(
 /// Unpacks the tar archive <sender> writes on its stdout into <into> on this
 /// Mac (`pipe`).
 pub fn unpack(sender: Command, into: &Path, what: &str) -> Result<()> {
-    unpack_with(sender, into, what, pipe)
+    unpack_with(sender, (into, Links::Refuse), what, pipe)
+}
+
+/// Whether tar unpacks through a link in the folder it unpacks into.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Links {
+    /// tar's default: a path through a link fails.
+    Refuse,
+    /// `-P`, for an archive of a worktree's own relative paths unpacked in a
+    /// worktree whose build folders are links to the build volume (`builds
+    /// setup`), such as `BaeKit/Frameworks`.
+    Follow,
+}
+
+impl Links {
+    /// tar's flags that unpack an archive from stdin this way.
+    pub fn extract_flags(self) -> &'static [&'static str] {
+        match self {
+            Links::Refuse => &["-xf", "-"],
+            Links::Follow => &["-xPf", "-"],
+        }
+    }
 }
 
 pub fn unpack_with(
     sender: Command,
-    into: &Path,
+    (into, links): (&Path, Links),
     what: &str,
     copy: impl FnOnce(Command, Command, &str) -> Result<()>,
 ) -> Result<()> {
     let mut tar = Command::new("tar");
-    tar.args(["-xf", "-", "-C"]).arg(into);
+    tar.args(links.extract_flags()).arg("-C").arg(into);
     copy(sender, tar, what)
 }
 

@@ -235,10 +235,9 @@ impl RemoteApp {
 
     /// The tree as the build names it: `<host>:<worktree's folder name>`.
     pub fn tree(&self) -> String {
-        format!(
-            "{}:{}",
-            self.host.name,
-            crate::checkout::file_name(Path::new(&self.worktree))
+        crate::app_job::tree_name(
+            &self.host,
+            &crate::checkout::file_name(Path::new(&self.worktree)),
         )
     }
 
@@ -964,12 +963,11 @@ cat .new"#,
             sh_quote(&self.locate()),
             shell_line(&paths)
         );
-        let mut tar = Command::new("tar");
-        tar.args(OUTPUTS_EXTRACT).arg("-C").arg(into);
-        crate::remote::pipe(
+        crate::remote::unpack_with(
             self.transport().command(&script)?,
-            tar,
+            (into, crate::remote::Links::Follow),
             &format!("the outputs of a step from host {}", self.host.name),
+            crate::remote::pipe,
         )
     }
 
@@ -1006,7 +1004,7 @@ cat .new"#,
         let receive = self.transport().command(&format!(
             "cd {} && tar {}",
             sh_quote(&self.locate()),
-            OUTPUTS_EXTRACT.join(" ")
+            crate::remote::Links::Follow.extract_flags().join(" ")
         ))?;
         crate::remote::pipe(
             tar,
@@ -1038,13 +1036,6 @@ cat .new"#,
         })
     }
 }
-
-/// How tar unpacks a stored step's outputs in a worktree: `-P`, since a
-/// worktree's build folders are links to the build volume (`builds setup`),
-/// such as `BaeKit/Frameworks`, which tar otherwise refuses to unpack
-/// through. The archive holds only the relative paths that the store's
-/// matching found in the step's own worktree.
-const OUTPUTS_EXTRACT: [&str; 2] = ["-xPf", "-"];
 
 /// Replaces each of <paths> (folders of the checkout <worktree>) in the
 /// folder <into> on this Mac with the checkout's: <unpack> runs the script it

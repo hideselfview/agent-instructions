@@ -1339,14 +1339,27 @@ impl StepRunner for LocalSteps<'_> {
         self.other.is_some() && host.target.is_some()
     }
 
-    /// The host's job worktree of this checkout (remote.rs `pinned_name`).
+    /// The build's tree on <host> when an earlier step claimed it, else the
+    /// job worktree of this checkout that a claim takes first (remote.rs
+    /// `pinned_name`); a claim takes `<name>.<n>` only while another job
+    /// holds that one, which no placement can know before it claims.
     fn away_tree(
         &self,
         tree: &str,
         host: &crate::host::Host,
     ) -> Result<crate::app_step_place::Tree> {
+        let claimed = self
+            .other
+            .iter()
+            .flat_map(|other| &other.remotes)
+            .find(|remote| remote.host.name == host.name)
+            .map(|remote| remote.tree());
+        let checkout = match claimed {
+            Some(claimed) => claimed,
+            None => crate::app_job::tree_name(host, &crate::remote::pinned_name(self.top)?),
+        };
         Ok(crate::app_step_place::Tree {
-            checkout: format!("{}:{}", host.name, crate::remote::pinned_name(self.top)?),
+            checkout,
             away_of: tree.to_string(),
             host: host.name.clone(),
         })
