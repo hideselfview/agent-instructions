@@ -313,16 +313,57 @@ enum Kind {
     Outside,
 }
 
-/// A process the meter counts, by its pid and start.
-type Key = (i32, i64);
+/// A process a meter counts, by its pid and start.
+pub type Key = (i32, i64);
 
 /// The CPU time of a counted process: what it had when the meter first
 /// counted it, and at the last look, both its own and its waited children's.
 #[derive(Clone, Copy, Debug)]
-struct Tracked {
-    ppid: i32,
-    base: f64,
-    last: f64,
+pub struct Tracked {
+    pub ppid: i32,
+    pub base: f64,
+    pub last: f64,
+}
+
+/// The CPU seconds that the processes a meter counted at its last look
+/// (<before>) used and that no process it counts now (<now>) holds: each
+/// that stopped counting, as one that ended or runs outside the counted
+/// ones now, used what the last look read of it since it was first counted,
+/// unless it ended and its parent, or the parent of each ended parent in
+/// turn, still counts and so took its time when it waited for it.
+/// <processes> are the processes now.
+pub fn left_uncounted(
+    before: &HashMap<Key, Tracked>,
+    now: &HashMap<Key, Tracked>,
+    processes: &Processes,
+) -> f64 {
+    let present: HashSet<i32> = now.keys().map(|(pid, _)| *pid).collect();
+    let runs = |(pid, started): &Key| {
+        processes
+            .get(*pid)
+            .is_some_and(|process| process.started == *started)
+    };
+    let ended: HashMap<i32, i32> = before
+        .iter()
+        .filter(|(key, _)| !now.contains_key(key) && !runs(key))
+        .map(|((pid, _), seen)| (*pid, seen.ppid))
+        .collect();
+    let passed_on = |mut parent: i32| loop {
+        if present.contains(&parent) {
+            return true;
+        }
+        match ended.get(&parent) {
+            Some(&up) => parent = up,
+            None => return false,
+        }
+    };
+    before
+        .iter()
+        // A process that still runs outside the counted ones, such as one
+        // whose parent ended under launchd, passes its time to no one.
+        .filter(|(key, gone)| !now.contains_key(key) && (runs(key) || !passed_on(gone.ppid)))
+        .map(|(_, gone)| gone.last - gone.base)
+        .sum()
 }
 
 /// The figures of one step so far.
@@ -514,37 +555,7 @@ impl Meter {
                 },
             );
         }
-        let present: HashSet<i32> = now.keys().map(|(pid, _)| *pid).collect();
-        let runs = |(pid, started): &Key| {
-            processes
-                .get(*pid)
-                .is_some_and(|process| process.started == *started)
-        };
-        let ended: HashMap<i32, i32> = self
-            .tracked
-            .iter()
-            .filter(|(key, _)| !now.contains_key(key) && !runs(key))
-            .map(|((pid, _), seen)| (*pid, seen.ppid))
-            .collect();
-        // An ended process's time reaches a process this look counts when its
-        // parent, or the parent of each ended parent in turn, still counts.
-        let passed_on = |mut parent: i32| loop {
-            if present.contains(&parent) {
-                return true;
-            }
-            match ended.get(&parent) {
-                Some(&up) => parent = up,
-                None => return false,
-            }
-        };
-        for (key, gone) in &self.tracked {
-            // A process that still runs outside the counted ones, such as one
-            // whose parent ended under launchd, passes its time to no one.
-            if now.contains_key(key) || (!runs(key) && passed_on(gone.ppid)) {
-                continue;
-            }
-            self.kept += gone.last - gone.base;
-        }
+        self.kept += left_uncounted(&self.tracked, &now, &processes);
         self.tracked = now;
         self.looked = true;
         Ok(())

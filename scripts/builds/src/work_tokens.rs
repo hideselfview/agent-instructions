@@ -29,27 +29,16 @@ use std::time::Instant;
 use crate::fail;
 use crate::fail::Result;
 use crate::procs::Processes;
-use crate::step_meter::Reader;
+use crate::step_meter::{Key, Reader, Tracked, left_uncounted};
 
 /// The CPU milliseconds a command's work has used so far.
 pub type Cpu = Box<dyn FnMut() -> Result<u64> + Send>;
-
-/// A process a tree's time counts, by its pid and start.
-type Key = (i32, i64);
-
-/// A counted process as the last look saw it: its parent, and the CPU
-/// seconds it and the children it waited for had used.
-#[derive(Clone, Copy, Debug)]
-struct Seen {
-    ppid: i32,
-    cpu: f64,
-}
 
 /// The CPU time of the processes of some trees: their roots, which change
 /// from look to look, and every process below them.
 #[derive(Default)]
 struct TreeTime {
-    seen: HashMap<Key, Seen>,
+    tracked: HashMap<Key, Tracked>,
     /// The CPU seconds of counted processes that ended and passed their time
     /// to no counted process.
     kept: f64,
@@ -58,55 +47,28 @@ struct TreeTime {
 impl TreeTime {
     /// Reads the trees of <roots> in <processes>, and returns the CPU
     /// seconds their processes have used so far: each one's own and that of
-    /// the children it waited for. A process that ended counts what the last
-    /// look read of it, unless its parent, or the parent of each ended
-    /// parent in turn, still counts and so took its time.
+    /// the children it waited for, and that of each counted process that
+    /// stopped counting and passed its time to no counted process
+    /// (`step_meter::left_uncounted`).
     fn look(&mut self, processes: &Processes, reader: &dyn Reader, roots: &[i32]) -> f64 {
-        let mut now: HashMap<Key, Seen> = HashMap::new();
+        let mut now: HashMap<Key, Tracked> = HashMap::new();
         for pid in processes.descendants_parents_first(roots.iter().copied()) {
             // A process with no usage ended since the listing: the next look
             // finds it gone.
             if let (Some(process), Some(usage)) = (processes.get(pid), reader.usage(pid)) {
                 now.insert(
                     (pid, process.started),
-                    Seen {
+                    Tracked {
                         ppid: process.ppid,
-                        cpu: usage.own_cpu + usage.children_cpu,
+                        base: 0.0,
+                        last: usage.own_cpu + usage.children_cpu,
                     },
                 );
             }
         }
-        let counted: HashSet<i32> = now.keys().map(|(pid, _)| *pid).collect();
-        let runs = |(pid, started): &Key| {
-            processes
-                .get(*pid)
-                .is_some_and(|process| process.started == *started)
-        };
-        let ended: HashMap<i32, i32> = self
-            .seen
-            .iter()
-            .filter(|(key, _)| !now.contains_key(key) && !runs(key))
-            .map(|((pid, _), seen)| (*pid, seen.ppid))
-            .collect();
-        let passed_on = |mut parent: i32| loop {
-            if counted.contains(&parent) {
-                return true;
-            }
-            match ended.get(&parent) {
-                Some(&up) => parent = up,
-                None => return false,
-            }
-        };
-        for (key, gone) in &self.seen {
-            // A process that still runs outside the trees passes its time to
-            // no one.
-            if now.contains_key(key) || (!runs(key) && passed_on(gone.ppid)) {
-                continue;
-            }
-            self.kept += gone.cpu;
-        }
-        self.seen = now;
-        self.kept + self.seen.values().map(|seen| seen.cpu).sum::<f64>()
+        self.kept += left_uncounted(&self.tracked, &now, processes);
+        self.tracked = now;
+        self.kept + self.tracked.values().map(|seen| seen.last).sum::<f64>()
     }
 }
 
