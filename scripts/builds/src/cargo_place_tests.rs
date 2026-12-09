@@ -1174,3 +1174,33 @@ fn a_host_job_gets_the_cores_reserved_for_it() {
     let reserved = format!("{}=3", crate::reservations::VARIABLE);
     assert!(words.contains(&reserved), "{words:?}");
 }
+
+/// A run whose checkout's last run was on this Mac goes to m1, whose pool
+/// grants a token at once, while every token of this Mac's pool is held: a
+/// cold build folder on m1 adds no time to wait for this Mac's tokens.
+#[test]
+fn a_run_goes_to_a_free_host_whose_folder_is_cold() {
+    let (r, _main, _side) = remote("place-cold", true, RECORDING_BUILDS);
+    let places = r.scratch.places();
+    two_hosts(&places);
+    r.scratch.run_token_pool();
+    let holder = crate::token_pool_job::Joined::join(&places.token_pool, 500, "holder").unwrap();
+    let _held: Vec<std::fs::File> = (0..4)
+        .map(|_| {
+            let mut file = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(holder.fifo())
+                .unwrap();
+            let mut byte = [0u8];
+            std::io::Read::read_exact(&mut file, &mut byte).unwrap();
+            file
+        })
+        .collect();
+    let Choice::On(picked, _, _) =
+        chosen(&places, &r.ssh, Wanted::Warm("local"), Runs::Cargo).unwrap()
+    else {
+        panic!("expected m1");
+    };
+    assert_eq!(picked.name, "m1");
+}

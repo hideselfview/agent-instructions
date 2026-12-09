@@ -349,24 +349,3 @@ fn a_request_wins_when_its_jobs_pool_frees_a_token_first() {
 fn a_placement_wins_when_its_pool_frees_a_token_first() {
     a_request_races_a_placement(1, "1");
 }
-
-/// A cargo run whose checkout's last run was on a host with no free token
-/// goes at once to another host with a free token: a cold build folder there
-/// adds nothing (cargo_place.rs `choose`), so the job waits for no token of
-/// the warm host.
-#[test]
-fn a_run_goes_at_once_to_a_free_host_whose_folder_is_cold() {
-    let warm = running("tpl-full", 1);
-    let cold = running("tpl-free", 4);
-    let holder = Joined::join(&warm.dir, 1_000, "holder").unwrap();
-    let _token = take(&holder);
-    let started = Instant::now();
-    let placed = place_among(ways(&[&warm, &cold]), (&new_name(), 2_000, "job"), &|_| {})
-        .unwrap()
-        .unwrap();
-    assert_eq!(placed.at, 1);
-    assert!(
-        started.elapsed() < Duration::from_secs(5),
-        "the job waited for the warm host"
-    );
-}

@@ -352,7 +352,7 @@ impl AppJob {
         &self,
         (step, things): (&str, crate::reservations::Things),
         may: &dyn Fn(&Host) -> bool,
-        away: &dyn Fn(&Host) -> Result<crate::token_place::Extra>,
+        away: &dyn Fn() -> Result<crate::token_place::Extra>,
     ) -> Result<Option<Host>> {
         if self.takes.allowed != crate::app_place::Where::Anywhere
             || (!self.person && crate::pause::read(&self.places)?.is_some())
@@ -380,7 +380,7 @@ impl AppJob {
                 if name == self.host.name {
                     Ok(crate::token_place::Extra::default())
                 } else {
-                    away(&host::named(&self.places, name)?)
+                    away()
                 }
             },
             &|words| note(words),

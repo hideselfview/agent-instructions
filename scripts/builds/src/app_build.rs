@@ -1771,7 +1771,7 @@ fn run_steps_with(
                 held.place_step(
                     (&step.name, ask_of(step).things),
                     &|host| runner.can_run_away_on(host),
-                    &|_| {
+                    &|| {
                         let bytes = match bytes.get() {
                             Some(measured) => *measured,
                             None => {
