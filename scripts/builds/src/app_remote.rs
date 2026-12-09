@@ -302,7 +302,7 @@ impl RemoteApp {
 
     /// Runs <script> with `sh` in the worktree's folder on the host and
     /// returns what it printed; a failure names the host and <what>.
-    pub fn run_in(&mut self, script: &str, what: &str) -> Result<String> {
+    pub fn run_in(&self, script: &str, what: &str) -> Result<String> {
         self.capture(
             &format!("cd {} && {script}", sh_quote(&self.worktree)),
             what,
@@ -916,12 +916,8 @@ cat .new"#,
         if paths.is_empty() {
             return Ok(None);
         }
-        let said = self.capture(
-            &format!(
-                "cd {} && du -sk -- {}",
-                sh_quote(&self.worktree),
-                shell_line(&paths)
-            ),
+        let said = self.run_in(
+            &format!("du -sk -- {}", shell_line(&paths)),
             "measuring a stored step's outputs",
         )?;
         let mut kib = 0;
