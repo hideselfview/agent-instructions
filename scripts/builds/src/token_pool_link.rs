@@ -14,7 +14,7 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::fail;
 use crate::fail::{Context, Result};
@@ -109,6 +109,36 @@ pub enum Again {
     /// The pool is away, or not ready for the client yet, for this reason:
     /// try again.
     NotYet(String),
+}
+
+/// Since when no pool has taken a request or a placement, while none has.
+#[derive(Default)]
+pub struct Away {
+    since: Option<Instant>,
+}
+
+impl Away {
+    /// A pool took it and ended it at <now>, as it does when it stops: it was
+    /// there until then, so the time away starts at <now>.
+    pub fn lost(&mut self, now: Instant) {
+        self.since = Some(now);
+    }
+
+    /// No pool took it at <now>.
+    pub fn unreached(&mut self, now: Instant) {
+        self.since.get_or_insert(now);
+    }
+
+    /// A pool has it again.
+    pub fn back(&mut self) {
+        self.since = None;
+    }
+
+    /// Whether no pool has had it for <limit> at <now>.
+    pub fn too_long(&self, now: Instant, limit: std::time::Duration) -> bool {
+        self.since
+            .is_some_and(|since| now.saturating_duration_since(since) >= limit)
+    }
 }
 
 /// A connection to the pool that a thread keeps open until the value drops:

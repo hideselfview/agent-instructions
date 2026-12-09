@@ -552,7 +552,11 @@ function jobsView() {
   const row = (project, job) => h("tr", {},
     h("td", {}, project), h("td", {}, job.host), h("td", {}, job.agent), h("td", {title: job.job}, job.job),
     h("td", {class: "num"}, String(job.tokens)),
-    h("td", {}, h("span", {class: "st " + (job.waiting ? "wait" : "run")}, job.waiting ? "waiting" : job.placing ? "starting" : "running")),
+    // A placement that a pool granted says so in words, not in a pill: it
+    // holds its core until its job joins that pool.
+    h("td", {}, job.placing && !job.waiting
+      ? "starting"
+      : h("span", {class: "st " + (job.waiting ? "wait" : "run")}, job.waiting ? "waiting" : "running")),
     h("td", {class: "num", title: job.waiting ? "How long the job has waited for a core" : "How long the job waited for its first core"}, waitedWords(job.waited_ms)));
   const table = shown ? h("div", {class: "jobs-card"}, h("table", {class: "jobs"},
     h("tr", {}, h("th", {}, "project"), h("th", {}, "host"), h("th", {}, "agent"), h("th", {}, "job"), h("th", {class: "num"}, "cores"), h("th", {}, "status"), h("th", {class: "num"}, "waiting")),

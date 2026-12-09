@@ -348,15 +348,8 @@ pub fn cmd_cargo(
     let started_ms = crate::token_pool_job::now_ms();
     let watch = crate::cargo_run_outcome::Watch::default();
     // The choice, the reservation and, for a run that may leave this Mac,
-    // the arguments a host runs and the placement whose token holds the core
-    // the run starts on (token_place.rs).
-    #[allow(clippy::type_complexity)]
-    let pick = || -> Result<(
-        Choice,
-        Reserved,
-        Option<cargo_place::HostArgs>,
-        Option<crate::token_place::Placed>,
-    )> {
+    // what it leaves with (`Leaving`).
+    let pick = || -> Result<(Choice, Reserved, Option<Leaving>)> {
         Ok(
             match (
                 &inherited,
@@ -365,7 +358,6 @@ pub fn cmd_cargo(
                 (Some(fifo), _) => (
                     Choice::Here("the run is inside the job that started it".to_string()),
                     Reserved::Inherited(fifo.clone()),
-                    None,
                     None,
                 ),
                 (None, Err(why)) => {
@@ -381,7 +373,6 @@ pub fn cmd_cargo(
                             )?),
                             None,
                         ),
-                        None,
                         None,
                     )
                 }
@@ -399,10 +390,12 @@ pub fn cmd_cargo(
                         None => {
                             warm = warm_host(&places, checkout, key, project.as_deref());
                             match &warm {
-                                Some((host, cold)) => cargo_place::Wanted::Warm(cargo_place::Warm {
-                                    host,
-                                    cold: *cold,
-                                }),
+                                Some((host, cold)) => {
+                                    cargo_place::Wanted::Warm(cargo_place::Warm {
+                                        host,
+                                        cold: *cold,
+                                    })
+                                }
                                 None => cargo_place::Wanted::Room,
                             }
                         }
@@ -428,8 +421,10 @@ pub fn cmd_cargo(
                     (
                         choice,
                         Reserved::Held(Box::new(reserved), None),
-                        Some(host_args),
-                        placed,
+                        Some(Leaving {
+                            args: host_args,
+                            placed,
+                        }),
                     )
                 }
             },
@@ -446,7 +441,7 @@ pub fn cmd_cargo(
     };
     // A run of its own takes its build folder first, so that a run that
     // waits for another's compile holds no token meanwhile.
-    let (choice, mut reservation, host_args, placed) = match (&inherited, &checkout) {
+    let (choice, mut reservation, leaving) = match (&inherited, &checkout) {
         (None, Some(checkout)) if tool != cargo_place::CargoTool::Mutants => {
             crate::build_folder::before(&places, checkout, &say, &watch, pick)?
         }
@@ -466,6 +461,10 @@ pub fn cmd_cargo(
             &capped_args[..]
         }
         _ => args,
+    };
+    let (host_args, mut placed) = match leaving {
+        Some(Leaving { args, placed }) => (Some(args), placed),
+        None => (None, None),
     };
     let host_args = host_args.map(|host_args| match tool {
         cargo_place::CargoTool::Mutants => host_args.mutants_capped(cores),
@@ -495,8 +494,10 @@ pub fn cmd_cargo(
         _ => None,
     };
     // A host that refused the job leaves it to this Mac, where the run
-    // reserves its place again.
+    // reserves its place again, and its placement there ends, which frees
+    // its token.
     if let (None, None, Some(_)) = (&inherited, &job, &picked) {
+        drop(placed.take());
         let Reserved::Held(held, _) = &mut reservation else {
             unreachable!("a run of its own holds its reservation");
         };
@@ -518,8 +519,7 @@ pub fn cmd_cargo(
             started_ms,
             &what,
         )?);
-        // The run's join ends its placement here; a placement on a host that
-        // refused the job ends as it drops.
+        // The run's join ends its placement here.
         if picked.is_none()
             && let Some(placed) = placed
         {
@@ -699,6 +699,14 @@ impl RunKey {
             subcommand: subcommand.join(" "),
         }
     }
+}
+
+/// What a run that may leave this Mac leaves with: the arguments a host
+/// runs, and the placement whose token holds the core the run starts on,
+/// when it was placed among several hosts (token_place.rs).
+struct Leaving {
+    args: cargo_place::HostArgs,
+    placed: Option<crate::token_place::Placed>,
 }
 
 /// The host that ran the last recorded run of <key> in <checkout>, whose

@@ -659,7 +659,16 @@ pub fn run(
             }
         }
         for age in pool.placed() {
+            // The pool ends each placement whose connection closes, so a
+            // placement it granted has its connection.
             let Some(at) = placements.iter().position(|placed| placed.age == age) else {
+                log(&format!(
+                    "the pool granted a token to the placement of the job that started at {} ms, and holds no connection for it",
+                    age.started_ms
+                ))?;
+                if let Some(line) = pool.unplace(age, now) {
+                    log(&line)?;
+                }
                 continue;
             };
             if let Err(error) = placements[at].stream.write_all(b"granted\n") {
@@ -790,9 +799,7 @@ fn welcome(
         Err(error) => {
             let why = error.text();
             log(&format!("refused a job: {why}"))?;
-            if let Err(error) = stream.write_all(format!("refused {why}\n").as_bytes()) {
-                log(&format!("telling the job it was refused failed: {error}"))?;
-            }
+            refuse(stream, &why, log)?;
             return Ok(Welcomed::Neither);
         }
     };
@@ -868,10 +875,7 @@ fn take(
             }
         }
         Err(error) => {
-            let why = error.text();
-            if let Err(error) = stream.write_all(format!("refused {why}\n").as_bytes()) {
-                log(&format!("telling a process it was refused failed: {error}"))?;
-            }
+            refuse(stream, &error.text(), log)?;
             Ok(Welcomed::Neither)
         }
     }

@@ -173,7 +173,7 @@ fn on_socket(
         )));
         return;
     }
-    let mut away_since: Option<Instant> = None;
+    let mut away = crate::token_pool_link::Away::default();
     loop {
         if ending.load(Ordering::SeqCst) {
             return;
@@ -191,7 +191,7 @@ fn on_socket(
                     )));
                     return;
                 };
-                away_since = None;
+                away.back();
                 match stream.try_clone() {
                     Ok(clone) => {
                         *current.lock().expect("no thread panicked holding it") = Some(clone)
@@ -215,14 +215,12 @@ fn on_socket(
                 };
                 match later {
                     None => {
-                        hold(&mut reader);
-                        tell(Heard::Gone("the pool ended the placement".to_string()));
+                        tell(Heard::Gone(hold(&mut reader)));
                         return;
                     }
                     Some(Ok(got)) if got > 0 && granted.trim() == "granted" => {
                         tell(Heard::Granted);
-                        hold(&mut reader);
-                        tell(Heard::Gone("the pool ended the placement".to_string()));
+                        tell(Heard::Gone(hold(&mut reader)));
                         return;
                     }
                     Some(Ok(got)) if got > 0 => {
@@ -233,13 +231,22 @@ fn on_socket(
                         )));
                         return;
                     }
-                    _ => "the pool ended the placement before its grant".to_string(),
+                    _ => {
+                        away.lost(Instant::now());
+                        "the pool ended the placement before its grant".to_string()
+                    }
                 }
             }
-            Ok(Answer::Unreached(why) | Answer::Ended(why)) => why,
+            Ok(Answer::Ended(why)) => {
+                away.lost(Instant::now());
+                why
+            }
+            Ok(Answer::Unreached(why)) => {
+                away.unreached(Instant::now());
+                why
+            }
         };
-        let since = *away_since.get_or_insert_with(Instant::now);
-        if since.elapsed() >= AWAY_LIMIT {
+        if away.too_long(Instant::now(), AWAY_LIMIT) {
             tell(Heard::Gone(format!(
                 "no token pool at {} took the placement for {} s: {why}",
                 socket.display(),
@@ -252,10 +259,14 @@ fn on_socket(
 }
 
 /// Holds a granted placement on its connection <reader> until the pool ends
-/// it or a drop shuts it down: the pool sends nothing more on it.
-fn hold(reader: &mut std::io::BufReader<UnixStream>) {
+/// it or a drop shuts it down, the pool sending nothing more on it, and says
+/// why the placement ended.
+fn hold(reader: &mut std::io::BufReader<UnixStream>) -> String {
     let mut rest = Vec::new();
-    std::io::Read::read_to_end(reader, &mut rest).ok();
+    match std::io::Read::read_to_end(reader, &mut rest) {
+        Ok(_) => "the pool ended the placement".to_string(),
+        Err(error) => format!("reading the placement's connection: {error}"),
+    }
 }
 
 /// Reads what `cmd_place` on another host prints on <stdout>, telling <tell>
@@ -265,22 +276,37 @@ fn from_command(
     stderr: std::process::ChildStderr,
     tell: &dyn Fn(Heard),
 ) {
+    let mut ended = None;
     for line in std::io::BufReader::new(stdout).lines() {
-        let Ok(line) = line else { break };
+        let line = match line {
+            Ok(line) => line,
+            Err(error) => {
+                ended = Some(format!(
+                    "reading what the host's placement printed: {error}"
+                ));
+                break;
+            }
+        };
         if line == "granted" {
             tell(Heard::Granted);
         } else if let Some((spare, at_once)) = crate::token_pool_serve::parse_placed(&line) {
             tell(Heard::Placed(spare, at_once));
+        } else {
+            ended = Some(format!(
+                "the host's placement printed {line:?}, which is no answer of a placement"
+            ));
+            break;
         }
     }
     let mut said = String::new();
-    std::io::Read::read_to_string(&mut std::io::BufReader::new(stderr), &mut said).ok();
-    let said = said.trim();
-    tell(Heard::Gone(if said.is_empty() {
-        "the placement ended".to_string()
-    } else {
-        said.to_string()
-    }));
+    let read = std::io::Read::read_to_string(&mut std::io::BufReader::new(stderr), &mut said);
+    let said = match (ended, read, said.trim()) {
+        (Some(why), _, _) => why,
+        (None, Err(error), _) => format!("reading the host's placement's stderr: {error}"),
+        (None, Ok(_), "") => "the placement ended".to_string(),
+        (None, Ok(_), said) => said.to_string(),
+    };
+    tell(Heard::Gone(said));
 }
 
 /// The placement that won, holding its token until the job joins the pool

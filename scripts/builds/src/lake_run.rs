@@ -114,9 +114,10 @@ pub fn cmd_lake(system: &crate::system::System, args: &[String], changed: &Chang
         None => None,
     };
     // A host that refused the job leaves it to this Mac, which reserves its
-    // place here in place of the host's.
-    // A placement on a host that refused the job ends as it drops.
-    let placed = placed.filter(|_| !remote);
+    // place here in place of the host's, and the placement there ends, which
+    // frees its token. A host that took the job keeps its placement until
+    // the job's join there ends it.
+    let placed = placed.filter(|_| !(remote && job.is_none()));
     if job.is_none() && remote {
         drop(reservation);
         reservation = crate::cargo_run::reserve_here(

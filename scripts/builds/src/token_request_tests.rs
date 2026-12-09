@@ -67,10 +67,10 @@ fn a_request_counts_its_time_away_from_the_last_pool_that_took_it() {
     let start = Instant::now();
     let mut away = Away::default();
     away.unreached(start);
-    assert!(!away.too_long(start + ANSWER_WITHIN / 2));
+    assert!(!away.too_long(start + ANSWER_WITHIN / 2, ANSWER_WITHIN));
     let lost = start + ANSWER_WITHIN * 3;
     away.lost(lost);
     away.unreached(lost + Duration::from_secs(1));
-    assert!(!away.too_long(lost + Duration::from_secs(1)));
-    assert!(away.too_long(lost + ANSWER_WITHIN));
+    assert!(!away.too_long(lost + Duration::from_secs(1), ANSWER_WITHIN));
+    assert!(away.too_long(lost + ANSWER_WITHIN, ANSWER_WITHIN));
 }

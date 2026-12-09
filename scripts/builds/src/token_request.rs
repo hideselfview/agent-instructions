@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use crate::fail;
 use crate::fail::Result;
-use crate::token_pool_link::{Again, Answer, Kept, TRY_EVERY};
+use crate::token_pool_link::{Again, Answer, Away, Kept, TRY_EVERY};
 
 /// How long a request tries again while no pool takes it: as long as a pool
 /// that `builds install` starts again may be away.
@@ -87,7 +87,7 @@ pub fn take(fifo: &Path) -> Result<Option<Held>> {
                 why
             }
         };
-        if away.too_long(Instant::now()) {
+        if away.too_long(Instant::now(), ANSWER_WITHIN) {
             fail!(
                 "the token pool at {} did not grant a token for {}: {why}",
                 socket.display(),
@@ -95,31 +95,6 @@ pub fn take(fifo: &Path) -> Result<Option<Held>> {
             );
         }
         std::thread::sleep(TRY_EVERY);
-    }
-}
-
-/// Since when no pool has taken a request, while none has.
-#[derive(Default)]
-struct Away {
-    since: Option<Instant>,
-}
-
-impl Away {
-    /// A pool took the request and ended it at <now>, as it does when it
-    /// stops: it was there until then, so the time away starts at <now>.
-    fn lost(&mut self, now: Instant) {
-        self.since = Some(now);
-    }
-
-    /// No pool took the request at <now>.
-    fn unreached(&mut self, now: Instant) {
-        self.since.get_or_insert(now);
-    }
-
-    /// Whether no pool has taken the request for `ANSWER_WITHIN` at <now>.
-    fn too_long(&self, now: Instant) -> bool {
-        self.since
-            .is_some_and(|since| now.saturating_duration_since(since) >= ANSWER_WITHIN)
     }
 }
 
