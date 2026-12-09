@@ -624,17 +624,19 @@ joined then join the new pool at their old places in line.
 
 A job joins the pool of the host its commands run on with a named pipe of its
 own, in the pool's folder /Volumes/Builds/.token-pool/jobs, and its commands
-take their tokens from that pipe (TAKING A CORE TOKEN FOR A COMMAND). The pool
-puts at most one spare token in each pipe, and looks at every pipe 50 times a
-second:
-  - A job whose process took its spare token gets the next free token at once.
-  - A spare token that no process takes within 100 ms goes back to the pool,
-    and the job waits twice as long for its next one each time, up to 1.6 s.
-  - Free tokens go to the jobs in the order they started, the oldest first. A
-    step of an app build stands where its build started.
-  - While the oldest job that waits for a token has none and no token is free,
-    the pool takes back the tokens that the processes of younger jobs give
-    back, and gives them to the oldest job.
+take their tokens from that pipe (TAKING A CORE TOKEN FOR A COMMAND). 50 times
+a second, and as soon as a process gives a token back into a pipe the pool
+left empty, the pool takes every token out of every pipe and hands the free
+tokens out again, to the jobs in the order they started, the oldest first. A
+step of an app build stands where its build started.
+  - A job whose processes took every token the pool last put in its pipe gets
+    every free token, so no younger job gets a token while it waits.
+  - A job that left a token in its pipe gets one spare token. Once it has kept
+    spares for 100 ms, it waits twice as long for its next spare each time, up
+    to 1.6 s.
+  - The pool takes only tokens that no process has read. cargo keeps the
+    tokens it holds while it has compiles to start, so an older job gets a
+    younger job's tokens as the younger job's work runs out.
 The pool hands out no token while macOS's memory pressure level
 (kern.memorystatus_vm_pressure_level) is not normal, and takes back each token
 that a process gives back meanwhile; a process that holds a token keeps it
@@ -644,9 +646,10 @@ pool counts every token it handed the job as free again.
 
 The pool writes ~/Library/Logs/builds-token-pool.log (~/.cache/builds-token-pool.log
 on Linux): a line for each job that joins and each that ends, with the tokens
-the pool gave it, the most its processes held at once when the pool looked and
-how long it waited for a token; a line each time the memory pressure leaves
-normal, with the tokens the pool handed out in the 10 seconds before; and a
+its processes held on average, also while an older job was joined, the most
+they held at once when the pool looked and how long it waited for a token; a
+line each time the memory pressure leaves normal, with the tokens jobs'
+processes took in the 10 seconds before, net of those they gave back; and a
 line each minute that a job was joined, with the tokens jobs held on average
 and how long they waited.
 

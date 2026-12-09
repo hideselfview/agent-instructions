@@ -468,17 +468,22 @@ The spec uses these words:
   again. A job on another host joins there through `builds token-pool join`,
   which runs the job's command with the pipe and exits with its status.
   - The pool cannot see a process that waits for a token, and a job's processes
-    give tokens back into the job's own pipe. So the pool puts at most one spare
-    token in each pipe and looks at every pipe 50 times a second. A job whose
-    process took its spare gets the next free token at once. A spare that no
-    process takes within 100 ms goes back to the pool, and the job waits twice
-    as long for its next spare each time, up to 1.6 s.
-  - Free tokens go to the jobs in the order they started, the oldest first; a
-    step of an app build stands where its build started. While the oldest job
-    that waits for a token has none and no token is free, the pool takes back
-    the tokens that the processes of younger jobs give back and gives them to
-    the oldest job; a younger job's process that waits for a token races the
-    pool for each one.
+    give tokens back into the job's own pipe. So 50 times a second, and as soon
+    as a process gives a token back into a pipe the pool left empty, the pool
+    takes every token out of every pipe and hands the free tokens out again, to
+    the jobs in the order they started, the oldest first; a step of an app build
+    stands where its build started.
+    - A job whose processes took every token the pool last put in its pipe is
+      hungry, and gets every free token, so no younger job gets a token while an
+      older one is hungry.
+    - A job that left a token in its pipe gets one spare token, and when it has
+      kept spares for 100 ms, it waits twice as long for its next spare each
+      time, up to 1.6 s.
+    - The pool takes only tokens that no process has read, so a process keeps
+      each token it reads until it gives it back. cargo gives a token back only
+      when no compile waits for one, and starts its next compile on the token
+      its last compile ended with, so a younger job's cargo keeps its tokens
+      while it has work, and an older job gets them as that work runs out.
   - The pool hands out no token while macOS's memory pressure level
     (`kern.memorystatus_vm_pressure_level`) is not normal (1), and takes back
     each token that a process gives back meanwhile; a process that holds a token
@@ -488,10 +493,11 @@ The spec uses these words:
   - The pool logs to `~/Library/Logs/builds-token-pool.log`
     (`~/.cache/builds-token-pool.log` on Linux), which it starts again past 16
     MiB, keeping the last one beside it: a line for each job that joins and each
-    that ends, with the tokens the pool gave it, the most its processes held at
-    once when the pool looked and how long it waited for a token; a line each
-    time the memory pressure leaves normal, with the tokens the pool handed out
-    in the 10 seconds before, by job; and a line each minute that a job was
+    that ends, with the tokens its processes held on average, also while an
+    older job was joined, the most they held at once when the pool looked and
+    how long it waited for a token; a line each time the memory pressure leaves
+    normal, with the tokens jobs' processes took in the 10 seconds before, net
+    of those they gave back, by job; and a line each minute that a job was
     joined, with the tokens jobs held on average and how long hungry jobs
     waited.
 - Live builds runs under one rule, named by the first line of the file

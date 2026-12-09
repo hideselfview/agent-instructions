@@ -17,21 +17,28 @@
 //!
 //! The pool cannot see a process that waits for a token, and a job's
 //! processes give tokens back into the job's own FIFO, not to the pool. So
-//! the pool keeps at most one spare token in each FIFO and looks at each
-//! FIFO every `TICK` (`Pool::step`):
-//!   - A spare that a process took shows that the job wants tokens: the job
-//!     is hungry, and gets another spare at once while the pool has one.
-//!   - A spare that sat untaken for `IDLE` comes back to the pool, and the
-//!     job gets its next spare only after a wait that doubles each time,
-//!     up to `BACKOFF_CAP`.
-//!   - Free tokens go to the jobs in the order they started (`Age`), the
-//!     oldest first, one spare to each job at a time.
-//!   - While a hungry job has nothing and the pool has no free token, the
-//!     pool takes back each spare token of every younger job's FIFO,
-//!     including the tokens their processes give back, and gives it to the
-//!     oldest hungry job. A younger job's process that waits for a token
-//!     races the pool for each token given back, so tokens move to the
-//!     oldest job only as fast as the pool wins those races.
+//! at each look, every `TICK` and whenever a token comes back into a FIFO
+//! the pool left empty (`Pool::step`), the pool takes every token out of
+//! every FIFO, then hands the free tokens out again, the oldest job first
+//! (`Age`):
+//!   - A job whose processes took every token the pool last put in its FIFO
+//!     may have a process that waits for more: the job is hungry, and gets
+//!     every free token, so that no younger job gets one until it leaves
+//!     some untaken.
+//!   - A job that left a token in its FIFO has no process that waits, and
+//!     gets one spare token, which tells the pool at the next look whether
+//!     a process took it. A job that has kept spare tokens for `IDLE` gets
+//!     its next spare only after a wait that doubles each time, up to
+//!     `BACKOFF_CAP`, so that its spare sits with no younger job only that
+//!     long.
+//!
+//! The pool takes only the tokens that wait in a FIFO, which no process has
+//! read: a process keeps each token it reads until it gives it back, and a
+//! process that waits for a token reads the next one the pool puts in its
+//! job's FIFO. cargo gives a token back only when it has no compile waiting
+//! for one, and starts its next compile on the token the last one ended
+//! with, so a younger job's cargo keeps the tokens it holds while it has
+//! work, and those come to an older job as its work runs out.
 //!
 //! The pool hands out no token while the host's memory pressure
 //! (host_memory.rs) is not normal, and takes back each token that comes
@@ -50,11 +57,12 @@
 //!
 //! The pool writes its log to `~/Library/Logs/builds-token-pool.log` on a
 //! Mac, `~/.cache/builds-token-pool.log` on Linux: a line when a job joins
-//! and when it ends (the tokens it took, the most it held at once, and how
-//! long it waited for a token), a line each time the memory pressure leaves
-//! normal with the tokens the pool handed out in the `LOOK_BACK` before it,
-//! and a line each minute that any job was joined, with the tokens jobs held
-//! on average and how long hungry jobs waited.
+//! and when it ends (the tokens its processes held on average, also while an
+//! older job was joined, the most they held at once, and how long it waited
+//! for a token), a line each time the memory pressure leaves normal with the
+//! tokens jobs' processes took in the `LOOK_BACK` before it, net of those
+//! they gave back, and a line each minute that any job was joined, with the
+//! tokens jobs held on average and how long hungry jobs waited.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::os::fd::{AsRawFd, RawFd};
@@ -68,11 +76,12 @@ use crate::host_memory::Pressure;
 /// How often the pool looks at each job's FIFO.
 pub const TICK: Duration = Duration::from_millis(20);
 
-/// How long a spare token sits untaken in a FIFO before the pool takes it
-/// back: long enough for a process that waits to wake and take it.
+/// How long a job keeps spare tokens in its FIFO before the pool waits
+/// longer to give it its next spare: long enough for a process that waits to
+/// wake and take one.
 pub const IDLE: Duration = Duration::from_millis(100);
 
-/// The longest a job that took none of its last spares waits for its next.
+/// The longest a job that kept its spares waits for its next.
 pub const BACKOFF_CAP: Duration = Duration::from_millis(1600);
 
 /// How far back the line logged when the memory pressure leaves normal
@@ -139,24 +148,19 @@ pub struct Age {
 
 /// A job's FIFO as the pool reaches it.
 pub trait Pipe {
-    /// The tokens in the FIFO now.
-    fn count(&self) -> std::io::Result<u32>;
-    /// Takes up to <count> tokens out of the FIFO without waiting, and
-    /// returns how many it took: a process may take one first.
-    fn take(&mut self, count: u32) -> u32;
-    /// Puts one token in the FIFO; false when it could not.
-    fn give(&mut self) -> bool;
+    /// Takes every token out of the FIFO without waiting, and returns how
+    /// many it took.
+    fn drain(&mut self) -> std::io::Result<u32>;
+    /// Puts up to <count> tokens in the FIFO without waiting, and returns how
+    /// many it put.
+    fn give(&mut self, count: u32) -> u32;
     /// The descriptor to wait on for a token given back, when there is one.
     fn fd(&self) -> Option<RawFd>;
 }
 
-/// A job's FIFO, open for reading and writing without waiting. On macOS,
-/// whose FIONREAD says 0 for a FIFO, a kqueue that watches it for reading
-/// counts its bytes.
+/// A job's FIFO, open for reading and writing without waiting.
 pub struct Fifo {
     file: std::fs::File,
-    #[cfg(target_os = "macos")]
-    queue: crate::kqueue::Queue,
 }
 
 impl Fifo {
@@ -174,76 +178,85 @@ impl Fifo {
             .custom_flags(libc::O_NONBLOCK)
             .open(path)
             .context(|| format!("opening {}", path.display()))?;
-        #[cfg(target_os = "macos")]
-        let queue = {
-            let queue =
-                crate::kqueue::Queue::new().context(|| format!("watching {}", path.display()))?;
-            queue
-                .change(&[crate::kqueue::event(
-                    file.as_raw_fd() as libc::uintptr_t,
-                    libc::EVFILT_READ,
-                    libc::EV_ADD,
-                    0,
-                )])
-                .context(|| format!("watching {}", path.display()))?;
-            queue
-        };
-        Ok(Fifo {
-            file,
-            #[cfg(target_os = "macos")]
-            queue,
-        })
+        Ok(Fifo { file })
     }
 }
 
 impl Pipe for Fifo {
-    #[cfg(target_os = "macos")]
-    fn count(&self) -> std::io::Result<u32> {
-        let mut events = [crate::kqueue::event(0, 0, 0, 0)];
-        match self.queue.wait(&mut events, Some(Instant::now())) {
-            // The read filter's data is the bytes waiting to be read.
-            Ok(found) => Ok(found.first().map_or(0, |event| event.data.max(0) as u32)),
-            Err(error) if error.kind() == std::io::ErrorKind::TimedOut => Ok(0),
-            Err(error) => Err(error),
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    fn count(&self) -> std::io::Result<u32> {
-        let mut count: libc::c_int = 0;
-        // SAFETY: FIONREAD writes the bytes waiting in the FIFO into <count>.
-        if unsafe { libc::ioctl(self.file.as_raw_fd(), libc::FIONREAD, &mut count) } != 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        Ok(count.max(0) as u32)
-    }
-
-    fn take(&mut self, count: u32) -> u32 {
+    fn drain(&mut self) -> std::io::Result<u32> {
         let mut buffer = [0u8; 64];
         let mut taken = 0;
-        while taken < count {
-            let want = (count - taken).min(buffer.len() as u32) as usize;
-            // SAFETY: <buffer> holds <want> bytes, and the FIFO's descriptor
-            // reads without waiting.
-            let got =
-                unsafe { libc::read(self.file.as_raw_fd(), buffer.as_mut_ptr().cast(), want) };
-            if got <= 0 {
-                break;
+        loop {
+            // SAFETY: reads at most <buffer>'s length into it, without
+            // waiting, since the FIFO's descriptor does not wait.
+            let got = unsafe {
+                libc::read(
+                    self.file.as_raw_fd(),
+                    buffer.as_mut_ptr().cast(),
+                    buffer.len(),
+                )
+            };
+            if got > 0 {
+                taken += got as u32;
+                continue;
             }
-            taken += got as u32;
+            let error = std::io::Error::last_os_error();
+            match error.kind() {
+                // The pool holds the FIFO open for writing, so a read finds
+                // no end: 0 cannot come, and an empty FIFO says WouldBlock.
+                _ if got == 0 => return Ok(taken),
+                std::io::ErrorKind::WouldBlock => return Ok(taken),
+                std::io::ErrorKind::Interrupted => continue,
+                // The tokens taken before the error count; the next look
+                // meets the error again.
+                _ if taken > 0 => return Ok(taken),
+                _ => return Err(error),
+            }
         }
-        taken
     }
 
-    fn give(&mut self) -> bool {
-        // SAFETY: writes one byte from a constant.
-        let wrote = unsafe { libc::write(self.file.as_raw_fd(), [TOKEN].as_ptr().cast(), 1) };
-        wrote == 1
+    fn give(&mut self, count: u32) -> u32 {
+        let buffer = [TOKEN; 64];
+        let mut put = 0;
+        while put < count {
+            let want = (count - put).min(buffer.len() as u32) as usize;
+            // SAFETY: writes <want> bytes of <buffer>, which holds that
+            // many, without waiting.
+            let wrote = unsafe { libc::write(self.file.as_raw_fd(), buffer.as_ptr().cast(), want) };
+            if wrote > 0 {
+                put += wrote as u32;
+            } else if wrote < 0
+                && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
+            {
+                continue;
+            } else {
+                break;
+            }
+        }
+        put
     }
 
     fn fd(&self) -> Option<RawFd> {
         Some(self.file.as_raw_fd())
     }
+}
+
+/// What the pool knows of whether a job's processes wait for a token.
+enum Demand {
+    /// Its processes took every token the pool last put in its FIFO, and
+    /// left none since: one of them may wait for a token.
+    Hungry,
+    /// It left tokens in its FIFO: none of its processes waited then.
+    Sated {
+        /// Since when it has left tokens in its FIFO at each look that found
+        /// any, until it has done so for `IDLE`.
+        idle_since: Option<Instant>,
+        /// When it may get its next spare.
+        next_offer: Instant,
+        /// How long it waits for its next spare after it kept spares for
+        /// `IDLE`.
+        backoff: Duration,
+    },
 }
 
 /// A joined job, as the pool keeps it.
@@ -253,46 +266,79 @@ struct Job<P> {
     /// The tokens the pool handed the job and has not taken back: in its
     /// FIFO or held by its processes.
     handed: u32,
-    /// The tokens in its FIFO at the last look.
-    spare: u32,
-    /// Since when its FIFO has held a token untaken.
-    spare_since: Option<Instant>,
-    /// Whether it took the last spare it had and got no token since it
-    /// last left one untaken.
-    hungry: bool,
-    /// When it may get its next spare.
-    next_offer: Instant,
-    /// How long it waits for its next spare after it leaves one untaken.
-    backoff: Duration,
+    /// The tokens the pool put in its FIFO at the last look.
+    put: u32,
+    /// Whether the pool could not take the tokens out of its FIFO at the
+    /// last look: the pool then puts none in.
+    unread: bool,
+    demand: Demand,
     joined_at: Instant,
-    /// The tokens the pool put in its FIFO.
-    given: u64,
     /// The most tokens its processes held at once at the pool's looks
     /// (`step`), which miss a token taken and given back between two.
     peak: u32,
-    /// How long it was hungry with an empty FIFO.
+    /// The tokens its processes held at the pool's looks, times the time
+    /// since the look before: token-seconds.
+    held_seconds: f64,
+    /// The seconds, and the token-seconds its processes held, while an older
+    /// job was joined.
+    behind_seconds: f64,
+    held_behind_seconds: f64,
+    /// How long it was hungry while the pool put nothing in its FIFO.
     waited: Duration,
 }
 
 impl<P: Pipe> Job<P> {
     /// The tokens its processes hold.
     fn held(&self) -> u32 {
-        self.handed.saturating_sub(self.spare)
+        self.handed.saturating_sub(self.put)
     }
 
-    /// Takes up to <count> tokens out of its FIFO back to the pool.
-    fn take_back(&mut self, count: u32) {
-        if count == 0 {
-            return;
-        }
-        let got = self.pipe.take(count);
+    /// Takes every token out of its FIFO back to the pool at <now>, sees
+    /// from what came back whether it is hungry, and returns how many more
+    /// tokens its processes hold than at the last look; an error when the
+    /// pool could not read its FIFO.
+    fn look(&mut self, now: Instant) -> std::io::Result<u32> {
+        let before = self.held();
+        let back = match self.pipe.drain() {
+            Ok(back) => back,
+            Err(error) => {
+                // The tokens the pool put in its FIFO stay counted there.
+                self.unread = true;
+                return Err(error);
+            }
+        };
+        self.unread = false;
         // A token the pool did not hand the job, such as one an earlier pool
         // handed it, leaves the job with none of the pool's.
-        self.handed = self.handed.saturating_sub(got);
-        self.spare = self.spare.saturating_sub(got);
-        if self.spare == 0 {
-            self.spare_since = None;
+        self.handed = self.handed.saturating_sub(back);
+        if back == 0 && self.put > 0 {
+            self.demand = Demand::Hungry;
+        } else if back > 0 {
+            match &mut self.demand {
+                Demand::Hungry => {
+                    self.demand = Demand::Sated {
+                        idle_since: Some(now),
+                        next_offer: now,
+                        backoff: IDLE,
+                    }
+                }
+                Demand::Sated {
+                    idle_since,
+                    next_offer,
+                    backoff,
+                } => {
+                    let since = *idle_since.get_or_insert(now);
+                    if now.saturating_duration_since(since) >= IDLE {
+                        *backoff = (*backoff * 2).min(BACKOFF_CAP);
+                        *next_offer = now + *backoff;
+                        *idle_since = None;
+                    }
+                }
+            }
         }
+        self.put = 0;
+        self.peak = self.peak.max(self.held());
+        Ok(self.held().saturating_sub(before))
     }
 }
 
@@ -317,8 +363,9 @@ pub struct Pool<P> {
     pressure: Pressure,
     pressure_left_at: Option<Instant>,
     last_step: Option<Instant>,
-    /// When the pool put a token in a job's FIFO, the last `LOOK_BACK`.
-    recent: VecDeque<(Instant, Age)>,
+    /// When a job's processes held more tokens than at the look before, and
+    /// how many more, the last `LOOK_BACK`.
+    recent: VecDeque<(Instant, Age, u32)>,
     minute: Minute,
     minute_started: Option<Instant>,
 }
@@ -347,7 +394,7 @@ impl<P: Pipe> Pool<P> {
     /// Joins the job <what> that started at <started_ms>, whose FIFO is
     /// <pipe>, at <now>, and returns its place in line and the line to log.
     /// It counts as hungry, so its first process gets a token at the next
-    /// step.
+    /// look.
     pub fn join(&mut self, started_ms: i64, what: &str, pipe: P, now: Instant) -> (Age, String) {
         self.joined += 1;
         let age = Age {
@@ -360,15 +407,14 @@ impl<P: Pipe> Pool<P> {
                 what: what.to_string(),
                 pipe,
                 handed: 0,
-                // The first step looks at what the FIFO holds.
-                spare: 0,
-                spare_since: None,
-                hungry: true,
-                next_offer: now,
-                backoff: IDLE,
+                put: 0,
+                unread: false,
+                demand: Demand::Hungry,
                 joined_at: now,
-                given: 0,
                 peak: 0,
+                held_seconds: 0.0,
+                behind_seconds: 0.0,
+                held_behind_seconds: 0.0,
                 waited: Duration::ZERO,
             },
         );
@@ -389,11 +435,22 @@ impl<P: Pipe> Pool<P> {
     pub fn leave(&mut self, age: Age, now: Instant) -> Option<String> {
         let job = self.jobs.remove(&age)?;
         let ran = now.saturating_duration_since(job.joined_at);
+        let on_average = |held: f64, seconds: f64| {
+            if seconds > 0.0 { held / seconds } else { 0.0 }
+        };
+        let behind = if job.behind_seconds > 0.0 {
+            format!(
+                " ({:.1} while an older job was joined)",
+                on_average(job.held_behind_seconds, job.behind_seconds)
+            )
+        } else {
+            String::new()
+        };
         Some(format!(
-            "ended: {} after {}: the pool gave it {}, its processes held at most {} at once when the pool looked, it waited {} for a token, and {} came back",
+            "ended: {} after {}: its processes held {:.1} tokens on average{behind} and at most {} at once when the pool looked, it waited {} for a token, and {} came back",
             job.what,
             seconds(ran),
-            crate::text::counted(job.given as usize, "token", "tokens"),
+            on_average(job.held_seconds, ran.as_secs_f64()),
             job.peak,
             seconds(job.waited),
             crate::text::counted(job.handed as usize, "token", "tokens"),
@@ -406,125 +463,89 @@ impl<P: Pipe> Pool<P> {
         self.total.saturating_sub(handed)
     }
 
-    /// The descriptors of the FIFOs whose every token the pool takes back
-    /// (`step`), so that the pool wakes as a token comes back into one.
+    /// The descriptors of the FIFOs that the pool left empty at the last
+    /// look, so that the pool looks again as soon as a process gives a token
+    /// back into one. A FIFO the pool put tokens in is readable until a
+    /// process takes them, so the pool waits on none of those.
     pub fn drained(&self) -> Vec<RawFd> {
-        let starved = self.starved();
         self.jobs
-            .iter()
-            .filter(|(age, _)| {
-                self.pressure != Pressure::Normal || starved.is_some_and(|oldest| **age > oldest)
-            })
-            .filter_map(|(_, job)| job.pipe.fd())
+            .values()
+            .filter(|job| job.put == 0 && !job.unread)
+            .filter_map(|job| job.pipe.fd())
             .collect()
     }
 
-    /// The oldest hungry job with an empty FIFO while the pool has no free
-    /// token and the pressure is normal: the pool takes the younger jobs'
-    /// spares for it.
-    fn starved(&self) -> Option<Age> {
-        if self.pressure != Pressure::Normal || self.free() > 0 {
-            return None;
-        }
-        self.jobs
-            .iter()
-            .find(|(_, job)| job.hungry && job.spare == 0)
-            .map(|(age, _)| *age)
-    }
-
     /// Looks at every job's FIFO at <now> with the host's memory pressure at
-    /// <pressure>, takes back the tokens the rule says and hands out free
-    /// ones, and returns the lines to log.
+    /// <pressure>: takes every token out of every FIFO, then, while the
+    /// pressure is normal, hands the free tokens out again, the oldest job
+    /// first. A hungry job gets every free token; another job gets one
+    /// spare, unless it waits for its next (`Demand::Sated`). Returns the
+    /// lines to log.
     pub fn step(&mut self, now: Instant, pressure: Pressure) -> Vec<String> {
         let mut lines = Vec::new();
         let elapsed = self
             .last_step
             .map_or(Duration::ZERO, |last| now.saturating_duration_since(last));
         self.last_step = Some(now);
-        // What each FIFO holds now, and which jobs took their spare.
-        for job in self.jobs.values_mut() {
-            let look = match job.pipe.count() {
-                Ok(look) => look,
-                Err(error) => {
-                    // The job keeps what the last look found.
-                    lines.push(format!(
-                        "the pool cannot count the tokens in the FIFO of {}: {error}",
-                        job.what
-                    ));
-                    continue;
-                }
-            };
-            if look == 0 && job.spare > 0 {
-                job.hungry = true;
-                job.backoff = IDLE;
-                job.next_offer = now;
-            }
-            job.spare = look;
-            if look == 0 {
-                job.spare_since = None;
-            } else {
-                job.spare_since.get_or_insert(now);
-            }
-            job.peak = job.peak.max(job.held());
-        }
         while self
             .recent
             .front()
-            .is_some_and(|(at, _)| now.saturating_duration_since(*at) > LOOK_BACK)
+            .is_some_and(|(at, _, _)| now.saturating_duration_since(*at) > LOOK_BACK)
         {
             self.recent.pop_front();
+        }
+        for (age, job) in self.jobs.iter_mut() {
+            match job.look(now) {
+                Ok(0) => {}
+                Ok(took) => self.recent.push_back((now, *age, took)),
+                Err(error) => lines.push(format!(
+                    "the pool cannot take the tokens out of the FIFO of {}: {error}",
+                    job.what
+                )),
+            }
         }
         if let Some(line) = self.pressure_changed(now, pressure) {
             lines.push(line);
         }
-        let normal = pressure == Pressure::Normal;
-        let starved = self.starved();
-        for (age, job) in self.jobs.iter_mut() {
-            let keep = if !normal || starved.is_some_and(|oldest| *age > oldest) {
-                0
-            } else {
-                job.spare.min(1)
-            };
-            let mut back = job.spare - keep;
-            if keep == 1
-                && job
-                    .spare_since
-                    .is_some_and(|since| now.saturating_duration_since(since) >= IDLE)
-            {
-                back += 1;
-                job.hungry = false;
-                job.backoff = (job.backoff * 2).min(BACKOFF_CAP);
-                job.next_offer = now + job.backoff;
-            }
-            job.take_back(back);
-        }
-        if normal {
+        if pressure == Pressure::Normal {
             let mut free = self.free();
-            for (age, job) in self.jobs.iter_mut() {
+            for job in self.jobs.values_mut() {
                 if free == 0 {
                     break;
                 }
-                if job.spare == 0 && now >= job.next_offer && job.pipe.give() {
-                    job.handed += 1;
-                    job.spare = 1;
-                    job.spare_since = Some(now);
-                    job.given += 1;
-                    free -= 1;
-                    self.recent.push_back((now, *age));
+                if job.unread {
+                    continue;
                 }
+                let offer = match job.demand {
+                    Demand::Hungry => free,
+                    Demand::Sated { next_offer, .. } if now >= next_offer => 1,
+                    Demand::Sated { .. } => 0,
+                };
+                if offer == 0 {
+                    continue;
+                }
+                job.put = job.pipe.give(offer);
+                job.handed += job.put;
+                free -= job.put;
             }
         }
         let seconds = elapsed.as_secs_f64();
         let mut held = 0;
-        for job in self.jobs.values_mut() {
-            if job.hungry && job.spare == 0 {
+        for (at, job) in self.jobs.values_mut().enumerate() {
+            let holds = job.held();
+            job.held_seconds += f64::from(holds) * seconds;
+            if at > 0 {
+                job.behind_seconds += seconds;
+                job.held_behind_seconds += f64::from(holds) * seconds;
+            }
+            if matches!(job.demand, Demand::Hungry) && job.put == 0 {
                 job.waited += elapsed;
                 self.minute.waited += seconds;
             }
-            held += job.held();
+            held += holds;
         }
         self.minute.held += f64::from(held) * seconds;
-        if !normal {
+        if pressure != Pressure::Normal {
             self.minute.gated += seconds;
         }
         self.minute.busy |= !self.jobs.is_empty();
@@ -558,30 +579,30 @@ impl<P: Pipe> Pool<P> {
             (true, false) => {
                 self.pressure_left_at = Some(now);
                 let mut by_job: BTreeMap<Age, u32> = BTreeMap::new();
-                for (_, age) in &self.recent {
-                    *by_job.entry(*age).or_default() += 1;
+                for (_, age, took) in &self.recent {
+                    *by_job.entry(*age).or_default() += took;
                 }
-                let given: Vec<String> = by_job
+                let took: Vec<String> = by_job
                     .iter()
                     .map(|(age, count)| {
                         let what = self
                             .jobs
                             .get(age)
                             .map_or("a job that has ended", |job| job.what.as_str());
-                        format!("{count} to {what}")
+                        format!("{count} by {what}")
                     })
                     .collect();
                 let total: u32 = by_job.values().sum();
                 Some(format!(
-                    "memory pressure is {} (level {}): the pool hands out no token until it is normal; in the {} s before, it handed out {}{}; jobs' processes hold {} of {} tokens",
+                    "memory pressure is {} (level {}): the pool hands out no token until it is normal; in the {} s before, jobs' processes took {} more than they gave back{}; they hold {} of {} tokens",
                     pressure.word(),
                     pressure as u8,
                     LOOK_BACK.as_secs(),
                     crate::text::counted(total as usize, "token", "tokens"),
-                    if given.is_empty() {
+                    if took.is_empty() {
                         String::new()
                     } else {
-                        format!(" ({})", given.join(", "))
+                        format!(" ({})", took.join(", "))
                     },
                     held,
                     self.total

@@ -10,19 +10,13 @@ use super::*;
 struct Fake(Rc<Cell<u32>>);
 
 impl Pipe for Fake {
-    fn count(&self) -> std::io::Result<u32> {
-        Ok(self.0.get())
+    fn drain(&mut self) -> std::io::Result<u32> {
+        Ok(self.0.replace(0))
     }
 
-    fn take(&mut self, count: u32) -> u32 {
-        let taken = count.min(self.0.get());
-        self.0.set(self.0.get() - taken);
-        taken
-    }
-
-    fn give(&mut self) -> bool {
-        self.0.set(self.0.get() + 1);
-        true
+    fn give(&mut self, count: u32) -> u32 {
+        self.0.set(self.0.get() + count);
+        count
     }
 
     fn fd(&self) -> Option<RawFd> {
@@ -64,32 +58,59 @@ fn the_one_token_goes_to_the_job_that_started_first() {
     assert_eq!((old.0.get(), young.0.get()), (1, 0));
 }
 
-/// Once the jobs' processes hold every token and an older job's process
-/// wants another, the token a younger job's process gives back goes to the
-/// older job.
+/// A hungry job gets every free token, and a younger job gets none until
+/// the older one leaves some untaken.
 #[test]
-fn a_token_a_younger_job_gives_back_goes_to_an_older_job_that_waits() {
+fn a_hungry_job_gets_every_free_token_before_a_younger_job_gets_one() {
     let start = Instant::now();
-    let mut pool: Pool<Fake> = Pool::new(2);
+    let mut pool: Pool<Fake> = Pool::new(4);
     let (young, old) = (Fake::default(), Fake::default());
     pool.join(2_000, "young", young.clone(), start);
     pool.join(1_000, "old", old.clone(), start);
     pool.step(start, Pressure::Normal);
-    assert_eq!((old.0.get(), young.0.get()), (1, 1));
-    assert!(old.read() && young.read());
+    assert_eq!((old.0.get(), young.0.get()), (4, 0));
+    assert!(old.read() && old.read() && old.read());
     pool.step(after(start, 20), Pressure::Normal);
     assert_eq!(
         (old.0.get(), young.0.get()),
-        (0, 0),
-        "the pool has none left"
+        (1, 0),
+        "the old job left a token: it gets one spare, the young job the last token"
     );
-    young.write();
-    pool.step(after(start, 40), Pressure::Normal);
-    assert_eq!((old.0.get(), young.0.get()), (1, 0));
+    assert_eq!(pool.free(), 0);
 }
 
-/// A spare token that no process takes comes back to the pool after
-/// `IDLE`, and the job's next spare comes only after twice as long.
+/// An older job that waits for a token gets the next one, even while a
+/// younger job keeps spare tokens in its FIFO: the pool takes the younger
+/// job's spares and the token a younger job's process gives back.
+#[test]
+fn an_older_hungry_job_gets_the_next_token_while_a_younger_job_has_spares() {
+    let start = Instant::now();
+    let mut pool: Pool<Fake> = Pool::new(4);
+    let (young, old) = (Fake::default(), Fake::default());
+    pool.join(2_000, "young", young.clone(), start);
+    pool.step(start, Pressure::Normal);
+    assert_eq!(young.0.get(), 4);
+    assert!(young.read() && young.read());
+    pool.join(1_000, "old", old.clone(), after(start, 10));
+    pool.step(after(start, 20), Pressure::Normal);
+    assert_eq!(
+        (old.0.get(), young.0.get()),
+        (2, 0),
+        "the young job's two spares went to the old job"
+    );
+    assert!(old.read() && old.read());
+    young.write();
+    pool.step(after(start, 40), Pressure::Normal);
+    assert_eq!(
+        (old.0.get(), young.0.get()),
+        (1, 0),
+        "the token the young job gave back went to the old job"
+    );
+}
+
+/// A job that leaves its tokens untaken keeps getting one spare, until it
+/// has kept spares for `IDLE`; its next spare then comes only after twice as
+/// long, and once a process takes it the job gets every free token.
 #[test]
 fn an_untaken_spare_comes_back_and_the_next_waits_longer() {
     let start = Instant::now();
@@ -97,47 +118,30 @@ fn an_untaken_spare_comes_back_and_the_next_waits_longer() {
     let job = Fake::default();
     pool.join(1_000, "job", job.clone(), start);
     pool.step(start, Pressure::Normal);
+    assert_eq!(job.0.get(), 4, "a job that joins is hungry");
+    pool.step(after(start, 20), Pressure::Normal);
+    assert_eq!(job.0.get(), 1, "a job that took none gets one spare");
+    pool.step(after(start, 119), Pressure::Normal);
     assert_eq!(job.0.get(), 1);
-    pool.step(after(start, 99), Pressure::Normal);
-    assert_eq!(job.0.get(), 1);
-    pool.step(after(start, 100), Pressure::Normal);
-    assert_eq!(job.0.get(), 0, "the idle spare came back");
-    pool.step(after(start, 299), Pressure::Normal);
+    pool.step(after(start, 120), Pressure::Normal);
+    assert_eq!(job.0.get(), 0, "the job kept spares for IDLE");
+    pool.step(after(start, 319), Pressure::Normal);
     assert_eq!(job.0.get(), 0);
-    pool.step(after(start, 300), Pressure::Normal);
+    pool.step(after(start, 320), Pressure::Normal);
     assert_eq!(job.0.get(), 1, "the next spare after 200 ms");
     assert!(job.read());
-    pool.step(after(start, 320), Pressure::Normal);
+    pool.step(after(start, 340), Pressure::Normal);
     assert_eq!(
         job.0.get(),
-        1,
-        "a job that took its spare gets the next at once"
+        3,
+        "a job that took its spare gets every free token at once"
     );
 }
 
-/// A job keeps at most one spare token: the pool takes back the others its
-/// processes give back.
-#[test]
-fn a_job_keeps_at_most_one_spare() {
-    let start = Instant::now();
-    let mut pool: Pool<Fake> = Pool::new(3);
-    let job = Fake::default();
-    pool.join(1_000, "job", job.clone(), start);
-    for at in 0..3 {
-        pool.step(after(start, at * 20), Pressure::Normal);
-        assert!(job.read());
-    }
-    job.write();
-    job.write();
-    job.write();
-    pool.step(after(start, 60), Pressure::Normal);
-    assert_eq!(job.0.get(), 1);
-    assert_eq!(pool.free(), 2);
-}
-
 /// The pool hands out no token while the memory pressure is not normal,
-/// takes back each token that comes back meanwhile, logs what it handed out
-/// in the seconds before, and starts again once the pressure is normal.
+/// takes back each token that comes back meanwhile, logs what the jobs'
+/// processes took in the seconds before, and starts again once the pressure
+/// is normal.
 #[test]
 fn no_token_goes_out_while_the_pressure_is_not_normal() {
     let start = Instant::now();
@@ -157,8 +161,9 @@ fn no_token_goes_out_while_the_pressure_is_not_normal() {
         lines[0]
     );
     assert!(
-        lines[0]
-            .contains("it handed out 2 tokens (2 to job a); jobs' processes hold 2 of 4 tokens"),
+        lines[0].contains(
+            "jobs' processes took 2 tokens more than they gave back (2 by job a); they hold 2 of 4 tokens"
+        ),
         "{}",
         lines[0]
     );
@@ -184,20 +189,136 @@ fn a_job_that_leaves_gives_back_every_token() {
     let mut pool: Pool<Fake> = Pool::new(3);
     let first = Fake::default();
     let (age, _) = pool.join(1_000, "first", first.clone(), start);
-    for at in 0..3 {
-        pool.step(after(start, at * 20), Pressure::Normal);
-        assert!(first.read());
-    }
+    pool.step(start, Pressure::Normal);
+    assert!(first.read() && first.read() && first.read());
+    pool.step(after(start, 20), Pressure::Normal);
     assert_eq!(pool.free(), 0);
     let line = pool.leave(age, after(start, 60)).unwrap();
-    assert!(line.contains("the pool gave it 3 tokens"), "{line}");
+    assert!(line.contains("at most 3 at once"), "{line}");
     assert!(line.ends_with(", and 3 tokens came back"), "{line}");
     assert_eq!(pool.free(), 3);
     let second = Fake::default();
     pool.join(2_000, "second", second.clone(), after(start, 60));
-    for at in 0..3 {
-        pool.step(after(start, 80 + at * 20), Pressure::Normal);
-        assert!(second.read(), "token {at}");
+    pool.step(after(start, 80), Pressure::Normal);
+    assert_eq!(second.0.get(), 3);
+}
+
+/// A job's end line says what its processes held on average, and what they
+/// held while an older job was joined.
+#[test]
+fn a_job_that_ends_says_what_it_held_while_an_older_job_ran() {
+    let start = Instant::now();
+    let mut pool: Pool<Fake> = Pool::new(2);
+    let (young, old) = (Fake::default(), Fake::default());
+    let (young_age, _) = pool.join(2_000, "young", young.clone(), start);
+    let (old_age, _) = pool.join(1_000, "old", old.clone(), start);
+    pool.step(start, Pressure::Normal);
+    assert!(old.read() && old.read());
+    for at in 1..=50 {
+        pool.step(after(start, at * 20), Pressure::Normal);
+    }
+    let line = pool.leave(old_age, after(start, 1_000)).unwrap();
+    assert!(
+        line.contains("its processes held 2.0 tokens on average and at most 2"),
+        "{line}"
+    );
+    for at in 51..=100 {
+        pool.step(after(start, at * 20), Pressure::Normal);
+        while young.read() {}
+    }
+    let line = pool.leave(young_age, after(start, 2_000)).unwrap();
+    assert!(
+        line.contains(
+            "its processes held 1.0 tokens on average (0.0 while an older job was joined)"
+        ),
+        "{line}"
+    );
+}
+
+/// A pseudo-random number generator for the test: xorshift64.
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, bound: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 % bound
+    }
+}
+
+/// Under random takes, gives back, job ends and pressure changes, the pool's
+/// count stays exact: each job's tokens are those its processes hold and
+/// those in its FIFO, the pool's free tokens are the rest, and every token
+/// comes back once every job has ended.
+#[test]
+fn the_count_stays_exact_under_random_takes_returns_and_ends() {
+    const TOTAL: u32 = 6;
+    for seed in 1..=20u64 {
+        let start = Instant::now();
+        let mut random = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        let mut pool: Pool<Fake> = Pool::new(TOTAL);
+        // Each job: its FIFO, its age, and the tokens its processes hold.
+        let mut jobs: Vec<(Fake, Age, u32)> = Vec::new();
+        let check = |pool: &Pool<Fake>, jobs: &[(Fake, Age, u32)], when: &str| {
+            let mut handed = 0;
+            for (pipe, age, held) in jobs {
+                let job = &pool.jobs[age];
+                assert_eq!(
+                    job.handed,
+                    held + pipe.0.get(),
+                    "seed {seed}, {when}: a job's tokens are those its processes hold and those in its FIFO"
+                );
+                handed += job.handed;
+            }
+            assert_eq!(pool.free() + handed, TOTAL, "seed {seed}, {when}");
+        };
+        for round in 0..100u64 {
+            for _ in 0..random.below(8) {
+                match random.below(10) {
+                    0 => {
+                        let started = random.below(1_000) as i64;
+                        let pipe = Fake::default();
+                        let (age, _) =
+                            pool.join(started, "job", pipe.clone(), after(start, round * 20));
+                        jobs.push((pipe, age, 0));
+                    }
+                    1 if !jobs.is_empty() => {
+                        // The job's process ends while its processes hold
+                        // tokens and its FIFO has some.
+                        let (_, age, _) =
+                            jobs.swap_remove(random.below(jobs.len() as u64) as usize);
+                        pool.leave(age, after(start, round * 20));
+                    }
+                    2..=5 if !jobs.is_empty() => {
+                        let at = random.below(jobs.len() as u64) as usize;
+                        if jobs[at].0.read() {
+                            jobs[at].2 += 1;
+                        }
+                    }
+                    6..=9 if !jobs.is_empty() => {
+                        let at = random.below(jobs.len() as u64) as usize;
+                        if jobs[at].2 > 0 {
+                            jobs[at].0.write();
+                            jobs[at].2 -= 1;
+                        }
+                    }
+                    _ => {}
+                }
+                check(&pool, &jobs, &format!("round {round}, before the look"));
+            }
+            let pressure = if random.below(10) == 0 {
+                Pressure::Warning
+            } else {
+                Pressure::Normal
+            };
+            pool.step(after(start, round * 20), pressure);
+            check(&pool, &jobs, &format!("round {round}, after the look"));
+        }
+        for (_, age, _) in jobs.drain(..) {
+            pool.leave(age, after(start, 2_000));
+        }
+        assert_eq!(pool.free(), TOTAL, "seed {seed}: every token came back");
     }
 }
 

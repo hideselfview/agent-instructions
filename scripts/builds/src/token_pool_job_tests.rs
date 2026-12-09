@@ -32,11 +32,10 @@ fn an_implicit_token_goes_back_to_the_fifo() {
         .write(true)
         .open(&fifo)
         .unwrap();
-    let pool = crate::token_pool::Fifo::open(&fifo).unwrap();
-    let count = || crate::token_pool::Pipe::count(&pool).unwrap();
+    let mut pool = crate::token_pool::Fifo::open(&fifo).unwrap();
     std::io::Write::write_all(&mut &keeper, b"+").unwrap();
     let token = Implicit::take(&fifo).unwrap();
-    assert_eq!(count(), 0);
+    assert_eq!(crate::token_pool::Pipe::drain(&mut pool).unwrap(), 0);
     drop(token);
-    assert_eq!(count(), 1);
+    assert_eq!(crate::token_pool::Pipe::drain(&mut pool).unwrap(), 1);
 }
