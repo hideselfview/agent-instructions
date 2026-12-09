@@ -53,8 +53,9 @@ struct Read {
     /// The files each of cargo's `compiler-artifact` messages named, with
     /// the manifest of the package it made them for.
     made: Vec<(PathBuf, Vec<PathBuf>)>,
-    /// The `compiler-artifact` messages that named no manifest or files.
-    unread_artifacts: Vec<String>,
+    /// The first `compiler-artifact` message that named no manifest or
+    /// files.
+    unread_artifact: Option<String>,
     /// The products a host's `builds cargo` printed it had made.
     hosted_products: Option<std::result::Result<crate::cargo_run_product::Products, String>>,
 }
@@ -189,9 +190,10 @@ impl Watch {
         let mut read = self.0.lock().expect("no panic holding it");
         match (manifest, files) {
             (Some(manifest), Some(files)) => read.made.push((PathBuf::from(manifest), files)),
-            _ => read
-                .unread_artifacts
-                .push(String::from_utf8_lossy(line).trim_end().to_string()),
+            _ => {
+                read.unread_artifact
+                    .get_or_insert_with(|| String::from_utf8_lossy(line).trim_end().to_string());
+            }
         }
     }
 
@@ -200,7 +202,7 @@ impl Watch {
     /// message did not name its manifest and files.
     pub fn made_in(&self, top: &std::path::Path) -> Result<Vec<PathBuf>> {
         let read = self.0.lock().expect("no panic holding it");
-        if let Some(line) = read.unread_artifacts.first() {
+        if let Some(line) = &read.unread_artifact {
             crate::fail!(
                 "cargo printed a compiler-artifact message without its manifest_path and filenames, so builds cannot tell which products to bring back: {line}"
             );

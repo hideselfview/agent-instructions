@@ -1211,7 +1211,7 @@ fn run_here(
             crate::output::child_stdout().lock(),
             watch.clone(),
         ),
-        Some(messages),
+        messages,
         Some(&crate::units::runs::kind_key(subcommand)),
     );
     let status = child.wait().context(|| "waiting for cargo".to_string())?;

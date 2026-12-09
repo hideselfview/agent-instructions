@@ -624,7 +624,7 @@ pub trait Messages {
 /// previous build's. A prune tells two copies one build used (two versions
 /// of a crate) from a copy a later build replaced by it. Every other line (a `cargo run` program's
 /// output, a test run's) passes through to <output> unchanged, and each
-/// message goes to <messages>, when the caller asked cargo for them. Returns 1 when
+/// message goes to <messages>. Returns 1 when
 /// a reported unit could not be recorded, else 0. An error while recording
 /// stops the recording, but this reads the rest of cargo's output, passing
 /// it through, before it returns the error, so cargo never waits on a full
@@ -632,7 +632,7 @@ pub trait Messages {
 pub fn record(
     mut input: impl BufRead,
     output: &mut impl Write,
-    mut messages: Option<&mut dyn Messages>,
+    messages: &mut dyn Messages,
     kind: Option<&str>,
 ) -> Result<i32> {
     let mut error: Option<crate::fail::Fail> = None;
@@ -662,9 +662,7 @@ pub fn record(
             }
             continue;
         };
-        if let Some(to) = &mut messages {
-            to.message(&line, &message);
-        }
+        messages.message(&line, &message);
         if error.is_some() {
             continue;
         }
@@ -725,6 +723,13 @@ pub fn record(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A reader that takes cargo's messages and keeps none.
+    struct NoMessages;
+
+    impl Messages for NoMessages {
+        fn message(&mut self, _line: &[u8], _message: &Value) {}
+    }
 
     /// Cargo's output, then, once all of it has been read, the moment cargo
     /// writes the fingerprints of the units it reported.
@@ -791,7 +796,13 @@ mod tests {
                 std::fs::write(fingerprints.join(dep).join("lib-dep"), "0807060504030201").unwrap();
             },
         };
-        let code = record(std::io::BufReader::new(input), &mut Vec::new(), None, None).unwrap();
+        let code = record(
+            std::io::BufReader::new(input),
+            &mut Vec::new(),
+            &mut NoMessages,
+            None,
+        )
+        .unwrap();
         assert_eq!(code, 0);
         let mtime = |name: &str| {
             std::fs::metadata(fingerprints.join(name))
@@ -878,7 +889,13 @@ mod tests {
             "{{\"reason\":\"compiler-artifact\",\"target\":{{\"kind\":[\"staticlib\"],\"name\":\"x\"}},\"profile\":{{}},\"filenames\":[\"{}\"]}}\n",
             copy.display()
         );
-        let code = record(std::io::Cursor::new(message), &mut Vec::new(), None, None).unwrap();
+        let code = record(
+            std::io::Cursor::new(message),
+            &mut Vec::new(),
+            &mut NoMessages,
+            None,
+        )
+        .unwrap();
         assert_eq!(code, 1);
     }
 
@@ -897,7 +914,7 @@ mod tests {
             let code = record(
                 std::io::Cursor::new(message.clone()),
                 &mut Vec::new(),
-                None,
+                &mut NoMessages,
                 kind,
             )
             .unwrap();
@@ -922,7 +939,12 @@ mod tests {
         );
         std::fs::set_permissions(&unit, std::fs::Permissions::from_mode(0o000)).unwrap();
         let mut output = Vec::new();
-        let result = record(std::io::Cursor::new(message), &mut output, None, None);
+        let result = record(
+            std::io::Cursor::new(message),
+            &mut output,
+            &mut NoMessages,
+            None,
+        );
         std::fs::set_permissions(&unit, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(
             result.is_err(),
@@ -931,11 +953,10 @@ mod tests {
         assert_eq!(output, b"after\n");
     }
 
-    /// Lines that are no message pass through to the output, and the
-    /// messages go to their own writer when the caller asked for them; the
-    /// recorder reads the messages either way.
+    /// Lines that are no message pass through to the output, the messages
+    /// go to their own reader, and the recorder reads them too.
     #[test]
-    fn messages_pass_through_only_when_the_caller_asked_for_them() {
+    fn messages_go_to_their_reader_and_other_lines_to_the_output() {
         let scratch = crate::testing::Scratch::new("record-passed-on");
         let unit = scratch.dir.join("debug/build/x/0123456789abcdef");
         crate::testing::fill(&unit.join("fingerprint/lib-x"), 1);
@@ -958,32 +979,30 @@ mod tests {
                 self.0.extend_from_slice(line);
             }
         }
-        for asked in [false, true] {
+        {
             touch(&unit.join("fingerprint"), &long_ago).unwrap();
             let mut output = Vec::new();
             let mut messages = Lines(Vec::new());
             let code = record(
                 std::io::Cursor::new(input.clone()),
                 &mut output,
-                asked.then_some(&mut messages as &mut dyn Messages),
+                &mut messages,
                 None,
             )
             .unwrap();
-            assert_eq!(code, 0, "asked: {asked}");
+            assert_eq!(code, 0);
             assert_eq!(String::from_utf8(output).unwrap(), "program output\n");
-            let passed = if asked {
+            assert_eq!(
+                String::from_utf8(messages.0).unwrap(),
                 format!("{message}{finished}")
-            } else {
-                String::new()
-            };
-            assert_eq!(String::from_utf8(messages.0).unwrap(), passed);
+            );
             assert!(
                 std::fs::metadata(unit.join("fingerprint"))
                     .unwrap()
                     .modified()
                     .unwrap()
                     > std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000),
-                "asked: {asked}: the unit the message reports was not marked used"
+                "the unit the message reports was not marked used"
             );
         }
     }
@@ -1009,7 +1028,13 @@ mod tests {
             "{{\"reason\":\"compiler-artifact\",\"package_id\":\"path+file:///ws/app#app@0.1.0\",\"target\":{{\"kind\":[\"lib\"],\"name\":\"app\"}},\"profile\":{{}},\"features\":[],\"filenames\":[\"{}\"]}}\n",
             page.display()
         );
-        let code = record(std::io::Cursor::new(message), &mut Vec::new(), None, None).unwrap();
+        let code = record(
+            std::io::Cursor::new(message),
+            &mut Vec::new(),
+            &mut NoMessages,
+            None,
+        )
+        .unwrap();
         assert_eq!(
             code, 1,
             "a page of a unit with no readable record was recorded"
