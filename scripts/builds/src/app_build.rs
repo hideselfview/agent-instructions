@@ -1075,7 +1075,7 @@ trait StepRunner {
     /// The bytes of what the output patterns <outputs> match in the
     /// checkout, from its last run of the step; None when they match
     /// nothing yet.
-    fn home_bytes(&mut self, _outputs: &[String]) -> Result<Option<u64>> {
+    fn home_bytes(&self, _outputs: &[String]) -> Result<Option<u64>> {
         Ok(None)
     }
 
@@ -1333,7 +1333,7 @@ impl StepRunner for LocalSteps<'_> {
         self.other.as_ref().and_then(|other| other.with.database())
     }
 
-    fn home_bytes(&mut self, outputs: &[String]) -> Result<Option<u64>> {
+    fn home_bytes(&self, outputs: &[String]) -> Result<Option<u64>> {
         crate::app_step_place::outputs_bytes(self.top, outputs)
     }
 
@@ -1542,20 +1542,13 @@ impl StepRunner for RemoteSteps<'_> {
         self.with.database()
     }
 
-    fn home_bytes(&mut self, outputs: &[String]) -> Result<Option<u64>> {
+    fn home_bytes(&self, outputs: &[String]) -> Result<Option<u64>> {
         self.remote.outputs_bytes(outputs)
     }
 
     /// The tree's copy here needs none of the `built` folders, since a
     /// stored step reads only its declared inputs.
-    fn stage_away(&mut self, host: &crate::host::Host) -> Result<bool> {
-        if host.target.is_some() {
-            fail!(
-                "a stored step of a build on host {} runs only on this Mac, not on host {}",
-                self.remote.host.name,
-                host.name
-            );
-        }
+    fn stage_away(&mut self, _host: &crate::host::Host) -> Result<bool> {
         if self.copy.is_none() {
             self.copy = Some(DeviceCopy::claim(self.remote, self.with)?);
         }
@@ -1780,15 +1773,24 @@ fn run_steps_with(
         // store as it is, and the lock of its key here stays held meanwhile.
         let away_host = match movable(step) {
             Some(outputs) if runner.runs_away() => {
-                let bytes = runner.home_bytes(&outputs)?;
-                let database = runner.store_database();
                 let runner = &*runner;
+                // The outputs are measured once, and only when the step may
+                // move.
+                let bytes = std::cell::OnceCell::new();
                 held.place_step(
                     (&step.name, ask_of(step).things),
                     &|host| runner.can_run_away_on(host),
                     &|other| {
+                        let bytes = match bytes.get() {
+                            Some(measured) => *measured,
+                            None => {
+                                let measured = runner.home_bytes(&outputs)?;
+                                bytes.get_or_init(|| measured);
+                                measured
+                            }
+                        };
                         crate::app_step_place::away_extra(
-                            database.as_deref(),
+                            runner.store_database().as_deref(),
                             (&step.name, &other.name),
                             bytes,
                         )

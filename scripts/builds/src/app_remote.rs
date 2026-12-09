@@ -908,7 +908,7 @@ cat .new"#,
 
     /// The bytes of what the output patterns <outputs> match in the
     /// worktree; None when they match nothing.
-    pub fn outputs_bytes(&mut self, outputs: &[String]) -> Result<Option<u64>> {
+    pub fn outputs_bytes(&self, outputs: &[String]) -> Result<Option<u64>> {
         let mut paths = Vec::new();
         for output in outputs {
             paths.extend(self.output_matches(output)?);
@@ -916,14 +916,28 @@ cat .new"#,
         if paths.is_empty() {
             return Ok(None);
         }
-        let said = self.run_in(
-            &format!("du -sk -- {}", quoted(&paths)),
+        let said = self.capture(
+            &format!(
+                "cd {} && du -sk -- {}",
+                sh_quote(&self.worktree),
+                shell_line(&paths)
+            ),
             "measuring a stored step's outputs",
         )?;
-        let kib: u64 = said
-            .lines()
-            .filter_map(|line| line.split_whitespace().next()?.parse::<u64>().ok())
-            .sum();
+        let mut kib = 0;
+        for line in said.lines() {
+            let Some(size) = line
+                .split_whitespace()
+                .next()
+                .and_then(|word| word.parse::<u64>().ok())
+            else {
+                fail!(
+                    "du on host {} printed {line:?}, which names no size in KiB",
+                    self.host.name
+                );
+            };
+            kib += size;
+        }
         Ok(Some(kib * 1024))
     }
 
@@ -952,7 +966,7 @@ cat .new"#,
         let script = format!(
             "cd {} && tar -cf - -- {}",
             sh_quote(&self.locate()),
-            quoted(&paths)
+            shell_line(&paths)
         );
         let host = self.host.name.clone();
         self.unpack(
@@ -978,7 +992,7 @@ cat .new"#,
         }
         if !there.is_empty() {
             self.run_in(
-                &format!("rm -rf -- {}", quoted(&there)),
+                &format!("rm -rf -- {}", shell_line(&there)),
                 "removing a stored step's old outputs",
             )?;
         }
@@ -1024,15 +1038,6 @@ cat .new"#,
             self.unpack(script, &into, &format!("{path} from host {host}"))
         })
     }
-}
-
-/// <paths> as words of a shell line, each quoted.
-fn quoted(paths: &[String]) -> String {
-    paths
-        .iter()
-        .map(|path| sh_quote(path))
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 /// Replaces each of <paths> (folders of the checkout <worktree>) in the
