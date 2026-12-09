@@ -437,7 +437,6 @@ fn a_recorded_app_build_run_reaches_the_feeds_hooks_and_health() {
         load: None,
         steps: vec![StepRecord {
             granted: None,
-            work: "step macos".into(),
             at_merge_base: None,
             name: "macos".into(),
             kind: StepKind::Step,

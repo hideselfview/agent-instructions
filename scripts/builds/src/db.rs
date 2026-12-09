@@ -202,17 +202,8 @@ pub const OVER_CAP_PART: &str = include_str!("review/over_cap.sql");
 /// cap.
 pub const HOST_USAGE_PART: &str = include_str!("host_usage.sql");
 
-/// What work each app build step did (app_build_step_work.sql); the schema
-/// holds it after the hosts' CPU use.
-pub const APP_BUILD_STEP_WORK_PART: &str = include_str!("app_build_step_work.sql");
-
-/// What each `builds cargo` run that reserved its own place used
-/// (cargo_run_usage.sql); the schema holds it after what work each app build
-/// step did.
-pub const CARGO_RUN_USAGE_PART: &str = include_str!("cargo_run_usage.sql");
-
 /// When each judge session last gave a verdict (review/judge_stall.sql);
-/// the schema holds it after what each cargo run used.
+/// the schema holds it after the hosts' CPU use.
 pub const JUDGE_VERDICT_PART: &str = include_str!("review/judge_stall.sql");
 
 /// What agents said of the shot warnings that failed their runs
@@ -229,14 +220,9 @@ pub const APP_BUILD_PICTURE_RUN_PART: &str = include_str!("app_build_purpose.sql
 /// make pictures.
 pub const CARGO_RUN_RESERVATION_PART: &str = include_str!("cargo_run_reservation.sql");
 
-/// The CPU time of each interval of each measured `builds cargo` run
-/// (cargo_run_cpu.sql); the schema holds it after what each cargo run was
-/// granted.
-pub const CARGO_RUN_CPU_PART: &str = include_str!("cargo_run_cpu.sql");
-
 /// What each step of an app build was granted
-/// (app_build_step_reservation.sql); the schema holds it after the CPU time
-/// of the cargo runs' intervals.
+/// (app_build_step_reservation.sql); the schema holds it after what each
+/// cargo run was granted.
 pub const APP_BUILD_STEP_RESERVATION_PART: &str = include_str!("app_build_step_reservation.sql");
 
 /// The CPU time of each interval of each measured step of an app build
@@ -257,13 +243,8 @@ pub const APP_BUILD_STEP_WAIT_PART: &str = include_str!("app_build_step_wait.sql
 /// holds them.
 pub const JOB_WAIT_PARTS: [&str; 2] = [CARGO_RUN_WAIT_PART, APP_BUILD_STEP_WAIT_PART];
 
-/// The most memory each measured `builds cargo` run's processes had at once
-/// (cargo_run_memory.sql); the schema holds it after what each step of an
-/// app build waited for.
-pub const CARGO_RUN_MEMORY_PART: &str = include_str!("cargo_run_memory.sql");
-
 /// The units each `builds cargo` run compiled and why (cargo_run_unit.sql);
-/// the schema holds it after the cargo runs' memory.
+/// the schema holds it after what each step of an app build waited for.
 pub const CARGO_RUN_UNIT_PART: &str = include_str!("cargo_run_unit.sql");
 
 /// The Swift files each app build step compiled, for each target
@@ -275,15 +256,11 @@ pub const APP_BUILD_STEP_SWIFT_PART: &str = include_str!("app_build_step_swift.s
 /// holds them.
 pub const COMPILE_REASON_PARTS: [&str; 2] = [CARGO_RUN_UNIT_PART, APP_BUILD_STEP_SWIFT_PART];
 
-/// What each `builds run` job used (run_usage.sql); the schema holds it
-/// after the most memory each cargo run used.
-pub const RUN_USAGE_PART: &str = include_str!("run_usage.sql");
-
 /// The parts that record what each job was granted and the CPU time of each
-/// interval of its run, in the order the schema holds them.
-pub const JOB_RECORD_PARTS: [&str; 4] = [
+/// interval of each app build step's run, in the order the schema holds
+/// them.
+pub const JOB_RECORD_PARTS: [&str; 3] = [
     CARGO_RUN_RESERVATION_PART,
-    CARGO_RUN_CPU_PART,
     APP_BUILD_STEP_RESERVATION_PART,
     APP_BUILD_STEP_CPU_PART,
 ];
@@ -299,10 +276,10 @@ pub const JOB_RECORD_PARTS: [&str; 4] = [
 /// the cargo runs' outcomes, then the commits of the cargo runs and the app
 /// builds, then what the failed hook checks said, then what the failed app
 /// build steps said, then what builds told the judge, then the branches over the
-/// review's cap, then the hosts' CPU use and the simulator boots a step waited for, then what work each app build step did and what each cargo run used, then when each judge last gave a verdict, then the calls on shot warnings, then the app builds that make pictures, then what each job was granted and its CPU time over its run, then what each job waited for, then the most memory each cargo run used, then the units each cargo run compiled and the Swift files each app build step compiled, then what each `builds run` job used. A table points at ones earlier or
+/// review's cap, then the hosts' CPU use and the simulator boots a step waited for, then when each judge last gave a verdict, then the calls on shot warnings, then the app builds that make pictures, then what each job was granted and each app build step's CPU time over its run, then what each job waited for, then the units each cargo run compiled and the Swift files each app build step compiled. A table points at ones earlier or
 /// later (SQLite resolves foreign keys when rows are written), but the order is
 /// the one to read the schema in. A part that joins the schema goes at the end.
-const SCHEMA_PARTS: [&str; 68] = [
+const SCHEMA_PARTS: [&str; 63] = [
     include_str!("lists/project.sql"),
     include_str!("lists/area.sql"),
     include_str!("lists/record.sql"),
@@ -356,21 +333,16 @@ const SCHEMA_PARTS: [&str; 68] = [
     COORDINATOR_PART,
     OVER_CAP_PART,
     HOST_USAGE_PART,
-    APP_BUILD_STEP_WORK_PART,
-    CARGO_RUN_USAGE_PART,
     JUDGE_VERDICT_PART,
     SHOT_WARNING_CALL_PART,
     APP_BUILD_PICTURE_RUN_PART,
     CARGO_RUN_RESERVATION_PART,
-    CARGO_RUN_CPU_PART,
     APP_BUILD_STEP_RESERVATION_PART,
     APP_BUILD_STEP_CPU_PART,
     CARGO_RUN_WAIT_PART,
     APP_BUILD_STEP_WAIT_PART,
-    CARGO_RUN_MEMORY_PART,
     CARGO_RUN_UNIT_PART,
     APP_BUILD_STEP_SWIFT_PART,
-    RUN_USAGE_PART,
 ];
 
 /// The length of <parts> joined with a newline between each two.
@@ -452,11 +424,41 @@ fn without_parts(schema: String, parts: &[&str]) -> String {
     })
 }
 
+/// The tables of what jobs used that builds no longer records, as the
+/// schemas before it held them: a store's move drops each, whatever its
+/// columns, so each stands in with one.
+#[cfg(test)]
+const STEP_WORK_TABLE: &str = "CREATE TABLE app_build_step_work (run_id INTEGER);";
+#[cfg(test)]
+const CARGO_RUN_USAGE_TABLE: &str = "CREATE TABLE builds_cargo_run_usage (run_id INTEGER);";
+#[cfg(test)]
+const CARGO_RUN_CPU_TABLE: &str = "CREATE TABLE builds_cargo_run_cpu (run_id INTEGER);";
+#[cfg(test)]
+const CARGO_RUN_MEMORY_TABLE: &str = "CREATE TABLE builds_cargo_run_memory (run_id INTEGER);";
+#[cfg(test)]
+const RUN_USAGE_TABLE: &str = "CREATE TABLE builds_run_usage (run_id INTEGER);";
+
+/// The schema as it was before builds stopped recording what each `builds
+/// cargo` run and `builds run` job used and what work each app build step
+/// did.
+#[cfg(test)]
+pub fn schema_before_no_job_usage() -> String {
+    [
+        schema().as_str(),
+        STEP_WORK_TABLE,
+        CARGO_RUN_USAGE_TABLE,
+        CARGO_RUN_CPU_TABLE,
+        CARGO_RUN_MEMORY_TABLE,
+        RUN_USAGE_TABLE,
+    ]
+    .join("\n")
+}
+
 /// The schema as it was before builds recorded what each `builds run` job
 /// used.
 #[cfg(test)]
 pub fn schema_before_run_usage() -> String {
-    without_parts(schema(), &[RUN_USAGE_PART])
+    without_parts(schema_before_no_job_usage(), &[RUN_USAGE_TABLE])
 }
 
 /// The schema as it was before builds recorded why each build compiled.
@@ -465,11 +467,19 @@ pub fn schema_before_compile_reasons() -> String {
     without_parts(schema_before_run_usage(), &COMPILE_REASON_PARTS)
 }
 
+/// Today's schema without the tables of why each build compiled: a store
+/// that lacks only what today's schema adds, under
+/// `migrate::BEFORE_COMPILE_REASONS_STAMP`, whose move adds those tables.
+#[cfg(test)]
+pub fn schema_that_lacks_compile_reasons() -> String {
+    without_parts(schema(), &COMPILE_REASON_PARTS)
+}
+
 /// The schema as it was before builds recorded the most memory each cargo
 /// run used.
 #[cfg(test)]
 pub fn schema_before_cargo_run_memory() -> String {
-    without_parts(schema_before_compile_reasons(), &[CARGO_RUN_MEMORY_PART])
+    without_parts(schema_before_compile_reasons(), &[CARGO_RUN_MEMORY_TABLE])
 }
 
 /// The schema without the tables of what each job waited for, nor the
@@ -483,7 +493,10 @@ fn schema_without_wait_parts() -> String {
 /// and its CPU time over its run.
 #[cfg(test)]
 pub fn schema_before_job_record() -> String {
-    without_parts(schema_without_wait_parts(), &JOB_RECORD_PARTS)
+    without_parts(
+        without_parts(schema_without_wait_parts(), &JOB_RECORD_PARTS),
+        &[CARGO_RUN_CPU_TABLE],
+    )
 }
 
 /// The schema as it was before builds recorded the calls on shot warnings.
@@ -502,14 +515,14 @@ pub fn schema_before_judge_verdict() -> String {
 /// The schema as it was before builds recorded what each cargo run used.
 #[cfg(test)]
 pub fn schema_before_cargo_run_usage() -> String {
-    without_parts(schema_before_judge_verdict(), &[CARGO_RUN_USAGE_PART])
+    without_parts(schema_before_judge_verdict(), &[CARGO_RUN_USAGE_TABLE])
 }
 
 /// The schema as it was before builds recorded what work each app build step
 /// did.
 #[cfg(test)]
 pub fn schema_before_step_work() -> String {
-    without_parts(schema_before_cargo_run_usage(), &[APP_BUILD_STEP_WORK_PART])
+    without_parts(schema_before_cargo_run_usage(), &[STEP_WORK_TABLE])
 }
 
 /// The schema as it was before builds recorded the hosts' CPU use and the

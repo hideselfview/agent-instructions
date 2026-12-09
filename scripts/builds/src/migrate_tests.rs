@@ -201,11 +201,9 @@ fn a_store_from_before_host_usage_gains_its_tables() {
 }
 
 /// A store from before builds recorded what work each app build step did
-/// gains the table, which names the work of each step of `.app-build` it
-/// recorded and of no capture step, test run or shots run, and equals a fresh
-/// schema.
+/// moves to a fresh schema.
 #[test]
-fn a_store_from_before_step_work_names_the_work_of_each_plain_step() {
+fn a_store_from_before_step_work_moves_to_a_fresh_schema() {
     let scratch = Scratch::new("move-step-work");
     let places = scratch.places();
     let path = store_at(
@@ -213,38 +211,18 @@ fn a_store_from_before_step_work_names_the_work_of_each_plain_step() {
         &db::schema_before_step_work(),
         BEFORE_STEP_WORK_STAMP,
     );
-    Connection::open(&path)
-        .unwrap()
-        .execute_batch(
-            "INSERT INTO app_build_runs (id, started_at, repo, lane, checkout, built_ref, wait_ms, outcome)
-                 VALUES (1, 1, 'bae', 'ios', 'side-1', 'main', 0, 'passed');
-             INSERT INTO app_build_steps (run_id, position, name, kind, started_at, wall_ms, result) VALUES
-                 (1, 0, 'ios-tests', 'step', 1, 1, 'passed'),
-                 (1, 1, 'capture shots ios.album. ios.welcome.', 'step', 1, 1, 'passed'),
-                 (1, 2, 'test AlbumTests', 'test', 1, 1, 'passed'),
-                 (1, 3, 'shots ios.album.', 'shots', 1, 1, 'passed');",
-        )
-        .unwrap();
     migrate_stores(&places).unwrap();
     let conn = db::open(&path, db::Make::Never).unwrap();
     assert_eq!(
         db::schema_rows(&conn).unwrap(),
         db::schema_rows(&db::memory()).unwrap()
     );
-    let works: Vec<(i64, String)> = conn
-        .prepare("SELECT position, work FROM app_build_step_work ORDER BY position")
-        .unwrap()
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
-        .unwrap()
-        .collect::<std::result::Result<_, _>>()
-        .unwrap();
-    assert_eq!(works, [(0, "step ios-tests".to_string())]);
 }
 
-/// A store from before builds recorded what each cargo run used gains the
-/// table and equals a fresh schema.
+/// A store from before builds recorded what each cargo run used loses the
+/// table of the work of each app build step and equals a fresh schema.
 #[test]
-fn a_store_from_before_cargo_run_usage_gains_its_table() {
+fn a_store_from_before_cargo_run_usage_moves_to_a_fresh_schema() {
     let scratch = Scratch::new("move-cargo-run-usage");
     let places = scratch.places();
     let path = store_at(
@@ -388,9 +366,10 @@ fn a_store_from_before_the_jobs_records_gains_their_tables() {
 }
 
 /// A store of the schema before builds recorded the most memory each cargo
-/// run used gains the table and equals a fresh schema.
+/// run used gains the tables of why each build compiled, loses the tables of
+/// what jobs used, and equals a fresh schema.
 #[test]
-fn a_store_from_before_cargo_run_memory_gains_its_table() {
+fn a_store_from_before_cargo_run_memory_moves_to_a_fresh_schema() {
     let scratch = Scratch::new("move-cargo-run-memory");
     let places = scratch.places();
     let path = store_at(
@@ -426,9 +405,10 @@ fn a_store_from_before_compile_reasons_gains_its_tables() {
 }
 
 /// A store of the schema before builds recorded what each `builds run` job
-/// used gains the table and equals a fresh schema.
+/// used loses the tables of what the other jobs used and equals a fresh
+/// schema.
 #[test]
-fn a_store_from_before_run_usage_gains_its_table() {
+fn a_store_from_before_run_usage_moves_to_a_fresh_schema() {
     let scratch = Scratch::new("move-run-usage");
     let places = scratch.places();
     let path = store_at(
@@ -444,16 +424,44 @@ fn a_store_from_before_run_usage_gains_its_table() {
     );
 }
 
-/// Two processes that open a store from before run usage move it at once: the
-/// one that waits for the write lock finds the move done and does nothing.
+/// A store that records what each cargo run and `builds run` job used and
+/// what work each app build step did loses those tables, rows and all, and
+/// equals a fresh schema.
+#[test]
+fn a_store_that_records_what_jobs_used_loses_those_tables() {
+    let scratch = Scratch::new("move-no-job-usage");
+    let places = scratch.places();
+    let path = store_at(
+        &places.lists.join("bae"),
+        &db::schema_before_no_job_usage(),
+        BEFORE_NO_JOB_USAGE_STAMP,
+    );
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO builds_run_usage (run_id) VALUES (1);
+             INSERT INTO builds_cargo_run_usage (run_id) VALUES (1);",
+        )
+        .unwrap();
+    migrate_stores(&places).unwrap();
+    let conn = db::open(&path, db::Make::Never).unwrap();
+    assert_eq!(
+        db::schema_rows(&conn).unwrap(),
+        db::schema_rows(&db::memory()).unwrap()
+    );
+}
+
+/// Two processes that open a store from before builds stopped recording what
+/// jobs used move it at once: the one that waits for the write lock finds the
+/// move done and does nothing.
 #[test]
 fn two_moves_of_one_store_at_once_both_succeed() {
     let scratch = Scratch::new("move-twice");
     let places = scratch.places();
     let path = store_at(
         &places.lists.join("bae"),
-        &db::schema_before_run_usage(),
-        BEFORE_RUN_USAGE_STAMP,
+        &db::schema_before_no_job_usage(),
+        BEFORE_NO_JOB_USAGE_STAMP,
     );
     let barrier = std::sync::Barrier::new(4);
     std::thread::scope(|scope| {

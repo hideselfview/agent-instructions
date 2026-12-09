@@ -69,11 +69,16 @@ const BEFORE_JOB_WAIT_STAMP: i64 = 1_813_767_683;
 const BEFORE_CARGO_RUN_MEMORY_STAMP: i64 = 781_646_396;
 
 /// The stamp of the schema before builds recorded why each build compiled.
-const BEFORE_COMPILE_REASONS_STAMP: i64 = 854_757_435;
+pub(crate) const BEFORE_COMPILE_REASONS_STAMP: i64 = 854_757_435;
 
 /// The stamp of the schema before builds recorded what each `builds run` job
 /// used.
-pub(crate) const BEFORE_RUN_USAGE_STAMP: i64 = 969_434_588;
+const BEFORE_RUN_USAGE_STAMP: i64 = 969_434_588;
+
+/// The stamp of the schema before builds stopped recording what each
+/// `builds cargo` run and `builds run` job used and what work each app build
+/// step did, which nothing read.
+const BEFORE_NO_JOB_USAGE_STAMP: i64 = 316_641_380;
 
 /// The stamp of today's schema (`db::STAMP`). A change to the schema changes
 /// its stamp, and builds then fails to compile until the change gives it a
@@ -81,7 +86,7 @@ pub(crate) const BEFORE_RUN_USAGE_STAMP: i64 = 969_434_588;
 /// change adds the move, puts that stamp in `STAMPS` under a name that says
 /// what the schema lacked, and sets this to the new schema's stamp, which the
 /// compiler's error names.
-const SCHEMA_STAMP: i64 = 316_641_380;
+const SCHEMA_STAMP: i64 = 2_083_326_035;
 
 // The compiler refuses a schema whose stamp is not SCHEMA_STAMP. A const
 // assert could not print the new stamp, so the check compares two array
@@ -90,7 +95,8 @@ const SCHEMA_STAMP: i64 = 316_641_380;
 const _: [(); SCHEMA_STAMP as usize] = [(); db::STAMP as usize];
 
 /// Every stamp a store can carry that `move_store` moves.
-const STAMPS: [i64; 17] = [
+const STAMPS: [i64; 18] = [
+    BEFORE_NO_JOB_USAGE_STAMP,
     BEFORE_RUN_USAGE_STAMP,
     BEFORE_COMPILE_REASONS_STAMP,
     BEFORE_CARGO_RUN_MEMORY_STAMP,
@@ -217,91 +223,84 @@ pub fn move_store(path: &Path) -> Result<()> {
             path.display()
         );
     }
-    // Every older store lacks the `builds run` jobs' use, and a store of the
-    // schema before it lacks only that.
-    if found != BEFORE_RUN_USAGE_STAMP {
-        // Every older store lacks the units each build compiled, and a store of the
-        // schema before them lacks only those.
-        if found != BEFORE_COMPILE_REASONS_STAMP {
-            // Every older store lacks the cargo runs' peak memory, and a store of the
-            // schema before it lacks only that.
-            if found != BEFORE_CARGO_RUN_MEMORY_STAMP {
-                // Every older store lacks the jobs' waits, and a store of the schema
+    // Every store older than these lacks the units each build compiled, and a
+    // store of the schema before them lacks only those.
+    if found != BEFORE_NO_JOB_USAGE_STAMP && found != BEFORE_RUN_USAGE_STAMP {
+        if found != BEFORE_COMPILE_REASONS_STAMP && found != BEFORE_CARGO_RUN_MEMORY_STAMP {
+            // Every older store lacks the jobs' waits, and a store of the schema
+            // before them lacks only those.
+            if found != BEFORE_JOB_WAIT_STAMP {
+                // Every older store lacks the jobs' records, and a store of the schema
                 // before them lacks only those.
-                if found != BEFORE_JOB_WAIT_STAMP {
-                    // Every older store lacks the jobs' records, and a store of the schema
+                if found != BEFORE_JOB_RECORD_STAMP {
+                    // Every older store lacks the picture builds, and a store of the schema
                     // before them lacks only those.
-                    if found != BEFORE_JOB_RECORD_STAMP {
-                        // Every older store lacks the picture builds, and a store of the schema
-                        // before them lacks only those.
-                        if found != BEFORE_PICTURE_RUN_STAMP {
-                            // Every older store lacks the calls on shot warnings, and a store of the
-                            // schema before them lacks only those.
-                            if found != BEFORE_SHOT_WARNING_CALL_STAMP
-                                && found != BEFORE_JUDGE_VERDICT_STAMP
-                            {
-                                if found != BEFORE_CARGO_RUN_USAGE_STAMP {
-                                    if found != BEFORE_STEP_WORK_STAMP {
-                                        if found != BEFORE_HOST_USAGE_STAMP {
-                                            if found != BEFORE_OVER_CAP_STAMP {
-                                                if found != BEFORE_COORDINATOR_STAMP {
-                                                    if found == BEFORE_KEPT_OPEN_FINDING_STAMP {
-                                                        tx.execute_batch(
-                                                            db::REVIEW_KEPT_OPEN_FINDING_PART,
-                                                        )
-                                                        .sql()?;
-                                                    }
-                                                    // Every store from before the step usage tables has the table
-                                                    // of each step's peak memory and the column of each step's CPU
-                                                    // time, which the step usage tables replace.
-                                                    if found != BEFORE_STEP_USAGE_STAMP {
-                                                        tx.execute_batch(
-                                                            "DROP TABLE app_build_step_peaks;",
-                                                        )
-                                                        .sql()?;
-                                                        tx.execute_batch(
-                                                        "ALTER TABLE app_build_steps DROP COLUMN cpu_ms;",
-                                                    )
-                                                    .sql()?;
-                                                    }
-                                                    tx.execute_batch(db::APP_BUILD_STEP_USAGE_PART)
-                                                        .sql()?;
-                                                }
-                                                tx.execute_batch(db::COORDINATOR_PART).sql()?;
-                                            }
-                                            tx.execute_batch(db::OVER_CAP_PART).sql()?;
+                    if found != BEFORE_PICTURE_RUN_STAMP {
+                        // Every older store lacks the calls on shot warnings, and a store of the
+                        // schema before them lacks only those.
+                        if found != BEFORE_SHOT_WARNING_CALL_STAMP
+                            && found != BEFORE_JUDGE_VERDICT_STAMP
+                            && found != BEFORE_CARGO_RUN_USAGE_STAMP
+                            && found != BEFORE_STEP_WORK_STAMP
+                        {
+                            if found != BEFORE_HOST_USAGE_STAMP {
+                                if found != BEFORE_OVER_CAP_STAMP {
+                                    if found != BEFORE_COORDINATOR_STAMP {
+                                        if found == BEFORE_KEPT_OPEN_FINDING_STAMP {
+                                            tx.execute_batch(db::REVIEW_KEPT_OPEN_FINDING_PART)
+                                                .sql()?;
                                         }
-                                        tx.execute_batch(db::HOST_USAGE_PART).sql()?;
+                                        // Every store from before the step usage tables has the table
+                                        // of each step's peak memory and the column of each step's CPU
+                                        // time, which the step usage tables replace.
+                                        if found != BEFORE_STEP_USAGE_STAMP {
+                                            tx.execute_batch("DROP TABLE app_build_step_peaks;")
+                                                .sql()?;
+                                            tx.execute_batch(
+                                                "ALTER TABLE app_build_steps DROP COLUMN cpu_ms;",
+                                            )
+                                            .sql()?;
+                                        }
+                                        tx.execute_batch(db::APP_BUILD_STEP_USAGE_PART).sql()?;
                                     }
-                                    add_step_work(&tx)?;
+                                    tx.execute_batch(db::COORDINATOR_PART).sql()?;
                                 }
-                                tx.execute_batch(db::CARGO_RUN_USAGE_PART).sql()?;
+                                tx.execute_batch(db::OVER_CAP_PART).sql()?;
                             }
-                            if found != BEFORE_SHOT_WARNING_CALL_STAMP {
-                                tx.execute_batch(db::JUDGE_VERDICT_PART).sql()?;
-                            }
-                            tx.execute_batch(db::SHOT_WARNING_CALL_PART).sql()?;
+                            tx.execute_batch(db::HOST_USAGE_PART).sql()?;
                         }
-                        tx.execute_batch(db::APP_BUILD_PICTURE_RUN_PART).sql()?;
+                        if found != BEFORE_SHOT_WARNING_CALL_STAMP {
+                            tx.execute_batch(db::JUDGE_VERDICT_PART).sql()?;
+                        }
+                        tx.execute_batch(db::SHOT_WARNING_CALL_PART).sql()?;
                     }
-                    for part in db::JOB_RECORD_PARTS {
-                        tx.execute_batch(part).sql()?;
-                    }
+                    tx.execute_batch(db::APP_BUILD_PICTURE_RUN_PART).sql()?;
                 }
-                if found == BEFORE_JOB_WAIT_STAMP {
-                    mark_grants_without_waits(&tx)?;
-                }
-                for part in db::JOB_WAIT_PARTS {
+                for part in db::JOB_RECORD_PARTS {
                     tx.execute_batch(part).sql()?;
                 }
             }
-            tx.execute_batch(db::CARGO_RUN_MEMORY_PART).sql()?;
+            if found == BEFORE_JOB_WAIT_STAMP {
+                mark_grants_without_waits(&tx)?;
+            }
+            for part in db::JOB_WAIT_PARTS {
+                tx.execute_batch(part).sql()?;
+            }
         }
         for part in db::COMPILE_REASON_PARTS {
             tx.execute_batch(part).sql()?;
         }
     }
-    tx.execute_batch(db::RUN_USAGE_PART).sql()?;
+    // Every store from before builds stopped recording what jobs used holds
+    // some of these tables, which no part of today's schema holds.
+    tx.execute_batch(
+        "DROP TABLE IF EXISTS app_build_step_work;
+         DROP TABLE IF EXISTS builds_cargo_run_memory;
+         DROP TABLE IF EXISTS builds_cargo_run_cpu;
+         DROP TABLE IF EXISTS builds_cargo_run_usage;
+         DROP TABLE IF EXISTS builds_run_usage;",
+    )
+    .sql()?;
     tx.pragma_update(None, "user_version", db::stamp()).sql()?;
     let broken: Option<String> = tx
         .query_row("PRAGMA foreign_key_check", [], |row| row.get(0))
@@ -353,22 +352,6 @@ fn mark_grants_without_waits(tx: &rusqlite::Transaction) -> Result<()> {
         .sql()?;
     }
     Ok(())
-}
-
-/// Adds the table of what work each app build step did, and fills it for
-/// each step of `.app-build` that builds recorded before: a step of the
-/// `step` kind that is no lane's capture step did the work of its own name
-/// (app_config.rs `parse_config`, which sets each such `Step::work`). A test
-/// run or a shots run gets no row, since its record names neither its test
-/// line's program nor whether it read its shots from the picture folder.
-fn add_step_work(tx: &rusqlite::Transaction) -> Result<()> {
-    tx.execute_batch(db::APP_BUILD_STEP_WORK_PART).sql()?;
-    tx.execute_batch(
-        "INSERT INTO app_build_step_work (run_id, position, work)
-             SELECT run_id, position, 'step ' || name FROM app_build_steps
-             WHERE kind = 'step' AND name NOT LIKE 'capture shots %';",
-    )
-    .sql()
 }
 
 #[cfg(test)]

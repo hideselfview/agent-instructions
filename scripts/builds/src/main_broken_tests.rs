@@ -35,7 +35,6 @@ fn record(scratch: &Scratch, at: i64, lane: Lane, commit: &str, error: Option<&s
     crate::db::open(&path, crate::db::Make::Allowed).unwrap();
     let step = StepRecord {
         granted: None,
-        work: "step build".into(),
         at_merge_base: Some(true),
         name: "build".into(),
         kind: StepKind::Step,

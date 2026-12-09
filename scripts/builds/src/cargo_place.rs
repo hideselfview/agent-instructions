@@ -631,14 +631,12 @@ pub fn of_run(command: &mut std::process::Command, run: &[(&str, String)]) {
 
 /// Removes from <command> the variables that ask something of the one `builds
 /// cargo` run they were set for: `BEFORE_VARIABLE`, the Lean runner's
-/// variable, `MEASURE_VARIABLE` and `ASK_VARIABLE`. A `builds cargo` asked to
-/// measure prints figures that the run on the other machine reads as its own,
-/// and one asked for its units prints those.
+/// variable and `ASK_VARIABLE`. A `builds cargo` asked for its units prints
+/// figures that the run on the other machine reads as its own.
 fn without_requests(command: &mut std::process::Command) -> &mut std::process::Command {
     command
         .env_remove(BEFORE_VARIABLE)
         .env_remove(crate::lake_run::RUNNER_VARIABLE)
-        .env_remove(crate::cargo_run_usage::MEASURE_VARIABLE)
         .env_remove(crate::cargo_run_unit::ASK_VARIABLE)
 }
 
@@ -658,8 +656,8 @@ pub fn for_cargo(command: &mut std::process::Command) -> &mut std::process::Comm
 /// The words a host runs for <args>: `builds cargo` with the forwarded
 /// environment, the variables of the run's <reservation> (its host's cores
 /// and the mark of its processes, `reservations::ID_VARIABLE`),
-/// `MEASURE_VARIABLE`, which asks it for what cargo used, `ASK_VARIABLE`,
-/// which asks it for the units cargo compiled, and `BUILDS_CARGO_HOST=local`,
+/// `ASK_VARIABLE`, which asks it for the units cargo compiled, and
+/// `BUILDS_CARGO_HOST=local`,
 /// so the host's own `builds` runs it there, joined to the host's token pool
 /// as the job <what> that started at <started_ms>
 /// (token_pool_job.rs `joined_there`), in the folder of the host's
@@ -713,7 +711,6 @@ pub fn host_command(
             .iter()
             .map(|(name, value)| format!("{name}={value}")),
     );
-    forwarded.push(format!("{}=1", crate::cargo_run_usage::MEASURE_VARIABLE));
     forwarded.push(format!("{}=1", crate::cargo_run_unit::ASK_VARIABLE));
     let joined = crate::token_pool_job::joined_there(
         started_ms,
@@ -1133,8 +1130,8 @@ pub fn start<'a>(
 
 /// Runs the started cargo job, passing the output through and giving each
 /// line to <watch>, and returns cargo's exit status with how long cargo
-/// waited for its file locks there and what cargo used there. A host that
-/// stops answering fails the command, naming it.
+/// waited for its file locks there. A host that stops answering fails the
+/// command, naming it.
 pub fn finish(
     job: Job,
     watch: &crate::cargo_run_outcome::Watch,
@@ -1142,27 +1139,9 @@ pub fn finish(
     let host = job.host_name().to_string();
     let (code, lock_wait) = job.run_timing_locks(watch)?;
     answered(&host, code)?;
-    let used = match watch.used() {
-        Some(Ok(used)) => Some(used),
-        Some(Err(why)) => {
-            note(format!(
-                "builds could not read what cargo used on host {host}: {why}"
-            ));
-            None
-        }
-        None => {
-            if code == 0 {
-                note(format!(
-                    "host {host} printed no figures of what cargo used, so this run is not measured: its builds may predate measuring cargo runs"
-                ));
-            }
-            None
-        }
-    };
     Ok(crate::cargo_run::Exited {
         code,
         lock_wait: Some(lock_wait),
-        used,
         units: crate::cargo_run_unit::read_from(watch, Some(&host)),
     })
 }

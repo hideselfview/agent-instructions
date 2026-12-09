@@ -663,7 +663,6 @@ fn a_step_on_a_host_brings_back_its_cargo_rows() {
             lock_wait: None,
             took: std::time::Duration::from_millis(900),
             hook_check: None,
-            usage: None,
         },
         crates: vec!["demo".to_string()],
         outcome: crate::cargo_run_outcome::Outcome::passed(),

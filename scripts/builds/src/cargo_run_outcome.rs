@@ -45,9 +45,6 @@ struct Read {
     unread: Vec<String>,
     /// What to do once cargo says it has compiled (`Watch::when_compiled`).
     when_compiled: Option<Box<dyn FnOnce() + Send>>,
-    /// The figures a host's `builds cargo` printed of what cargo used there
-    /// (cargo_run_usage.rs).
-    used: Option<std::result::Result<crate::cargo_run_usage::Used, String>>,
     /// Reads the units from cargo's stderr (`Watch::reading_units`).
     units: Option<crate::cargo_run_unit::Reader>,
     /// The units a host's `builds cargo` printed it had read.
@@ -115,10 +112,6 @@ impl Watch {
         let text = String::from_utf8_lossy(bytes);
         let text = text.trim_end_matches(['\n', '\r']);
         let mut read = self.0.lock().expect("no panic holding it");
-        if let Some(used) = crate::cargo_run_usage::Used::in_line(text) {
-            read.used = Some(used);
-            return;
-        }
         if let Some(hosted) = crate::cargo_run_unit::Units::in_line(text) {
             read.hosted_units = Some(hosted);
             return;
@@ -172,12 +165,6 @@ impl Watch {
     pub fn tests(&self) -> (Vec<crate::test_times::TestTime>, Vec<String>) {
         let read = self.0.lock().expect("no panic holding it");
         (read.tests.clone(), read.unread.clone())
-    }
-
-    /// The figures of what cargo used that a host's `builds cargo` printed:
-    /// None when it printed none, and an error when they did not read.
-    pub fn used(&self) -> Option<std::result::Result<crate::cargo_run_usage::Used, String>> {
-        self.0.lock().expect("no panic holding it").used.clone()
     }
 
     /// Starts reading the units of the run from the lines of cargo's stderr
@@ -319,11 +306,8 @@ impl<W: Write> Tee<W> {
 
 impl<W: Write> Write for Tee<W> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        // The figures of what cargo used are for builds, not for the caller.
-        // So are the units a host read.
-        if buf.starts_with(crate::cargo_run_usage::MARKER.as_bytes())
-            || buf.starts_with(crate::cargo_run_unit::MARKER.as_bytes())
-        {
+        // The units a host read are for builds, not for the caller.
+        if buf.starts_with(crate::cargo_run_unit::MARKER.as_bytes()) {
             self.watch_bytes(buf);
             return Ok(buf.len());
         }

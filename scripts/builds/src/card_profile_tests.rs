@@ -54,7 +54,6 @@ fn landed_card(scratch: &Scratch) -> (crate::lists::store::Store, Id) {
         lock_wait: None,
         took: std::time::Duration::from_millis(ms),
         hook_check: hook,
-        usage: None,
     };
     crate::cargo_run::record_run(
         &path,
@@ -271,7 +270,6 @@ fn landed_card(scratch: &Scratch) -> (crate::lists::store::Store, Id) {
             load: None,
             steps: vec![crate::app_timing::StepRecord {
                 granted: None,
-                work: "step build".into(),
                 at_merge_base: None,
                 name: "build".into(),
                 kind: crate::app_timing::StepKind::Step,
@@ -485,7 +483,6 @@ fn a_failed_cargo_run_that_a_later_run_passed_after_a_fix_shows_as_fixed() {
             lock_wait: None,
             took: std::time::Duration::from_millis(5_000),
             hook_check: None,
-            usage: None,
         },
         &["builds".into()],
         &crate::cargo_run_outcome::Outcome {
@@ -611,7 +608,6 @@ fn a_failed_shots_step_names_its_shots_in_the_cards_failures_and_totals() {
             load: None,
             steps: vec![crate::app_timing::StepRecord {
                 granted: None,
-                work: "shots mac".into(),
                 at_merge_base: None,
                 name: "shots mac.a.".into(),
                 kind: crate::app_timing::StepKind::Shots,

@@ -712,8 +712,8 @@ processes many files, a program that measures something. builds reserves the
 command's place in the ledger as for any job (CORES), which it gets at once
 unless builds is paused, joins the token pool of the host it runs on, runs the
 command under the nice value every job runs under with the job's pipe in
-BUILDS_TOKENS, MAKEFLAGS and CARGO_MAKEFLAGS, and records what it used. A
-command outside the pool uses cores that the pool counts as free.
+BUILDS_TOKENS, MAKEFLAGS and CARGO_MAKEFLAGS. A command outside the pool uses
+cores that the pool counts as free.
 
   {run}
       Reserves the job's place, joins the token pool, runs the command in the
@@ -724,11 +724,8 @@ On this Mac the command runs under `builds token --` (TAKING A CORE TOKEN FOR
 A COMMAND), so it holds one core token of the job's while it runs.
 
 A command that takes more core tokens itself, such as a make or a wrapper
-that runs `builds token`, keeps its processes within the job's tokens. A
-command that exits with status 0 records its CPU time, its time and the most
-memory its processes had at once, under its program's name or --name NAME, in
-the store of the project its folder is in (--project P goes before `--`); a
-command that fails or is stopped records nothing.
+that runs `builds token`, keeps its processes within the job's tokens. builds
+names the job by its program's name or --name NAME.
 
 With no --host, or --host local, the command runs on this Mac. With --host
 <name> for another host, builds reserves the job's place there, and runs the

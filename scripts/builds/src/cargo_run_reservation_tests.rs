@@ -1,15 +1,13 @@
 use crate::cargo_run::{CargoRun, record_run};
 use crate::cargo_run_outcome::Outcome;
-use crate::cargo_run_usage::{RunUsage, Used};
 use crate::host::Load;
 use crate::reservations::{Given, Grant, GrantRow, Granted, WaitReason, Waited};
-use crate::step_meter::CpuSample;
 use crate::testing::Scratch;
 use std::time::Duration;
 
 /// A cargo test on m1 that took <secs> seconds: one that reserved its own
-/// place has <granted> and <used>.
-fn run(secs: u64, (granted, used): (Option<Given>, Option<Used>)) -> CargoRun {
+/// place has <granted>.
+fn run(secs: u64, granted: Option<Given>) -> CargoRun {
     CargoRun {
         worktree: "/d/bae".into(),
         started_at: 100,
@@ -22,20 +20,14 @@ fn run(secs: u64, (granted, used): (Option<Given>, Option<Used>)) -> CargoRun {
         lock_wait: None,
         took: Duration::from_secs(secs),
         hook_check: None,
-        usage: used.map(|used| RunUsage {
-            repo: "bae".into(),
-            kind: "cargo test".into(),
-            used,
-        }),
         granted,
     }
 }
 
-/// A cargo run that reserved its own place keeps what it was granted, what
-/// it waited for and the CPU time of each interval of its run; a run inside
-/// another job keeps none of them.
+/// A cargo run that reserved its own place keeps what it was granted and
+/// what it waited for; a run inside another job keeps neither.
 #[test]
-fn a_cargo_run_keeps_its_grant_and_its_intervals() {
+fn a_cargo_run_keeps_its_grant() {
     let scratch = Scratch::new("cargo-run-reservation");
     let path = scratch.dir.join(crate::db::DATABASE);
     let given = Given {
@@ -57,37 +49,9 @@ fn a_cargo_run_keeps_its_grant_and_its_intervals() {
             },
         ],
     };
-    let intervals = vec![
-        CpuSample {
-            at_ms: 5_000,
-            cpu_ms: 20_000,
-        },
-        CpuSample {
-            at_ms: 30_000,
-            cpu_ms: 70_000,
-        },
-    ];
-    let booked = run(
-        30,
-        (
-            Some(given.clone()),
-            Some(Used {
-                cpu_ms: 90_000,
-                wall_ms: 30_000,
-                cpu: Some(intervals.clone()),
-                peak_bytes: 0,
-            }),
-        ),
-    );
+    let booked = run(30, Some(given.clone()));
     record_run(&path, &booked, &[], &Outcome::passed(), (None, None)).unwrap();
-    record_run(
-        &path,
-        &run(10, (None, None)),
-        &[],
-        &Outcome::passed(),
-        (None, None),
-    )
-    .unwrap();
+    record_run(&path, &run(10, None), &[], &Outcome::passed(), (None, None)).unwrap();
     let conn = crate::db::open_reader(&path).unwrap().unwrap();
     let grants: Vec<(i64, Granted)> = conn
         .prepare("SELECT run_id, asked_ms, granted_ms, tools, waits_kept FROM builds_cargo_run_reservation")
@@ -103,6 +67,4 @@ fn a_cargo_run_keeps_its_grant_and_its_intervals() {
         .collect::<Result<_, _>>()
         .unwrap();
     assert_eq!(grants, [(1, Granted::from(given))]);
-    assert_eq!(crate::cargo_run_cpu::read(&conn, 1).unwrap(), intervals);
-    assert_eq!(crate::cargo_run_cpu::read(&conn, 2).unwrap(), []);
 }

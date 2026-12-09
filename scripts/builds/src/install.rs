@@ -1124,9 +1124,9 @@ mod tests {
         drop(held);
     }
 
-    /// A store of the schema before one table, which this program's schema
-    /// adds, moves at once: the install waits for no app build, which goes on
-    /// with the earlier builds, and needs no waiter.
+    /// A store that lacks only tables this program's schema adds moves at
+    /// once: the install waits for no app build, which goes on with the
+    /// earlier builds, and needs no waiter.
     #[test]
     fn an_install_that_only_adds_to_a_schema_moves_the_stores_and_waits_for_no_app_build() {
         let (_scratch, places) = places_with_current_stores("install-adds");
@@ -1134,10 +1134,14 @@ mod tests {
         std::fs::create_dir_all(&store).unwrap();
         let path = store.join(crate::db::DATABASE);
         let conn = rusqlite::Connection::open(&path).unwrap();
-        conn.execute_batch(&crate::db::schema_before_run_usage())
+        conn.execute_batch(&crate::db::schema_that_lacks_compile_reasons())
             .unwrap();
-        conn.pragma_update(None, "user_version", crate::migrate::BEFORE_RUN_USAGE_STAMP)
-            .unwrap();
+        conn.pragma_update(
+            None,
+            "user_version",
+            crate::migrate::BEFORE_COMPILE_REASONS_STAMP,
+        )
+        .unwrap();
         drop(conn);
         let held = app_build(&places, 21);
         let (install, events) = installing(&places);

@@ -524,25 +524,6 @@ impl Picker {
         self.lane == lane && self.kind == kind && self.program.as_deref() == program
     }
 
-    /// The kind and name of its work: `test` and `mac:shots`, or `shots` and
-    /// `ios`.
-    fn work_line(&self) -> (&'static str, String) {
-        match self.kind {
-            PickKind::Class => (
-                "test",
-                lane_and_program_word(self.lane, self.program.as_deref()),
-            ),
-            PickKind::Shots => ("shots", self.lane.word().to_string()),
-        }
-    }
-
-    /// What work a run of it does (`Step::work`): its line's kind and name,
-    /// `test mac:shots` or `shots ios`.
-    pub fn work(&self) -> String {
-        let (kind, name) = self.work_line();
-        format!("{kind} {name}")
-    }
-
     /// The command for <args>: `command_for` copies each word that holds the
     /// placeholder once for each of <args>, in order, and puts that argument
     /// in place of the placeholder. Each argument stays one argument, which no
@@ -677,12 +658,6 @@ pub struct Step {
     /// True for a step a `ci-only` line names: only CI runs it, and
     /// `builds app-build` refuses it.
     pub ci_only: bool,
-    /// What work the step does, by which builds pools its runs with the runs
-    /// of every step that does the same work (app_timing.sql, `work`): `step
-    /// <name>` for a step line, `Picker::work` for a run of a test or shots
-    /// line, with ` capture` after it for the lane's capture step and ` check`
-    /// for a shots run that reads its shots from the picture folder.
-    pub work: String,
     /// The device type of the host's iOS simulator device that the step's
     /// run uses, when it runs in the simulator: it holds the host's
     /// simulator lock and gets the device builds keeps (simulator.rs).
@@ -870,7 +845,6 @@ pub fn parse_config(text: &str) -> Result<Config> {
                     fail!("{CONFIG}: step {name} is named twice");
                 }
                 steps.push(Step {
-                    work: format!("step {name}"),
                     name,
                     lane,
                     command,

@@ -365,17 +365,18 @@ The spec uses these words:
     folder holds no core token while it waits.
 - For each cargo run and each step of an app build of its own, builds records
   when the job asked for its place and when it got it, the cores its tools ran
-  with, the CPU time its processes used in each interval of about 5 seconds of
-  its run, which shows its peaks, and how long it waited for each of its hosts
-  for each reason. Each time a waiting job looks at the hosts, builds takes for
-  each host the first reason of these that keeps the job off it: builds is
-  paused; a job there holds the windows the job needs; a stop of unused Gradle
-  daemons holds their lock; jobs hold every simulator device the job may use
-  there; a job ahead of it in line waits there for a thing the job uses too; or
-  a process outside builds' records holds a lock the job needs. The time until
-  the next look counts for that reason. For each such cargo run, builds also
-  records the most physical memory (footprint) that its processes on the host
-  that ran it had at once, cargo, rustc and the test programs included.
+  with, and how long it waited for each of its hosts for each reason; for each
+  step it also records the CPU time its processes used in each interval of about
+  5 seconds of its run, which shows its peaks. Each time a waiting job looks at
+  the hosts, builds takes for each host the first reason of these that keeps the
+  job off it: builds is paused; a job there holds the windows the job needs; a
+  stop of unused Gradle daemons holds their lock; jobs hold every simulator
+  device the job may use there; a job ahead of it in line waits there for a
+  thing the job uses too; or a process outside builds' records holds a lock the
+  job needs. The time until the next look counts for that reason. For each such
+  cargo run, builds also records the most physical memory (footprint) that its
+  processes on the host that ran it had at once, cargo, rustc and the test
+  programs included.
 - builds records why each build compiled. For each `builds cargo` run of
   `build`, `check`, `clippy`, `doc`, `rustc`, `rustdoc`, `test` or `bench` whose
   stderr passes through builds (a run whose stderr is a terminal prints its
@@ -412,17 +413,14 @@ The spec uses these words:
   - With no `--host`, or `--host local`, the command runs under
     `builds token --`, so it holds one core token of the job's while it runs.
   - With no `--host`, or `--host local`, the command runs on this Mac in the
-    folder it was given. A command that exits with status 0 records its CPU time
-    over its time and the most memory its processes had at once, under its name
-    (`--name`, else the command's program name), in the store of the project its
-    folder's repo is in; a command that fails or is stopped records nothing, and
-    a folder in no project's repo records nothing. With `--host <name>` for
-    another host, builds reserves the job's place there and runs the command as
-    `builds remote run --working` runs it, joined to that host's pool, in that
-    host's copy of the repo whose top folder is the current folder, on a commit
-    of that folder's files, and records nothing. builds never places a
-    `builds run` job on another host unless `--host` names it, since it cannot
-    tell which files and programs the command needs there.
+    folder it was given. With `--host <name>` for another host, builds reserves
+    the job's place there and runs the command as `builds remote run --working`
+    runs it, joined to that host's pool, in that host's copy of the repo whose
+    top folder is the current folder, on a commit of that folder's files. builds
+    names the job by `--name`, else by the command's program name, and records
+    nothing of what the command used. builds never places a `builds run` job on
+    another host unless `--host` names it, since it cannot tell which files and
+    programs the command needs there.
 - `builds token [--count N] -- <command>...` runs a command while it holds N
   core tokens (1 without `--count`). A job's tokens are the bytes of the named
   pipe whose path is in `BUILDS_TOKENS`: `builds token` reads N bytes, waiting
@@ -742,11 +740,7 @@ The spec uses these words:
   and the Gradle daemons it uses. For the device and for the Gradle daemons,
   builds also records the memory they used when the step began and the most they
   used while it ran. The app build prints these figures after each step, and
-  `builds item times` shows them beside each step. builds also records the work
-  each step did, so that it can compare the runs of steps that do the same work:
-  a step of `.app-build`, the runs of one test line, or for a lane's shots line
-  its capture step, a run that checks the capture's shots, or a run that takes
-  and checks its own.
+  `builds item times` shows them beside each step.
 - A test or step that runs past the time the repo's `.app-build` gives it fails
   the build. A wait of 3 seconds or more inside a test shows as a stall, even
   when the test passes.

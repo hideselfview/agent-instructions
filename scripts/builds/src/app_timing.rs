@@ -136,8 +136,6 @@ pub struct StepRecord {
     /// the commit sets it.
     pub at_merge_base: Option<bool>,
     pub result: StepResult,
-    /// What work the step did (app_config.rs `Step::work`).
-    pub work: String,
     /// What a shots step used (app_build_step_shots.rs); None for any other
     /// step.
     pub shots: Option<crate::app_build_step_shots::ShotsUse>,
@@ -229,8 +227,8 @@ impl Timer {
         }
     }
 
-    /// The record of the step <name> of <kind>, which did <work>.
-    pub fn finish(self, name: &str, kind: StepKind, work: &str, result: StepResult) -> StepRecord {
+    /// The record of the step <name> of <kind>.
+    pub fn finish(self, name: &str, kind: StepKind, result: StepResult) -> StepRecord {
         StepRecord {
             granted: None,
             name: name.to_string(),
@@ -239,7 +237,6 @@ impl Timer {
             wall_ms: self.began.elapsed().as_millis() as u64,
             at_merge_base: None,
             result,
-            work: work.to_string(),
             shots: None,
             usage: None,
             swift: Vec::new(),
@@ -422,7 +419,6 @@ pub fn record(path: &Path, run: &RunRecord) -> Result<()> {
     crate::app_build_step_shots::record(&tx, id, &run.steps)?;
     crate::app_build_step_usage::record(&tx, id, &run.steps)?;
     crate::app_build_step_reservation::record(&tx, id, &run.steps)?;
-    crate::app_build_step_work::record(&tx, id, &run.steps)?;
     crate::app_build_step_swift::record(&tx, id, &run.steps)?;
     if let Some(base) = &run.base {
         crate::app_build_bases::record(&tx, id, base)?;
@@ -528,7 +524,6 @@ pub fn read_named_run(path: &Path) -> Result<RunRecord> {
     let mut said = crate::app_build_step_failure::read(&conn, id)?;
     let mut used = crate::app_build_step_shots::read(&conn, id)?;
     let mut measured = crate::app_build_step_usage::read(&conn, id)?;
-    let mut did = crate::app_build_step_work::read(&conn, id)?;
     let mut granted = crate::app_build_step_reservation::read(&conn, id)?;
     let mut compiled = crate::app_build_step_swift::read(&conn, id)?;
     let steps: Vec<StepRow> = conn
@@ -567,12 +562,6 @@ pub fn read_named_run(path: &Path) -> Result<RunRecord> {
                     error.text()
                 ))
             })?;
-        let Some(work) = did.remove(&(position as u32)) else {
-            fail!(
-                "{}: step {name} of run {id} records no work",
-                path.display()
-            );
-        };
         run.steps.push(StepRecord {
             granted: granted.remove(&(position as u32)),
             name,
@@ -581,7 +570,6 @@ pub fn read_named_run(path: &Path) -> Result<RunRecord> {
             wall_ms: wall_ms as u64,
             at_merge_base,
             result,
-            work,
             shots: used.remove(&(position as u32)),
             usage: measured.remove(&(position as u32)),
             swift: compiled.remove(&(position as u32)).unwrap_or_default(),

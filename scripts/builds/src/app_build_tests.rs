@@ -168,7 +168,6 @@ fn steps_stop_at_the_first_failure() {
     let scratch = crate::testing::Scratch::new("app-build-steps");
     let held = held_in(&scratch);
     let step = |name: &str, command: &[&str]| Step {
-        work: format!("step {name}"),
         name: name.to_string(),
         lane: Lane::MAC,
         command: command.iter().map(|w| w.to_string()).collect(),
@@ -295,7 +294,6 @@ fn a_stored_step_with_kept_outputs_reserves_nothing_and_a_step_without_is_admitt
     let scratch = crate::testing::Scratch::new("app-build-kept-step");
     let held = held_in(&scratch);
     let step = |name: &str| Step {
-        work: format!("step {name}"),
         name: name.to_string(),
         lane: Lane::MAC,
         command: vec!["true".to_string()],
@@ -330,9 +328,11 @@ fn a_stored_step_with_kept_outputs_reserves_nothing_and_a_step_without_is_admitt
         "the kept step never reached the run"
     );
     assert_eq!(log.len(), 2);
-    assert_eq!(log[0].work, "step kept reused");
+    assert_eq!(
+        (log[0].name.as_str(), log[1].name.as_str()),
+        ("kept", "missing")
+    );
     assert!(log[0].granted.is_none(), "the kept step reserved nothing");
-    assert_eq!(log[1].work, "step missing");
     assert!(log[1].granted.is_some(), "the step without is admitted");
     assert_eq!(
         runner.events,
@@ -399,7 +399,6 @@ fn a_step_in_the_simulator_on_another_mac_copies_its_checkout_before_it_leases_a
     let scratch = crate::testing::Scratch::new("app-build-copy-first");
     let held = held_in(&scratch);
     let step = Step {
-        work: "test ios".to_string(),
         name: "ios".to_string(),
         lane: Lane::MAC,
         command: vec!["true".to_string()],
@@ -426,7 +425,6 @@ fn a_build_whose_steps_all_have_kept_outputs_prepares_nothing() {
     let scratch = crate::testing::Scratch::new("app-build-kept-only");
     let held = held_in(&scratch);
     let step = Step {
-        work: "step kept".to_string(),
         name: "kept".to_string(),
         lane: Lane::MAC,
         command: vec!["true".to_string()],
@@ -459,7 +457,6 @@ fn a_step_that_fails_after_xcodebuild_said_it_cannot_start_is_the_hosts_failure(
     let held = held_in(&scratch);
     let said = "A required plugin failed to load. Please ensure system content is up-to-date, try running 'xcodebuild -runFirstLaunch'.";
     let step = |script: String| Step {
-        work: "step a-test".to_string(),
         name: "xcframework".to_string(),
         lane: Lane::MAC,
         command: vec!["sh".to_string(), "-c".to_string(), script],
@@ -537,7 +534,6 @@ fn a_step_past_its_limit_is_killed_with_what_it_started_and_fails_the_build() {
     let scratch = crate::testing::Scratch::new("app-build-limit");
     let held = held_in(&scratch);
     let slow = Step {
-        work: "step a-test".to_string(),
         name: "slow".to_string(),
         lane: Lane::MAC,
         command: ["sh", "-c", "sleep 300 & echo $! > background; wait"]
@@ -552,7 +548,6 @@ fn a_step_past_its_limit_is_killed_with_what_it_started_and_fails_the_build() {
         tests: None,
     };
     let after = Step {
-        work: "step a-test".to_string(),
         name: "after".to_string(),
         lane: Lane::MAC,
         command: vec!["touch".to_string(), "after".to_string()],
@@ -1022,46 +1017,6 @@ fn an_ios_lanes_test_and_shots_runs_use_its_simulator_and_its_steps_do_not() {
     );
 }
 
-/// Each step names its work: a step its line's name, a test run its test
-/// line, and a shots run its shots line, with `capture` for the capture step
-/// and `check` for the run that reads the capture's shots, while a run that
-/// takes its own shots does the shots line's work alone.
-#[test]
-fn each_step_names_the_work_it_does() {
-    let config = parse_config(
-        "step ios build ./b\ntest ios:ui ./t {class}\nshots ios ./s --select {select}\nsimulator ios com.apple.CoreSimulator.SimDeviceType.iPhone-17\n",
-    )
-    .unwrap();
-    let prefix = |text| Pick::Shots(Lane::IOS, shots::Prefix::parse(text).unwrap());
-    let class = Pick::Class(Lane::IOS, "A".to_string());
-    let works = |picks: &[Pick]| -> Vec<String> {
-        lane_steps(&config, Lane::IOS, &args(&["build"]), picks, &[], &|_| {
-            Ok(Some("ui".to_string()))
-        })
-        .unwrap()
-        .into_iter()
-        .map(|step| step.work)
-        .collect()
-    };
-    assert_eq!(
-        works(&[
-            class.clone(),
-            prefix("ios.welcome."),
-            prefix("ios.settings.")
-        ]),
-        [
-            "step build",
-            "test ios:ui",
-            "shots ios capture",
-            "shots ios check"
-        ]
-    );
-    assert_eq!(
-        works(&[prefix("ios.welcome.")]),
-        ["step build", "shots ios"]
-    );
-}
-
 #[test]
 fn a_lane_without_the_line_refuses_a_pick() {
     let config = parse_config("step mac one ./one\ntest mac ./t {class}\n").unwrap();
@@ -1500,7 +1455,6 @@ fn what_was_built_is_kept_in_a_file_and_cleared_by_the_next_run() {
 
 fn fake(name: &str, command: &[&str], limit: Option<Duration>) -> Step {
     Step {
-        work: format!("step {name}"),
         name: name.to_string(),
         lane: Lane::MAC,
         command: command.iter().map(|w| w.to_string()).collect(),
@@ -2268,7 +2222,6 @@ fn a_build_that_reuses_a_cached_run_leaves_the_passing_build_that_land_counts() 
     let record = |outcome: RunEnd, shots: StepResult| {
         let step = |name: &str, kind, result| StepRecord {
             granted: None,
-            work: format!("work of {name}"),
             at_merge_base: None,
             name: name.to_string(),
             kind,
@@ -2605,7 +2558,6 @@ fn a_prefix_that_starts_no_shot_declared_at_the_merge_base_compares_with_no_run(
     );
     assert_eq!(store.bases, [("mac.new.".to_string(), BaseRun::NotNeeded)]);
     let step = Step {
-        work: "step a-test".to_string(),
         name: "shots mac.new.".to_string(),
         lane: Lane::MAC,
         command: vec!["builds".to_string(), "shots".to_string(), "run".to_string()],

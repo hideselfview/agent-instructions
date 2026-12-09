@@ -60,7 +60,6 @@ fn build(branch: &str, commit: &str, prefix: &str) -> RunRecord {
         load: None,
         steps: vec![StepRecord {
             granted: None,
-            work: "shots mac".into(),
             at_merge_base: None,
             name: format!("shots {prefix}"),
             kind: StepKind::Shots,

@@ -283,7 +283,6 @@ fn run_of(started_at: i64) -> CargoRun {
         lock_wait: None,
         took: Duration::from_secs(30),
         hook_check: None,
-        usage: None,
     }
 }
 

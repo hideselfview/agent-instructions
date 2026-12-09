@@ -33,7 +33,6 @@ use crate::host::Load;
 use crate::host::{LOCAL, Ssh};
 use crate::places::{Places, Rules};
 use crate::roots::Changed;
-use crate::run_end::RunEnd;
 use crate::units::record::record;
 
 /// The variable `builds checks run` sets for each check of a recorded hook
@@ -156,9 +155,6 @@ pub struct CargoRun {
     /// The hook check that started it, when one did: its run's start and its
     /// position.
     pub hook_check: Option<(i64, u32)>,
-    /// What cargo used on its host, for a run that reserved its own place and
-    /// that cargo's exit, not a signal, ended.
-    pub usage: Option<crate::cargo_run_usage::RunUsage>,
     /// What its own reservation gave it (cargo_run_reservation.rs); None for
     /// a run inside a step's or a job's reservation.
     pub granted: Option<crate::reservations::Given>,
@@ -203,9 +199,6 @@ pub fn record_run(
     let id = tx.last_insert_rowid();
     crate::cargo_run_crate::record(&tx, id, crates)?;
     crate::cargo_run_outcome::record(&tx, id, outcome)?;
-    if let Some(usage) = &run.usage {
-        crate::cargo_run_usage::record(&tx, id, usage)?;
-    }
     if let Some(granted) = &run.granted {
         crate::cargo_run_reservation::record(&tx, id, granted)?;
     }
@@ -545,16 +538,8 @@ pub fn cmd_cargo(
         .and_then(|()| run_before_here(checkout.as_ref(), &env, &variables))
         .and_then(|()| {
             let args = mutants_args(given, cores);
-            let measure = usage_watch(&reservation, checkout.as_ref(), &env)?;
             let _implicit = reservation.implicit_token()?;
-            run_mutants_here(
-                &places,
-                checkout.as_ref(),
-                &args,
-                &reservation,
-                &env,
-                measure,
-            )
+            run_mutants_here(&places, checkout.as_ref(), &args, &reservation, &env)
         })?,
         (None, Some(format)) => {
             // The reservation lasts until cargo has exited.
@@ -576,7 +561,6 @@ pub fn cmd_cargo(
                 let setup = CargoSetup::read(&places, checkout.as_ref(), &env)?
                     .with_runner(runner)
                     .with_reservation(&reservation, &env);
-                let measure = usage_watch(&reservation, checkout.as_ref(), &env)?;
                 let _implicit = reservation.implicit_token()?;
                 run_here(
                     &places,
@@ -585,18 +569,14 @@ pub fn cmd_cargo(
                     format,
                     args,
                     &setup,
-                    (&watch, measure),
+                    &watch,
                 )
             })?
         }
         (Some(job), _) => cargo_place::finish(job, &watch)?,
     };
     // A host's `builds cargo` that a run here started tells that run what
-    // cargo used.
-    if let (Reserved::Inherited(_), Some(used)) = (&reservation, &exited.used) {
-        crate::output::answer_line_on_stderr(used.line());
-    }
-    // So does it tell what cargo's output said of the units it compiled.
+    // cargo's output said of the units it compiled.
     if let (Reserved::Inherited(_), Some(units)) = (&reservation, &exited.units)
         && cargo_place::text_variable(&env, crate::cargo_run_unit::ASK_VARIABLE)?.as_deref()
             == Some("1")
@@ -623,18 +603,6 @@ pub fn cmd_cargo(
                 lock_wait: exited.lock_wait,
                 took: began.elapsed(),
                 hook_check,
-                usage: match (&reservation, exited.used) {
-                    (Reserved::Held(..), Some(used))
-                        if RunEnd::of_code(exited.code) != RunEnd::Stopped =>
-                    {
-                        Some(crate::cargo_run_usage::RunUsage {
-                            repo: checkout.repo(),
-                            kind: run_kind(&subcommand[0]),
-                            used,
-                        })
-                    }
-                    _ => None,
-                },
                 granted: match &reservation {
                     Reserved::Held(held, _) => Some(crate::reservations::Given::of(held)),
                     Reserved::Inherited(_) => None,
@@ -682,78 +650,6 @@ pub fn cmd_cargo(
     match exited.code {
         0 => Ok(()),
         code => Err(Fail::Exit(code)),
-    }
-}
-
-/// The kind of a run of cargo's <subcommand>, by which builds records what
-/// the runs of each kind used: `cargo test`.
-fn run_kind(subcommand: &str) -> String {
-    format!("cargo {subcommand}")
-}
-
-/// What measures the cargo this process runs in <checkout> for the run
-/// <reservation> holds: the processes of the run's reservation. None for a
-/// run inside a step's or a job's reservation, whose own meter counts its cargo,
-/// unless a run on this Mac started this one on a host
-/// (`MEASURE_VARIABLE`), whose processes carry the reservation the run here
-/// made. Fails when a host's run lacks that reservation.
-fn usage_watch(
-    reservation: &Reserved,
-    checkout: Option<&Checkout>,
-    env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
-) -> Result<Option<crate::step_meter::Watch>> {
-    let Some(checkout) = checkout else {
-        return Ok(None);
-    };
-    let root = std::process::id() as i32;
-    let since = crate::app_timing::now();
-    match reservation {
-        Reserved::Held(held, _) => Ok(Some(crate::step_meter::Watch {
-            root,
-            step: crate::step_meter::StepId::new(held.id(), &checkout.top)?,
-            simulator: None,
-            gradle: false,
-            since,
-        })),
-        Reserved::Inherited(_) => {
-            if cargo_place::text_variable(env, crate::cargo_run_usage::MEASURE_VARIABLE)?.as_deref()
-                != Some("1")
-            {
-                return Ok(None);
-            }
-            let Some(id) = cargo_place::text_variable(env, crate::reservations::ID_VARIABLE)?
-            else {
-                fail!(
-                    "{} is set, and {} is not: the run that started this one on a host passes both",
-                    crate::cargo_run_usage::MEASURE_VARIABLE,
-                    crate::reservations::ID_VARIABLE
-                );
-            };
-            Ok(Some(crate::step_meter::Watch {
-                root,
-                step: crate::step_meter::StepId::new(id, &checkout.top)?,
-                simulator: None,
-                gradle: false,
-                since,
-            }))
-        }
-    }
-}
-
-/// What cargo used, from <metered> once cargo has exited; builds says so
-/// when it cannot tell, and the run has no figures.
-fn finished(
-    metered: Option<crate::cargo_run_usage::Metered>,
-) -> Option<crate::cargo_run_usage::Used> {
-    match metered?.finish() {
-        Ok(used) => Some(used),
-        Err(error) => {
-            crate::output::note(format!(
-                "builds could not measure what cargo used: {}",
-                error.text()
-            ));
-            None
-        }
     }
 }
 
@@ -861,8 +757,6 @@ fn record_finished(
 pub struct Exited {
     pub code: i32,
     pub lock_wait: Option<Duration>,
-    /// What cargo used on its host, when a meter measured it.
-    pub used: Option<crate::cargo_run_usage::Used>,
     /// What cargo's verbose output said of its units, when builds read it
     /// (cargo_run_unit.rs).
     pub units: Option<crate::cargo_run_unit::Units>,
@@ -1156,8 +1050,7 @@ pub fn flag_values<'a>(args: &'a [String], flag: &str) -> Vec<Option<&'a str>> {
 /// its own (`rustc_wrapper::cargo_env`). A workspace wrapper under a tool's
 /// link reaches cargo as the path of the key's build the link points at
 /// (`built_tools::cargo_workspace_wrapper`), so cargo keeps each key's lint
-/// results apart. A <measure> watch starts a meter of what cargo uses
-/// (`cargo_run_usage`) before cargo starts.
+/// results apart.
 fn run_here(
     places: &Places,
     checkout: Option<&Checkout>,
@@ -1165,17 +1058,11 @@ fn run_here(
     format: &MessageFormat,
     args: &[String],
     setup: &CargoSetup,
-    (watch, measure): (
-        &crate::cargo_run_outcome::Watch,
-        Option<crate::step_meter::Watch>,
-    ),
+    watch: &crate::cargo_run_outcome::Watch,
 ) -> Result<Exited> {
     // Held until cargo has exited and the recorder has read its last line.
     let guard = crate::units::hold_guard(places, checkout)?;
     let started = crate::stuck::now_seconds();
-    let metered = measure
-        .map(crate::cargo_run_usage::Metered::start)
-        .transpose()?;
     // SAFETY: isatty(2) reads nothing but the descriptor's kind.
     let relayed = unsafe { libc::isatty(libc::STDERR_FILENO) } == 0;
     let verbosity =
@@ -1243,7 +1130,6 @@ fn run_here(
         started,
         matches!(recorded, Ok(0)),
     );
-    let used = finished(metered);
     // cargo and the recorder print their own failures.
     let recorded = match recorded {
         Ok(code) | Err(Fail::Exit(code)) => code,
@@ -1260,7 +1146,6 @@ fn run_here(
     Ok(Exited {
         code,
         lock_wait,
-        used,
         units: crate::cargo_run_unit::read_from(watch, None),
     })
 }
@@ -1569,13 +1454,9 @@ fn run_mutants_here(
     args: &[String],
     reservation: &Reserved,
     env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
-    measure: Option<crate::step_meter::Watch>,
 ) -> Result<Exited> {
     let setup = CargoSetup::read(places, checkout, env)?;
     let guard = crate::units::hold_guard(places, checkout)?;
-    let metered = measure
-        .map(crate::cargo_run_usage::Metered::start)
-        .transpose()?;
     let settings = crate::cargo_mutants::cargo_args(
         setup
             .config
@@ -1600,7 +1481,6 @@ fn run_mutants_here(
             crate::fail::exit_code(status)
         },
         lock_wait: None,
-        used: finished(metered),
         units: None,
     })
 }
@@ -1795,7 +1675,6 @@ mod tests {
             lock_wait: None,
             took: Duration::from_secs(30),
             hook_check: None,
-            usage: None,
         };
         record_run(
             &path,
@@ -1870,39 +1749,6 @@ mod tests {
         assert_eq!(set.variables, expected[1..].to_vec());
     }
 
-    /// A run inside a job measures nothing, and a run that a run on this
-    /// Mac started on a host measures the reservation it carries.
-    #[test]
-    fn a_run_inside_a_job_measures_only_when_its_starter_asks() {
-        let scratch = Scratch::new("cargo-usage-watch");
-        let top = scratch.dir.join("demo");
-        repo(&top, "target 1G\n");
-        let checkout = Checkout::at(&top).unwrap().unwrap();
-        let inherited = Reserved::Inherited("/pool/jobs/7.0".into());
-        let none = |_: &str| None;
-        assert!(
-            usage_watch(&inherited, Some(&checkout), &none)
-                .unwrap()
-                .is_none()
-        );
-        let asked =
-            |name: &str| (name == crate::cargo_run_usage::MEASURE_VARIABLE).then(|| "1".into());
-        let said = usage_watch(&inherited, Some(&checkout), &asked)
-            .unwrap_err()
-            .text();
-        assert!(said.contains(crate::reservations::ID_VARIABLE), "{said}");
-        let both = |name: &str| match name {
-            crate::cargo_run_usage::MEASURE_VARIABLE => Some("1".into()),
-            crate::reservations::ID_VARIABLE => Some("7.0".into()),
-            _ => None,
-        };
-        let watch = usage_watch(&inherited, Some(&checkout), &both)
-            .unwrap()
-            .unwrap();
-        assert_eq!(watch.step.reservation, "7.0");
-        assert!(usage_watch(&inherited, None, &asked).unwrap().is_none());
-    }
-
     #[test]
     fn the_last_host_is_the_newest_run_of_the_same_subcommand_in_the_worktree() {
         let scratch = Scratch::new("cargo-run-last-host");
@@ -1920,7 +1766,6 @@ mod tests {
             lock_wait: None,
             took: Duration::from_secs(30),
             hook_check: None,
-            usage: None,
         };
         record_run(
             &path,

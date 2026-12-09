@@ -606,11 +606,6 @@ fn lane_steps_with(
         }
         steps.push(Step {
             name: format!("{}{}", kind.step_prefix(), run.args.join(" ")),
-            work: if reads_pictures {
-                format!("{} check", run.picker.work())
-            } else {
-                run.picker.work()
-            },
             lane,
             limit: Some(kind.limit()),
             scenes,
@@ -706,7 +701,6 @@ fn capture_step(
     command.push(CAPTURE_ONLY.to_string());
     Ok(Step {
         name: format!("{CAPTURE_STEP}{}", prefixes.join(" ")),
-        work: format!("{} capture", picker.work()),
         lane,
         limit: Some(PickKind::Shots.limit()),
         scenes,
@@ -1583,12 +1577,7 @@ fn run_steps_with(
             match runner.reuse_stored(step)? {
                 crate::step_store::Look::Reused(line) => {
                     note(line);
-                    log.push(timer.finish(
-                        &step.name,
-                        kind,
-                        &format!("{} reused", step.work),
-                        StepResult::Passed,
-                    ));
+                    log.push(timer.finish(&step.name, kind, StepResult::Passed));
                     continue;
                 }
                 crate::step_store::Look::Absent {
@@ -1663,7 +1652,6 @@ fn run_steps_with(
         let times = crate::test_times::TestTimes::default();
         let usage = crate::app_build_step_usage::UsageRead::default();
         let swift = crate::app_build_step_swift::Read::default();
-        let reused_store = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (failures, pictures, timed, measured, compiled) = (
             read.each_line(),
             reused.each_line(),
@@ -1671,11 +1659,7 @@ fn run_steps_with(
             usage.each_line(),
             swift.each_line(),
         );
-        let saw_reuse = reused_store.clone();
         let each: lock::EachLine = Arc::new(move |text: &str| {
-            if text.contains(crate::step_store::REUSED) {
-                saw_reuse.store(true, std::sync::atomic::Ordering::Relaxed);
-            }
             failures(text);
             pictures(text);
             timed(text);
@@ -1765,14 +1749,7 @@ fn run_steps_with(
             Ok(Within::TimedOut) => StepResult::TimedOut(read.failure()),
             Err(_) => StepResult::Failed(read.failure()),
         };
-        // A stored step that put kept outputs in place ran nothing, so its
-        // run is other work than the step's runs that its bookings read.
-        let work = if reused_store.load(std::sync::atomic::Ordering::Relaxed) {
-            format!("{} reused", step.work)
-        } else {
-            step.work.clone()
-        };
-        let mut record = timer.finish(&step.name, kind, &work, result);
+        let mut record = timer.finish(&step.name, kind, result);
         record.granted = Some(crate::reservations::Given::of(&reservation).into());
         record.swift = swift.compiled();
         record.usage = step_usage(

@@ -116,7 +116,6 @@ fn a_store_gives_each_kind_its_own_rows_and_leaves_out_other_cargo_runs() {
         lock_wait: None,
         took: Duration::from_millis(ms),
         hook_check,
-        usage: None,
     };
     record_run(
         &path,
@@ -152,7 +151,6 @@ fn a_store_gives_each_kind_its_own_rows_and_leaves_out_other_cargo_runs() {
     .unwrap();
     let step = |name: &str, wall_ms: u64| crate::app_timing::StepRecord {
         granted: None,
-        work: format!("step {name}"),
         at_merge_base: None,
         name: name.into(),
         kind: crate::app_timing::StepKind::Step,

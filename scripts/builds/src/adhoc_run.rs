@@ -13,27 +13,22 @@
 //! group, and the reservation ends with this process.
 //!
 //! With no `--host`, or `--host local`, the command runs on this Mac in the
-//! folder it was given, and its meter (step_meter.rs) records what it used
-//! under its name when it exits with status 0 (run_usage.sql). With
-//! `--host <other>` the command runs in a worktree of that host's clone of
-//! the repo this folder is the top of, on a commit of the folder's files
-//! (`builds remote run --working`); it reserves and joins on that host, and nothing is
-//! recorded, since the host's meter measures cargo runs and app build steps
-//! only.
+//! folder it was given. With `--host <other>` the command runs in a worktree
+//! of that host's clone of the repo this folder is the top of, on a commit of
+//! the folder's files (`builds remote run --working`); it reserves and joins
+//! on that host.
 
 use std::path::Path;
 
 use crate::args::Args;
-use crate::cargo_run_usage::{Metered, Used};
 use crate::checkout::Checkout;
 use crate::fail;
 use crate::fail::{Context, Fail, Result};
 use crate::host::{LOCAL, Ssh};
-use crate::places::Places;
 use crate::reservations::{Job, Standing};
 use crate::tool::Tool;
 
-/// The name a command is recorded under: the file name of its <program>.
+/// The name of a command's job: the file name of its <program>.
 pub fn default_name(program: &str) -> String {
     Path::new(program)
         .file_name()
@@ -76,8 +71,6 @@ pub fn cmd_run(tool: &Tool, ssh: &Ssh, args: &Args) -> Result<()> {
                 standing,
                 rule,
                 here: &here,
-                checkout: checkout.as_ref(),
-                project: args.value("project")?,
             },
         ),
         Some(host) => {
@@ -101,12 +94,10 @@ struct Local<'a> {
     /// The live rule the job read when it started.
     rule: crate::reservations::Rule,
     here: &'a Path,
-    checkout: Option<&'a Checkout>,
-    project: Option<&'a str>,
 }
 
-/// Reserves the job's place on this Mac, joins this Mac's token pool, runs
-/// its command in its folder, and records what it used.
+/// Reserves the job's place on this Mac, joins this Mac's token pool, and
+/// runs its command in its folder.
 fn run_here(tool: &Tool, job: &Local) -> Result<()> {
     let say = |words: String| crate::output::note(words);
     let reservation = crate::reservations::reserve_here_as(
@@ -122,14 +113,6 @@ fn run_here(tool: &Tool, job: &Local) -> Result<()> {
         crate::token_pool_job::now_ms(),
         job.what,
     )?;
-    let started_at = crate::app_timing::now();
-    let metered = Metered::start(crate::step_meter::Watch {
-        root: std::process::id() as i32,
-        step: crate::step_meter::StepId::of_job(reservation.id()),
-        simulator: None,
-        gradle: false,
-        since: started_at,
-    })?;
     // The command runs under `builds token`, which holds one of the job's
     // core tokens while it runs.
     let mut start = std::process::Command::new(crate::this_program()?);
@@ -140,16 +123,6 @@ fn run_here(tool: &Tool, job: &Local) -> Result<()> {
         .envs(tokens.variables());
     crate::output::finish();
     let ran = crate::lock::run_in_group(start, &job.command[0]);
-    let used = match metered.finish() {
-        Ok(used) => Some(used),
-        Err(error) => {
-            crate::output::note(format!(
-                "builds could not measure what the command used: {}",
-                error.text()
-            ));
-            None
-        }
-    };
     let code = match ran {
         Ok(crate::lock::Ran::Finished) => 0,
         // Only a takeover of an app build's lock stops a command this way.
@@ -165,43 +138,11 @@ fn run_here(tool: &Tool, job: &Local) -> Result<()> {
             job.name,
             crate::lock::signal_name(signal)
         ));
-    } else if code == 0
-        && let Some(used) = &used
-    {
-        record_under(&tool.places, job, used, started_at);
     }
     drop(reservation);
     match code {
         0 => Ok(()),
         code => Err(Fail::Exit(code)),
-    }
-}
-
-/// Records what the job used in the store of the project its folder is in;
-/// says so when it cannot, since the job has run.
-fn record_under(places: &Places, job: &Local, used: &Used, started_at: i64) {
-    let recorded = (|| -> Result<bool> {
-        let Some(checkout) = job.checkout else {
-            return Ok(false);
-        };
-        let Some(path) = crate::lists::store::database_of(places, checkout, job.project)? else {
-            return Ok(false);
-        };
-        crate::run_usage::record(&path, job.name, started_at, used)?;
-        Ok(true)
-    })();
-    match recorded {
-        Ok(true) => {}
-        Ok(false) => crate::output::note(format!(
-            "builds recorded nothing of what {} used: {} is in no project's repo",
-            job.name,
-            job.here.display()
-        )),
-        Err(error) => crate::output::note(format!(
-            "builds could not record what {} used: {}",
-            job.name,
-            error.text()
-        )),
     }
 }
 

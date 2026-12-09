@@ -52,7 +52,6 @@ impl Args {
             Ack
             | Brief
             | Cargo
-            | Run
             | Claim
             | Discard
             | Main(main_sync::Sync)
@@ -174,6 +173,7 @@ impl Args {
             | Install
             | Version
             | Token
+            | Run
             | Shots(shots::Findings | shots::WarningCalls | shots::CheckProgram | shots::Checker)
             | Web(web::Picture)
             | AppCheckout(app_checkout::Add | app_checkout::Remove | app_checkout::Reset)

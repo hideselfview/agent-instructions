@@ -121,7 +121,6 @@ fn a_run_read_back_holds_what_each_step_used() {
                 ms: 900,
             }]),
         }),
-        work: format!("step {name}"),
         name: name.to_string(),
         kind: StepKind::Step,
         started_at: 1_000_002,

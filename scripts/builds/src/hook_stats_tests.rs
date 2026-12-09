@@ -750,7 +750,6 @@ fn a_check_comes_back_with_where_it_ran_and_how_loaded_that_host_was() {
         lock_wait: lock_wait.map(std::time::Duration::from_millis),
         took: std::time::Duration::from_secs(120),
         hook_check: Some((7, position)),
-        usage: None,
     };
     crate::cargo_run::record_run(
         &path,

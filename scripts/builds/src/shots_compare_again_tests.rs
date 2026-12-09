@@ -219,7 +219,6 @@ fn an_app_build_reuses_only_a_recheck_whose_source_and_build_record_passed() {
                 steps: vec![Timer::start().finish(
                     "shots mac.",
                     StepKind::Shots,
-                    "shots mac",
                     StepResult::Passed,
                 )],
                 base: None,
