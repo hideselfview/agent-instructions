@@ -555,6 +555,18 @@ The spec uses these words:
   ahead of it in line waits there for a thing the job uses too; or a process
   outside builds' records holds a lock the job needs. The job's record in the
   ledger carries the reasons of its latest look.
+- builds records, for each `builds cargo` run that reserves its own place, the
+  CPU time of every process cargo starts, the compiles that sccache's server
+  runs for it included, and how long cargo ran, measured on the host that ran it
+  with the meter of an app build's steps, and the token time the run's job held
+  meanwhile, which the host's token pool says (`builds_cargo_run_cores`). The
+  CPU time over the wall time is the cores the run used, and the token time over
+  the wall time the tokens it held, so the cores that a run uses beyond its
+  tokens, such as the code generation threads of each rustc that sccache's
+  server runs, show beside them. A run on another host measures cargo there and
+  passes the figures back to the run here. A run inside a step's or a job's
+  reservation records none, since that job's own figures count its cargo, and
+  neither does a run that a stop signal ended.
 - builds records why each build compiled. For each `builds cargo` run of
   `build`, `check`, `clippy`, `doc`, `rustc`, `rustdoc`, `test` or `bench` whose
   stderr passes through builds (a run whose stderr is a terminal prints its

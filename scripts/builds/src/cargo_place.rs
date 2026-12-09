@@ -669,13 +669,14 @@ pub fn of_run(command: &mut std::process::Command, run: &[(&str, String)]) {
 
 /// Removes from <command> the variables that ask something of the one `builds
 /// cargo` run they were set for: `BEFORE_VARIABLE`, the Lean runner's
-/// variable and the `ASK_VARIABLE`s of the units and the products. A `builds
-/// cargo` asked for its units or products prints what the run on the other
-/// machine reads as its own.
+/// variable, `MEASURE_VARIABLE` and the `ASK_VARIABLE`s of the units and the
+/// products. A `builds cargo` asked to measure, or asked for its units or
+/// products, prints what the run on the other machine reads as its own.
 fn without_requests(command: &mut std::process::Command) -> &mut std::process::Command {
     command
         .env_remove(BEFORE_VARIABLE)
         .env_remove(crate::lake_run::RUNNER_VARIABLE)
+        .env_remove(crate::cargo_run_cores::MEASURE_VARIABLE)
         .env_remove(crate::cargo_run_unit::ASK_VARIABLE)
         .env_remove(crate::cargo_run_product::ASK_VARIABLE)
 }
@@ -701,7 +702,8 @@ pub fn for_cargo(command: &mut std::process::Command) -> &mut std::process::Comm
 /// The words a host runs for <args>: `builds cargo` with the forwarded
 /// environment, the variables of the run's <reservation> (its host's cores
 /// and the mark of its processes, `reservations::ID_VARIABLE`),
-/// `ASK_VARIABLE`, which asks it for the units cargo compiled, and
+/// `MEASURE_VARIABLE`, which asks it for what cargo used and the tokens its
+/// job held, `ASK_VARIABLE`, which asks it for the units cargo compiled, and
 /// `BUILDS_CARGO_HOST=local`,
 /// so the host's own `builds` runs it there, joined to the host's token pool
 /// as the job <what> that started at <started_ms>
@@ -757,6 +759,7 @@ pub fn host_command(
             .iter()
             .map(|(name, value)| format!("{name}={value}")),
     );
+    forwarded.push(format!("{}=1", crate::cargo_run_cores::MEASURE_VARIABLE));
     forwarded.push(format!("{}=1", crate::cargo_run_unit::ASK_VARIABLE));
     // A build's products come back to this Mac (cargo_run_product.rs).
     if makes_products(args.words()) {
@@ -1289,9 +1292,25 @@ pub fn finish(
     };
     let (code, lock_wait) = job.run_timing_locks(watch, &bring)?;
     answered(&host, code)?;
+    let used = match watch.used() {
+        Some(Ok(used)) => Some(used),
+        Some(Err(why)) => {
+            crate::output::note(format!(
+                "builds could not read what cargo used on host {host}: {why}"
+            ));
+            None
+        }
+        None => {
+            crate::output::note(format!(
+                "host {host} printed no figures of what cargo used, so this run is not measured"
+            ));
+            None
+        }
+    };
     Ok(crate::cargo_run::Exited {
         code,
         lock_wait: Some(lock_wait),
+        used,
         units: crate::cargo_run_unit::read_from(watch, Some(&host)),
     })
 }

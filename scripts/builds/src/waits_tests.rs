@@ -115,6 +115,7 @@ fn a_store_gives_each_kind_its_own_rows_and_leaves_out_other_cargo_runs() {
         lock_wait: None,
         took: Duration::from_millis(ms),
         hook_check,
+        usage: None,
     };
     record_run(
         &path,

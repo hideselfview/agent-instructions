@@ -408,6 +408,7 @@ fn a_host_gets_the_forwarded_environment_and_runs_builds_as_local() {
             "RUSTDOCFLAGS=-D warnings",
             "RUST_BACKTRACE=1",
             "BUILDS_CORES=4",
+            "BUILDS_CARGO_MEASURE=1",
             "BUILDS_CARGO_UNITS=1",
             "builds",
             "token-pool",

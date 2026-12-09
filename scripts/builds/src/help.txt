@@ -764,6 +764,14 @@ cargo runs from the code it built then holds one token while it runs. Build
 scripts and procedural macros, which run as part of a compile, do not go
 through the runner.
 
+A `builds cargo` run that reserves its own place records the CPU time of every
+process cargo starts, the compiles that sccache's server runs for it
+included, how long cargo ran and the token time its job held meanwhile, which
+the token pool says. The CPU time beyond the token time shows the cores the
+run used outside its tokens, such as the code generation threads of each rustc
+that sccache's server runs. A run inside an app build's step records none:
+the step's figures count it.
+
 The comparison program that builds starts to compare a cached run's pictures
 again (`builds shots recheck`) runs under `builds token --` and holds one token.
 

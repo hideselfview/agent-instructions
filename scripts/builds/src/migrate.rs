@@ -91,7 +91,11 @@ const BEFORE_NO_REPORT_RECORDS_STAMP: i64 = 505_469_321;
 
 /// The stamp of the schema before builds recorded the token time of each app
 /// build step's job.
-pub(crate) const BEFORE_STEP_TOKENS_STAMP: i64 = 1_034_605_360;
+const BEFORE_STEP_TOKENS_STAMP: i64 = 1_034_605_360;
+
+/// The stamp of the schema before builds recorded what each cargo run used
+/// beside the tokens it held.
+pub(crate) const BEFORE_CARGO_RUN_CORES_STAMP: i64 = 890_415_124;
 
 /// The stamp of today's schema (`db::STAMP`). A change to the schema changes
 /// its stamp, and builds then fails to compile until the change gives it a
@@ -99,7 +103,7 @@ pub(crate) const BEFORE_STEP_TOKENS_STAMP: i64 = 1_034_605_360;
 /// change adds the move, puts that stamp in `STAMPS` under a name that says
 /// what the schema lacked, and sets this to the new schema's stamp, which the
 /// compiler's error names.
-const SCHEMA_STAMP: i64 = 890_415_124;
+const SCHEMA_STAMP: i64 = 708_881_807;
 
 // The compiler refuses a schema whose stamp is not SCHEMA_STAMP. A const
 // assert could not print the new stamp, so the check compares two array
@@ -108,7 +112,8 @@ const SCHEMA_STAMP: i64 = 890_415_124;
 const _: [(); SCHEMA_STAMP as usize] = [(); db::STAMP as usize];
 
 /// Every stamp a store can carry that `move_store` moves.
-const STAMPS: [i64; 21] = [
+const STAMPS: [i64; 22] = [
+    BEFORE_CARGO_RUN_CORES_STAMP,
     BEFORE_STEP_TOKENS_STAMP,
     BEFORE_NO_REPORT_RECORDS_STAMP,
     BEFORE_NO_JOB_GRANTS_STAMP,
@@ -241,7 +246,8 @@ pub fn move_store(path: &Path) -> Result<()> {
     }
     // Every store older than these lacks the units each build compiled, and a
     // store of the schema before them lacks only those.
-    if found != BEFORE_STEP_TOKENS_STAMP
+    if found != BEFORE_CARGO_RUN_CORES_STAMP
+        && found != BEFORE_STEP_TOKENS_STAMP
         && found != BEFORE_NO_REPORT_RECORDS_STAMP
         && found != BEFORE_NO_JOB_GRANTS_STAMP
         && found != BEFORE_NO_JOB_USAGE_STAMP
@@ -319,8 +325,13 @@ pub fn move_store(path: &Path) -> Result<()> {
          DROP TABLE IF EXISTS builds_run_usage;",
     )
     .sql()?;
-    // Every store lacks the token time of each step's job.
-    tx.execute_batch(db::APP_BUILD_STEP_TOKENS_PART).sql()?;
+    // Every older store lacks the token time of each step's job, and a store
+    // of the schema before it lacks only what each cargo run used beside its
+    // tokens.
+    if found != BEFORE_CARGO_RUN_CORES_STAMP {
+        tx.execute_batch(db::APP_BUILD_STEP_TOKENS_PART).sql()?;
+    }
+    tx.execute_batch(db::CARGO_RUN_CORES_PART).sql()?;
     tx.pragma_update(None, "user_version", db::stamp()).sql()?;
     let broken: Option<String> = tx
         .query_row("PRAGMA foreign_key_check", [], |row| row.get(0))

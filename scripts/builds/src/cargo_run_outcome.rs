@@ -56,6 +56,9 @@ struct Read {
     /// The first `compiler-artifact` message that named no manifest or
     /// files.
     unread_artifact: Option<String>,
+    /// The figures a host's `builds cargo` printed of what cargo used there
+    /// (cargo_run_cores.rs).
+    used: Option<std::result::Result<crate::cargo_run_cores::Used, String>>,
     /// The products a host's `builds cargo` printed it had made.
     hosted_products: Option<std::result::Result<crate::cargo_run_product::Products, String>>,
 }
@@ -121,6 +124,10 @@ impl Watch {
         let text = String::from_utf8_lossy(bytes);
         let text = text.trim_end_matches(['\n', '\r']);
         let mut read = self.0.lock().expect("no panic holding it");
+        if let Some(used) = crate::cargo_run_cores::Used::in_line(text) {
+            read.used = Some(used);
+            return;
+        }
         if let Some(hosted) = crate::cargo_run_unit::Units::in_line(text) {
             read.hosted_units = Some(hosted);
             return;
@@ -218,6 +225,12 @@ impl Watch {
             }
         }
         Ok(files)
+    }
+
+    /// The figures of what cargo used that a host's `builds cargo` printed:
+    /// None when it printed none, and an error when they did not read.
+    pub fn used(&self) -> Option<std::result::Result<crate::cargo_run_cores::Used, String>> {
+        self.0.lock().expect("no panic holding it").used.clone()
     }
 
     /// What a host's `builds cargo` printed of the products it made; None
@@ -391,9 +404,10 @@ impl<W: Write> Tee<W> {
 
 impl<W: Write> Write for Tee<W> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        // The units a host read, and the products it made, are for builds,
-        // not for the caller.
-        if buf.starts_with(crate::cargo_run_unit::MARKER.as_bytes())
+        // What cargo used on a host, the units the host read and the
+        // products it made are for builds, not for the caller.
+        if buf.starts_with(crate::cargo_run_cores::MARKER.as_bytes())
+            || buf.starts_with(crate::cargo_run_unit::MARKER.as_bytes())
             || buf.starts_with(crate::cargo_run_product::MARKER.as_bytes())
         {
             self.watch_bytes(buf);

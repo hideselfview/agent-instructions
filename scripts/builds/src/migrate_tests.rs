@@ -524,3 +524,22 @@ fn a_store_from_before_step_tokens_gains_their_table() {
         db::schema_rows(&db::memory()).unwrap()
     );
 }
+
+/// A store of the schema before builds recorded what each cargo run used
+/// beside the tokens it held gains its table and equals a fresh schema.
+#[test]
+fn a_store_from_before_cargo_run_cores_gains_their_table() {
+    let scratch = Scratch::new("move-cargo-run-cores");
+    let places = scratch.places();
+    let path = store_at(
+        &places.lists.join("bae"),
+        &db::schema_before_cargo_run_cores(),
+        BEFORE_CARGO_RUN_CORES_STAMP,
+    );
+    migrate_stores(&places).unwrap();
+    let conn = db::open(&path, db::Make::Never).unwrap();
+    assert_eq!(
+        db::schema_rows(&conn).unwrap(),
+        db::schema_rows(&db::memory()).unwrap()
+    );
+}

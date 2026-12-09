@@ -155,6 +155,10 @@ pub struct CargoRun {
     /// The hook check that started it, when one did: its run's start and its
     /// position.
     pub hook_check: Option<(i64, u32)>,
+    /// What cargo used on its host and the tokens its job held meanwhile,
+    /// for a run that reserved its own place and that cargo's exit, not a
+    /// signal, ended (cargo_run_cores.rs).
+    pub usage: Option<crate::cargo_run_cores::Used>,
 }
 
 /// Writes <run>, which named <crates>, ended as <outcome> says and ran on
@@ -196,6 +200,9 @@ pub fn record_run(
     let id = tx.last_insert_rowid();
     crate::cargo_run_crate::record(&tx, id, crates)?;
     crate::cargo_run_outcome::record(&tx, id, outcome)?;
+    if let Some(usage) = &run.usage {
+        crate::cargo_run_cores::record(&tx, id, usage)?;
+    }
     if let Some(tree) = tree {
         crate::cargo_run_commit::record(&tx, id, Path::new(&run.worktree), tree)?;
     }
@@ -573,7 +580,15 @@ pub fn cmd_cargo(
         .and_then(|()| run_before_here(checkout.as_ref(), &env, &variables))
         .and_then(|()| {
             let args = mutants_args(given, cores);
-            run_mutants_here(&places, checkout.as_ref(), &args, &reservation, &env)
+            let measure = usage_watch(&reservation, checkout.as_ref(), &env)?;
+            run_mutants_here(
+                &places,
+                checkout.as_ref(),
+                &args,
+                &reservation,
+                &env,
+                measure,
+            )
         })?,
         (None, Some(format)) => {
             // The reservation lasts until cargo has exited.
@@ -595,6 +610,7 @@ pub fn cmd_cargo(
                 let setup = CargoSetup::read(&places, checkout.as_ref(), args, &env)?
                     .with_runner(runner)
                     .with_reservation(&reservation, &env, offer.as_ref());
+                let measure = usage_watch(&reservation, checkout.as_ref(), &env)?;
                 run_here(
                     &places,
                     checkout.as_ref(),
@@ -602,7 +618,7 @@ pub fn cmd_cargo(
                     format,
                     args,
                     &setup,
-                    &watch,
+                    (&watch, measure),
                 )
             })?
         }
@@ -621,7 +637,11 @@ pub fn cmd_cargo(
         }
     };
     // A host's `builds cargo` that a run here started tells that run what
-    // cargo's output said of the units it compiled.
+    // cargo used there.
+    if let (Reserved::Inherited(_), Some(used)) = (&reservation, &exited.used) {
+        crate::output::answer_line_on_stderr(used.line());
+    }
+    // So does it tell what cargo's output said of the units it compiled.
     if let (Reserved::Inherited(_), Some(units)) = (&reservation, &exited.units)
         && cargo_place::text_variable(&env, crate::cargo_run_unit::ASK_VARIABLE)?.as_deref()
             == Some("1")
@@ -661,6 +681,15 @@ pub fn cmd_cargo(
                 lock_wait: exited.lock_wait,
                 took: began.elapsed(),
                 hook_check,
+                usage: match (&reservation, exited.used) {
+                    (Reserved::Held(..), Some(used))
+                        if crate::run_end::RunEnd::of_code(exited.code)
+                            != crate::run_end::RunEnd::Stopped =>
+                    {
+                        Some(used)
+                    }
+                    _ => None,
+                },
             };
             let crates = crate::cargo_run_crate::named(args);
             let outcome = watch.outcome(exited.code);
@@ -821,9 +850,92 @@ fn record_finished(
 pub struct Exited {
     pub code: i32,
     pub lock_wait: Option<Duration>,
+    /// What cargo used on its host and the tokens its job held meanwhile,
+    /// when a meter measured it.
+    pub used: Option<crate::cargo_run_cores::Used>,
     /// What cargo's verbose output said of its units, when builds read it
     /// (cargo_run_unit.rs).
     pub units: Option<crate::cargo_run_unit::Units>,
+}
+
+/// What measures the cargo a run starts: the processes of the run's
+/// reservation, and the FIFO of the job whose token time the pool says.
+#[derive(Debug)]
+struct Measure {
+    watch: crate::step_meter::Watch,
+    fifo: std::path::PathBuf,
+}
+
+impl Measure {
+    fn start(self) -> Result<crate::cargo_run_cores::Metered> {
+        crate::cargo_run_cores::Metered::start(self.watch, &self.fifo)
+    }
+}
+
+/// What measures the cargo this process runs in <checkout> for the run
+/// <reservation> holds: the processes of the run's reservation and its
+/// job's FIFO. None for a run inside a step's or a job's reservation, whose
+/// own meter counts its cargo, unless a run on this Mac started this one on
+/// a host (`MEASURE_VARIABLE`), whose processes carry the reservation the run
+/// here made. Fails when a host's run lacks that reservation, or a run here
+/// joined no pool.
+fn usage_watch(
+    reservation: &Reserved,
+    checkout: Option<&Checkout>,
+    env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+) -> Result<Option<Measure>> {
+    let Some(checkout) = checkout else {
+        return Ok(None);
+    };
+    let id = match reservation {
+        Reserved::Held(held, _) => held.id(),
+        Reserved::Inherited(_) => {
+            if cargo_place::text_variable(env, crate::cargo_run_cores::MEASURE_VARIABLE)?.as_deref()
+                != Some("1")
+            {
+                return Ok(None);
+            }
+            let Some(id) = cargo_place::text_variable(env, crate::reservations::ID_VARIABLE)?
+            else {
+                fail!(
+                    "{} is set, and {} is not: the run that started this one on a host passes both",
+                    crate::cargo_run_cores::MEASURE_VARIABLE,
+                    crate::reservations::ID_VARIABLE
+                );
+            };
+            id
+        }
+    };
+    let Some(fifo) = reservation.fifo() else {
+        fail!("the cargo run here joined no token pool, so builds cannot say what it held");
+    };
+    Ok(Some(Measure {
+        watch: crate::step_meter::Watch {
+            root: std::process::id() as i32,
+            step: crate::step_meter::StepId::new(id, &checkout.top)?,
+            simulator: None,
+            gradle: false,
+            since: crate::app_timing::now(),
+        },
+        fifo: fifo.to_path_buf(),
+    }))
+}
+
+/// What cargo used, from <metered> once cargo has exited; builds says so
+/// when it cannot tell, and the run has no figures.
+fn finished(
+    metered: Option<crate::cargo_run_cores::Metered>,
+) -> Option<crate::cargo_run_cores::Used> {
+    match metered?.finish() {
+        Ok(used) => Some(used),
+        Err(error) => {
+            crate::output::note(format!(
+                "builds could not measure what cargo used: {}",
+                error.text()
+            ));
+            None
+        }
+    }
 }
 
 /// Does <env> belong to a run that a pre-commit hook check started
@@ -1122,11 +1234,12 @@ fn run_here(
     format: &MessageFormat,
     args: &[String],
     setup: &CargoSetup,
-    watch: &crate::cargo_run_outcome::Watch,
+    (watch, measure): (&crate::cargo_run_outcome::Watch, Option<Measure>),
 ) -> Result<Exited> {
     // Held until cargo has exited and the recorder has read its last line.
     let guard = crate::units::hold_guard(places, checkout)?;
     let started = crate::clock::now_seconds();
+    let metered = measure.map(Measure::start).transpose()?;
     // SAFETY: isatty(2) reads nothing but the descriptor's kind.
     let relayed = unsafe { libc::isatty(libc::STDERR_FILENO) } == 0;
     let verbosity =
@@ -1218,6 +1331,7 @@ fn run_here(
     Ok(Exited {
         code,
         lock_wait,
+        used: finished(metered),
         units: crate::cargo_run_unit::read_from(watch, None),
     })
 }
@@ -1560,9 +1674,11 @@ fn run_mutants_here(
     args: &[String],
     reservation: &Reserved,
     env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+    measure: Option<Measure>,
 ) -> Result<Exited> {
     let setup = CargoSetup::read(places, checkout, args, env)?;
     let guard = crate::units::hold_guard(places, checkout)?;
+    let metered = measure.map(Measure::start).transpose()?;
     let settings = crate::cargo_mutants::cargo_args(
         setup
             .config
@@ -1587,6 +1703,7 @@ fn run_mutants_here(
             crate::fail::exit_code(status)
         },
         lock_wait: None,
+        used: finished(metered),
         units: None,
     })
 }
@@ -1779,6 +1896,7 @@ mod tests {
             lock_wait: None,
             took: Duration::from_secs(30),
             hook_check: None,
+            usage: None,
         };
         record_run(
             &path,
@@ -1916,6 +2034,7 @@ mod tests {
             lock_wait: None,
             took: Duration::from_secs(30),
             hook_check: None,
+            usage: None,
         };
         record_run(
             &path,
@@ -2017,6 +2136,41 @@ mod tests {
             std::fs::read_to_string(top.join("prepared.txt")).unwrap(),
             "ran\n"
         );
+    }
+
+    /// A run inside a job measures nothing, and a run that a run on this
+    /// Mac started on a host measures the reservation it carries, with the
+    /// FIFO it inherited.
+    #[test]
+    fn a_run_inside_a_job_measures_only_when_its_starter_asks() {
+        let scratch = Scratch::new("cargo-usage-watch");
+        let top = scratch.dir.join("demo");
+        repo(&top, "target 1G\n");
+        let checkout = Checkout::at(&top).unwrap().unwrap();
+        let inherited = Reserved::Inherited("/pool/jobs/7.0".into());
+        let none = |_: &str| None;
+        assert!(
+            usage_watch(&inherited, Some(&checkout), &none)
+                .unwrap()
+                .is_none()
+        );
+        let asked =
+            |name: &str| (name == crate::cargo_run_cores::MEASURE_VARIABLE).then(|| "1".into());
+        let said = usage_watch(&inherited, Some(&checkout), &asked)
+            .unwrap_err()
+            .text();
+        assert!(said.contains(crate::reservations::ID_VARIABLE), "{said}");
+        let both = |name: &str| match name {
+            crate::cargo_run_cores::MEASURE_VARIABLE => Some("1".into()),
+            crate::reservations::ID_VARIABLE => Some("7.0".into()),
+            _ => None,
+        };
+        let measure = usage_watch(&inherited, Some(&checkout), &both)
+            .unwrap()
+            .unwrap();
+        assert_eq!(measure.watch.step.reservation, "7.0");
+        assert_eq!(measure.fifo, std::path::PathBuf::from("/pool/jobs/7.0"));
+        assert!(usage_watch(&inherited, None, &asked).unwrap().is_none());
     }
 
     #[test]
