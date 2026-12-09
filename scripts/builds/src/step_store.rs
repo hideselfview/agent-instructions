@@ -347,6 +347,7 @@ fn check_deps(top: &Path, step: &str, stored: &Stored) -> Result<()> {
     let uncovered: Vec<String> = read
         .into_iter()
         .filter(|path| !stored.inputs.iter().any(|input| covers(input, path)))
+        .filter(|path| !through_a_link(top, path))
         .collect();
     if uncovered.is_empty() {
         return Ok(());
@@ -363,6 +364,17 @@ fn check_deps(top: &Path, step: &str, stored: &Stored) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// Whether <path> in <top> is under a link, such as one that links a build
+/// folder or an installed dist into the checkout: git tracks nothing there.
+fn through_a_link(top: &Path, path: &str) -> bool {
+    let mut at = top.to_path_buf();
+    let parts: Vec<&str> = path.split('/').collect();
+    parts[..parts.len().saturating_sub(1)].iter().any(|part| {
+        at.push(part);
+        at.is_symlink()
+    })
 }
 
 /// The paths of <paths> that git ignores in <top>: build products, which the

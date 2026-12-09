@@ -113,11 +113,13 @@ fn a_dependency_file_that_names_a_tracked_file_outside_the_inputs_fails_the_step
     std::fs::write(
         top.join("out/lib.d"),
         format!(
-            "{top}/out/lib: {top}/src/a.rs {top}/extra.toml \\\n {top}/out/generated.rs /elsewhere/x.rs\n",
+            "{top}/out/lib: {top}/src/a.rs {top}/extra.toml \\\n {top}/out/generated.rs {top}/dist/lib/x.h /elsewhere/x.rs\n",
             top = top.display()
         ),
     )
     .unwrap();
+    std::fs::create_dir_all(scratch.dir.join("dist-release/lib")).unwrap();
+    std::os::unix::fs::symlink(scratch.dir.join("dist-release"), top.join("dist")).unwrap();
     stored.deps = vec!["out/lib.d".into()];
     let error = run(&root, &top, "bridge", &stored, &command)
         .unwrap_err()
