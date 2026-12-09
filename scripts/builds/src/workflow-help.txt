@@ -404,9 +404,12 @@ HANDOFF, AUDITS AND FLAKY TESTS
     decisions, traps), and a fresh agent continues from it (`builds item
     handoff`). It writes the file in its scratch folder. The coordinator
     reads each agent's context in `builds agent list`, which marks each agent
-    past that size. `builds agent resume` refuses such an agent, and builds
-    deletes its scratch folder, the handoff file with it, once each of its
-    items is closed or a fresh agent has taken it over.
+    past that size. `builds agent resume` refuses such an agent. builds
+    deletes each agent's folder, the scratch folder and the handoff file with
+    it, as soon as each item of the agent is closed or taken over by a fresh
+    agent and the agent's session no longer runs: a write that closes the last
+    item deletes the folders of the ended agents it finishes, and the end of
+    the session deletes its own.
   - Read-only agents (planners, audits) read origin/main through `git show`
     and `git grep`, never a checkout.
   - A flaky test goes in the work queue placed last (`--priority last`), so

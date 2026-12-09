@@ -376,6 +376,7 @@ fn two_process_child() {
         project: "demo".into(),
         dir: PathBuf::from(dir),
         texts: crate::review::texts::scratch(),
+        folders: crate::agent_prune::Folders::none(),
     };
     let started = std::time::Instant::now();
     while !Path::new(&go).exists() {

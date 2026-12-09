@@ -1212,11 +1212,6 @@ pub fn resume(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Resu
             return Ok(());
         }
     }
-    let log = tool
-        .places
-        .agents()
-        .join(session)
-        .join(agent_launch::LOG_FILE);
     let name = agent_name(&lists.project, agent.work.role(), &agent.items);
     let arguments = agent_launch::arguments(&agent.model, &name, Session::Resume(session));
     if let Some(other) = agents.iter().find(|other| {
@@ -1240,6 +1235,9 @@ pub fn resume(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Resu
             "agent {session} would resume in {folder}, which no longer exists, because builds removes a worktree once its items land: take the agent's next item into a worktree (`builds item take N --repo R --branch B`) and resume it with --item N, or start a new agent with `builds agent run`"
         );
     }
+    // The agent's folder goes once its items close and its session ends
+    // (agent_prune.rs), so a resume of such an agent makes it again.
+    let log = make_folder(tool, session)?.log;
     let command = agent_launch::command(&tool.system, &arguments, Path::new(folder))?;
     let started = agent_launch::start(command, &message, Log::append(&log)?)?;
     let (started, number) = record_process(&store, started, &message, tool.now, |db, process| {

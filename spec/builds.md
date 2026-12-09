@@ -210,6 +210,13 @@ The spec uses these words:
   last message at once, however the agent was started.
 - builds refuses to resume an agent past 550k tokens of context: a fresh agent
   continues from its handoff file.
+- builds deletes an agent's folder (its log and scratch folder, the handoff file
+  with it) once each item of the agent is closed or taken over by a later agent
+  and Claude Code's record of running sessions no longer lists the agent's
+  session. The write that closes the last item, or that ends the session's last
+  process, deletes the folder at once, and `builds prune` deletes the folders of
+  sessions that end after their items closed. A folder of an agent with no item,
+  such as the judge, stays. `builds agent resume` makes the folder again.
 - Each project has one judge, which builds starts when findings wait and no
   judge answers, and resumes for each message.
 - A judge cannot work when builds told it of findings that wait and it has then

@@ -469,15 +469,17 @@ pub fn processes(db: &Connection, session: &str) -> Result<Vec<ProcessRow>> {
         .sql()
 }
 
-/// The sessions of <db>'s agents whose folders no one needs: each is past the
-/// handoff size, and each of its items is closed or taken over. A later agent
-/// has taken an item over once an agent of the same role, given the item
-/// after this one was, has ended a process with exit status 0 since then:
-/// until that end, it may still have the handoff file to read.
+/// The sessions of <db>'s agents that have items and whose items are all
+/// closed or taken over: their folders hold nothing any item needs. A later
+/// agent has taken an item over once an agent of the same role, given the
+/// item after this one was, has ended a process with exit status 0 since
+/// then: until that end, it may still have the handoff file to read. An agent
+/// with no item, such as a judge, is never listed.
 pub fn sessions_done_with(db: &Connection) -> Result<Vec<String>> {
     let mut statement = db
         .prepare(
-            "SELECT a.session FROM agent a WHERE a.context_tokens >= ?1 AND NOT EXISTS (\
+            "SELECT a.session FROM agent a WHERE EXISTS (\
+                 SELECT 1 FROM agent_item h WHERE h.session = a.session) AND NOT EXISTS (\
                  SELECT 1 FROM agent_item i WHERE i.session = a.session \
                  AND NOT EXISTS (SELECT 1 FROM closing c WHERE c.record_id = i.item) \
                  AND NOT EXISTS (\
@@ -489,7 +491,7 @@ pub fn sessions_done_with(db: &Connection) -> Result<Vec<String>> {
         )
         .sql()?;
     statement
-        .query_map([HANDOFF_TOKENS as i64], |row| row.get(0))
+        .query_map([], |row| row.get(0))
         .sql()?
         .collect::<rusqlite::Result<Vec<_>>>()
         .sql()

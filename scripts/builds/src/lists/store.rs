@@ -32,6 +32,9 @@ pub struct Store {
     pub dir: PathBuf,
     /// Where the project's reviews keep their texts (review/texts.rs).
     pub texts: crate::review::texts::Texts,
+    /// Where the project's agents have their folders, which a write deletes
+    /// once the agent's items are closed (agent_prune.rs).
+    pub folders: crate::agent_prune::Folders,
 }
 
 impl Store {
@@ -44,6 +47,7 @@ impl Store {
             project: project.to_string(),
             dir: places.lists.join(project),
             texts: crate::review::texts::Texts::of(places, project),
+            folders: crate::agent_prune::Folders::of(places),
         })
     }
 
@@ -179,7 +183,9 @@ impl Store {
         apply: impl FnOnce(&Connection) -> Result<T>,
     ) -> Result<T> {
         let mut conn = self.writer()?;
-        commit(&mut conn, &self.project, stamp, words, apply)
+        let result = commit(&mut conn, &self.project, stamp, words, apply)?;
+        crate::agent_prune::delete_done(&self.folders, &conn);
+        Ok(result)
     }
 
     /// The database for writing: fails when the project has no store, or
@@ -232,6 +238,9 @@ pub fn write_each<D>(
     }
     for tx in done {
         tx.commit().sql()?;
+    }
+    for (conn, (store, _)) in conns.iter().zip(&ordered) {
+        crate::agent_prune::delete_done(&store.folders, conn);
     }
     Ok(())
 }

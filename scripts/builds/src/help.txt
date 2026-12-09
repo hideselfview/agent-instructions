@@ -201,7 +201,8 @@ builds' locks and queues, the shared download caches, the shots runs and
 pictures, the review texts, the web pictures, the iOS simulators' data, and
 the folders of the agents that `builds agent run` starts. Nobody writes or
 deletes there by hand: an agent's scratch files go in the scratch folder its
-prompt names.
+prompt names, and builds deletes an agent's folder once each of the agent's
+items is closed or taken over and its session no longer runs.
 
 `builds status` lists each entry and flags anything else on the volume as
 UNKNOWN. Something UNKNOWN is either a new kind of build output that builds

@@ -96,7 +96,7 @@ fn kept(demo: &Demo, session: &str) -> bool {
 }
 
 #[test]
-fn an_agent_under_the_handoff_size_keeps_its_folder_with_every_item_closed() {
+fn an_agent_under_the_handoff_size_loses_its_folder_once_every_item_is_closed() {
     let demo = demo_with_items("prune-under");
     record(
         &demo,
@@ -107,8 +107,45 @@ fn an_agent_under_the_handoff_size_keeps_its_folder_with_every_item_closed() {
         PAST - 1,
     );
     end(&demo, "under", START + 1, 0);
+    assert!(kept(&demo, "under"), "an open item");
     close_item(&demo, 1);
-    assert!(kept(&demo, "under"));
+    assert!(!kept(&demo, "under"));
+}
+
+#[test]
+fn an_agent_with_no_item_keeps_its_folder() {
+    let demo = demo_with_items("prune-judge");
+    record(&demo, "judge", AgentRole::Judge, &[], START, 5);
+    assert!(kept(&demo, "judge"));
+}
+
+/// Closes item <item> in a store write, as a command does.
+fn close_in_write(demo: &Demo, item: u32) {
+    let stamp = crate::lists::fixtures::stamp(crate::lists::fixtures::NOON);
+    demo.store
+        .write(&stamp, "item finished", |db| {
+            close(
+                db,
+                crate::lists::Id(item),
+                How::Finished("made nothing".into()),
+                &stamp,
+            )
+        })
+        .unwrap();
+}
+
+#[test]
+fn the_write_that_closes_the_last_item_deletes_the_folder_of_an_ended_session() {
+    let demo = demo_with_items("prune-write");
+    let folder = |session: &str| demo.tool.places.agents().join(session);
+    record(&demo, "both", AgentRole::Implementing, &[1, 2], START, 5);
+    record(&demo, "first", AgentRole::Implementing, &[1], START, 5);
+    close_in_write(&demo, 1);
+    assert!(folder("both").is_dir(), "item 2 is open");
+    assert!(!folder("first").is_dir(), "its only item closed");
+    crate::testing::running_session(&demo.tool.places, "both");
+    close_in_write(&demo, 2);
+    assert!(folder("both").is_dir(), "a running session");
 }
 
 #[test]

@@ -1214,10 +1214,11 @@ fn resume_refuses_nothing_to_say_an_unknown_agent_and_an_item_that_does_not_run(
     assert!(error.contains("#3 is not running"), "{error}");
 }
 
-/// An ended agent whose items are all closed can still take a message and its
-/// area's next item, so the cleanup that setup and prune run keeps its folder.
+/// An ended agent whose items are all closed has lost its folder, and a
+/// resume runs it anyway: it makes the folder, and the end of the resumed
+/// process deletes it again.
 #[test]
-fn resume_finds_the_folder_of_a_finished_agent_after_the_shared_prune() {
+fn resume_runs_a_finished_agent_whose_folder_is_gone() {
     let (demo, session) = ended_agent("ar-pruned");
     for id in ["1", "2"] {
         item_words(
@@ -1228,14 +1229,17 @@ fn resume_finds_the_folder_of_a_finished_agent_after_the_shared_prune() {
         .unwrap();
     }
     let folder = demo.tool.places.agents().join(&session);
-    std::fs::write(folder.join("scratch/note.txt"), "kept\n").unwrap();
-    crate::prune::prune_shared(&demo.tool, crate::prune::Run::Real).unwrap();
+    assert!(!folder.exists(), "the last item's close deleted it");
     let init = init_line(TOOLS_JSON, "[]", "[]", "claude-sonnet-5-5");
     fake_claude(&demo, &[&init, RESULT], 0);
     let message = message_file(&demo, "Go on.\n");
     let (result, _) = resume_command(&demo, &["resume", &session, "--message-file", &message]);
     result.unwrap();
-    assert!(folder.join("scratch/note.txt").is_file());
+    assert!(!folder.exists(), "its end deleted the folder again");
+    assert_eq!(
+        rows(&demo, "SELECT number FROM agent_process"),
+        ["Integer(1)", "Integer(2)"]
+    );
 }
 
 /// An agent past the handoff size hands off to a fresh agent, so resume gives
