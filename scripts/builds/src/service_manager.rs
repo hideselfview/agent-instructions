@@ -105,8 +105,26 @@ impl Manager {
         }
     }
 
-    /// Stops the server's job, which the manager has loaded.
+    /// Stops the server's job, which the manager has loaded, and returns once
+    /// the manager no longer lists it: launchd's `bootstrap` of the same job
+    /// right after a `bootout` fails with an input/output error.
     pub fn stop(self, system: &System, uid: u32) -> Result<()> {
+        self.stop_job(system, uid)?;
+        let start = std::time::Instant::now();
+        while self.os == Os::Mac && self.read_job(system, uid)?.is_some() {
+            if start.elapsed() > std::time::Duration::from_secs(10) {
+                fail!(
+                    "{} still lists {} 10 seconds after builds stopped it",
+                    self.word(),
+                    self.label
+                );
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        Ok(())
+    }
+
+    fn stop_job(self, system: &System, uid: u32) -> Result<()> {
         match self.os {
             // Another install may stop the job between the caller's read of
             // it and this bootout, which then fails with "No such process":
