@@ -906,7 +906,9 @@ pub fn run(
             let Some(one) = asked.iter_mut().find(|one| one.request == request) else {
                 continue;
             };
-            let borrowed = pool.borrowed(request).unwrap_or(0);
+            let borrowed = pool
+                .borrowed(request)
+                .expect("a request the pool just granted is asked");
             if let Err(error) = one.stream.write_all(granted_answer(borrowed).as_bytes()) {
                 log(&format!("granting a request its tokens failed: {error}"))?;
                 pool.end(request);
@@ -1169,7 +1171,10 @@ fn take(
             let kept = match ask {
                 Ask::Take | Ask::Try => Ok(()),
                 Ask::Keep { .. } => {
-                    stream.write_all(granted_answer(pool.borrowed(request).unwrap_or(0)).as_bytes())
+                    let borrowed = pool
+                        .borrowed(request)
+                        .expect("a request the pool just kept is asked");
+                    stream.write_all(granted_answer(borrowed).as_bytes())
                 }
             }
             .and_then(|()| stream.set_nonblocking(true));
