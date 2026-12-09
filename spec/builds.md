@@ -544,21 +544,19 @@ The spec uses these words:
 - Live builds runs under one rule, named by the first line of the file
   `live-rule` beside the lists' folder, or by the default name when the file
   does not exist:
-  `apps-local+cargo-m1+devices-2+device-wait-63s+device-idle-630s+checkouts-mac-2+checkouts-ios-2+checkouts-android-2`.
+  `apps-local+cargo-m1+devices-1+checkouts-mac-2+checkouts-ios-2+checkouts-android-2`.
   Each operation, such as taking an app checkout, reserving a step's place or a
   simulator round, reads the file when its ask starts, and a job keeps the rule
   its ask read while it waits; an edit applies to the next ask. A word sets one
   setting: where app builds run (`apps-local`, `apps-anywhere`) and where a
-  cargo run prefers (`cargo-m1`, `cargo-anywhere`); the most simulator devices a
-  host keeps booted and its jobs use (`devices-N`), how long the device line
-  waits in total before a second boots (`device-wait-<N>s`), and how long a
-  second device idles before it shuts down (`device-idle-<N>s`); and how many
-  app checkouts a lane of a platform has (`checkouts-<platform>-N`). A file that
-  names no rule fails every job that reads it, naming the file.
-  `before-2026-12-08` names the rule builds ran under before 2026-12-08. The
-  install that took the booking of cores and memory out of builds' state took
-  the words of its settings out of the file too, and kept the file's other words
-  and lines.
+  cargo run prefers (`cargo-m1`, `cargo-anywhere`); the simulator devices each
+  host that keeps devices keeps booted, which its jobs use (`devices-N`;
+  `builds simulator devices <count>` writes it); and how many app checkouts a
+  lane of a platform has (`checkouts-<platform>-N`). A file that names no rule
+  fails every job that reads it, naming the file. `before-2026-12-08` names the
+  rule builds ran under before 2026-12-08. The install that took the booking of
+  cores and memory out of builds' state took the words of its settings out of
+  the file too, and kept the file's other words and lines.
 - A step of an app build and a `builds cargo` run of its own install the
   checkout's toolchain, run its prepare programs and put its tools in place
   before they reserve their place, so they hold no place and no core token while
@@ -575,21 +573,20 @@ The spec uses these words:
   builds is paused. A simulator or shots step uses one device, whatever the
   number of its scenes: it takes a booted device that no job holds first, then
   another device builds knows, then a new one, among the first `devices-N`; it
-  takes one that is shut down, which boots it, only while the device line lets
-  another boot (below). Two jobs never share a device, two jobs share the
-  windows only when both share them, and every job shares the Gradle daemons.
-  Each thing has its own line: the jobs that wait for one thing take it in this
-  order, then by when they began to wait: the person's own job, then the builds
-  of items placed first in the queue, then every other job. A job passes the
-  jobs ahead of it that wait for things it does not use. When a step that ran in
-  a device ends, builds ends the apps that run in the device (`simctl terminate`
-  of each) and uninstalls each app that is not Apple's (`simctl uninstall` of
-  each bundle id of `simctl listapps` that is not `com.apple.*` and has
-  `ApplicationType = User`), so an idle device holds only the simulator's own
-  processes and apps, and no data container of a test app. A step that ran to
-  its end fails, naming the device, when either fails. `builds host list` shows,
-  for each host, how many jobs run there, what holds its things and which jobs
-  wait for it.
+  takes one that is shut down, which boots it. Two jobs never share a device,
+  two jobs share the windows only when both share them, and every job shares the
+  Gradle daemons. Each thing has its own line: the jobs that wait for one thing
+  take it in this order, then by when they began to wait: the person's own job,
+  then the builds of items placed first in the queue, then every other job. A
+  job passes the jobs ahead of it that wait for things it does not use. When a
+  step that ran in a device ends, builds ends the apps that run in the device
+  (`simctl terminate` of each) and uninstalls each app that is not Apple's
+  (`simctl uninstall` of each bundle id of `simctl listapps` that is not
+  `com.apple.*` and has `ApplicationType = User`), so an idle device holds only
+  the simulator's own processes and apps, and no data container of a test app. A
+  step that ran to its end fails, naming the device, when either fails.
+  `builds host list` shows, for each host, how many jobs run there, what holds
+  its things and which jobs wait for it.
 - A host's record says whether it keeps simulator devices
   (`builds host simulators <name> keep|none`); this Mac always keeps them. A
   step in the simulator of an app checkout on a host that keeps none runs on
@@ -639,29 +636,25 @@ The spec uses these words:
   in a lane's queue will use them, on the host of the checkout it holds or,
   while it waits, on each host of a checkout it may take, and stops them once no
   build will use them and no step holds or waits for them, with no idle timer.
-- Each host that keeps simulator devices keeps one of builds' devices booted:
-  the daemon boots the lowest numbered one when it finds none booted and no run
-  leases one, and it never shuts down the last booted device for being idle. A
-  host that keeps none has the daemon shut down each device that no job holds.
-  Each host has a device line: the steps that wait for a device there, each with
-  how long it has waited. When the waits of the line add up to the rule's
-  threshold (`device-wait-<N>s`, 63 seconds under the live rule) and fewer
-  devices than the rule's maximum (`devices-N`, 2 under the live rule) are
-  booted or leased, the next step that leases a shut down device boots it, and
-  until then a step waits for a booted device. The line's total grows with each
-  step that waits, so several waiting steps boot a second device sooner than one
-  does, and a line with no step counts zero. The threshold is what a boot costs
-  the host: on this Mac a device took 20.5 seconds to become ready and burned
-  593 CPU-seconds in its first 2 minutes across 14 cores, 20.5 + 593 / 14, or 63
-  seconds, which the waiting steps must lose in total before a boot pays. The
-  daemon shuts down a device past the first that no run has leased for the
-  rule's idle time (`device-idle-<N>s`, 630 seconds under the live rule, 10
-  times the threshold), writing why to the simulator log, and shuts down no
-  device when it is the last one booted. When the daemon cannot shut one down,
-  the dashboard's top bar names the host and shows the error until a later round
-  succeeds. When it cannot read the hosts or the lanes' builds, it shuts nothing
-  down, and the top bar shows that error for every host until a later round
-  reads them.
+- builds keeps exactly the number of simulator devices booted that the person
+  sets, one unless they change it, and never boots or shuts one down on its own
+  account: no wait, idle time or load changes the number.
+  `builds simulator devices <count>` writes the count (the live rule's
+  `devices-N`) and keeps each host to it at once: it boots the devices below the
+  count that are shut down, making one that does not exist from the type of
+  another of builds' devices, and shuts down each idle device above it. A device
+  above the count that a run leases shuts down when the run ends.
+  `builds simulator devices` with no count prints the count and how many devices
+  are booted on each host that keeps devices. The daemon keeps that many booted
+  from then on in each round, and boots one that crashed or that a process
+  outside builds shut down. A host that keeps no simulator devices has a count
+  of 0: the daemon shuts down each device that no job holds. The dashboard's top
+  bar shows a figure for the simulator after the host rows, "iOS simulator",
+  with the devices booted now and the steps that wait for one now. When the
+  daemon cannot boot or shut one down, the dashboard's top bar names the host
+  and shows the error until a later round succeeds. When it cannot read the
+  hosts or the lanes' builds, it changes nothing, and the top bar shows that
+  error for every host until a later round reads them.
 - builds logs every create, boot, shutdown and delete of its simulator devices
   on each host, with what asked for it: builds, with the job and the reason, or
   another process. Another process, such as xcodebuild, which shuts a device

@@ -1195,6 +1195,13 @@ function waitFigure(w, all) {
       onkeydown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } }},
     h("div", {class: "row"}, h("span", {class: "h"}, label), h("span", {class: "v"}, waitFigureTime(f.median_wait_ms)), chart));
 }
+// The iOS simulator figure, beside the lane waits: the devices booted now and
+// the steps that wait for one now.
+function simulatorFigure(simulator) {
+  return figure("line", "Simulator devices booted now on every host that keeps them, and the steps that wait for one now. `builds simulator devices <count>` sets how many stay booted.",
+    h("div", {class: "row"}, h("span", {class: "h"}, "iOS simulator"),
+      h("span", {class: "v"}, simulator.booted + " booted · " + simulator.waiting + " waiting")));
+}
 function stepRow(s, top) {
   const width = Math.max(1, Math.round(s.total_ms / top * 75));
   return h("tr", {}, h("td", {class: "wp-kind"}, KIND_WORD[s.kind]), h("td", {}, h("span", {class: "wp-name"}, s.name)),
@@ -1293,6 +1300,7 @@ function render() {
   const hostRows = [hostFigure("local", state.load, null, rateOf("local"), state.local_memory, state.volume),
     ...state.hosts.map(host => hostFigure(host.name, host.load && {now: host.load, cores: host.cores, history: host.history}, host, rateOf(host.name), host.memory, null))];
   document.getElementById("top").replaceChildren(h("div", {class: "hosts"}, ...hostRows),
+    simulatorFigure(state.simulator),
     ...state.warm_stop_errors.map(([host, why]) => figure("bad line", why, h("div", {class: "row"}, h("span", {class: "h"}, host), h("span", {class: "v"}, "cannot stop unused devices or daemons")))),
     ...(state.compile_cache_error ? [figure("bad line", state.compile_cache_error, h("div", {class: "row"}, h("span", {class: "h"}, "cache"), h("span", {class: "v"}, "history not readable")))] : []),
     ...lanes.map(w => waitFigure(w, lanes)));

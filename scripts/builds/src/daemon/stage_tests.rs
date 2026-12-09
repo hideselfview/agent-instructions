@@ -26,6 +26,7 @@ fn state() -> Value {
         "warm_stop_errors": [],
         "coordinator_report_error": null,
         "jobs": { "pools": [], "projects": [], "errors": [] },
+        "simulator": { "booted": 1, "waiting": 0 },
         "repos": [],
     })
 }

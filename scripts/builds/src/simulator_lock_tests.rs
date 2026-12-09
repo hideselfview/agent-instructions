@@ -1,29 +1,5 @@
 use super::*;
 
-/// A run's lease marks the device's last use as it starts and as it ends,
-/// and a look leaves that mark as it was.
-#[test]
-fn a_runs_lease_marks_the_devices_last_use_and_a_look_does_not() {
-    let scratch = crate::testing::Scratch::new("simulator-idle-since");
-    let places = scratch.places();
-    let since = |places: &Places| idle_since(places, "local", "builds-1").unwrap();
-    assert_eq!(since(&places), None, "no run has leased it");
-    let take = |lease_for| {
-        try_take(&places, "local", "builds-1", "a test", lease_for)
-            .unwrap()
-            .unwrap()
-    };
-    let before = std::time::SystemTime::now();
-    let run = take(LeaseFor::Run);
-    let started = since(&places).unwrap();
-    assert!(started >= before, "the run's start marks it");
-    drop(run);
-    let ended = since(&places).unwrap();
-    assert!(ended >= started, "the run's end marks it");
-    drop(take(LeaseFor::Look));
-    assert_eq!(since(&places), Some(ended), "a look leaves the mark");
-}
-
 /// What a host answers a stop: its devices, builds-1 and builds-2 booted or
 /// not, and no daemon of builds. Records each command it ran.
 fn host(
@@ -48,8 +24,12 @@ fn host(
     }
 }
 
-fn rule() -> crate::reservations::Rule {
-    crate::reservations::Rule::named("devices-2+device-idle-600s").unwrap()
+fn host_named(name: &str) -> crate::host::Host {
+    crate::host::Host {
+        name: name.to_string(),
+        target: None,
+        cores: 4,
+    }
 }
 
 fn ledger_written(places: &Places) -> bool {
@@ -64,22 +44,24 @@ fn booted_any(ran: &[String]) -> bool {
     ran.iter().any(|script| script.contains("bootstatus"))
 }
 
-/// With one device booted and no daemon of builds running, the stop holds
-/// nothing: a hold changes the ledger, which wakes every job that waits.
+/// With the kept count of devices booted and no daemon of builds running,
+/// the stop holds nothing: a hold changes the ledger, which wakes every job
+/// that waits.
 #[test]
-fn a_stop_with_one_device_booted_holds_nothing() {
+fn a_stop_with_the_kept_devices_booted_holds_nothing() {
     let scratch = crate::testing::Scratch::new("simulator-stop-nothing");
     let places = scratch.places();
     let mut ran = Vec::new();
-    let mut run = host((false, true), &mut ran);
-    keep_devices(&places, "m1", (true, &rule()), &mut run).unwrap();
+    let mut run = host((true, false), &mut ran);
+    keep_devices(&places, &host_named("m1"), 1, &mut run).unwrap();
     stop_unused_daemons(&places, "m1", &mut run).unwrap();
     drop(run);
     assert!(!ledger_written(&places), "the stop wrote to the ledger");
     assert!(!shut_down_any(&ran) && !booted_any(&ran), "{ran:?}");
 }
 
-/// A host with none of builds' devices booted boots the first, and only it.
+/// A host with none of builds' devices booted and a count of 1 boots the
+/// first, and only it.
 #[test]
 fn a_host_with_no_device_booted_boots_the_first_one() {
     let scratch = crate::testing::Scratch::new("simulator-boot-first");
@@ -87,8 +69,8 @@ fn a_host_with_no_device_booted_boots_the_first_one() {
     let mut ran = Vec::new();
     keep_devices(
         &places,
-        "local",
-        (true, &rule()),
+        &host_named("local"),
+        1,
         &mut host((false, false), &mut ran),
     )
     .unwrap();
@@ -103,6 +85,29 @@ fn a_host_with_no_device_booted_boots_the_first_one() {
     assert!(!shut_down_any(&ran), "{ran:?}");
 }
 
+/// A higher count boots the devices below it that are shut down, at once.
+#[test]
+fn a_higher_count_boots_the_second_device() {
+    let scratch = crate::testing::Scratch::new("simulator-boot-second");
+    let places = scratch.places();
+    let mut ran = Vec::new();
+    keep_devices(
+        &places,
+        &host_named("local"),
+        2,
+        &mut host((true, false), &mut ran),
+    )
+    .unwrap();
+    assert!(
+        ran.iter().any(|script| script.contains("bootstatus 'A2'")),
+        "{ran:?}"
+    );
+    assert!(
+        !ran.iter().any(|script| script.contains("bootstatus 'A1'")),
+        "{ran:?}"
+    );
+}
+
 /// A run that leases a shut down device boots it, so the round boots none.
 #[test]
 fn a_leased_device_is_left_to_the_run_that_boots_it() {
@@ -114,25 +119,25 @@ fn a_leased_device_is_left_to_the_run_that_boots_it() {
     let mut ran = Vec::new();
     keep_devices(
         &places,
-        "local",
-        (true, &rule()),
+        &host_named("local"),
+        1,
         &mut host((false, false), &mut ran),
     )
     .unwrap();
     assert!(!booted_any(&ran), "{ran:?}");
 }
 
-/// A second device that no run has used for the idle time shuts down, and
-/// the first stays booted.
+/// A lower count shuts down the idle device above it at once, however
+/// recently a run used it, and the devices within the count stay booted.
 #[test]
-fn an_idle_second_device_shuts_down_and_the_first_stays() {
-    let scratch = crate::testing::Scratch::new("simulator-idle-shut");
+fn a_lower_count_shuts_down_the_idle_device_above_it() {
+    let scratch = crate::testing::Scratch::new("simulator-lower-count");
     let places = scratch.places();
     let mut ran = Vec::new();
     keep_devices(
         &places,
-        "local",
-        (true, &rule()),
+        &host_named("local"),
+        1,
         &mut host((true, true), &mut ran),
     )
     .unwrap();
@@ -148,54 +153,48 @@ fn an_idle_second_device_shuts_down_and_the_first_stays() {
     );
 }
 
-/// A second device that a run used within the idle time stays booted, and
-/// the stop holds nothing.
+/// A device above the count that a run leases stays booted until the run
+/// ends, however long ago the run started.
 #[test]
-fn a_recently_used_second_device_stays_booted() {
-    let scratch = crate::testing::Scratch::new("simulator-idle-recent");
+fn a_leased_device_above_the_count_stays_booted() {
+    let scratch = crate::testing::Scratch::new("simulator-lower-leased");
     let places = scratch.places();
-    for device in ["builds-1", "builds-2"] {
-        drop(
-            try_take(&places, "local", device, "a test", LeaseFor::Run)
-                .unwrap()
-                .unwrap(),
-        );
-    }
+    let _lease = try_take(&places, "local", "builds-2", "a test", LeaseFor::Run)
+        .unwrap()
+        .unwrap();
     let mut ran = Vec::new();
     keep_devices(
         &places,
-        "local",
-        (true, &rule()),
-        &mut host((true, true), &mut ran),
-    )
-    .unwrap();
-    assert!(!shut_down_any(&ran), "{ran:?}");
-    assert!(!ledger_written(&places), "the stop wrote to the ledger");
-}
-
-/// A device that a run leases stays booted, however long ago the run started.
-#[test]
-fn a_leased_second_device_stays_booted() {
-    let scratch = crate::testing::Scratch::new("simulator-idle-leased");
-    let places = scratch.places();
-    let _leases = ["builds-1", "builds-2"].map(|device| {
-        try_take(&places, "local", device, "a test", LeaseFor::Run)
-            .unwrap()
-            .unwrap()
-    });
-    let mut ran = Vec::new();
-    keep_devices(
-        &places,
-        "local",
-        (true, &rule()),
+        &host_named("local"),
+        1,
         &mut host((true, true), &mut ran),
     )
     .unwrap();
     assert!(!shut_down_any(&ran), "{ran:?}");
 }
 
-/// A host that keeps no simulator devices has each free device shut down,
-/// the last booted one too.
+/// No wait boots a device or shuts one down: with the count booted and
+/// jobs in use, a round does nothing.
+#[test]
+fn a_round_with_the_count_booted_does_nothing_however_long_runs_wait() {
+    let scratch = crate::testing::Scratch::new("simulator-no-scaling");
+    let places = scratch.places();
+    let _lease = try_take(&places, "local", "builds-1", "a test", LeaseFor::Run)
+        .unwrap()
+        .unwrap();
+    let mut ran = Vec::new();
+    keep_devices(
+        &places,
+        &host_named("local"),
+        1,
+        &mut host((true, false), &mut ran),
+    )
+    .unwrap();
+    assert!(!booted_any(&ran) && !shut_down_any(&ran), "{ran:?}");
+}
+
+/// A host that keeps no simulator devices has a count of 0: each free device
+/// shuts down, the last booted one too.
 #[test]
 fn a_host_that_keeps_no_devices_shuts_every_free_one_down() {
     let scratch = crate::testing::Scratch::new("simulator-keeps-none");
@@ -203,8 +202,8 @@ fn a_host_that_keeps_no_devices_shuts_every_free_one_down() {
     let mut ran = Vec::new();
     keep_devices(
         &places,
-        "m1",
-        (false, &rule()),
+        &host_named("m1"),
+        0,
         &mut host((true, true), &mut ran),
     )
     .unwrap();

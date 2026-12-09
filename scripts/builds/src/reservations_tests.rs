@@ -195,7 +195,7 @@ fn a_job_in_the_simulator_leases_a_booted_device_first() {
     let places = scratch.places();
     let hosts = [capacity("mac", 14)];
     saw_on(&places, "mac", &[("builds-1", false), ("builds-2", true)]);
-    let asked = in_simulator_under(&hosts, "devices-3+device-wait-0s");
+    let asked = in_simulator_under(&hosts, "devices-3");
     let first = take_at_once(&places, &asked);
     let second = take_at_once(&places, &asked);
     let third = take_at_once(&places, &asked);
@@ -212,34 +212,19 @@ fn a_job_in_the_simulator_leases_a_booted_device_first() {
     assert!(named.contains(&vec!["builds-3".to_string()]), "{named:?}");
 }
 
-/// With one device booted and in use, a second job in the simulator waits in
-/// the device line and holds nothing. Once the line's wait reaches the rule's
-/// threshold, with nothing else changing in the ledger, the job's wait ends
-/// and it leases the shut down device, which boots it.
+/// With one device booted and in use, a second job in the simulator leases
+/// the shut down second device at once, which boots it, however long jobs
+/// have waited.
 #[test]
-fn a_second_job_in_the_simulator_boots_a_second_device_after_the_line_waits() {
-    let scratch = Scratch::new("ledger-device-line");
+fn a_second_job_in_the_simulator_leases_a_shut_down_device_at_once() {
+    let scratch = Scratch::new("ledger-device-second");
     let places = scratch.places();
     let hosts = [capacity("mac", 14)];
-    const WORDS: &str = "devices-2+device-wait-1s";
-    let words = WORDS;
     saw_on(&places, "mac", &[("builds-1", true), ("builds-2", false)]);
-    let first = take_at_once(&places, &in_simulator_under(&hosts, words));
+    let first = take_at_once(&places, &in_simulator_under(&hosts, "devices-2"));
     assert_eq!(first.device(), Some("builds-1".to_string()));
-    let (waiter, started) = start_waiting(
-        &places,
-        &hosts,
-        |hosts| in_simulator_under(hosts, WORDS),
-        normal(),
-    );
-    assert!(started.try_recv().is_err(), "the line has not waited long");
-    assert_eq!(read(&places).unwrap().reserved.len(), 1);
-    started.recv().unwrap();
-    assert_eq!(
-        waiter.join().unwrap().device(),
-        Some("builds-2".to_string()),
-        "the first device is still in use"
-    );
+    let second = take_at_once(&places, &in_simulator_under(&hosts, "devices-2"));
+    assert_eq!(second.device(), Some("builds-2".to_string()));
     drop(first);
 }
 
@@ -251,14 +236,11 @@ fn a_job_in_the_simulator_waits_while_every_device_it_may_use_is_leased() {
     let scratch = Scratch::new("ledger-device-cap");
     let places = scratch.places();
     let hosts = [capacity("mac", 14)];
-    let first = take_at_once(
-        &places,
-        &in_simulator_under(&hosts, "devices-1+device-wait-0s"),
-    );
+    let first = take_at_once(&places, &in_simulator_under(&hosts, "devices-1"));
     let (waiter, started) = start_waiting(
         &places,
         &hosts,
-        |hosts| in_simulator_under(hosts, "devices-1+device-wait-0s"),
+        |hosts| in_simulator_under(hosts, "devices-1"),
         normal(),
     );
     assert!(started.try_recv().is_err(), "the second job waits");
@@ -392,7 +374,6 @@ fn a_job_ahead_keeps_off_only_a_job_that_wants_the_thing_it_waits_for() {
         &free,
         Vec::new(),
         Rule::named(Rule::DEFAULT_NAME).unwrap(),
-        0,
     );
     let windows = waiter_for(WINDOWS_ALONE);
     assert!(now.kept_by(&windows, WINDOWS_SHARED));
@@ -428,7 +409,6 @@ fn a_job_ahead_keeps_off_only_a_job_that_wants_the_thing_it_waits_for() {
         &held,
         Vec::new(),
         Rule::named(Rule::DEFAULT_NAME).unwrap(),
-        0,
     );
     let both = waiter_for(Things {
         simulator: true,
@@ -471,7 +451,7 @@ fn a_job_waits_for_the_pause_a_held_thing_a_job_ahead_or_a_lock_in_that_order() 
         ],
         waiting: Vec::new(),
     };
-    let now = HostNow::new(&host, &ledger, Vec::new(), rule, 0);
+    let now = HostNow::new(&host, &ledger, Vec::new(), rule);
     let gradle = Things {
         gradle: true,
         ..Things::default()
@@ -867,9 +847,7 @@ fn the_move_to_format_15_takes_the_bookings_words_out_of_the_live_rule() {
         Rule {
             apps_on_this_mac: true,
             cargo_off_this_mac: true,
-            devices_max: 2,
-            device_wait: std::time::Duration::from_secs(63),
-            device_idle: std::time::Duration::from_secs(630),
+            devices_max: 1,
             lane_checkouts: LaneCaps {
                 mac: 2,
                 ios: 2,
@@ -887,17 +865,17 @@ fn the_move_to_format_15_takes_the_bookings_words_out_of_the_live_rule() {
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(
         &file,
-        "apps-local+cargo-m1+devices-2+never-shut+idle-2048m+checkouts-mac-2+p70+device-wait-30s+mem-50+job-max-4g\nset by hand\n",
+        "apps-local+cargo-m1+devices-2+never-shut+idle-2048m+checkouts-mac-2+p70+mem-50+job-max-4g\nset by hand\n",
     )
     .unwrap();
     assert!(Rule::live(&places).is_err());
     drop_booking_words(&places).unwrap();
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
-        "apps-local+cargo-m1+devices-2+checkouts-mac-2+device-wait-30s\nset by hand\n"
+        "apps-local+cargo-m1+devices-2+checkouts-mac-2\nset by hand\n"
     );
     assert_eq!(
         Rule::live(&places).unwrap(),
-        Rule::named("apps-local+cargo-m1+devices-2+checkouts-mac-2+device-wait-30s").unwrap()
+        Rule::named("apps-local+cargo-m1+devices-2+checkouts-mac-2").unwrap()
     );
 }

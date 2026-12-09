@@ -1735,6 +1735,7 @@ impl Model {
         let running = super::core_jobs::running_items(&loaded)?;
         let ledger = crate::reservations::read(&self.places)?;
         let core_jobs = super::core_jobs::jobs(&ledger, &running, crate::job_claim::now_nanos());
+        let simulator = crate::simulator_devices::figure(&self.places, &ledger)?;
         let folders: std::collections::HashMap<String, String> = state
             .sample
             .iter()
@@ -1809,6 +1810,7 @@ impl Model {
             warm_stop_errors: state.warm_stop_errors,
             coordinator_report_error: state.coordinator_report_error,
             jobs,
+            simulator,
             repos,
         })
     }
@@ -2348,6 +2350,8 @@ pub struct Page {
     /// The jobs table: every job joined to a host's token pool, and the jobs
     /// that wait in the core ledger for a host, by project.
     pub jobs: super::pool_jobs::JobsPage,
+    /// The simulator devices booted and the jobs that wait for one.
+    pub simulator: crate::simulator_devices::Figure,
     pub repos: Vec<RepoPage>,
 }
 

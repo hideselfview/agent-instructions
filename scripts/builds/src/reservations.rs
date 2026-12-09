@@ -17,10 +17,9 @@
 //! thing, such as a cargo run, starts at once unless builds is paused. A job
 //! in the simulator takes the first free one of the host's first
 //! `Rule::devices_max` devices, a booted one that builds last saw
-//! (simulator_log.rs) before the others. It takes one that is shut down,
-//! which boots it, only when the host has none booted or the device line
-//! has waited long enough for another to boot (device_line.rs), and waits
-//! otherwise.
+//! (simulator_log.rs) before the others, else one that is shut down, which
+//! boots it. The devices the host keeps booted are the person's count
+//! (simulator_devices.rs): no wait boots another.
 //!
 //! A thing is a lock file on the build volume (host_lock.rs): a device's
 //! lease (simulator_lock.rs), the Gradle lock that steps hold shared and the
@@ -286,18 +285,12 @@ pub struct Rule {
     /// can take it, whichever host is warm, and to this Mac only when no
     /// other can (cargo_place.rs `choose`, `place`).
     pub cargo_off_this_mac: bool,
-    /// The most simulator devices (`builds-1` on) builds keeps booted on a
-    /// host, which its jobs in the simulator use (`HostNow::devices_to_try`).
-    /// It keeps one booted always (simulator_lock.rs `boot_first`) and boots
-    /// another only while the device line's waits total `device_wait`
-    /// (device_line.rs).
+    /// The simulator devices (`builds-1` on) builds keeps booted on each
+    /// host that keeps devices, which its jobs in the simulator use
+    /// (`HostNow::devices_to_try`). The person sets it with `builds simulator
+    /// devices`, and the builds daemon keeps that many booted
+    /// (simulator_devices.rs).
     pub devices_max: usize,
-    /// The total wait of the jobs in a host's device line at which another
-    /// device boots, when fewer than `devices_max` are booted.
-    pub device_wait: std::time::Duration,
-    /// How long no run uses a device before the builds daemon shuts it down,
-    /// unless it is the last one booted.
-    pub device_idle: std::time::Duration,
     /// The most app checkouts each lane has on this Mac (`LaneCaps`).
     pub lane_checkouts: LaneCaps,
 }
@@ -359,13 +352,6 @@ impl Rule {
         apps_on_this_mac: false,
         cargo_off_this_mac: false,
         devices_max: 1,
-        // A boot of a second device on this Mac took 20.5 s to ready and
-        // burned 593 CPU-seconds in its first 2 minutes on 14 cores: 20.5 +
-        // 593 / 14 = 63 s of the host. Waiting jobs pay that in total before
-        // another device boots, and a device then idles 10 times as long
-        // before it shuts down.
-        device_wait: std::time::Duration::from_secs(63),
-        device_idle: std::time::Duration::from_secs(630),
         // On 2026-11-16, the busiest day recorded (85 android and 101 mac
         // runs), 4 builds at once, waiting or building, covered 97% of the
         // minutes the mac lane had any and 90% of the android lane's.
@@ -379,11 +365,10 @@ impl Rule {
 
     /// The name of the rule live builds runs under when the file
     /// `Places::live_rule_file` does not exist: every app build on this Mac,
-    /// a cargo run on m1 whenever it can take it, at most 2 devices booted, a
-    /// second booting once the device line has waited 63 seconds in total and
-    /// shutting down after 630 idle seconds, and 2 app checkouts for each
-    /// lane.
-    pub const DEFAULT_NAME: &'static str = "apps-local+cargo-m1+devices-2+device-wait-63s+device-idle-630s+checkouts-mac-2+checkouts-ios-2+checkouts-android-2";
+    /// a cargo run on m1 whenever it can take it, 1 device booted, and 2 app
+    /// checkouts for each lane.
+    pub const DEFAULT_NAME: &'static str =
+        "apps-local+cargo-m1+devices-1+checkouts-mac-2+checkouts-ios-2+checkouts-android-2";
 
     /// The rule that <name> names: `BASE` with each word of the name, joined
     /// with `+`, applied in order (`change`).
@@ -410,10 +395,8 @@ impl Rule {
     /// This rule with the words of <changes>, joined with `+`, applied in
     /// order: `apps-local` and `apps-anywhere`, `cargo-m1` and
     /// `cargo-anywhere`: where app builds run and where a cargo run prefers
-    /// (`Rule`); `devices-N`: builds keeps at most N devices booted, one
-    /// always; `device-wait-Ns`: a device boots past the first once the
-    /// device line's waits total N seconds; `device-idle-Ns`: a device past
-    /// the first shuts down after no run has used it for N seconds;
+    /// (`Rule`); `devices-N`: builds keeps N devices booted on each host that
+    /// keeps devices;
     /// `checkouts-<platform>-N`: a lane of the platform (mac, ios, android or
     /// web) has at most N app checkouts; `before-2026-12-08`: the settings
     /// that the rule of 2026-12-08 changed, as `BASE` has them.
@@ -439,18 +422,6 @@ impl Rule {
                     .filter(|count| *count >= 1)
                 {
                     self.devices_max = count;
-                } else if let Some(seconds) = word
-                    .strip_prefix("device-wait-")
-                    .and_then(|rest| rest.strip_suffix('s'))
-                    .and_then(number)
-                {
-                    self.device_wait = std::time::Duration::from_secs(seconds as u64);
-                } else if let Some(seconds) = word
-                    .strip_prefix("device-idle-")
-                    .and_then(|rest| rest.strip_suffix('s'))
-                    .and_then(number)
-                {
-                    self.device_idle = std::time::Duration::from_secs(seconds as u64);
                 } else if word
                     .strip_prefix("checkouts-")
                     .and_then(|rest| rest.rsplit_once('-'))
@@ -461,7 +432,7 @@ impl Rule {
                 {
                 } else {
                     fail!(
-                        "a rule's name is words joined with +: apps-local, apps-anywhere, cargo-m1, cargo-anywhere, devices-<N>, device-wait-<N>s, device-idle-<N>s, checkouts-<mac|ios|android|web>-<N>, before-2026-12-08; not {word:?}"
+                        "a rule's name is words joined with +: apps-local, apps-anywhere, cargo-m1, cargo-anywhere, devices-<N>, checkouts-<mac|ios|android|web>-<N>, before-2026-12-08; not {word:?}"
                     )
                 }
             }
@@ -1312,9 +1283,6 @@ pub(crate) struct HostNow<'a> {
     held: Vec<&'a Held>,
     /// The devices of builds there that builds has seen, in number order.
     devices: Vec<DeviceNow>,
-    /// How many jobs wait for a simulator device there, and the total of how
-    /// long each has waited (the device line, device_line.rs).
-    device_line: (usize, std::time::Duration),
     rule: Rule,
 }
 
@@ -1334,13 +1302,7 @@ impl<'a> HostNow<'a> {
                 booted: device.booted,
             })
             .collect();
-        Ok(HostNow::new(
-            host,
-            ledger,
-            devices,
-            rule,
-            crate::job_claim::now_nanos(),
-        ))
+        Ok(HostNow::new(host, ledger, devices, rule))
     }
 
     /// What <host> has given <ledger>, with the devices of builds there, under
@@ -1350,14 +1312,7 @@ impl<'a> HostNow<'a> {
         ledger: &'a Ledger,
         devices: Vec<DeviceNow>,
         rule: Rule,
-        at: u128,
     ) -> HostNow<'a> {
-        let line: Vec<u128> = ledger
-            .waiting
-            .iter()
-            .filter(|waiter| waiter.things.simulator && waiter.hosts.contains(&host.host))
-            .map(|waiter| waiter.joined)
-            .collect();
         HostNow {
             host,
             held: ledger
@@ -1366,7 +1321,6 @@ impl<'a> HostNow<'a> {
                 .filter(|held| held.host == host.host)
                 .collect(),
             devices,
-            device_line: (line.len(), crate::device_line::total_wait(line, at)),
             rule,
         }
     }
@@ -1384,44 +1338,9 @@ impl<'a> HostNow<'a> {
             .collect()
     }
 
-    /// How many devices are booted or held there, which a job that leases
-    /// a shut down device adds one to.
-    fn devices_in_use(&self) -> usize {
-        let mut names: Vec<&str> = self
-            .devices
-            .iter()
-            .filter(|device| device.booted)
-            .map(|device| device.name.as_str())
-            .collect();
-        names.extend(self.held_devices());
-        names.sort_unstable();
-        names.dedup();
-        names.len()
-    }
-
-    /// Whether a job may lease a device that is shut down there, which boots
-    /// it (device_line.rs `another_boots`).
-    fn may_boot_a_device(&self) -> bool {
-        crate::device_line::another_boots(self.devices_in_use(), self.device_line.1, &self.rule)
-    }
-
-    /// How long until the device line there reaches the wait that boots
-    /// another device (device_line.rs `threshold_in`).
-    pub(crate) fn boot_wake(&self) -> Option<std::time::Duration> {
-        // The job that asks is in the line, though its record is not in the
-        // ledger at its first look.
-        let (waiters, line_wait) = self.device_line;
-        crate::device_line::threshold_in(
-            self.devices_in_use(),
-            (waiters.max(1), line_wait),
-            &self.rule,
-        )
-    }
-
     /// The devices a job tries there, in order, of the first
     /// `Rule::devices_max` device numbers: the booted ones that no
-    /// reservation holds; then, only where another device may boot
-    /// (`may_boot_a_device`), the other ones builds knows that none holds,
+    /// reservation holds; then the other ones builds knows that none holds,
     /// then each number that names none of them, from the lowest.
     pub(crate) fn devices_to_try(&self) -> impl Iterator<Item = String> + '_ {
         let held = self.held_devices();
@@ -1445,12 +1364,7 @@ impl<'a> HostNow<'a> {
                 !held.contains(&name.as_str())
                     && !self.devices.iter().any(|device| device.name == *name)
             });
-        let boots = if self.may_boot_a_device() {
-            usize::MAX
-        } else {
-            0
-        };
-        free(true).chain(free(false).chain(new).take(boots))
+        free(true).chain(free(false)).chain(new)
     }
 
     /// The things of <things> that a reservation holds there in a way that
@@ -1782,9 +1696,6 @@ pub fn reserve(
     loop {
         let exits: Vec<i32>;
         let unrecorded: Unrecorded;
-        // When a job in the device line waits for the line's total wait to
-        // reach what boots another device, the wait ends then.
-        let mut wake: Option<std::time::Duration> = None;
         {
             let lock = crate::flock::lock_creating(&dir.join(".lock"), libc::LOCK_EX)?;
             let ledger = read_locked(&dir, &lock)?;
@@ -1864,9 +1775,6 @@ pub fn reserve(
                             ));
                         }
                     }
-                    if request.things.simulator {
-                        wake = now.iter().filter_map(HostNow::boot_wake).min();
-                    }
                     exits = ledger.reserved.iter().map(|held| held.pid).collect();
                     unrecorded = files;
                 }
@@ -1875,8 +1783,7 @@ pub fn reserve(
         for (file, mode) in &unrecorded {
             change.watch_lock(file, *mode)?;
         }
-        let deadline = wake.map(|after| std::time::Instant::now() + after);
-        if !change.wait(&exits, ask.what, stopped, deadline)? {
+        if !change.wait(&exits, ask.what, stopped, None)? {
             return Ok(None);
         }
     }

@@ -8,8 +8,8 @@
 //! `lane_requested`). A build of a lane whose steps use the Gradle daemons
 //! will use them. A build that holds a checkout will use them on the
 //! checkout's host, and a waiting build on each host of the lane's checkouts
-//! it may take. Simulator devices have no count: how many are booted follows
-//! the jobs that wait for one (device_line.rs).
+//! it may take. Simulator devices have no demand: how many are booted is the
+//! person's count (simulator_devices.rs).
 
 use std::collections::BTreeMap;
 

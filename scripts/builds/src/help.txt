@@ -1380,10 +1380,9 @@ that uses none of them gets its place at once, unless builds is paused. Two
 jobs never share a simulator device, two jobs share the windows only when
 both share them, and every job shares the Gradle daemons. A job takes a booted
 device that no job holds first, then another device builds knows, then a new
-one (`builds-1`, `builds-2` and on), among the first N, where N is the most
-devices the live rule keeps booted (`devices-N`). It takes a device that is
-shut down, which boots it, only while the device line lets another boot
-(below), and else waits for a device in use.
+one (`builds-1`, `builds-2` and on), among the first N, where N is the number
+of devices the live rule keeps booted (`devices-N`). It takes a device that is
+shut down, which boots it, and else waits for a device in use.
 A step in the simulator of an app checkout on a host that keeps no simulator
 devices (`builds host simulators`) asks this Mac's record instead and runs
 here, in a copy of the checkout at its commit: the job worktree
@@ -1409,29 +1408,28 @@ order, then by when they began to wait: the person's own builds (run from a
 main checkout), then the builds of items placed first in the queue, then
 every other job. A job passes the jobs ahead of it that wait for things it
 does not use.
-Each host that keeps simulator devices keeps one booted, and never shuts down
-the last one booted for being idle. A second device (at most `devices-N`, 2
-under the live rule) boots when the steps that wait for a device on the host
-have waited 63 seconds in total (`device-wait-<N>s`): the line's total adds
-every waiting step's wait, so several steps boot it sooner than one, and an
-empty line counts zero. 63 seconds is what a boot cost this Mac: 20.5 seconds to
-ready and 593 CPU-seconds in its first 2 minutes on 14 cores. The builds
-daemon shuts a device past the first down once no run has leased it for 630
-seconds (`device-idle-<N>s`), writing why to the simulator log. `builds host
+builds keeps exactly N simulator devices booted on each host that keeps them,
+one unless the person changes it, and never boots or shuts one down on its own
+account: no wait or idle time changes N. `builds simulator devices <count>`
+sets N (it writes `devices-N` of the live rule) and acts at once: it boots the
+devices below the count that are shut down, and shuts down each idle device
+above it; a device above it that a run leases shuts down when the run ends.
+`builds simulator devices` alone prints N and how many devices are booted on
+each host. The builds daemon keeps N booted from then on, so it boots a device
+that crashed or that a process outside builds shut down. The dashboard shows
+the booted devices and the steps that wait for one in its top bar. `builds host
 list` shows, for each host, how many jobs run there, what holds its things,
 and which jobs wait for it.
 
 THE LIVE RULE. Live builds runs under one rule, the first line of the file
 `live-rule` beside the lists' folder, or this one when the file does not exist:
 
-  apps-local+cargo-m1+devices-2+device-wait-63s+device-idle-630s+checkouts-mac-2+checkouts-ios-2+checkouts-android-2
+  apps-local+cargo-m1+devices-1+checkouts-mac-2+checkouts-ios-2+checkouts-android-2
 
 Each word sets one setting: where app builds run (`apps-local`, or
 `apps-anywhere`), where a cargo run prefers (`cargo-m1`, or
-`cargo-anywhere`), the most simulator devices a host keeps booted and its
-jobs use (`devices-N`), the total wait of the device line that boots a second
-one (`device-wait-<N>s`), how long a second device idles before it shuts down
-(`device-idle-<N>s`), and how many app checkouts a lane of a platform has
+`cargo-anywhere`), the simulator devices a host keeps booted, which its
+jobs use (`devices-N`, set by `builds simulator devices`), and how many app checkouts a lane of a platform has
 (`checkouts-<mac|ios|android|web>-N`). `before-2026-12-08` names the rule
 builds ran under before 2026-12-08. The install that took cores and memory
 out of builds' state took their words out of the file too.

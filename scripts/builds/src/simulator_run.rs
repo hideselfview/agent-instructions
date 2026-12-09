@@ -24,6 +24,13 @@ pub fn cmd_simulator(
     system: &crate::system::System,
     args: &crate::args::Args,
 ) -> Result<()> {
+    if args
+        .positional()
+        .first()
+        .is_some_and(|word| word == "devices")
+    {
+        return crate::simulator_devices::cmd_devices(places, system, args);
+    }
     let [_run, _dashes, command, rest @ ..] = args.positional() else {
         fail!("{}", crate::command::Command::Simulator.usage_text());
     };

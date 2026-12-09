@@ -141,7 +141,10 @@ declare! {
             "builds programs hold -- <command> [<args>...]",
             "builds programs sample --reservation ID --checkout PATH",
         ];
-        Simulator => [["simulator"]], ["builds simulator run -- <command> [<args>...]"];
+        Simulator => [["simulator"]], [
+            "builds simulator run -- <command> [<args>...]",
+            "builds simulator devices [<count>]",
+        ];
         Queue => [["queue"]], [
             "builds queue <repo> [--lane <app>]",
             "builds queue <repo> top <pid>",
