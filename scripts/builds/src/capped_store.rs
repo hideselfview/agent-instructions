@@ -276,6 +276,44 @@ impl Folder {
     }
 }
 
+/// The unit <folder>, which a reader holds through its file <file>
+/// (`hold_unit`), and whose file's write time is its last use.
+pub fn held_through(folder: PathBuf, file: &str) -> Folder {
+    Folder {
+        reader_lock: Some(folder.join(file)),
+        path: folder,
+    }
+}
+
+/// The group <root> of the units <folders> as the cap sees them, each held
+/// through its file <file> (`held_through`) and named <what> in the reason
+/// its deletion gives; None when the prune's plan is lost. Fails on a unit
+/// that lacks its file, naming it as a published <unit> (`published_use`).
+pub fn group_held_through(
+    root: &Path,
+    folders: Vec<PathBuf>,
+    file: &str,
+    (unit, what): (&str, &'static str),
+) -> Result<Option<Group>> {
+    let mut kept = Vec::new();
+    for folder in folders {
+        let last_use = match published_use(root, &folder, file, unit)? {
+            Published::Used(at) => at,
+            Published::Gone => continue,
+            Published::PlanLost => return Ok(None),
+        };
+        kept.push(Kept::Folder {
+            folder: held_through(folder, file),
+            last_use: Use::At(last_use),
+            what,
+        });
+    }
+    Ok(Some(Group {
+        folder: root.to_path_buf(),
+        kept,
+    }))
+}
+
 /// What a group of a root holds, as the cap sees it.
 pub enum Kept {
     /// A unit that is one folder; <what> names it in the reason its deletion

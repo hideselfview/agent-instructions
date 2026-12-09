@@ -152,3 +152,18 @@ fn an_add_puts_its_unit_in_place_before_another_add_measures_the_store() {
     assert_eq!(added, Added::Put);
     assert_eq!(names(&root), ["u1"]);
 }
+
+#[test]
+fn a_held_unit_that_lacks_its_file_fails_the_listing() {
+    let scratch = Scratch::new("store-room-held");
+    let root = scratch.dir.join("store");
+    unit(&root, "u1", 1);
+    let held = units_held_through(vec![root.join("u1")], "f").unwrap();
+    assert_eq!(held[0].folder.reader_lock, Some(root.join("u1/f")));
+    std::fs::remove_file(root.join("u1/f")).unwrap();
+    let Err(failed) = units_held_through(vec![root.join("u1")], "f") else {
+        panic!("the listing of a unit that lacks its file passed");
+    };
+    let failed = failed.text();
+    assert!(failed.contains("lacks its f"), "{failed}");
+}

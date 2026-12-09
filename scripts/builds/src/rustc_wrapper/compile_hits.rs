@@ -68,7 +68,7 @@ use sha2::{Digest, Sha256};
 use super::clone_store;
 use super::compile_lock::Key;
 use super::roots::Roots;
-use crate::capped_store::{self, Group, Kept, Use};
+use crate::capped_store::{self, Group};
 use crate::fail;
 use crate::fail::{Context, Result};
 use crate::places::Places;
@@ -456,11 +456,8 @@ impl Compile {
             root: &self.root,
             cap_kib: CAP_KIB,
         };
-        match room.add(
-            staging,
-            || room_units(&self.root),
-            |staging| staging.place(),
-        )? {
+        let units = || crate::store_room::units_held_through(record_folders(&self.root)?, RECORD);
+        match room.add(staging, units, |staging| staging.place())? {
             crate::store_room::Added::Put => Ok(()),
             crate::store_room::Added::NoRoom { kib } => fail!(
                 "the record takes {}, and the store's {} cap has no room for it",
@@ -570,48 +567,16 @@ fn record_folders(root: &Path) -> Result<Vec<PathBuf>> {
     Ok(folders)
 }
 
-/// The record <folder>, which a hit holds through its `compile.json`.
-fn record_unit(folder: PathBuf) -> capped_store::Folder {
-    capped_store::Folder {
-        reader_lock: Some(folder.join(RECORD)),
-        path: folder,
-    }
-}
-
-/// Every record that holds its `compile.json`, which an add makes room
-/// among (store_room.rs).
-fn room_units(root: &Path) -> Result<Vec<crate::store_room::Unit>> {
-    let mut units = Vec::new();
-    for folder in record_folders(root)? {
-        if let Some(at) = capped_store::written_at(&folder.join(RECORD))? {
-            units.push(crate::store_room::Unit {
-                folder: record_unit(folder),
-                last_use: Use::At(at),
-            });
-        }
-    }
-    Ok(units)
-}
-
-/// The store as the cap sees it: one group of every record.
+/// The store as the cap sees it: one group of every record, each held
+/// through its `compile.json`.
 fn group(root: &Path) -> Result<Option<Group>> {
-    let mut kept = Vec::new();
-    for folder in record_folders(root)? {
-        let last_use = match capped_store::published_use(root, &folder, RECORD, "compile record")? {
-            capped_store::Published::Used(at) => at,
-            capped_store::Published::Gone => continue,
-            capped_store::Published::PlanLost => return Ok(None),
-        };
-        kept.push(Kept::Folder {
-            folder: record_unit(folder),
-            last_use: Use::At(last_use),
-            what: "a compile's record",
-        });
-    }
-    Ok(Some(Group {
-        folder: root.to_path_buf(),
-        kept,
-    }))
+    let folders = record_folders(root)?;
+    capped_store::group_held_through(
+        root,
+        folders,
+        RECORD,
+        ("compile record", "a compile's record"),
+    )
 }
 
 /// Deletes the least recently used records while the store is over

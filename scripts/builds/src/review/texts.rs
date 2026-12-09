@@ -15,7 +15,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::capped_store::{self, Group, Kept, Use, folders_in};
+use crate::capped_store::{self, Group, folders_in};
 use crate::fail;
 use crate::fail::{Context, Result};
 use crate::places::Places;
@@ -84,7 +84,7 @@ impl Texts {
         };
         let added = room.add(
             staging,
-            || room_units(&self.root),
+            || crate::store_room::units_held_through(run_folders(&self.root)?, USED),
             |staging| staging.place(),
         )?;
         if added != crate::store_room::Added::Put {
@@ -137,48 +137,12 @@ fn run_folders(root: &Path) -> Result<Vec<PathBuf>> {
     Ok(folders)
 }
 
-/// The run whose texts <folder> holds, which a reader holds through its
-/// `used` file.
-fn run_unit(folder: PathBuf) -> capped_store::Folder {
-    capped_store::Folder {
-        reader_lock: Some(folder.join(USED)),
-        path: folder,
-    }
-}
-
-/// Every run that holds its `used` file, which an add makes room among
-/// (store_room.rs).
-fn room_units(root: &Path) -> Result<Vec<crate::store_room::Unit>> {
-    let mut units = Vec::new();
-    for folder in run_folders(root)? {
-        if let Some(at) = capped_store::written_at(&folder.join(USED))? {
-            units.push(crate::store_room::Unit {
-                folder: run_unit(folder),
-                last_use: Use::At(at),
-            });
-        }
-    }
-    Ok(units)
-}
-
 /// The review texts as the cap sees them: one group, every project's run
-/// folders.
+/// folders, each held through its `used` file.
 fn group(places: &Places) -> Result<Option<Group>> {
     let root = root(places);
-    let mut kept = Vec::new();
-    for folder in run_folders(&root)? {
-        let last_use = match capped_store::published_use(&root, &folder, USED, "review run")? {
-            capped_store::Published::Used(at) => at,
-            capped_store::Published::Gone => continue,
-            capped_store::Published::PlanLost => return Ok(None),
-        };
-        kept.push(Kept::Folder {
-            folder: run_unit(folder),
-            last_use: Use::At(last_use),
-            what: "a run's review texts",
-        });
-    }
-    Ok(Some(Group { folder: root, kept }))
+    let folders = run_folders(&root)?;
+    capped_store::group_held_through(&root, folders, USED, ("review run", "a run's review texts"))
 }
 
 /// Deletes the oldest runs' texts that keep the folder over `CAP_KIB`
