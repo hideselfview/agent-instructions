@@ -518,9 +518,22 @@ The spec uses these words:
       crates get the tokens first, whatever the younger job's cargo has started.
       A call that compiles no crate, such as cargo's `rustc -vV`, takes no
       token. With `BUILDS_TOKENS` unset, or with no pool socket beside the job's
-      pipe, the wrapper compiles with no token. A request that the pool ends
-      without a grant, as when `builds install` starts the pool again, is made
-      again for 15 seconds.
+      pipe, the wrapper compiles with no token.
+  - A job whose pool starts again, as when `builds install` starts a pool of new
+    code, carries on and fails nothing. The old pool, which the service manager
+    stops with SIGTERM, writes the tokens it handed each joined job (in its pipe
+    or held by its processes, `builds token` among them) to
+    `.token-pool/handed.json`, and the new pool reads the file when it starts.
+    Each job joins the new pool again with its pipe and its start, keeps its
+    place in line, and the new pool counts those tokens as the job's. A compile
+    that holds a granted token tells the new pool with a `keep`, which the pool
+    grants at once and counts as the job's. A request that waited asks the new
+    pool again. A joined job joins again for as long as it runs; a job that
+    starts while no pool answers, and a request, try again for 30 seconds from
+    the moment a pool last had them, and only then fail. A pool that crashes
+    writes no file, and the tokens its jobs' processes held then are no job's in
+    the new pool until they come back. The pool binds its socket beside its path
+    and renames it onto the path, so a socket is there at every moment.
   - The pool hands out no token while macOS's memory pressure level
     (`kern.memorystatus_vm_pressure_level`) is not normal (1), and takes back
     each token that a process gives back meanwhile; a process that holds a token

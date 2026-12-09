@@ -282,6 +282,7 @@ impl Drop for Scratch {
 pub struct TokenPool {
     /// The pool's folder (`Places::token_pool`).
     pub dir: PathBuf,
+    total: u32,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     thread: Option<std::thread::JoinHandle<crate::fail::Result<()>>>,
     lines: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
@@ -291,33 +292,59 @@ impl TokenPool {
     /// A pool of <total> tokens in the folder <dir>, whose path is short
     /// (`test_dir`).
     pub fn start_at(dir: PathBuf, total: u32) -> TokenPool {
-        let jobs = crate::token_pool::jobs_dir(&dir);
-        std::fs::create_dir_all(&jobs).unwrap();
-        let listener = crate::token_pool_serve::listen(&crate::token_pool::socket(&dir)).unwrap();
-        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let thread = {
-            let (stop, lines) = (stop.clone(), lines.clone());
-            std::thread::spawn(move || {
-                crate::token_pool_serve::run(
-                    &listener,
-                    &jobs,
-                    total,
-                    &mut |line| {
-                        lines.lock().unwrap().push(line.to_string());
-                        Ok(())
-                    },
-                    &|| Ok(crate::host_memory::Pressure::Normal),
-                    &stop,
-                )
-            })
-        };
-        TokenPool {
+        std::fs::create_dir_all(crate::token_pool::jobs_dir(&dir)).unwrap();
+        let mut pool = TokenPool {
             dir,
-            stop,
-            thread: Some(thread),
-            lines,
+            total,
+            stop: Default::default(),
+            thread: None,
+            lines: Default::default(),
+        };
+        pool.start();
+        pool
+    }
+
+    /// Runs the pool's loop on a new listener in a thread of its own.
+    fn start(&mut self) {
+        let listener =
+            crate::token_pool_serve::listen(&crate::token_pool::socket(&self.dir)).unwrap();
+        self.stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (dir, total, stop, lines) = (
+            self.dir.clone(),
+            self.total,
+            self.stop.clone(),
+            self.lines.clone(),
+        );
+        self.thread = Some(std::thread::spawn(move || {
+            crate::token_pool_serve::run(
+                &listener,
+                &dir,
+                total,
+                &mut |line| {
+                    lines.lock().unwrap().push(line.to_string());
+                    Ok(())
+                },
+                &|| Ok(crate::host_memory::Pressure::Normal),
+                &stop,
+            )
+        }));
+    }
+
+    /// Stops the pool, as the service manager does, and returns once it
+    /// ended and closed every connection.
+    fn stop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Some(thread) = self.thread.take() {
+            thread.join().unwrap().unwrap();
         }
+    }
+
+    /// Stops the pool and starts a new one in the same folder, as `builds
+    /// install` starts a pool of new code: the new pool logs into the same
+    /// lines.
+    pub fn restart(&mut self) {
+        self.stop();
+        self.start();
     }
 
     /// The lines the pool logged so far.
@@ -347,10 +374,7 @@ impl TokenPool {
 
 impl Drop for TokenPool {
     fn drop(&mut self) {
-        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
-        if let Some(thread) = self.thread.take() {
-            thread.join().unwrap().unwrap();
-        }
+        self.stop();
         std::fs::remove_dir_all(&self.dir).ok();
     }
 }

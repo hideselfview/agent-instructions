@@ -253,6 +253,7 @@ mod text;
 mod token;
 mod token_pool;
 mod token_pool_job;
+mod token_pool_link;
 mod token_pool_serve;
 mod token_pool_service;
 mod token_request;

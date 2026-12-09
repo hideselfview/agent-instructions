@@ -1,5 +1,6 @@
 use super::*;
 use crate::token_pool_job::Joined;
+use std::time::Instant;
 
 /// Takes a token from the FIFO of <joined>, waiting while it is empty, as a
 /// job's process does; the token stays taken until the test writes it back.
@@ -114,16 +115,126 @@ fn a_join_reads_back_what_a_job_sent() {
     );
 }
 
-/// A take names the FIFO of its job, and reads back as it was written.
+/// A take and a keep name the FIFO of their job, and read back as they
+/// were written.
 #[test]
-fn a_take_reads_back_the_fifo_it_named() {
-    let line = take_line(Path::new("/v/.token-pool/jobs/77.0"));
+fn a_take_and_a_keep_read_back_the_fifo_they_named() {
+    let fifo = Path::new("/v/.token-pool/jobs/77.0");
     assert_eq!(
-        parse_take(&line).unwrap(),
-        PathBuf::from("/v/.token-pool/jobs/77.0")
+        parse_ask(&take_line(fifo)).unwrap(),
+        (Ask::Take, fifo.to_path_buf())
     );
-    assert!(parse_take("take 0 /f\n").is_err(), "another protocol");
-    assert!(parse_take("join 1 2 3 /f\tx\n").is_err());
+    assert_eq!(
+        parse_ask(&keep_line(fifo)).unwrap(),
+        (Ask::Keep, fifo.to_path_buf())
+    );
+    assert!(parse_ask("take 0 /f\n").is_err(), "another protocol");
+    assert!(parse_ask("join 1 2 3 /f\tx\n").is_err());
+}
+
+/// The tokens a job holds in the pool's `jobs` answer, once it holds
+/// <tokens>, which it reaches within 10 seconds or the test fails.
+fn job_holds(pool: &crate::testing::TokenPool, what: &str, tokens: u32) {
+    let socket = crate::token_pool::socket(&pool.dir);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let now = jobs(&socket).unwrap();
+        let held = now
+            .as_ref()
+            .and_then(|now| now.jobs.iter().find(|job| job.what == what))
+            .map(|job| job.tokens);
+        if held == Some(tokens) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the pool says {now:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Waits until the pool logs that the job <what> joined it again with the
+/// tokens the last pool handed it.
+fn joined_again(pool: &crate::testing::TokenPool, what: &str) {
+    pool.lines_once(|lines| {
+        lines.iter().any(|line| {
+            line.starts_with(&format!("joined: {what} "))
+                && line.contains("the last pool handed it")
+        })
+    });
+}
+
+/// Takes a token of <job> in a thread of <scope>, which sends on the
+/// returned channel once the pool grants it and then gives it back.
+fn request<'scope>(
+    scope: &'scope std::thread::Scope<'scope, '_>,
+    job: &'scope Joined,
+) -> std::sync::mpsc::Receiver<()> {
+    let (granted, waited) = std::sync::mpsc::channel();
+    scope.spawn(move || {
+        let token = crate::token_request::take(job.fifo()).unwrap().unwrap();
+        granted.send(()).unwrap();
+        drop(token);
+    });
+    waited
+}
+
+/// A job whose pool starts again carries on: it joins the new pool, which
+/// counts the token its process holds from its FIFO as the job's (the old
+/// pool's handoff), so the request that waited when the pool stopped is
+/// granted only once that token comes back; then the job ends in the new
+/// pool.
+#[test]
+fn a_job_whose_pool_starts_again_keeps_its_fifo_tokens_and_its_waiting_request() {
+    let mut pool = running("tp-again-fifo", 1);
+    let job = Joined::join(&pool.dir, 1_000, "job").unwrap();
+    let mut from_fifo = take(&job).unwrap();
+    job_holds(&pool, "job", 1);
+    std::thread::scope(|scope| {
+        let waited = request(scope, &job);
+        pool.restart();
+        joined_again(&pool, "job");
+        job_holds(&pool, "job", 1);
+        assert!(
+            waited.recv_timeout(Duration::from_millis(300)).is_err(),
+            "the request waits while the job's process holds the pool's one token"
+        );
+        std::io::Write::write_all(&mut from_fifo, b"+").unwrap();
+        waited
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the new pool grants the request once the token comes back");
+    });
+    drop(job);
+    let lines = pool.lines_once(|lines| lines.iter().any(|line| line.starts_with("ended: job")));
+    assert!(
+        lines.iter().any(
+            |line| line == "the pool stops and hands the next pool the 1 token it handed 1 job"
+        ),
+        "{lines:?}"
+    );
+}
+
+/// A compile that holds a token when its pool starts again tells the new
+/// pool, which counts the token as the job's: the job's next request waits
+/// until the compile gives it back.
+#[test]
+fn a_compile_keeps_its_token_when_its_pool_starts_again() {
+    let mut pool = running("tp-again-keep", 1);
+    let job = Joined::join(&pool.dir, 1_000, "job").unwrap();
+    let compile = crate::token_request::take(job.fifo()).unwrap().unwrap();
+    job_holds(&pool, "job", 1);
+    pool.restart();
+    joined_again(&pool, "job");
+    job_holds(&pool, "job", 1);
+    std::thread::scope(|scope| {
+        let waited = request(scope, &job);
+        assert!(
+            waited.recv_timeout(Duration::from_millis(300)).is_err(),
+            "the next request waits while the compile holds the pool's one token"
+        );
+        drop(compile);
+        waited
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the new pool grants the request once the compile gives its token back");
+    });
 }
 
 /// With one token, the token of a request goes to the job that started

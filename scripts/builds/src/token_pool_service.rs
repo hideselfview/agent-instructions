@@ -20,6 +20,13 @@ pub const LABEL: &str = "local.builds-token-pool";
 /// How long a pool that the job starts may take to answer.
 const START_LIMIT: Duration = Duration::from_secs(10);
 
+/// The longest a pool is away while `builds install` starts it again: the
+/// manager's stop of the old pool, which install waits up to 10 seconds for
+/// (`Manager::stop`), and the new pool's start, which it waits `START_LIMIT`
+/// for, with room to spare. A job or a request that reaches no pool tries
+/// again for this long (token_pool_job.rs, token_request.rs).
+pub const AWAY_LIMIT: Duration = Duration::from_secs(30);
+
 /// The pool's job under the manager of OS <os>.
 pub fn manager(os: Os) -> Manager {
     Manager { os, label: LABEL }

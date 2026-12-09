@@ -12,11 +12,23 @@
 //! the job's turn comes, or `refused <why>`, and the process keeps the
 //! connection open while it uses the token. The token is free again once the
 //! connection closes.
+//! A process that holds a token an earlier pool granted, as a compile does
+//! when the pool starts again, says so with `keep <protocol> <fifo>`
+//! (`keep_line`); the pool counts the token as the job's and answers
+//! `granted` at once.
 //! `hello` asks the pool who it is (`Hello`), which `builds install` asks
 //! before it decides whether to start the pool again. `jobs` asks for its
 //! tokens and joined jobs (`PoolNow`), which the pool answers as one line of
 //! JSON, and which the dashboard asks (`jobs`).
+//!
+//! A pool that the service manager stops (SIGTERM) writes the tokens it
+//! handed each joined job, in its FIFO or held by its processes, to the
+//! handoff file in its folder (`handoff`), and the next pool reads the file
+//! when it starts: a job that joins it again with the same FIFO and start
+//! keeps those tokens counted as its own (`Pool::adopt`). A pool that crashes writes no file, and the tokens its
+//! jobs' processes held then count as no job's until they come back.
 
+use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -45,20 +57,37 @@ pub fn take_line(fifo: &Path) -> String {
     format!("take {PROTOCOL} {}\n", fifo.display())
 }
 
-/// Reads a line `take_line` wrote, and returns the FIFO it names; fails,
-/// saying why, for any other line.
-pub fn parse_take(line: &str) -> Result<PathBuf> {
+/// What a process that holds a token an earlier pool granted tells the
+/// pool: `keep <protocol> <fifo>`, naming the FIFO of its job.
+pub fn keep_line(fifo: &Path) -> String {
+    format!("keep {PROTOCOL} {}\n", fifo.display())
+}
+
+/// Whether a process asks for a token or keeps one it holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ask {
+    Take,
+    Keep,
+}
+
+/// Reads a line `take_line` or `keep_line` wrote, and returns what it asks
+/// and the FIFO it names; fails, saying why, for any other line.
+pub fn parse_ask(line: &str) -> Result<(Ask, PathBuf)> {
     let line = line.trim_end_matches('\n');
-    let Some(rest) = line.strip_prefix("take ") else {
-        fail!("the pool takes `join`, `take`, `jobs` or `hello`, not {line:?}");
+    let (ask, rest) = if let Some(rest) = line.strip_prefix("take ") {
+        (Ask::Take, rest)
+    } else if let Some(rest) = line.strip_prefix("keep ") {
+        (Ask::Keep, rest)
+    } else {
+        fail!("the pool takes `join`, `take`, `keep`, `jobs` or `hello`, not {line:?}");
     };
     let Some((protocol, fifo)) = rest.split_once(' ') else {
-        fail!("a take is `take <protocol> <fifo>`: {line:?}");
+        fail!("a take or a keep is `<word> <protocol> <fifo>`: {line:?}");
     };
     if protocol != PROTOCOL.to_string() {
         fail!("the process speaks protocol {protocol} and this pool speaks {PROTOCOL}");
     }
-    Ok(PathBuf::from(fifo))
+    Ok((ask, PathBuf::from(fifo)))
 }
 
 /// A job's ask to join, as the pool reads it.
@@ -74,7 +103,7 @@ pub struct JoinAsk {
 pub fn parse_join(line: &str) -> Result<JoinAsk> {
     let line = line.trim_end_matches('\n');
     let Some(rest) = line.strip_prefix("join ") else {
-        fail!("the pool takes `join`, `take`, `jobs` or `hello`, not {line:?}");
+        fail!("the pool takes `join`, `take`, `keep`, `jobs` or `hello`, not {line:?}");
     };
     let Some((head, what)) = rest.split_once('\t') else {
         fail!("a join names its job after a tab: {line:?}");
@@ -250,17 +279,75 @@ pub fn serve(places: &crate::places::Places, log: &Path) -> Result<()> {
         path.display(),
         std::process::id()
     ))?;
+    for signal in STOP_SIGNALS {
+        // SAFETY: the handler only stores to an atomic.
+        unsafe { libc::signal(signal, stop_on as *const () as libc::sighandler_t) };
+    }
     run(
         &listener,
-        &jobs,
+        &places.token_pool,
         total,
         &mut |line| log.line(line),
         &crate::token_pool::pressure_now,
-        &AtomicBool::new(false),
+        &STOPPED,
     )
 }
 
-/// Listens on the socket <path>, unless a pool answers there already.
+/// The signals that stop the pool: the service manager stops it with
+/// SIGTERM.
+const STOP_SIGNALS: [libc::c_int; 3] = [libc::SIGTERM, libc::SIGINT, libc::SIGHUP];
+
+/// Whether a stop signal came (`stop_on`).
+static STOPPED: AtomicBool = AtomicBool::new(false);
+
+/// A stop signal's handler: the pool's loop ends at its next turn, which
+/// the signal starts at once, as it ends the loop's wait.
+extern "C" fn stop_on(_signal: libc::c_int) {
+    STOPPED.store(true, Ordering::SeqCst);
+}
+
+/// The file a pool that stops writes the tokens it handed its jobs to, for
+/// the next pool, in the pool's folder <dir>.
+pub fn handoff(dir: &Path) -> PathBuf {
+    dir.join("handed.json")
+}
+
+/// The tokens a pool handed one joined job, which it hands the next pool.
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct Handed {
+    fifo: PathBuf,
+    started_ms: i64,
+    tokens: u32,
+}
+
+/// Reads and deletes the handoff file of the pool folder <dir>: the tokens
+/// each job held under the last pool, by its FIFO and start. None when the
+/// last pool wrote none, as when it crashed; an error, with the file
+/// deleted, when the file does not read.
+fn take_handoff(dir: &Path) -> Result<Option<BTreeMap<(PathBuf, i64), u32>>> {
+    let file = handoff(dir);
+    let Some(text) =
+        crate::whole_file::read_if_present(&file, |path| std::fs::read_to_string(path))?
+    else {
+        return Ok(None);
+    };
+    crate::whole_file::remove_if_present(&file)?;
+    let handed: Vec<Handed> = match serde_json::from_str(&text) {
+        Ok(handed) => handed,
+        Err(error) => fail!("{} does not read: {error}", file.display()),
+    };
+    Ok(Some(
+        handed
+            .into_iter()
+            .map(|one| ((one.fifo, one.started_ms), one.tokens))
+            .collect(),
+    ))
+}
+
+/// Listens on the socket <path>, unless a pool answers there already. The
+/// socket is bound beside the path and renamed onto it, so that a client
+/// finds a socket at the path at every moment, as while the pool starts
+/// again: a compile that finds none takes no token (token_request.rs).
 pub fn listen(path: &Path) -> Result<UnixListener> {
     if let Some(running) = hello(path)? {
         fail!(
@@ -269,30 +356,46 @@ pub fn listen(path: &Path) -> Result<UnixListener> {
             path.display()
         );
     }
-    crate::whole_file::remove_if_present(path)?;
+    let staged = path.with_extension(format!("{}.sock", crate::text::staged_suffix()));
+    crate::whole_file::remove_if_present(&staged)?;
     let listener =
-        UnixListener::bind(path).context(|| format!("listening on {}", path.display()))?;
+        UnixListener::bind(&staged).context(|| format!("listening on {}", staged.display()))?;
+    std::fs::rename(&staged, path)
+        .context(|| format!("moving {} to {}", staged.display(), path.display()))?;
     listener
         .set_nonblocking(true)
         .context(|| format!("listening on {}", path.display()))?;
     Ok(listener)
 }
 
-/// Runs a pool of <total> tokens on <listener> for jobs whose FIFOs are in
-/// <jobs>, reading the memory pressure with <pressure> at each look and
-/// writing each line to <log>, until <stop> is set.
+/// Runs a pool of <total> tokens on <listener> in the pool folder <dir>,
+/// whose jobs' FIFOs are in its jobs folder, reading the memory pressure
+/// with <pressure> at each look and writing each line to <log>, until
+/// <stop> is set. It adopts the tokens of the jobs that the last pool's
+/// handoff names when they join, and writes its own handoff when it stops.
 pub fn run(
     listener: &UnixListener,
-    jobs: &Path,
+    dir: &Path,
     total: u32,
     log: &mut dyn FnMut(&str) -> Result<()>,
     pressure: &dyn Fn() -> Result<Pressure>,
     stop: &AtomicBool,
 ) -> Result<()> {
+    let jobs = &crate::token_pool::jobs_dir(dir);
     let mut pool: Pool<Fifo> = Pool::new(total);
     let mut clients: Vec<Client> = Vec::new();
     let mut asked: Vec<Asked> = Vec::new();
     let mut pressure_failed = false;
+    let mut adopted = match take_handoff(dir) {
+        Ok(handed) => handed.unwrap_or_default(),
+        Err(error) => {
+            log(&format!(
+                "the pool counts none of the tokens the last pool handed its jobs: {}",
+                error.text()
+            ))?;
+            BTreeMap::new()
+        }
+    };
     while !stop.load(Ordering::SeqCst) {
         let mut fds: Vec<libc::pollfd> = std::iter::once(listener.as_raw_fd())
             .chain(clients.iter().map(|client| client.stream.as_raw_fd()))
@@ -316,11 +419,13 @@ pub fn run(
         let now = Instant::now();
         loop {
             match listener.accept() {
-                Ok((stream, _)) => match welcome(&mut pool, &clients, stream, jobs, now, log)? {
-                    Welcomed::Job(client) => clients.push(client),
-                    Welcomed::Asked(one) => asked.push(one),
-                    Welcomed::Neither => {}
-                },
+                Ok((stream, _)) => {
+                    match welcome(&mut pool, (&clients, &mut adopted), stream, jobs, now, log)? {
+                        Welcomed::Job(client) => clients.push(client),
+                        Welcomed::Asked(one) => asked.push(one),
+                        Welcomed::Neither => {}
+                    }
+                }
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
                 Err(error) => fail!("accepting a job: {error}"),
             }
@@ -390,7 +495,29 @@ pub fn run(
             }
         }
     }
-    Ok(())
+    let handed: Vec<Handed> = clients
+        .iter()
+        .filter_map(|client| {
+            Some(Handed {
+                fifo: client.fifo.clone(),
+                started_ms: client.age.started_ms,
+                tokens: pool.handed(client.age)?,
+            })
+        })
+        .collect();
+    crate::whole_file::write(
+        &handoff(dir),
+        serde_json::to_string(&handed).expect("a handoff serializes"),
+    )?;
+    log(&format!(
+        "the pool stops and hands the next pool the {} it handed {}",
+        crate::text::counted(
+            handed.iter().map(|one| one.tokens as usize).sum(),
+            "token",
+            "tokens"
+        ),
+        crate::text::counted(handed.len(), "job", "jobs")
+    ))
 }
 
 /// Whether the job's connection <stream>, which poll found readable, has
@@ -413,12 +540,14 @@ fn closed(stream: &UnixStream) -> bool {
 
 /// Reads the first line of a new connection and answers it: a `hello`, a
 /// job's join, which the pool joins, or a process's request for a token,
-/// which the pool adds to its job's requests. A connection that says nothing
+/// which the pool adds to its job's requests, or keeps granted. A job that
+/// joins with a FIFO and start that the last pool's handoff names (in
+/// <adopted>) keeps the tokens the last pool handed it. A connection that says nothing
 /// readable within 2 seconds, or that closes before the answer, is logged and
 /// dropped.
 fn welcome(
     pool: &mut Pool<Fifo>,
-    clients: &[Client],
+    (clients, adopted): (&[Client], &mut BTreeMap<(PathBuf, i64), u32>),
     mut stream: UnixStream,
     jobs: &Path,
     now: Instant,
@@ -454,7 +583,7 @@ fn welcome(
         }
         return Ok(Welcomed::Neither);
     }
-    if line.starts_with("take ") {
+    if line.starts_with("take ") || line.starts_with("keep ") {
         return take(pool, clients, stream, &line, log);
     }
     let asked = parse_join(&line).and_then(|ask| {
@@ -480,10 +609,18 @@ fn welcome(
         }
     };
     let (age, said) = pool.join(ask.started_ms, &ask.what, fifo, now);
+    let adopts = adopted.remove(&(ask.fifo.clone(), ask.started_ms));
+    if let Some(tokens) = adopts {
+        pool.adopt(age, tokens);
+    }
     log(&format!(
-        "{said} (process {}, {})",
+        "{said} (process {}, {}){}",
         ask.pid,
-        ask.fifo.display()
+        ask.fifo.display(),
+        adopts.map_or(String::new(), |tokens| format!(
+            ", with the {} the last pool handed it",
+            crate::text::counted(tokens as usize, "token", "tokens")
+        ))
     ))?;
     let answered = stream
         .write_all(format!("joined {}\n", pool.total()).as_bytes())
@@ -504,7 +641,8 @@ fn welcome(
 
 /// Adds the request for a token that <line> makes, for the joined job whose
 /// FIFO it names, and keeps its connection <stream>. The pool answers
-/// `granted` when the request's turn comes (`run`).
+/// `granted` when the request's turn comes (`run`), or at once for a keep,
+/// whose process holds its token already.
 fn take(
     pool: &mut Pool<Fifo>,
     clients: &[Client],
@@ -512,24 +650,35 @@ fn take(
     line: &str,
     log: &mut dyn FnMut(&str) -> Result<()>,
 ) -> Result<Welcomed> {
-    let request = parse_take(line).and_then(|fifo| {
+    let request = parse_ask(line).and_then(|(ask, fifo)| {
         let Some(client) = clients.iter().find(|client| client.fifo == fifo) else {
             fail!("no job joined with the FIFO {}", fifo.display());
         };
-        match pool.ask(client.age) {
-            Some(request) => Ok(request),
+        let request = match ask {
+            Ask::Take => pool.ask(client.age),
+            Ask::Keep => pool.keep(client.age),
+        };
+        match request {
+            Some(request) => Ok((ask, request)),
             None => fail!("the job of the FIFO {} has ended", fifo.display()),
         }
     });
     match request {
-        Ok(request) => match stream.set_nonblocking(true) {
-            Ok(()) => Ok(Welcomed::Asked(Asked { stream, request })),
-            Err(error) => {
-                log(&format!("keeping a request for a token failed: {error}"))?;
-                pool.end(request);
-                Ok(Welcomed::Neither)
+        Ok((ask, request)) => {
+            let kept = match ask {
+                Ask::Take => Ok(()),
+                Ask::Keep => stream.write_all(b"granted\n"),
             }
-        },
+            .and_then(|()| stream.set_nonblocking(true));
+            match kept {
+                Ok(()) => Ok(Welcomed::Asked(Asked { stream, request })),
+                Err(error) => {
+                    log(&format!("keeping a request for a token failed: {error}"))?;
+                    pool.end(request);
+                    Ok(Welcomed::Neither)
+                }
+            }
+        }
         Err(error) => {
             let why = error.text();
             if let Err(error) = stream.write_all(format!("refused {why}\n").as_bytes()) {

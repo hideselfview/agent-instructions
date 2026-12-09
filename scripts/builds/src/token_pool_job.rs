@@ -12,34 +12,31 @@
 //!
 //! When the pool's connection closes while the job runs, as when `builds
 //! install` starts a pool of new code, a thread of the job joins the new
-//! pool with the same FIFO and start, so the job keeps its place in line.
-//! The tokens the job's processes hold then are no token of the new pool's,
-//! and run beside its tokens until they come back.
+//! pool with the same FIFO and start (token_pool_link.rs `Kept`), so the job
+//! keeps its place in line. The old pool hands the new one the tokens it
+//! handed each job (token_pool_serve.rs), so the new pool counts the
+//! tokens the job's processes hold as the job's.
 //!
 //! A job whose commands run on a host other than this Mac joins that host's
 //! pool: it runs them there under `builds token-pool join` with its start
 //! (`joined_there`, `cmd_join`).
 
-use std::io::{BufRead, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::fail;
 use crate::fail::{Context, Result};
 use crate::output::note;
+use crate::token_pool_link::{Again, Answer, Kept};
 
 /// The variable that names a job's FIFO.
 pub const VARIABLE: &str = "BUILDS_TOKENS";
 
-/// How long a job waits for its host's pool to answer before it fails: as
-/// long as a pool that `builds install` starts again takes to listen.
-const ANSWER_WITHIN: Duration = Duration::from_secs(15);
-
-/// How long a job waits between two tries to reach its host's pool.
-const TRY_EVERY: Duration = Duration::from_millis(250);
+/// How long a job tries to reach its host's pool before it fails: as long
+/// as a pool that `builds install` starts again may be away.
+const ANSWER_WITHIN: Duration = crate::token_pool_service::AWAY_LIMIT;
 
 /// The variables that give a job's commands the FIFO at <fifo>: itself, and
 /// make's jobserver for make-style tools.
@@ -81,10 +78,9 @@ pub struct Joined {
     /// The job's own descriptor of its FIFO, which keeps the tokens in it
     /// while the pool starts again.
     _own: std::fs::File,
-    ending: Arc<AtomicBool>,
-    /// The connection the keeper waits on now, which the drop shuts down.
-    connection: Arc<Mutex<UnixStream>>,
-    keeper: Option<std::thread::JoinHandle<()>>,
+    /// The job's connection to the pool, joined again whenever the pool
+    /// closes it.
+    _kept: Kept,
 }
 
 /// Each FIFO this process makes gets a number of its own.
@@ -110,29 +106,22 @@ impl Joined {
             .context(|| format!("opening {}", fifo.display()))?;
         let socket = crate::token_pool::socket(pool);
         let line = crate::token_pool_serve::join_line(started_ms, std::process::id(), &fifo, what);
-        let stream = match connect(&socket, &line, Instant::now() + ANSWER_WITHIN) {
-            Ok(stream) => stream,
+        let kept = connect(&socket, &line, Instant::now() + ANSWER_WITHIN).and_then(|stream| {
+            Kept::new(stream, socket, "this job", move |socket| {
+                try_join(socket, &line)
+            })
+        });
+        let kept = match kept {
+            Ok(kept) => kept,
             Err(error) => {
                 crate::whole_file::remove_if_present(&fifo)?;
                 return Err(error);
             }
         };
-        let connection = Arc::new(Mutex::new(
-            stream
-                .try_clone()
-                .context(|| format!("keeping {}", socket.display()))?,
-        ));
-        let ending = Arc::new(AtomicBool::new(false));
-        let keeper = {
-            let (ending, connection) = (ending.clone(), connection.clone());
-            std::thread::spawn(move || keep(stream, &socket, &line, &ending, &connection))
-        };
         Ok(Joined {
             fifo,
             _own: own,
-            ending,
-            connection,
-            keeper: Some(keeper),
+            _kept: kept,
         })
     }
 
@@ -149,23 +138,9 @@ impl Joined {
 
 impl Drop for Joined {
     fn drop(&mut self) {
-        self.ending.store(true, Ordering::SeqCst);
-        if let Err(error) = self
-            .connection
-            .lock()
-            .expect("no thread panicked holding it")
-            .shutdown(std::net::Shutdown::Both)
-            && error.kind() != std::io::ErrorKind::NotConnected
-        {
-            note(format!(
-                "builds could not close this job's connection to the token pool: {error}"
-            ));
-        }
-        if let Some(keeper) = self.keeper.take()
-            && keeper.join().is_err()
-        {
-            note("the thread that keeps this job in the token pool panicked");
-        }
+        // The fields drop after this, closing the connection; the pool,
+        // which holds the FIFO open, deletes its file too when it sees the
+        // job end, and this deletes it for a pool that never saw the job.
         if let Err(error) = crate::whole_file::remove_if_present(&self.fifo) {
             note(format!(
                 "builds could not delete this job's FIFO {}: {}",
@@ -193,45 +168,29 @@ fn make_fifo(path: &Path) -> Result<()> {
 }
 
 /// Connects to the pool at <socket> and joins with <line>, trying again
-/// while no pool listens, until <deadline>. Fails when the pool refuses.
+/// while no pool answers, until <deadline>. Fails when the pool refuses.
 fn connect(socket: &Path, line: &str, deadline: Instant) -> Result<UnixStream> {
     loop {
-        match try_join(socket, line) {
-            Ok(Some(stream)) => return Ok(stream),
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(TRY_EVERY),
-            Ok(None) => fail!(
-                "no token pool answers on {}: `builds install` on this Mac, and `builds host setup` for another host, start it",
+        match try_join(socket, line)? {
+            Again::Kept(stream) => return Ok(stream),
+            Again::NotYet(_) if Instant::now() < deadline => {
+                std::thread::sleep(crate::token_pool_link::TRY_EVERY)
+            }
+            Again::NotYet(why) => fail!(
+                "no token pool answers on {} ({why}): `builds install` on this Mac, and `builds host setup` for another host, start it",
                 socket.display()
             ),
-            Err(error) => return Err(error),
         }
     }
 }
 
-/// Joins the pool at <socket> with <line>; None when no pool listens there.
-fn try_join(socket: &Path, line: &str) -> Result<Option<UnixStream>> {
-    let mut stream = match UnixStream::connect(socket) {
-        Ok(stream) => stream,
-        Err(error)
-            if matches!(
-                error.kind(),
-                std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
-            ) =>
-        {
-            return Ok(None);
-        }
-        Err(error) => fail!(
-            "connecting to the token pool at {}: {error}",
-            socket.display()
-        ),
+/// Joins the pool at <socket> with <line>; `NotYet` when no pool answers
+/// there, as while the pool starts again. Fails when the pool refuses.
+fn try_join(socket: &Path, line: &str) -> Result<Again> {
+    let (stream, answer) = match crate::token_pool_link::ask(socket, line, Some(ANSWER_WITHIN))? {
+        Answer::Answered(stream, answer) => (stream, answer),
+        Answer::Unreached(why) | Answer::Ended(why) => return Ok(Again::NotYet(why)),
     };
-    let what = || format!("joining the token pool at {}", socket.display());
-    stream.set_read_timeout(Some(ANSWER_WITHIN)).context(what)?;
-    stream.write_all(line.as_bytes()).context(what)?;
-    let mut answer = String::new();
-    std::io::BufReader::new(&stream)
-        .read_line(&mut answer)
-        .context(what)?;
     if let Some(why) = answer.strip_prefix("refused ") {
         fail!(
             "the token pool at {} refused this job: {}",
@@ -241,66 +200,11 @@ fn try_join(socket: &Path, line: &str) -> Result<Option<UnixStream>> {
     }
     if !answer.starts_with("joined ") {
         fail!(
-            "the token pool at {} answered {:?} to a join",
-            socket.display(),
-            answer.trim()
+            "the token pool at {} answered {answer:?} to a join",
+            socket.display()
         );
     }
-    stream.set_read_timeout(None).context(what)?;
-    Ok(Some(stream))
-}
-
-/// Waits on the job's connection <stream> until it closes, and joins the
-/// pool again with <line> each time the pool closes it, until <ending>.
-fn keep(
-    mut stream: UnixStream,
-    socket: &Path,
-    line: &str,
-    ending: &AtomicBool,
-    connection: &Mutex<UnixStream>,
-) {
-    loop {
-        let mut buffer = [0u8; 64];
-        // The pool sends nothing after the join: the read returns at the
-        // connection's end, or when the job's drop shuts it down.
-        while matches!(std::io::Read::read(&mut stream, &mut buffer), Ok(got) if got > 0) {}
-        if ending.load(Ordering::SeqCst) {
-            return;
-        }
-        note(format!(
-            "the token pool at {} closed this job's connection; builds joins it again",
-            socket.display()
-        ));
-        stream = loop {
-            if ending.load(Ordering::SeqCst) {
-                return;
-            }
-            match try_join(socket, line) {
-                Ok(Some(stream)) => break stream,
-                Ok(None) => std::thread::sleep(TRY_EVERY),
-                Err(error) => {
-                    note(format!(
-                        "builds could not join this job to the token pool again: {}",
-                        error.text()
-                    ));
-                    std::thread::sleep(TRY_EVERY);
-                }
-            }
-        };
-        match stream.try_clone() {
-            Ok(clone) => {
-                *connection.lock().expect("no thread panicked holding it") = clone;
-            }
-            Err(error) => note(format!(
-                "builds cannot close this job's new connection to the token pool when it ends: {error}"
-            )),
-        }
-        // A drop that shut the old connection down while the join ran
-        // finds this one open: shut it down for it.
-        if ending.load(Ordering::SeqCst) {
-            return;
-        }
-    }
+    Ok(Again::Kept(stream))
 }
 
 /// Where a job's commands take their tokens from: a FIFO this process joined

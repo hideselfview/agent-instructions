@@ -653,6 +653,13 @@ until it ends. On Linux the pool reads the level from the memory available, as
 builds' host probe does. When a job's builds process ends, however it ends, the
 pool counts every token it handed the job as free again.
 
+A job whose pool starts again carries on: it joins the new pool with its pipe
+and its start and keeps its place in line, a compile that holds a token tells
+the new pool that it holds it, and a request that waited asks the new pool
+again. The old pool hands the new one the tokens it handed each job, so the
+new pool counts the tokens the job's processes hold as the job's. A job that
+starts, or a request, fails only when no pool takes it for 30 seconds.
+
 The pool writes ~/Library/Logs/builds-token-pool.log (~/.cache/builds-token-pool.log
 on Linux): a line for each job that joins and each that ends, with the tokens
 its processes held on average, also while an older job was joined, the most

@@ -543,6 +543,38 @@ impl<P: Pipe> Pool<P> {
         Some(request)
     }
 
+    /// Adds a request of the job at <age> that holds a token already, one
+    /// an earlier pool granted (token_request.rs): granted at once, even when
+    /// no token is free, since its compile runs on it. None when no such job
+    /// is joined.
+    pub fn keep(&mut self, age: Age) -> Option<Request> {
+        let job = self.jobs.get_mut(&age)?;
+        self.requested += 1;
+        let request = Request {
+            job: age,
+            id: self.requested,
+        };
+        job.granted.insert(request);
+        Some(request)
+    }
+
+    /// Counts <tokens> that an earlier pool handed the job at <age>, in its
+    /// FIFO or held by its processes, as handed by this pool: those in the
+    /// FIFO come back at the next look, and the others when the processes
+    /// give them back.
+    pub fn adopt(&mut self, age: Age, tokens: u32) {
+        if let Some(job) = self.jobs.get_mut(&age) {
+            job.handed += tokens;
+        }
+    }
+
+    /// The tokens this pool handed the job at <age> and has not taken back,
+    /// in its FIFO or held by its processes, not counting its granted
+    /// requests: what a later pool adopts (`adopt`).
+    pub fn handed(&self, age: Age) -> Option<u32> {
+        self.jobs.get(&age).map(|job| job.handed)
+    }
+
     /// Ends <request>: its token, when it was granted one, is free again.
     /// A request of a job that has left is ended already.
     pub fn end(&mut self, request: Request) {
