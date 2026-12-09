@@ -3,7 +3,7 @@
 //! `--remap-path-prefix=<folder>=.` for the folder cargo runs rustc in, and
 //! for a crate whose build script wrote files into its OUT_DIR
 //! `--remap-path-prefix=<OUT_DIR>=/OUT_DIR` after it. It sets
-//! `SCCACHE_BASEDIRS` to that folder for the compile.
+//! `SCCACHE_BASEDIRS` to that folder and the cargo home for the compile.
 //!
 //! cargo runs rustc for a workspace crate in the checkout's top folder, so
 //! the paths rustc records in what it writes (debug information's source
@@ -18,7 +18,8 @@
 //!
 //! The added arguments and rustc's own (`--out-dir`, the source path, `-L`)
 //! name the checkout, and sccache hashes its arguments. `SCCACHE_BASEDIRS`
-//! has sccache strip the folder from the arguments, the working folder and
+//! has sccache strip the folder, and the cargo home that holds the registry
+//! sources (the Macs' home folders differ), from the arguments, the working folder and
 //! the `CARGO_*` and `env!` variables before it hashes them, so a crate built
 //! in one checkout hits the cache in every other. The remap cannot rewrite a
 //! path a crate compiles in as text, such as `env!("CARGO_MANIFEST_DIR")`,
@@ -116,6 +117,26 @@ const BASEDIRS: &str = "SCCACHE_BASEDIRS";
 /// checkout's path, so it must not come from another checkout's compile.
 const VERBATIM: &str = "SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS";
 
+/// The folders sccache strips from a compile's paths before it hashes them:
+/// <folder>, the checkout, and <cargo_home>, which holds the registry sources
+/// of the crates the checkout depends on. The Macs' home folders differ, so
+/// without <cargo_home> a registry crate's source path would give each Mac its
+/// own cache key, and the shared cache (shared_cache.rs) would never hit
+/// across them. The folders are joined with `:`, as sccache reads them.
+fn basedirs(folder: &Path, cargo_home: Option<&Path>) -> OsString {
+    let mut dirs = folder.as_os_str().to_os_string();
+    if let Some(cargo_home) = cargo_home {
+        dirs.push(":");
+        dirs.push(cargo_home);
+    }
+    dirs
+}
+
+/// This process's cargo home, when builds can tell it.
+fn cargo_home() -> Option<PathBuf> {
+    Some(crate::places::Places::from_env().ok()?.cargo_home)
+}
+
 /// The files a compile of rustc's arguments <args> writes in its `--out-dir`:
 /// those named for its `--crate-name` and `-C extra-filename`, as `lib<name>
 /// <extra>.rlib`, `<name><extra>` or `<name><extra>.d`. None when <args> name
@@ -184,7 +205,7 @@ fn compile(
         .args(args)
         .arg(folder_arg(folder))
         .args(added)
-        .env(BASEDIRS, folder)
+        .env(BASEDIRS, basedirs(folder, cargo_home().as_deref()))
         .env(VERBATIM, "CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH")
         .status();
     let status = match status {
@@ -277,6 +298,15 @@ mod tests {
     use super::*;
     use crate::capped_store;
     use crate::testing::Scratch;
+
+    #[test]
+    fn sccache_strips_the_checkout_and_the_cargo_home() {
+        assert_eq!(
+            basedirs(Path::new("/v/co"), Some(Path::new("/Users/a/.cargo"))),
+            OsString::from("/v/co:/Users/a/.cargo")
+        );
+        assert_eq!(basedirs(Path::new("/v/co"), None), OsString::from("/v/co"));
+    }
 
     #[test]
     fn only_an_out_dir_with_files_gets_the_remap() {
