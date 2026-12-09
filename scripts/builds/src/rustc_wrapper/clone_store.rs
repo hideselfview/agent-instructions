@@ -1,6 +1,7 @@
-//! The store that lets the files `builds-rustc` writes share disk blocks.
-//! After a compile succeeds, `share` takes each output file of the compile
-//! that is large enough and hashes it. When the store has a file with that
+//! The store that lets the files `builds-rustc` writes, and the files an app
+//! step writes in its checkout's build folders (step_clones.rs), share disk
+//! blocks. After a compile succeeds, `share` takes each output file of the
+//! compile that is large enough and hashes it. When the store has a file with that
 //! hash, `share` replaces the output with a clone of the stored file, and
 //! otherwise it clones the output into the store. A clone shares its blocks
 //! with the file it came from, so byte-identical outputs of different
@@ -41,7 +42,7 @@ pub const CAP_KIB: u64 = 16 * 1024 * 1024;
 
 /// A file smaller than this is not shared: it saves too little to be worth
 /// hashing and storing.
-const MIN_BYTES: u64 = 64 * 1024;
+pub const MIN_BYTES: u64 = 64 * 1024;
 
 /// The store's folder on the volume of <places>.
 pub fn root(places: &Places) -> PathBuf {

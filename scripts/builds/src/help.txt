@@ -1627,6 +1627,12 @@ DerivedData, the shots runs and pictures, the review texts and the web
 pictures each have a cap as well. A command that needs a deleted review
 text (`builds review audit`, `propose`) says so and goes on.
 
+Files of the same bytes share disk blocks through the clone store
+(caches/clones): each rustc output of at least 64 KiB when its compile ends,
+and each file of at least 64 KiB that an app step wrote in its checkout's
+build folders when the step ends, except a file that a process holds open.
+The step prints how many files became clones.
+
 An app checkout that a build used in the last 24 hours stays whatever the
 volume's free space: a removed checkout starts cold, with no cargo target
 folder, no Xcode tree and no Gradle output. When only such checkouts are left

@@ -262,7 +262,8 @@ pub fn remove_others(home: &Path, also: &[String]) -> Result<()> {
 /// way, with Xcode's settings for <system>'s Xcode. For a step of a job, whose
 /// environment names its reservation, this process measures what the step
 /// uses while it runs and prints the figures once the command ends
-/// (step_meter.rs).
+/// (step_meter.rs). Once the command ends, the files the step wrote in its
+/// checkout's build folders go through the clone store (step_clones.rs).
 pub fn cmd_programs(
     places: &crate::places::Places,
     system: &crate::system::System,
@@ -293,6 +294,7 @@ pub fn cmd_programs(
     // fails the hold while no command of the step runs.
     let meter = watch.map(crate::step_meter::start).transpose()?;
     crate::output::finish();
+    let started = std::time::SystemTime::now();
     let mut child = std::process::Command::new(&command[0])
         .args(&command[1..])
         .env("PATH", path)
@@ -311,6 +313,19 @@ pub fn cmd_programs(
             error.text()
         )),
         None => {}
+    }
+    // A step's build files stay as written when sharing them fails, and the
+    // step keeps its own status.
+    match crate::step_clones::share(places, &here, started) {
+        Ok(summary) => {
+            if let Some(line) = summary.line() {
+                crate::output::note(line);
+            }
+        }
+        Err(error) => crate::output::note(format!(
+            "builds could not share the step's build files through the clone store: {}",
+            error.text()
+        )),
     }
     std::process::exit(crate::fail::exit_code(status))
 }

@@ -273,6 +273,18 @@ The spec uses these words:
   prints one line why. The prune keeps the store under 16 GiB and deletes the
   stored files least recently used first, which stops future sharing and frees
   no blocks a clone still uses.
+- Files that an app step writes in its checkout's build folders share disk
+  blocks through the same store. Xcode writes each compile its cache answers as
+  a new file, SwiftPM unpacks each package's binary artifacts into every
+  checkout, and Gradle unpacks each task its build cache answers, so each
+  checkout's folders would otherwise take their full size. When a step that
+  `builds programs hold` runs ends, builds hashes each file of at least 64 KiB
+  in a folder of the checkout's `.build-dirs` whose status changed after the
+  step started, and replaces it with a clone of the stored file of the same
+  bytes, keeping its modification time, or clones it into the store. Xcode and
+  Gradle then find the file unchanged. A file that a process holds open, such as
+  a Gradle daemon's cache, stays as written. The step's status stays its
+  command's, and when the sharing fails the step prints one line why.
 - Only `cargo test`, `clippy`, `check` and `doc`, `cargo nextest run` and
   `list`, and `cargo mutants` may go to a host: every other subcommand, such as
   `build`, `run`, `bench`, `rustc` or `install`, stays on this Mac. Such a run's
