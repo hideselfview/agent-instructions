@@ -18,6 +18,7 @@ fn read(host: &str, missing: Vec<Setting>) -> HostInstalled {
                 },
             }),
             sccache_cap: true,
+            unstartable_services: Vec::new(),
             sccache: None,
         }),
     }

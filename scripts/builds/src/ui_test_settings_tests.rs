@@ -255,6 +255,7 @@ fn installed(name: &str, ui_tests: UiTestSettings) -> HostInstalled {
             builds: Some("ab12".to_string()),
             mac: Some(crate::host_installed::MacInstalled { ui_tests }),
             sccache_cap: true,
+            unstartable_services: Vec::new(),
             sccache: None,
         }),
     }

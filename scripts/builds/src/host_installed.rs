@@ -31,6 +31,10 @@ pub struct Installed {
     /// (`install::sccache_cap_kib`), which `install::run_sccache_server`
     /// writes and the server reads when it starts.
     pub sccache_cap: bool,
+    /// The labels of the host's builds services that launchd loaded and
+    /// cannot start (`UNSTARTABLE_SCRIPT`); always empty on a host under
+    /// systemd, which keeps no code requirement for a service's program.
+    pub unstartable_services: Vec<String>,
     /// The server on the shared port, when one listens.
     pub(crate) sccache: Option<ListeningSccache>,
 }
@@ -84,6 +88,7 @@ case "$os" in
 Darwin)
   {mac_files}
 {ui_tests}
+{unstartable}
   ;;
 *)
   {linux_files}
@@ -99,8 +104,35 @@ esac"#,
         linux_files = files(Os::Linux),
         listener = crate::sccache::listener_script(),
         ui_tests = crate::ui_test_settings::SCRIPT,
+        unstartable = unstartable_script(),
         mac_job = Manager::sccache(Os::Mac).job_script(),
         linux_job = Manager::sccache(Os::Linux).job_script(),
+    )
+}
+
+/// What `installed_script` prints before the label of each builds service
+/// that launchd loaded and cannot start: its last exit code is 78
+/// (EX_CONFIG, which launchd gives a job whose stored code requirement for
+/// its program is stale, "Unable to get updated LWCR") or its state is
+/// `spawn failed`.
+const UNSTARTABLE_PREFIX: &str = "service_unstartable=";
+
+/// The part of `installed_script` for a Mac: one `UNSTARTABLE_PREFIX` line
+/// for each builds service that launchd cannot start.
+fn unstartable_script() -> String {
+    let labels = [
+        crate::cleanup_service::LABEL,
+        crate::token_pool_service::LABEL,
+    ]
+    .join(" ");
+    format!(
+        r#"for label in {labels}; do
+  if job=$(launchctl print "gui/$(id -u)/$label" 2>/dev/null); then
+    case "$job" in
+    *"last exit code = 78"*|*"state = spawn failed"*) echo "{UNSTARTABLE_PREFIX}$label" ;;
+    esac
+  fi
+done"#
     )
 }
 
@@ -150,10 +182,16 @@ fn parse_installed(text: &str) -> Result<Installed> {
         ),
         _ => fail!("the host's answer has no job line: {text:?}"),
     };
+    let unstartable_services = text
+        .lines()
+        .filter_map(|line| line.strip_prefix(UNSTARTABLE_PREFIX))
+        .map(str::to_string)
+        .collect();
     Ok(Installed {
         builds,
         mac,
         sccache_cap,
+        unstartable_services,
         sccache: listener.map(|pid| ListeningSccache {
             pid,
             served: job_file && crate::sccache::job_serves(job.as_ref(), Some(pid)),
@@ -209,7 +247,8 @@ pub fn read_all_installed(places: &Places, ssh: &Ssh, hosts: &[Host]) -> Vec<Hos
 /// The "needs action" lines for <reads>: each host whose builds is not this
 /// Mac's, each host, this Mac included, whose sccache server its service
 /// manager does not
-/// run or whose sccache config does not hold builds' cap, and each host that
+/// run or whose sccache config does not hold builds' cap, each Mac whose
+/// launchd cannot start a builds service, and each host that
 /// builds could not ask, with what went wrong.
 pub fn installed_findings(home: &Path, reads: &[HostInstalled]) -> Vec<crate::health::Advice> {
     let local = reads.iter().find(|read| read.host == LOCAL);
@@ -257,6 +296,14 @@ pub fn installed_findings(home: &Path, reads: &[HostInstalled]) -> Vec<crate::he
             if let Some(text) = text {
                 out.push(crate::health::Advice::run(text, setup.clone()));
             }
+        }
+        for label in &installed.unstartable_services {
+            out.push(crate::health::Advice::run(
+                format!(
+                    "{place}'s launchd cannot start the service {label}: it keeps a stale code requirement for the program that an install replaced. Load the services again with"
+                ),
+                setup.clone(),
+            ));
         }
         if !installed.sccache_served() {
             out.push(crate::health::Advice::run(

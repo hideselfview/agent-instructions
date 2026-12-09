@@ -96,7 +96,9 @@ fn unit(builds: &Path, log: &Path) -> String {
 
 /// Writes the job's file for the installed builds in <places>' home and
 /// starts the job, unless the pool of this build's code already runs under
-/// it: a pool whose code differs (token_pool.rs `CODE`) stops, and its jobs
+/// it and the manager keeps no code requirement for the program that the
+/// install replaced (`Manager::keeps_program_requirement`: launchd does, so
+/// a Mac's install starts the job again every time): a pool whose code differs (token_pool.rs `CODE`) stops, and its jobs
 /// join the new one (token_pool_job.rs).
 pub fn install(places: &crate::places::Places, system: &System) -> Result<()> {
     places.require_volume()?;
@@ -116,6 +118,7 @@ pub fn install(places: &crate::places::Places, system: &System) -> Result<()> {
     };
     let loaded = manager.read_job(system, places.uid)?.is_some();
     if !changed
+        && !manager.keeps_program_requirement()
         && loaded
         && crate::token_pool_serve::hello(&socket)?.is_some_and(|hello| current(&hello))
     {

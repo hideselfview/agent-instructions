@@ -159,6 +159,24 @@ fn hold(places: &Places) -> Result<Option<Running>> {
     )
 }
 
+/// The cleanup lock, once no cleanup runs: waits up to <limit> for a running
+/// one to end, and fails when it does not.
+pub fn hold_when_idle(places: &Places, limit: std::time::Duration) -> Result<Running> {
+    let start = std::time::Instant::now();
+    loop {
+        if let Some(running) = hold(places)? {
+            return Ok(running);
+        }
+        if start.elapsed() >= limit {
+            fail!(
+                "a cleanup of the build volume still runs {} minutes after builds began to wait for it, so builds cannot load the cleanup service again",
+                limit.as_secs() / 60
+            );
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+}
+
 /// Does a cleanup run on this host now?
 pub fn is_running(places: &Places) -> Result<bool> {
     crate::flock::is_held(&places.cleanup_lock())

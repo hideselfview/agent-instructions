@@ -124,9 +124,15 @@ pub fn kickstart(manager: Manager, system: &System, uid: u32) -> Result<()> {
     }
 }
 
+/// How long an install waits for a running cleanup before it loads the job
+/// again.
+const IDLE_LIMIT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
 /// Writes the job's files for the installed builds in <places>' home, and
-/// has the manager load the job when a file changed or the manager has not
-/// loaded it. `builds install` runs this on this Mac and `builds host
+/// has the manager load the job when a file changed, the manager has not
+/// loaded it, or the manager keeps a code requirement for the program that
+/// the install just replaced (`Manager::keeps_program_requirement`). A
+/// cleanup that runs is not stopped: the install waits for it to end. `builds install` runs this on this Mac and `builds host
 /// setup-here` on each host.
 pub fn install(places: &crate::places::Places, system: &System) -> Result<()> {
     let manager = manager_here();
@@ -147,13 +153,18 @@ pub fn install(places: &crate::places::Places, system: &System) -> Result<()> {
     }
     let log_dir = log.parent().expect("the log has a folder");
     std::fs::create_dir_all(log_dir).context(|| format!("creating {}", log_dir.display()))?;
-    if !changed && manager.read_job(system, places.uid)?.is_some() {
+    if !changed
+        && !manager.keeps_program_requirement()
+        && manager.read_job(system, places.uid)?.is_some()
+    {
         crate::output::note(format!(
             "the cleanup service already runs under {} with these settings",
             manager.word()
         ));
         return Ok(());
     }
+    // The lock keeps a cleanup from starting between the wait and the load.
+    let _idle = crate::cleanup::hold_when_idle(places, IDLE_LIMIT)?;
     load(manager, system, places.uid, &files)?;
     crate::output::note(format!(
         "loaded the cleanup service under {}; it runs every {CLEANUP_HOURS}h and when a builds command asks",

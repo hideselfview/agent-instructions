@@ -89,6 +89,7 @@ fn reads_what_a_host_has_installed() {
             builds: Some("ab12".to_string()),
             mac: Some(crate::host_installed::MacInstalled { ui_tests: all_on() }),
             sccache_cap: true,
+            unstartable_services: Vec::new(),
             sccache: Some(listening(2914, cap_bytes(), true)),
         }
     );
@@ -98,6 +99,7 @@ fn reads_what_a_host_has_installed() {
             builds: None,
             mac: Some(crate::host_installed::MacInstalled { ui_tests: all_on() }),
             sccache_cap: true,
+            unstartable_services: Vec::new(),
             sccache: None,
         }
     );
@@ -211,6 +213,7 @@ fn a_host_whose_sccache_runs_outside_launchd_is_a_finding() {
         builds: Some("ab12".to_string()),
         mac: Some(crate::host_installed::MacInstalled { ui_tests: all_on() }),
         sccache_cap: true,
+        unstartable_services: Vec::new(),
         sccache: Some(listening(2914, cap_bytes(), sccache_under_launchd)),
     };
     let read = |host: &str, under: bool| HostInstalled {
@@ -334,6 +337,7 @@ fn a_host_whose_sccache_config_does_not_hold_builds_cap_is_a_finding() {
             builds: Some("ab12".to_string()),
             mac: Some(crate::host_installed::MacInstalled { ui_tests: all_on() }),
             sccache_cap,
+            unstartable_services: Vec::new(),
             sccache: Some(listening(2914, cap_bytes(), true)),
         }),
     };
@@ -397,6 +401,7 @@ fn a_server_whose_running_cap_differs_from_its_config_is_a_finding() {
             builds: Some("ab12".to_string()),
             mac: Some(crate::host_installed::MacInstalled { ui_tests: all_on() }),
             sccache_cap: true,
+            unstartable_services: Vec::new(),
             sccache: running.map(|cap| listening(2914, cap, true)),
         }),
     };
@@ -446,7 +451,52 @@ fn reads_what_a_linux_host_has_installed() {
             builds: Some("builds ab12".to_string()),
             mac: None,
             sccache_cap: true,
+            unstartable_services: Vec::new(),
             sccache: Some(listening(812, cap_bytes(), true)),
         }
     );
+}
+
+/// A Mac whose launchd cannot start a builds service, as launchd's stale
+/// code requirement for a replaced program makes it, is a finding that
+/// names the install; a Mac with no such service has none.
+#[test]
+fn a_mac_whose_launchd_cannot_start_a_service_is_a_finding() {
+    use crate::sccache::tests::RUNNING;
+    let plain = answer("ab12", "present", "2914", Some(RUNNING));
+    assert!(
+        parse_installed(&plain)
+            .unwrap()
+            .unstartable_services
+            .is_empty()
+    );
+    let said = plain.replacen(
+        "listener_status",
+        "service_unstartable=local.builds-cleanup\nlistener_status",
+        1,
+    );
+    let installed = parse_installed(&said).unwrap();
+    assert_eq!(installed.unstartable_services, ["local.builds-cleanup"]);
+    let found = installed_findings(
+        Path::new("/h"),
+        &[HostInstalled {
+            host: LOCAL.to_string(),
+            read: Ok(installed),
+        }],
+    );
+    assert_eq!(found.len(), 1);
+    assert!(
+        found[0]
+            .text
+            .contains("cannot start the service local.builds-cleanup")
+    );
+    assert!(found[0].command.is_some());
+}
+
+/// The script asks launchd about the cleanup service and the token pool's.
+#[test]
+fn the_script_asks_launchd_about_each_builds_service() {
+    let script = installed_script();
+    assert!(script.contains("local.builds-cleanup local.builds-token-pool"));
+    assert!(script.contains("last exit code = 78"));
 }
