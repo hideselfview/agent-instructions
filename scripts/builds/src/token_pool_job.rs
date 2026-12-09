@@ -21,7 +21,6 @@
 //! (`joined_there`, `cmd_join`).
 
 use std::io::{BufRead, Write};
-use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -45,9 +44,16 @@ const TRY_EVERY: Duration = Duration::from_millis(250);
 /// The variables that give a job's commands the FIFO at <fifo>: itself, and
 /// make's jobserver for make-style tools.
 pub fn variables_of(fifo: &Path) -> [(&'static str, String); 3] {
+    let [first, second] = jobserver_variables_of(fifo);
+    let path = fifo.display();
+    [(VARIABLE, path.to_string()), first, second]
+}
+
+/// The variables that give make-style tools the FIFO at <fifo> as their
+/// jobserver, which cargo reads, and rustc under it.
+pub fn jobserver_variables_of(fifo: &Path) -> [(&'static str, String); 2] {
     let path = fifo.display();
     [
-        (VARIABLE, path.to_string()),
         ("MAKEFLAGS", format!("--jobserver-auth=fifo:{path}")),
         (
             "CARGO_MAKEFLAGS",
@@ -293,65 +299,6 @@ fn keep(
         // finds this one open: shut it down for it.
         if ending.load(Ordering::SeqCst) {
             return;
-        }
-    }
-}
-
-/// A token that this process holds from a job's FIFO until the value drops:
-/// the one make's protocol leaves to the first process of a job, which the
-/// builds process that runs cargo takes for cargo (token_pool.rs).
-pub struct Implicit {
-    file: std::fs::File,
-    byte: u8,
-}
-
-impl Implicit {
-    /// Takes a token from the FIFO at <fifo>, waiting while it is empty.
-    /// Fails once this process gets a stop signal.
-    pub fn take(fifo: &Path) -> Result<Implicit> {
-        use std::os::unix::fs::OpenOptionsExt;
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .custom_flags(libc::O_NONBLOCK)
-            .open(fifo)
-            .context(|| format!("opening the job's FIFO {}", fifo.display()))?;
-        loop {
-            crate::lock::refuse_when_stopped("waited for a core token")?;
-            let mut byte = 0u8;
-            // SAFETY: reads at most one byte into <byte>, without waiting.
-            let got = unsafe { libc::read(file.as_raw_fd(), (&mut byte as *mut u8).cast(), 1) };
-            if got == 1 {
-                return Ok(Implicit { file, byte });
-            }
-            let error = std::io::Error::last_os_error();
-            if got < 0 && error.kind() != std::io::ErrorKind::WouldBlock {
-                fail!("reading a token from {}: {error}", fifo.display());
-            }
-            let mut wait = libc::pollfd {
-                fd: file.as_raw_fd(),
-                events: libc::POLLIN,
-                revents: 0,
-            };
-            // A stop signal ends the poll early. The poll also ends after a
-            // second, so that a signal that came between the check above
-            // and the poll ends the wait then.
-            // SAFETY: polls one open descriptor.
-            unsafe { libc::poll(&mut wait, 1, 1000) };
-        }
-    }
-}
-
-impl Drop for Implicit {
-    fn drop(&mut self) {
-        // SAFETY: writes the byte this process read back into the FIFO.
-        let wrote =
-            unsafe { libc::write(self.file.as_raw_fd(), (&self.byte as *const u8).cast(), 1) };
-        if wrote != 1 {
-            note(format!(
-                "builds could not give a core token back to its job's FIFO: {}",
-                std::io::Error::last_os_error()
-            ));
         }
     }
 }

@@ -634,9 +634,20 @@ step of an app build stands where its build started.
   - A job that left a token in its pipe gets one spare token. Once it has kept
     spares for 100 ms, it waits twice as long for its next spare each time, up
     to 1.6 s.
-  - The pool takes only tokens that no process has read. cargo keeps the
-    tokens it holds while it has compiles to start, so an older job gets a
-    younger job's tokens as the younger job's work runs out.
+  - The pool takes only tokens that no process has read.
+  - A job's compiles do not read their tokens from the pipe. The compiler
+    wrapper of each crate that a cargo run compiles asks the pool over its
+    socket for one token, as a request of the job named by BUILDS_TOKENS, and
+    waits for the answer. The pool grants the waiting requests of the oldest
+    job first, before it hands that job's pipe any token, and counts a granted
+    token as the job's. The wrapper gives the token back by closing its
+    connection when the compile ends, as the kernel does when the wrapper is
+    killed. An older job's crates therefore get tokens before a younger job's,
+    whatever the younger job's cargo has started. rustc takes its extra code
+    generation threads from the job's pipe. With BUILDS_TOKENS unset, or with
+    no pool socket beside the job's pipe, the wrapper compiles with no token.
+  - The pool does not cover what cargo's build scripts start (cc and the
+    like): they run under cargo's own -j limit, not the pool.
 The pool hands out no token while macOS's memory pressure level
 (kern.memorystatus_vm_pressure_level) is not normal, and takes back each token
 that a process gives back meanwhile; a process that holds a token keeps it
@@ -682,8 +693,7 @@ A SIGINT, SIGTERM or SIGHUP that reaches `builds token` goes to the command
 first. A signal that arrives while `builds token` waits for tokens returns
 the tokens it took so far, runs nothing, and exits with 128 plus the signal.
 With BUILDS_TOKENS unset or empty, `builds token` takes no token and runs the
-command in its own place. It starts before anything else of builds does, since
-wrappers start it for each compile.
+command in its own place. It starts before anything else of builds does.
 
 `builds cargo test`, `bench` and `run`, and `builds cargo nextest run` and
 `list`, on a Mac, give cargo the target runner `builds token --` (a --config
@@ -1313,13 +1323,11 @@ app build, every `builds run` and every `builds simulator run` joins the pool
 of the host its commands run on, and its tools run with every core of that
 host: cargo's jobs and test threads, and `BUILDS_CORES` for a step's commands,
 which pass it to xcodebuild's `-jobs`, Gradle's `--max-workers` and the test
-threads. The job's pipe, which its commands get in BUILDS_TOKENS, MAKEFLAGS
-and CARGO_MAKEFLAGS, limits how many of their compiles run at once.
-  - Make's protocol gives a job's first process a token that it never reads
-    from the pipe. The pool counts no such token: the builds process that runs
-    cargo reads a token from the job's pipe before it starts cargo and writes
-    it back when cargo exits, so cargo's first compile runs on a token the pool
-    counts.
+threads. The job's pipe, which its commands get in BUILDS_TOKENS, and as
+make's jobserver in MAKEFLAGS and CARGO_MAKEFLAGS for every command but cargo,
+limits how many of their processes run at once. cargo makes a jobserver of its
+own, of -j the host's cores, and the compiler wrapper of each crate takes the
+crate's token from the pool (THE TOKEN POOL).
   - A `builds cargo` run inside a step or a job joins nothing and reserves
     nothing: it takes its tokens from the pipe of the job that started it. It
     fails, naming the job's reservation and BUILDS_TOKENS, when it descends

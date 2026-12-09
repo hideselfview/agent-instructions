@@ -6,21 +6,23 @@
 //! `builds simulator run` (token_pool_job.rs). It joins the pool of the host
 //! its commands run on by connecting to the pool's socket (`socket`) and
 //! naming a FIFO of its own in the pool's folder (`jobs_dir`), and its
-//! commands get that FIFO as make's jobserver (`BUILDS_TOKENS`, `MAKEFLAGS`
-//! and `CARGO_MAKEFLAGS`). Each process of the job takes a token by reading a
-//! byte from the FIFO and gives it back by writing the byte back. The job
+//! commands get that FIFO in `BUILDS_TOKENS`, and as make's jobserver
+//! (`MAKEFLAGS` and `CARGO_MAKEFLAGS`) except for cargo's own. Each process of
+//! the job takes a token by reading a byte from the FIFO and gives it back by
+//! writing the byte back. The job
 //! stays joined while its connection stays open: the kernel closes the
 //! connection when the job's process exits, however it exits, and the pool
 //! then counts every token it handed the job as its own again, so a crashed
 //! job never keeps a token. A socket, not a folder of request files, because
 //! the closed connection is that signal, with no process to watch.
 //!
-//! The pool cannot see a process that waits for a token, and a job's
-//! processes give tokens back into the job's own FIFO, not to the pool. So
-//! at each look, every `TICK` and whenever a token comes back into a FIFO
-//! the pool left empty (`Pool::step`), the pool takes every token out of
+//! The pool cannot see a process that waits for a token on a FIFO, and a
+//! job's processes give tokens back into the job's own FIFO, not to the
+//! pool. So at each look, every `TICK` and whenever a token comes back into a
+//! FIFO the pool left empty (`Pool::step`), the pool takes every token out of
 //! every FIFO, then hands the free tokens out again, the oldest job first
 //! (`Age`):
+//!   - A job's waiting requests (below) get a token each first.
 //!   - A job whose processes took every token the pool last put in its FIFO
 //!     may have a process that waits for more: the job is hungry, and gets
 //!     every free token, so that no younger job gets one until it leaves
@@ -35,25 +37,32 @@
 //! The pool takes only the tokens that wait in a FIFO, which no process has
 //! read: a process keeps each token it reads until it gives it back, and a
 //! process that waits for a token reads the next one the pool puts in its
-//! job's FIFO. cargo gives a token back only when it has no compile waiting
-//! for one, and starts its next compile on the token the last one ended
-//! with, so a younger job's cargo keeps the tokens it holds while it has
-//! work, and those come to an older job as its work runs out.
+//! job's FIFO.
+//!
+//! A compile does not read its token from the FIFO. The compiler wrapper
+//! (rustc_wrapper.rs) of each crate that a `builds cargo` run compiles asks
+//! the pool over the socket for one token, as a request of the job the run
+//! joined (`Pool::ask`, token_request.rs), and waits for the pool's answer.
+//! The pool grants the requests of the oldest job first, so a younger job's
+//! cargo, which starts every crate whose inputs are ready, never keeps a
+//! token that an older job's crate waits for. The wrapper gives the token
+//! back by ending the request, which it does by closing its connection, as
+//! the kernel does when the wrapper is killed. A granted token counts as the
+//! job's, as one its processes hold from the FIFO does, and rustc takes its
+//! extra code generation threads from the job's FIFO (`MAKEFLAGS`), with the
+//! granted token as its own.
+//!
+//! The pool does not cover what cargo's build scripts start (cc and the
+//! like): they run under cargo's own `-j` limit, as cargo gives them its
+//! jobserver, and take no token of the pool.
 //!
 //! The pool hands out no token while the host's memory pressure
 //! (host_memory.rs) is not normal, and takes back each token that comes
 //! back into a FIFO meanwhile; a process keeps the token it holds until it
-//! ends. On macOS it reads `kern.memorystatus_vm_pressure_level` at each
-//! look; on Linux, the level that the memory available gives
+//! ends, and a request that waits is granted once the pressure is normal. On
+//! macOS it reads `kern.memorystatus_vm_pressure_level` at each look; on
+//! Linux, the level that the memory available gives
 //! (`Pressure::of_available_percent`), as the host probe does.
-//!
-//! Make's protocol gives a job's first process a token of its own, which it
-//! never reads from the FIFO: cargo compiles its first crate on it. The pool
-//! counts no such token. Instead the builds process that runs cargo reads a
-//! token from the FIFO before it starts cargo and gives it back once cargo
-//! exits (token_pool_job.rs `Implicit`), so cargo's first crate runs on a
-//! token the pool counts, and a job whose commands take every token they use
-//! through `builds token` holds none for itself.
 //!
 //! The pool writes its log to `~/Library/Logs/builds-token-pool.log` on a
 //! Mac, `~/.cache/builds-token-pool.log` on Linux: a line when a job joins
@@ -144,6 +153,20 @@ pub fn log_file(os: crate::host_platform::Os) -> &'static str {
 pub struct Age {
     pub started_ms: i64,
     pub joined: u64,
+}
+
+/// The socket of the pool that serves the job whose FIFO is <fifo>: the FIFO
+/// is in the pool's `jobs_dir`, beside the socket.
+pub fn socket_of_fifo(fifo: &Path) -> Option<PathBuf> {
+    Some(socket(fifo.parent()?.parent()?))
+}
+
+/// One request of a job for a token, which the pool grants once and the
+/// requester gives back by ending it (`Pool::ask`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Request {
+    pub job: Age,
+    id: u64,
 }
 
 /// A job's FIFO as the pool reaches it.
@@ -268,6 +291,10 @@ struct Job<P> {
     handed: u32,
     /// The tokens the pool put in its FIFO at the last look.
     put: u32,
+    /// The requests for a token that wait, oldest first.
+    waiting: VecDeque<Request>,
+    /// The requests that hold a token.
+    granted: std::collections::BTreeSet<Request>,
     /// Whether the pool could not take the tokens out of its FIFO at the
     /// last look: the pool then puts none in.
     unread: bool,
@@ -288,9 +315,10 @@ struct Job<P> {
 }
 
 impl<P: Pipe> Job<P> {
-    /// The tokens its processes hold.
+    /// The tokens its processes hold: those they read from its FIFO and
+    /// those the pool granted its requests.
     fn held(&self) -> u32 {
-        self.handed.saturating_sub(self.put)
+        self.handed.saturating_sub(self.put) + self.granted.len() as u32
     }
 
     /// Takes every token out of its FIFO back to the pool at <now>, sees
@@ -366,6 +394,9 @@ pub struct Pool<P> {
     /// When a job's processes held more tokens than at the look before, and
     /// how many more, the last `LOOK_BACK`.
     recent: VecDeque<(Instant, Age, u32)>,
+    /// The requests granted at the last look, which `granted` returns.
+    newly_granted: Vec<Request>,
+    requested: u64,
     minute: Minute,
     minute_started: Option<Instant>,
 }
@@ -381,6 +412,8 @@ impl<P: Pipe> Pool<P> {
             pressure_left_at: None,
             last_step: None,
             recent: VecDeque::new(),
+            newly_granted: Vec::new(),
+            requested: 0,
             minute: Minute::default(),
             minute_started: None,
         }
@@ -408,6 +441,8 @@ impl<P: Pipe> Pool<P> {
                 pipe,
                 handed: 0,
                 put: 0,
+                waiting: VecDeque::new(),
+                granted: std::collections::BTreeSet::new(),
                 unread: false,
                 demand: Demand::Hungry,
                 joined_at: now,
@@ -453,13 +488,45 @@ impl<P: Pipe> Pool<P> {
             on_average(job.held_seconds, ran.as_secs_f64()),
             job.peak,
             seconds(job.waited),
-            crate::text::counted(job.handed as usize, "token", "tokens"),
+            crate::text::counted((job.handed as usize) + job.granted.len(), "token", "tokens"),
         ))
+    }
+
+    /// Adds a request of the job at <age> for a token, which the pool grants
+    /// at a look (`step`) when the job's turn comes. None when no such job
+    /// is joined.
+    pub fn ask(&mut self, age: Age) -> Option<Request> {
+        let job = self.jobs.get_mut(&age)?;
+        self.requested += 1;
+        let request = Request {
+            job: age,
+            id: self.requested,
+        };
+        job.waiting.push_back(request);
+        Some(request)
+    }
+
+    /// Ends <request>: its token, when it was granted one, is free again.
+    /// A request of a job that has left is ended already.
+    pub fn end(&mut self, request: Request) {
+        if let Some(job) = self.jobs.get_mut(&request.job) {
+            job.waiting.retain(|waiting| *waiting != request);
+            job.granted.remove(&request);
+        }
+    }
+
+    /// The requests granted since the last call.
+    pub fn granted(&mut self) -> Vec<Request> {
+        std::mem::take(&mut self.newly_granted)
     }
 
     /// The tokens no job holds.
     fn free(&self) -> u32 {
-        let handed: u32 = self.jobs.values().map(|job| job.handed).sum();
+        let handed: u32 = self
+            .jobs
+            .values()
+            .map(|job| job.handed + job.granted.len() as u32)
+            .sum();
         self.total.saturating_sub(handed)
     }
 
@@ -509,7 +576,18 @@ impl<P: Pipe> Pool<P> {
         }
         if pressure == Pressure::Normal {
             let mut free = self.free();
-            for job in self.jobs.values_mut() {
+            for (age, job) in self.jobs.iter_mut() {
+                if free == 0 {
+                    break;
+                }
+                while free > 0
+                    && let Some(request) = job.waiting.pop_front()
+                {
+                    job.granted.insert(request);
+                    self.newly_granted.push(request);
+                    self.recent.push_back((now, *age, 1));
+                    free -= 1;
+                }
                 if free == 0 {
                     break;
                 }
@@ -538,7 +616,7 @@ impl<P: Pipe> Pool<P> {
                 job.behind_seconds += seconds;
                 job.held_behind_seconds += f64::from(holds) * seconds;
             }
-            if matches!(job.demand, Demand::Hungry) && job.put == 0 {
+            if (matches!(job.demand, Demand::Hungry) && job.put == 0) || !job.waiting.is_empty() {
                 job.waited += elapsed;
                 self.minute.waited += seconds;
             }

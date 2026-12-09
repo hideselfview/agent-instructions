@@ -327,18 +327,22 @@ The spec uses these words:
   host its commands run on, and its tools run with every core of that host:
   cargo's jobs and test threads, and `BUILDS_CORES` for a step's commands, which
   pass it to xcodebuild's `-jobs`, Gradle's `--max-workers` and the test
-  threads. The job's pipe, which its commands get in `BUILDS_TOKENS`,
-  `MAKEFLAGS=--jobserver-auth=fifo:<pipe>` and
-  `CARGO_MAKEFLAGS=-j --jobserver-auth=fifo:<pipe>`, limits how many of their
-  compiles run at once: cargo's jobserver also limits the code generation
-  threads of each rustc that cargo or the job's sccache client starts. builds
+  threads. The job's pipe, which its commands get in `BUILDS_TOKENS`, and as
+  make's jobserver in `MAKEFLAGS=--jobserver-auth=fifo:<pipe>` and
+  `CARGO_MAKEFLAGS=-j --jobserver-auth=fifo:<pipe>` for every command but cargo,
+  limits how many of their processes run at once. cargo gets no such jobserver:
+  it makes one of its own, of `-j` the host's cores, and starts every crate
+  whose inputs are ready, and the compiler wrapper of each crate takes the
+  crate's token from the pool as a request of the job (below). The wrapper gives
+  rustc the job's pipe as its jobserver, so the token it took is rustc's own,
+  and rustc's extra code generation threads read tokens from the pipe. builds
   sets no limit on the job's other threads: the code generation threads of each
   rustc that sccache's server runs for it, an app under test and a simulator
   device. `.app-build` lists no `cores` line, and builds refuses one.
-  - Make's protocol gives a job's first process a token that it never reads from
-    the pipe. The pool counts no such token: the builds process that runs cargo
-    reads a token from the job's pipe before it starts cargo and writes it back
-    when cargo exits, so cargo's first compile runs on a token the pool counts.
+  - The pool does not cover what a build script starts (cc and the like), which
+    runs under cargo's own `-j` limit, as cargo gives it its jobserver. A crate
+    whose compile sccache answers from its cache takes a token for the moment
+    the wrapper takes to run.
   - A cargo run that a step or a job started joins nothing and reserves nothing:
     it takes its tokens from that job's pipe. It fails, naming the job's
     reservation and `BUILDS_TOKENS`, when it descends from a reservation and a
@@ -473,10 +477,22 @@ The spec uses these words:
       kept spares for 100 ms, it waits twice as long for its next spare each
       time, up to 1.6 s.
     - The pool takes only tokens that no process has read, so a process keeps
-      each token it reads until it gives it back. cargo gives a token back only
-      when no compile waits for one, and starts its next compile on the token
-      its last compile ended with, so a younger job's cargo keeps its tokens
-      while it has work, and an older job gets them as that work runs out.
+      each token it reads until it gives it back.
+    - A job's compiles do not read their tokens from the pipe. The compiler
+      wrapper of each crate that a cargo run compiles asks the pool over its
+      socket for one token, naming the job's pipe (`BUILDS_TOKENS`), once it
+      holds the crate's compile lock, and waits until the pool answers
+      `granted`. The pool grants the waiting requests of the oldest job first,
+      before it hands that job's pipe any token, and counts a granted token as
+      the job's. The wrapper gives the token back by closing its connection when
+      the compile ends, and the kernel closes it when the wrapper is killed. So
+      when an older and a younger job's cargo run at once, the older job's
+      crates get the tokens first, whatever the younger job's cargo has started.
+      A call that compiles no crate, such as cargo's `rustc -vV`, takes no
+      token. With `BUILDS_TOKENS` unset, or with no pool socket beside the job's
+      pipe, the wrapper compiles with no token. A request that the pool ends
+      without a grant, as when `builds install` starts the pool again, is made
+      again for 15 seconds.
   - The pool hands out no token while macOS's memory pressure level
     (`kern.memorystatus_vm_pressure_level`) is not normal (1), and takes back
     each token that a process gives back meanwhile; a process that holds a token

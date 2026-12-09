@@ -7,6 +7,11 @@
 //! (`join_line`), and the pool answers `joined <tokens>`, or `refused
 //! <why>`; the job then keeps the connection open and sends nothing, and the
 //! pool counts the job's tokens as free again once the connection closes.
+//! A process of a joined job asks for one token with `take <protocol> <fifo>`
+//! (`take_line`), naming the FIFO of its job; the pool answers `granted` when
+//! the job's turn comes, or `refused <why>`, and the process keeps the
+//! connection open while it uses the token. The token is free again once the
+//! connection closes.
 //! `hello` asks the pool who it is (`Hello`), which `builds install` asks
 //! before it decides whether to start the pool again.
 
@@ -20,7 +25,7 @@ use std::time::{Duration, Instant};
 use crate::fail;
 use crate::fail::{Context, Result};
 use crate::host_memory::Pressure;
-use crate::token_pool::{Age, CODE, Fifo, PROTOCOL, Pool, TICK};
+use crate::token_pool::{Age, CODE, Fifo, PROTOCOL, Pool, Request, TICK};
 
 /// What a job asks the pool when it joins: `join <protocol> <started_ms>
 /// <pid> <fifo>\t<what>`.
@@ -30,6 +35,28 @@ pub fn join_line(started_ms: i64, pid: u32, fifo: &Path, what: &str) -> String {
         fifo.display(),
         crate::text::one_line(what).replace('\t', " ")
     )
+}
+
+/// What a process of a joined job asks the pool for one token: `take
+/// <protocol> <fifo>`, naming the FIFO of its job.
+pub fn take_line(fifo: &Path) -> String {
+    format!("take {PROTOCOL} {}\n", fifo.display())
+}
+
+/// Reads a line `take_line` wrote, and returns the FIFO it names; fails,
+/// saying why, for any other line.
+pub fn parse_take(line: &str) -> Result<PathBuf> {
+    let line = line.trim_end_matches('\n');
+    let Some(rest) = line.strip_prefix("take ") else {
+        fail!("the pool takes `join`, `take` or `hello`, not {line:?}");
+    };
+    let Some((protocol, fifo)) = rest.split_once(' ') else {
+        fail!("a take is `take <protocol> <fifo>`: {line:?}");
+    };
+    if protocol != PROTOCOL.to_string() {
+        fail!("the process speaks protocol {protocol} and this pool speaks {PROTOCOL}");
+    }
+    Ok(PathBuf::from(fifo))
 }
 
 /// A job's ask to join, as the pool reads it.
@@ -45,7 +72,7 @@ pub struct JoinAsk {
 pub fn parse_join(line: &str) -> Result<JoinAsk> {
     let line = line.trim_end_matches('\n');
     let Some(rest) = line.strip_prefix("join ") else {
-        fail!("the pool takes `join` or `hello`, not {line:?}");
+        fail!("the pool takes `join`, `take` or `hello`, not {line:?}");
     };
     let Some((head, what)) = rest.split_once('\t') else {
         fail!("a join names its job after a tab: {line:?}");
@@ -141,6 +168,20 @@ struct Client {
     fifo: PathBuf,
 }
 
+/// A process's request for a token, and its connection, which it closes to
+/// give the token back.
+struct Asked {
+    stream: UnixStream,
+    request: Request,
+}
+
+/// What a new connection turned out to be.
+enum Welcomed {
+    Job(Client),
+    Asked(Asked),
+    Neither,
+}
+
 /// The size past which the pool starts a new log, keeping the last one
 /// beside it as `<log>.old`.
 const LOG_CAP: u64 = 16 << 20;
@@ -203,10 +244,12 @@ pub fn run(
 ) -> Result<()> {
     let mut pool: Pool<Fifo> = Pool::new(total);
     let mut clients: Vec<Client> = Vec::new();
+    let mut asked: Vec<Asked> = Vec::new();
     let mut pressure_failed = false;
     while !stop.load(Ordering::SeqCst) {
         let mut fds: Vec<libc::pollfd> = std::iter::once(listener.as_raw_fd())
             .chain(clients.iter().map(|client| client.stream.as_raw_fd()))
+            .chain(asked.iter().map(|asked| asked.stream.as_raw_fd()))
             .chain(pool.drained())
             .map(|fd| libc::pollfd {
                 fd,
@@ -226,11 +269,11 @@ pub fn run(
         let now = Instant::now();
         loop {
             match listener.accept() {
-                Ok((stream, _)) => {
-                    if let Some(client) = welcome(&mut pool, stream, jobs, now, log)? {
-                        clients.push(client);
-                    }
-                }
+                Ok((stream, _)) => match welcome(&mut pool, &clients, stream, jobs, now, log)? {
+                    Welcomed::Job(client) => clients.push(client),
+                    Welcomed::Asked(one) => asked.push(one),
+                    Welcomed::Neither => {}
+                },
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
                 Err(error) => fail!("accepting a job: {error}"),
             }
@@ -251,8 +294,23 @@ pub fn run(
             if let Some(line) = pool.leave(client.age, now) {
                 log(&line)?;
             }
+            // The processes of an ended job that still wait or run get no
+            // token of the pool: closing their connections tells those that
+            // wait.
+            asked.retain(|one| one.request.job != client.age);
             crate::whole_file::remove_if_present(&client.fifo)?;
         }
+        asked.retain(|one| {
+            let fd = one.stream.as_raw_fd();
+            let ended = fds
+                .iter()
+                .any(|polled| polled.fd == fd && polled.revents != 0)
+                && closed(&one.stream);
+            if ended {
+                pool.end(one.request);
+            }
+            !ended
+        });
         let level = match pressure() {
             Ok(level) => {
                 pressure_failed = false;
@@ -273,6 +331,16 @@ pub fn run(
         };
         for line in pool.step(now, level) {
             log(&line)?;
+        }
+        for request in pool.granted() {
+            let Some(one) = asked.iter_mut().find(|one| one.request == request) else {
+                continue;
+            };
+            if let Err(error) = one.stream.write_all(b"granted\n") {
+                log(&format!("granting a token failed: {error}"))?;
+                pool.end(request);
+                one.stream.shutdown(std::net::Shutdown::Both).ok();
+            }
         }
     }
     Ok(())
@@ -296,17 +364,19 @@ fn closed(stream: &UnixStream) -> bool {
         || (got < 0 && std::io::Error::last_os_error().kind() != std::io::ErrorKind::WouldBlock)
 }
 
-/// Reads the first line of a new connection and answers it: a `hello`, or
-/// a job's join, which the pool joins. Returns the client of a joined job.
-/// A connection that says nothing readable within 2 seconds, or that
-/// closes before the answer, is logged and dropped.
+/// Reads the first line of a new connection and answers it: a `hello`, a
+/// job's join, which the pool joins, or a process's request for a token,
+/// which the pool adds to its job's requests. A connection that says nothing
+/// readable within 2 seconds, or that closes before the answer, is logged and
+/// dropped.
 fn welcome(
     pool: &mut Pool<Fifo>,
+    clients: &[Client],
     mut stream: UnixStream,
     jobs: &Path,
     now: Instant,
     log: &mut dyn FnMut(&str) -> Result<()>,
-) -> Result<Option<Client>> {
+) -> Result<Welcomed> {
     let mut line = String::new();
     let read = stream
         .set_nonblocking(false)
@@ -316,7 +386,7 @@ fn welcome(
         log(&format!(
             "a connection said nothing the pool could read: {error}"
         ))?;
-        return Ok(None);
+        return Ok(Welcomed::Neither);
     }
     if line.trim() == "hello" {
         let hello = Hello {
@@ -328,7 +398,10 @@ fn welcome(
         if let Err(error) = stream.write_all(hello.line().as_bytes()) {
             log(&format!("answering a hello failed: {error}"))?;
         }
-        return Ok(None);
+        return Ok(Welcomed::Neither);
+    }
+    if line.starts_with("take ") {
+        return take(pool, clients, stream, &line, log);
     }
     let asked = parse_join(&line).and_then(|ask| {
         if ask.fifo.parent() != Some(jobs) {
@@ -349,7 +422,7 @@ fn welcome(
             if let Err(error) = stream.write_all(format!("refused {why}\n").as_bytes()) {
                 log(&format!("telling the job it was refused failed: {error}"))?;
             }
-            return Ok(None);
+            return Ok(Welcomed::Neither);
         }
     };
     let (age, said) = pool.join(ask.started_ms, &ask.what, fifo, now);
@@ -366,13 +439,51 @@ fn welcome(
         if let Some(line) = pool.leave(age, now) {
             log(&line)?;
         }
-        return Ok(None);
+        return Ok(Welcomed::Neither);
     }
-    Ok(Some(Client {
+    Ok(Welcomed::Job(Client {
         stream,
         age,
         fifo: ask.fifo,
     }))
+}
+
+/// Adds the request for a token that <line> makes, for the joined job whose
+/// FIFO it names, and keeps its connection <stream>. The pool answers
+/// `granted` when the request's turn comes (`run`).
+fn take(
+    pool: &mut Pool<Fifo>,
+    clients: &[Client],
+    mut stream: UnixStream,
+    line: &str,
+    log: &mut dyn FnMut(&str) -> Result<()>,
+) -> Result<Welcomed> {
+    let request = parse_take(line).and_then(|fifo| {
+        let Some(client) = clients.iter().find(|client| client.fifo == fifo) else {
+            fail!("no job joined with the FIFO {}", fifo.display());
+        };
+        match pool.ask(client.age) {
+            Some(request) => Ok(request),
+            None => fail!("the job of the FIFO {} has ended", fifo.display()),
+        }
+    });
+    match request {
+        Ok(request) => match stream.set_nonblocking(true) {
+            Ok(()) => Ok(Welcomed::Asked(Asked { stream, request })),
+            Err(error) => {
+                log(&format!("keeping a request for a token failed: {error}"))?;
+                pool.end(request);
+                Ok(Welcomed::Neither)
+            }
+        },
+        Err(error) => {
+            let why = error.text();
+            if let Err(error) = stream.write_all(format!("refused {why}\n").as_bytes()) {
+                log(&format!("telling a process it was refused failed: {error}"))?;
+            }
+            Ok(Welcomed::Neither)
+        }
+    }
 }
 
 /// Deletes the FIFO of each job whose process has ended, which a job that

@@ -643,14 +643,19 @@ fn without_requests(command: &mut std::process::Command) -> &mut std::process::C
 /// Removes from <command>, which runs cargo, what builds alone reads of its
 /// environment, so no build script, compiler or test program gets it: the
 /// run's requests (`without_requests`), the host the run was told to run on,
-/// the hook check that started it and the patches a run gave it
-/// (cargo_patches.rs). The variables of the run's reservation
+/// the hook check that started it, the patches a run gave it
+/// (cargo_patches.rs) and the make jobserver of a job that started it, so
+/// that cargo makes a jobserver of its own, of its `-j`, which its build
+/// scripts run under (token_pool.rs). The variables of the run's reservation
 /// stay, which those programs run within.
 pub fn for_cargo(command: &mut std::process::Command) -> &mut std::process::Command {
     without_requests(command)
         .env_remove(HOST_VARIABLE)
         .env_remove(crate::cargo_run::HOOK_CHECK_VARIABLE)
         .env_remove(crate::cargo_patches::VARIABLE)
+        .env_remove("MAKEFLAGS")
+        .env_remove("CARGO_MAKEFLAGS")
+        .env_remove("MFLAGS")
 }
 
 /// The words a host runs for <args>: `builds cargo` with the forwarded

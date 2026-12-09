@@ -45,6 +45,17 @@
 //! (`compile_lock`), so a second checkout that compiles the same crate at the
 //! same time waits for the first and then gets a cache hit.
 //!
+//! Once it holds the lock, a wrapper that compiles a crate takes the crate's
+//! core token from the token pool of the host (`token_request`), as a request
+//! of the job `BUILDS_TOKENS` names, waits until the pool grants it, and gives
+//! it back when the compile ends. rustc runs on that token, and takes the
+//! extra tokens of its code generation threads from the job's FIFO: the
+//! wrapper gives rustc the FIFO as its jobserver (`MAKEFLAGS` and
+//! `CARGO_MAKEFLAGS`) in place of the one cargo gave it. A call that compiles
+//! no crate, such as cargo's `rustc -vV`, takes no token (`compiles`). With
+//! no `BUILDS_TOKENS`, or no pool socket beside the job's FIFO, the wrapper
+//! runs the compile with no token.
+//!
 //! `~/.local/bin/builds-rustc` is a symlink to builds (`builds install`,
 //! `builds host setup`), and builds runs as the wrapper when started by that
 //! name.
@@ -199,21 +210,32 @@ pub fn outputs(args: &[OsString]) -> Vec<PathBuf> {
 /// <folder> as its base folder, and waits for it. When it succeeds and <store>
 /// is some, shares its outputs through the store (`clone_store::share`).
 /// Returns its exit code.
+///
+/// A compile that holds a pool token (<jobserver> is the job's FIFO) gets the
+/// FIFO as the jobserver of its extra threads.
 fn compile(
     program: &OsStr,
     args: &[OsString],
     folder: &Path,
     added: Option<OsString>,
-    store: Option<&Path>,
+    (store, jobserver): (Option<&Path>, Option<&Path>),
 ) -> Result<u8> {
     use std::os::unix::process::ExitStatusExt;
-    let status = std::process::Command::new(program)
+    let mut command = std::process::Command::new(program);
+    command
         .args(args)
         .arg(folder_arg(folder))
         .args(added)
         .env(BASEDIRS, basedirs(folder, &homes()))
-        .env(VERBATIM, "CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH")
-        .status();
+        .env(VERBATIM, "CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH");
+    if let Some(fifo) = jobserver {
+        command.envs(
+            crate::token_pool_job::variables_of(fifo)
+                .into_iter()
+                .filter(|(name, _)| *name != crate::token_pool_job::VARIABLE),
+        );
+    }
+    let status = command.status();
     let status = match status {
         Ok(status) => status,
         Err(error) => fail!("running {}: {error}", program.to_string_lossy()),
@@ -248,21 +270,49 @@ fn locks() -> Option<PathBuf> {
         .then(|| compile_lock::root(&places))
 }
 
+/// Whether <args> compile a crate, which takes a core token: rustc's call
+/// names the crate and the folder it writes to, and the calls cargo makes to
+/// learn the compiler's version and target (`-vV`, `--print`) name no such
+/// folder.
+fn compiles(args: &[OsString]) -> bool {
+    let has = |flag: &str| {
+        args.iter().any(|arg| {
+            let arg = arg.to_string_lossy();
+            arg == flag || arg.starts_with(&format!("{flag}="))
+        })
+    };
+    has("--crate-name") && has("--out-dir")
+}
+
 /// `compile`, holding the lock of the compile's key under <locks> while it
-/// runs, when it has a key (`compile_lock::key`).
+/// runs, when it has a key (`compile_lock::key`), and, once it holds the
+/// lock, a core token of the job <fifo> when the compile is of a crate
+/// (`token_request`), so that a compile that waits for another's lock holds
+/// no token.
 fn compile_locked(
     program: &OsStr,
     args: &[OsString],
     folder: &Path,
     added: Option<OsString>,
     (store, locks): (Option<&Path>, Option<&Path>),
+    fifo: Option<&Path>,
 ) -> Result<u8> {
     let manifest = std::env::var_os("CARGO_MANIFEST_DIR").map(PathBuf::from);
     let _lock = locks.and_then(|root| {
         let key = compile_lock::key(args, folder, manifest.as_deref())?;
         compile_lock::take(root, &key)
     });
-    compile(program, args, folder, added, store)
+    let token = match fifo.filter(|_| compiles(args)) {
+        Some(fifo) => crate::token_request::take(fifo)?.map(|held| (held, fifo)),
+        None => None,
+    };
+    compile(
+        program,
+        args,
+        folder,
+        added,
+        (store, token.as_ref().map(|(_, fifo)| *fifo)),
+    )
 }
 
 /// Deletes the compile locks that no compile took for a day (prune.rs).
@@ -287,12 +337,14 @@ pub fn run(args: &[OsString]) -> Result<std::process::ExitCode> {
     let added = added_arg(out_dir.as_deref())?;
     crate::output::finish();
     let (store, locks) = (store(), locks());
+    let fifo = crate::token_request::job_fifo(&|name| std::env::var_os(name));
     let code = compile_locked(
         OsStr::new(SCCACHE),
         args,
         &folder,
         added,
         (store.as_deref(), locks.as_deref()),
+        fifo.as_deref(),
     )?;
     crate::output::finish();
     Ok(std::process::ExitCode::from(code))
@@ -448,7 +500,7 @@ mod tests {
                 &rustc_args(out, exit),
                 &folder,
                 None,
-                Some(&store),
+                (Some(&store), None),
             )
             .unwrap()
         };
@@ -502,6 +554,16 @@ mod tests {
     /// The lines the stand-in logged when <runs> (crate name, crate type)
     /// ran at once through the wrapper with the locks in `locks`.
     fn logged(scratch: &Scratch, runs: &[(&str, &str)]) -> Vec<String> {
+        logged_for_job(scratch, runs, None)
+    }
+
+    /// `logged`, for compiles of the job whose FIFO is <fifo>, whose crates
+    /// take tokens of its pool.
+    fn logged_for_job(
+        scratch: &Scratch,
+        runs: &[(&str, &str)],
+        fifo: Option<&Path>,
+    ) -> Vec<String> {
         let program = slow_sccache(scratch);
         let (folder, locks) = (scratch.dir.join("checkout"), scratch.dir.join("locks"));
         std::fs::create_dir_all(&folder).unwrap();
@@ -516,6 +578,8 @@ mod tests {
                         name,
                         "--crate-type",
                         kind,
+                        "--out-dir",
+                        "/out",
                         "--log",
                         &log.to_string_lossy(),
                     ]
@@ -528,6 +592,7 @@ mod tests {
                         folder,
                         None,
                         (None, Some(locks)),
+                        fifo,
                     )
                     .unwrap();
                 });
@@ -551,6 +616,41 @@ mod tests {
     fn compiles_of_different_crates_run_at_once() {
         let scratch = Scratch::new("rustc-wrapper-lock-different");
         let lines = logged(&scratch, &[("x", "lib"), ("y", "lib")]);
+        assert!(
+            lines[0].starts_with("start") && lines[1].starts_with("start"),
+            "both started before either ended: {lines:?}"
+        );
+    }
+
+    /// With one token in the job's pool, the compiles of two crates run one
+    /// after the other, and a call that compiles no crate takes no token.
+    #[test]
+    fn a_crates_compile_takes_a_token_of_the_pool_and_gives_it_back() {
+        let scratch = Scratch::new("rustc-wrapper-token");
+        let pool = crate::testing::TokenPool::start_at(crate::testing::test_dir("rw-token"), 1);
+        let job = crate::token_pool_job::Joined::join(&pool.dir, 1_000, "a job").unwrap();
+        let lines = logged_for_job(&scratch, &[("x", "lib"), ("y", "lib")], Some(job.fifo()));
+        assert_eq!(lines.len(), 4, "{lines:?}");
+        assert!(
+            lines[0].starts_with("start") && lines[1].starts_with("end"),
+            "the second compile waited for the first one's token: {lines:?}"
+        );
+        assert!(!compiles(&["rustc".into(), "-vV".into()]));
+        assert!(!compiles(&[
+            "rustc".into(),
+            "--crate-name".into(),
+            "___".into(),
+            "--print=cfg".into()
+        ]));
+    }
+
+    /// A compile of a job with no pool socket beside its FIFO runs with no
+    /// token, at once.
+    #[test]
+    fn a_compile_with_no_pool_runs_with_no_token() {
+        let scratch = Scratch::new("rustc-wrapper-no-pool");
+        let fifo = scratch.dir.join("jobs").join("1.0");
+        let lines = logged_for_job(&scratch, &[("x", "lib"), ("y", "lib")], Some(&fifo));
         assert!(
             lines[0].starts_with("start") && lines[1].starts_with("start"),
             "both started before either ended: {lines:?}"

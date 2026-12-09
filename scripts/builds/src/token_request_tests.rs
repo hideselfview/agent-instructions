@@ -1,0 +1,59 @@
+use super::*;
+
+/// A process names its job's FIFO by `BUILDS_TOKENS`, unset or empty for a
+/// process of no job.
+#[test]
+fn the_job_is_the_fifo_in_builds_tokens() {
+    let env = |value: Option<&'static str>| {
+        move |name: &str| {
+            (name == "BUILDS_TOKENS")
+                .then(|| value.map(std::ffi::OsString::from))
+                .flatten()
+        }
+    };
+    assert_eq!(job_fifo(&env(None)), None);
+    assert_eq!(job_fifo(&env(Some(""))), None);
+    assert_eq!(
+        job_fifo(&env(Some("/v/.token-pool/jobs/7.0"))),
+        Some(PathBuf::from("/v/.token-pool/jobs/7.0"))
+    );
+}
+
+/// With no pool socket beside the FIFO, a request takes no token and
+/// answers at once.
+#[test]
+fn a_request_with_no_pool_takes_no_token() {
+    let scratch = crate::testing::Scratch::new("tr-no-pool");
+    assert!(
+        take(&scratch.dir.join("jobs").join("1.0"))
+            .unwrap()
+            .is_none()
+    );
+}
+
+/// A request of a joined job is granted, and gives the token back when it
+/// drops, so that the next request of a one-token pool is granted.
+#[test]
+fn a_request_holds_its_token_until_it_drops() {
+    let pool = crate::testing::TokenPool::start_at(crate::testing::test_dir("tr-hold"), 1);
+    let job = crate::token_pool_job::Joined::join(&pool.dir, 1_000, "job").unwrap();
+    let first = take(job.fifo()).unwrap().unwrap();
+    let (done, waited) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let second = take(job.fifo()).unwrap().unwrap();
+            done.send(()).unwrap();
+            drop(second);
+        });
+        assert!(
+            waited
+                .recv_timeout(std::time::Duration::from_millis(300))
+                .is_err(),
+            "the second request waits while the first holds the token"
+        );
+        drop(first);
+        waited
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the second request is granted once the first drops");
+    });
+}

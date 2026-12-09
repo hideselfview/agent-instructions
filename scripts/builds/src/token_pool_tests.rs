@@ -382,3 +382,79 @@ fn many_jobs_share_the_tokens_and_all_finish() {
         "the oldest jobs finish first: {ended:?}"
     );
 }
+
+/// With one token, a request of the job that started first is granted before
+/// an earlier request of a younger job, and the request counts as a token its
+/// job holds.
+#[test]
+fn an_older_jobs_request_is_granted_before_a_younger_jobs() {
+    let start = Instant::now();
+    let mut pool: Pool<Fake> = Pool::new(1);
+    let (young_pipe, old_pipe) = (Fake::default(), Fake::default());
+    let (young, _) = pool.join(2_000, "young", young_pipe, start);
+    let (old, _) = pool.join(1_000, "old", old_pipe, start);
+    let asked_by_young = pool.ask(young).unwrap();
+    let asked_by_old = pool.ask(old).unwrap();
+    pool.step(start, Pressure::Normal);
+    assert_eq!(pool.granted(), [asked_by_old]);
+    assert_eq!(pool.free(), 0);
+    pool.step(after(start, 20), Pressure::Normal);
+    assert!(pool.granted().is_empty(), "the one token is the old job's");
+    pool.end(asked_by_old);
+    // The old job may hold a spare token in its FIFO for a few looks, and
+    // then the young job's request gets the token.
+    let granted = (2..200).find_map(|look| {
+        pool.step(after(start, 20 * look), Pressure::Normal);
+        pool.granted().first().copied()
+    });
+    assert_eq!(granted, Some(asked_by_young));
+}
+
+/// A request that ends, granted or not, leaves its job holding no token for
+/// it, and a job that leaves ends its requests.
+#[test]
+fn an_ended_request_gives_its_token_back() {
+    let start = Instant::now();
+    let mut pool: Pool<Fake> = Pool::new(2);
+    let (age, _) = pool.join(1_000, "job", Fake::default(), start);
+    let (first, second, third) = (
+        pool.ask(age).unwrap(),
+        pool.ask(age).unwrap(),
+        pool.ask(age).unwrap(),
+    );
+    pool.step(start, Pressure::Normal);
+    assert_eq!(
+        pool.granted(),
+        [first, second],
+        "two tokens, three requests"
+    );
+    pool.end(first);
+    pool.end(third);
+    assert_eq!(pool.free(), 1, "the second request holds the other token");
+    pool.end(first);
+    assert_eq!(
+        pool.free(),
+        1,
+        "ending a request twice gives back one token"
+    );
+    let line = pool.leave(age, after(start, 20)).unwrap();
+    assert!(line.ends_with(", and 1 token came back"), "{line}");
+    assert_eq!(pool.free(), 2);
+    assert_eq!(pool.ask(age), None);
+    pool.end(second);
+    assert_eq!(pool.free(), 2);
+}
+
+/// No request is granted while the memory pressure is not normal, and the
+/// waiting request is granted once it is.
+#[test]
+fn no_request_is_granted_while_the_pressure_is_not_normal() {
+    let start = Instant::now();
+    let mut pool: Pool<Fake> = Pool::new(1);
+    let (age, _) = pool.join(1_000, "job", Fake::default(), start);
+    let asked = pool.ask(age).unwrap();
+    pool.step(start, Pressure::Warning);
+    assert!(pool.granted().is_empty());
+    pool.step(after(start, 20), Pressure::Normal);
+    assert_eq!(pool.granted(), [asked]);
+}

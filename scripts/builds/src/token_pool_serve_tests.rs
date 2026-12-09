@@ -113,3 +113,43 @@ fn a_join_reads_back_what_a_job_sent() {
         "another protocol"
     );
 }
+
+/// A take names the FIFO of its job, and reads back as it was written.
+#[test]
+fn a_take_reads_back_the_fifo_it_named() {
+    let line = take_line(Path::new("/v/.token-pool/jobs/77.0"));
+    assert_eq!(
+        parse_take(&line).unwrap(),
+        PathBuf::from("/v/.token-pool/jobs/77.0")
+    );
+    assert!(parse_take("take 0 /f\n").is_err(), "another protocol");
+    assert!(parse_take("join 1 2 3 /f\tx\n").is_err());
+}
+
+/// With one token, the token of a request goes to the job that started
+/// first when the younger job's request waited longer, and the token that a
+/// closed request gave back goes to the next.
+#[test]
+fn a_closed_request_gives_its_token_to_the_oldest_jobs_waiting_request() {
+    let pool = running("tp-take", 1);
+    let old = Joined::join(&pool.dir, 1_000, "old").unwrap();
+    let young = Joined::join(&pool.dir, 2_000, "young").unwrap();
+    let held = crate::token_request::take(young.fifo()).unwrap().unwrap();
+    let (granted, order) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        for (name, fifo) in [("young", young.fifo()), ("old", old.fifo())] {
+            let granted = granted.clone();
+            scope.spawn(move || {
+                let token = crate::token_request::take(fifo).unwrap().unwrap();
+                granted.send(name).unwrap();
+                std::thread::sleep(Duration::from_millis(300));
+                drop(token);
+            });
+            // The younger job's request reaches the pool first.
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        drop(held);
+        assert_eq!(order.recv().unwrap(), "old");
+        assert_eq!(order.recv().unwrap(), "young");
+    });
+}

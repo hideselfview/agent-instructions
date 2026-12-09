@@ -532,7 +532,6 @@ pub fn cmd_cargo(
         .and_then(|()| run_before_here(checkout.as_ref(), &env, &variables))
         .and_then(|()| {
             let args = mutants_args(given, cores);
-            let _implicit = reservation.implicit_token()?;
             run_mutants_here(&places, checkout.as_ref(), &args, &reservation, &env)
         })?,
         (None, Some(format)) => {
@@ -555,7 +554,6 @@ pub fn cmd_cargo(
                 let setup = CargoSetup::read(&places, checkout.as_ref(), &env)?
                     .with_runner(runner)
                     .with_reservation(&reservation, &env);
-                let _implicit = reservation.implicit_token()?;
                 run_here(
                     &places,
                     checkout.as_ref(),
@@ -1278,22 +1276,24 @@ impl Reserved {
         }
     }
 
-    /// The token that cargo's first compile runs on, held from the run's
-    /// FIFO until the value drops: make's protocol gives cargo one token it
-    /// never reads, and the pool counts it only when this process takes it
-    /// for cargo (token_pool.rs).
-    fn implicit_token(&self) -> Result<Option<crate::token_pool_job::Implicit>> {
-        self.fifo()
-            .map(crate::token_pool_job::Implicit::take)
-            .transpose()
-    }
-
     /// The variables of a run: its host's cores in `BUILDS_CORES`, its FIFO
     /// (token_pool_job.rs `variables_of`), and for a run that holds its
     /// reservation the mark of its processes as the job's
     /// (`reservations::ID_VARIABLE`). A run inside a job has no mark of its
     /// own: its processes carry the mark of the job.
     pub fn variables(&self) -> Vec<(&'static str, String)> {
+        let mut variables = self.cargo_variables();
+        if let Some(fifo) = self.fifo() {
+            variables.extend(crate::token_pool_job::jobserver_variables_of(fifo));
+        }
+        variables
+    }
+
+    /// The variables of a run that cargo gets: `variables` without the FIFO
+    /// as make's jobserver. cargo makes a jobserver of its own, of the run's
+    /// `-j`, and starts every crate whose inputs are ready; each crate's
+    /// compiler wrapper takes its token from the pool (rustc_wrapper.rs).
+    pub fn cargo_variables(&self) -> Vec<(&'static str, String)> {
         let mut variables = match self {
             Reserved::Inherited(_) => {
                 vec![(crate::reservations::VARIABLE, self.cores().to_string())]
@@ -1301,7 +1301,7 @@ impl Reserved {
             Reserved::Held(held, _) => held.variables().to_vec(),
         };
         if let Some(fifo) = self.fifo() {
-            variables.extend(crate::token_pool_job::variables_of(fifo));
+            variables.push((crate::token_pool_job::VARIABLE, fifo.display().to_string()));
         }
         variables
     }
@@ -1381,8 +1381,9 @@ impl CargoSetup {
     }
 
     /// This setup with the run's jobs and test threads set to the cores of
-    /// its host, its processes marked as the reservation's job, and its FIFO
-    /// as cargo's jobserver, which limits how many compiles run at once.
+    /// its host, which limits how many compiles cargo starts at once (the pool
+    /// limits how many run, as each takes a token), and its processes marked
+    /// as the reservation's job, with its FIFO in `BUILDS_TOKENS`.
     fn with_reservation(
         mut self,
         reservation: &Reserved,
@@ -1395,7 +1396,7 @@ impl CargoSetup {
             .into_iter()
             .filter(|name| env(name).is_none())
             .map(|name| (name, cores.to_string()))
-            .chain(reservation.variables())
+            .chain(reservation.cargo_variables())
             .collect();
         self
     }
@@ -1460,7 +1461,7 @@ fn run_mutants_here(
         .args(settings)
         .args(&args[1..])
         .envs(setup.env())
-        .envs(reservation.variables())
+        .envs(reservation.cargo_variables())
         .status()
         .context(|| "running cargo mutants".to_string())?;
     drop(guard);
@@ -1731,7 +1732,7 @@ mod tests {
             (crate::reservations::VARIABLE, cores.clone()),
         ]
         .into_iter()
-        .chain(fifo.clone())
+        .chain(fifo[..1].to_vec())
         .collect();
         assert_eq!(plain.variables, expected);
         let set = setup(&[("RUST_TEST_THREADS", "1")]);

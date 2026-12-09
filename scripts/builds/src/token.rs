@@ -12,7 +12,7 @@
 //! the command (exec).
 //!
 //! It runs before every other start-up step of builds (main.rs), because
-//! wrappers start it for each compile: it opens no store and reads no
+//! the target runner starts it for each test process: it opens no store and reads no
 //! configuration. The command stays in this process's process group, so a
 //! signal sent to the group reaches it twice, once directly and once passed
 //! on.
