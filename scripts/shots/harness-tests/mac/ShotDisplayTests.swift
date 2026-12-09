@@ -161,8 +161,16 @@ private final class AlertOverSheet {
         override var canBecomeKey: Bool { true }
     }
 
-    private(set) var panel: NSPanel?
-    private var keepingKey: NSObjectProtocol?
+    /// The alert's panel and what makes it key as the sheet becomes key,
+    /// while the alert is up.
+    private struct Raised {
+        let panel: NSPanel
+        let keepingKey: NSObjectProtocol
+    }
+
+    private var raised: Raised?
+
+    var panel: NSPanel? { raised?.panel }
 
     /// Hangs the alert from `sheet` and makes it key.
     func raise(over sheet: NSWindow) {
@@ -175,7 +183,7 @@ private final class AlertOverSheet {
         panel.isReleasedWhenClosed = false
         panel.animationBehavior = .none
         panel.contentView = NSHostingView(rootView: Text("Alert words"))
-        keepingKey = NotificationCenter.default.addObserver(
+        let keepingKey = NotificationCenter.default.addObserver(
             forName: NSWindow.didBecomeKeyNotification,
             object: sheet,
             queue: .main
@@ -192,18 +200,17 @@ private final class AlertOverSheet {
         )
         sheet.addChildWindow(panel, ordered: .above)
         panel.makeKeyAndOrderFront(nil)
-        self.panel = panel
+        raised = Raised(panel: panel, keepingKey: keepingKey)
     }
 
     /// Takes the alert down.
     func takeDown() {
-        keepingKey.map(NotificationCenter.default.removeObserver)
-        keepingKey = nil
-        guard let panel else { return }
-        panel.parent?.removeChildWindow(panel)
-        panel.orderOut(nil)
-        panel.close()
-        self.panel = nil
+        guard let raised else { return }
+        NotificationCenter.default.removeObserver(raised.keepingKey)
+        raised.panel.parent?.removeChildWindow(raised.panel)
+        raised.panel.orderOut(nil)
+        raised.panel.close()
+        self.raised = nil
     }
 }
 
