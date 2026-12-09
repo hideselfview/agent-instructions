@@ -467,6 +467,13 @@ The spec uses these words:
   `builds`, changes. Settings that name the wrappers (`SWIFT_EXEC`, `CC`, `LD`)
   are not used: Xcode then turns explicit modules off, and it ignores a
   toolchain named by a path.
+- The same settings file turns on Xcode's compilation cache, with one store on
+  the build volume (`caches/xcode-cas`), and maps the checkout's working tree
+  and build folder to the same names in every checkout, so that one checkout's
+  compiles are cache hits in the others. A checkout in `/private/tmp`,
+  `/private/var` or `/private/etc` builds with the cache off: Xcode names its
+  files both with and without `/private`, and Xcode 27.2's build service crashed
+  there while it replayed a cache hit's warnings.
 - `builds install` writes an init script to `~/.gradle/init.d` on this Mac and,
   through `builds host setup-here`, on each host, which every Gradle run reads.
   When `BUILDS_TOKENS` is set, each task takes one token when its own work

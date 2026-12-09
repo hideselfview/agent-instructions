@@ -201,3 +201,19 @@ fn a_machine_with_xcode_gets_the_settings_and_the_toolchain_they_select() {
             .is_file()
     );
 }
+
+#[test]
+fn a_checkout_that_xcode_names_two_ways_builds_with_no_cache() {
+    let text = config_text(
+        Path::new("/cas"),
+        Path::new("/private/tmp/work/side-1"),
+        Path::new("/Volumes/Builds/demo/side-1"),
+        true,
+        Some("tokens"),
+    )
+    .unwrap();
+    assert_eq!(
+        text,
+        "COMPILATION_CACHE_ENABLE_CACHING = NO\nTOOLCHAINS = tokens\n"
+    );
+}

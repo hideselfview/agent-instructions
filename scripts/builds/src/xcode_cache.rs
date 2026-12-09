@@ -167,7 +167,8 @@ pub fn settings_for(
 /// its folder <build> in the build volume) to the same names in every
 /// checkout, so that the compile commands, and with them the cache's keys,
 /// are the same in each. Xcode takes a mapping as `from=to` words, so a path
-/// with a space cannot be one.
+/// with a space cannot be one. A checkout that Xcode names two ways
+/// (`two_spellings`) gets the toolchain and caching off.
 pub fn config_text(
     cas: &Path,
     top: &Path,
@@ -175,14 +176,19 @@ pub fn config_text(
     maps: bool,
     toolchain: Option<&str>,
 ) -> Result<String> {
-    let mut text = format!(
-        "COMPILATION_CACHE_ENABLE_CACHING = YES\nCOMPILATION_CACHE_CAS_PATH = {}\n",
-        cas.display()
-    );
+    let mut text = String::new();
+    if two_spellings(top) || two_spellings(build) {
+        text.push_str("COMPILATION_CACHE_ENABLE_CACHING = NO\n");
+    } else {
+        text.push_str(&format!(
+            "COMPILATION_CACHE_ENABLE_CACHING = YES\nCOMPILATION_CACHE_CAS_PATH = {}\n",
+            cas.display()
+        ));
+    }
     if let Some(toolchain) = toolchain {
         text.push_str(&format!("TOOLCHAINS = {toolchain}\n"));
     }
-    if !maps {
+    if !maps || two_spellings(top) || two_spellings(build) {
         return Ok(text);
     }
     for path in [top, build] {
@@ -198,6 +204,22 @@ pub fn config_text(
         "SWIFT_ENABLE_PREFIX_MAPPING = YES\nCLANG_ENABLE_PREFIX_MAPPING = YES\nSWIFT_OTHER_PREFIX_MAPPINGS = {maps}\nCLANG_OTHER_PREFIX_MAPPINGS = {maps}\n"
     ));
     Ok(text)
+}
+
+/// Whether Xcode names <path> two ways: a folder in /private/tmp, /private/var
+/// or /private/etc, whose project sources Xcode names by the short form (/tmp,
+/// a link to /private/tmp) and whose local Swift packages' sources by the long
+/// one. In such a checkout Xcode 27.2's build service crashed replaying a
+/// cache hit's diagnostics (bad_optional_access in
+/// FileSpecificDiagnosticConsumer, in the app target's module job), while the
+/// same hit replays in a checkout with one spelling, so such a checkout builds
+/// with no cache.
+fn two_spellings(path: &Path) -> bool {
+    path.strip_prefix("/private").is_ok_and(|short| {
+        ["tmp", "var", "etc"]
+            .iter()
+            .any(|folder| short.starts_with(folder))
+    })
 }
 
 /// Makes the store's folder and the checkout's settings file when they differ
