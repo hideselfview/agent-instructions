@@ -20,7 +20,11 @@
 //! name the checkout, and sccache hashes its arguments. `SCCACHE_BASEDIRS`
 //! has sccache strip the folder from the arguments, the working folder and
 //! the `CARGO_*` and `env!` variables before it hashes them, so a crate built
-//! in one checkout hits the cache in every other.
+//! in one checkout hits the cache in every other. The remap cannot rewrite a
+//! path a crate compiles in as text, such as `env!("CARGO_MANIFEST_DIR")`,
+//! so `SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS` has sccache hash those two
+//! variables with the folder left in: a crate that reads them gets only its
+//! own checkout's compile.
 //!
 //! `~/.local/bin/builds-rustc` is a symlink to builds (`builds install`,
 //! `builds host setup`), and builds runs as the wrapper when started by that
@@ -87,6 +91,11 @@ pub fn folder_arg(folder: &Path) -> OsString {
 /// compile.
 const BASEDIRS: &str = "SCCACHE_BASEDIRS";
 
+/// The variable that names the variables sccache hashes with the folder
+/// left in: a crate that compiles in `env!("CARGO_MANIFEST_DIR")` holds its
+/// checkout's path, so it must not come from another checkout's compile.
+const VERBATIM: &str = "SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS";
+
 /// Runs sccache with <args> (the compiler, then its arguments), the remap of
 /// the current folder and what `added_arg` adds for the OUT_DIR in this
 /// process's environment, in this process, with the current folder as
@@ -102,6 +111,7 @@ pub fn run(args: &[OsString]) -> Result<std::convert::Infallible> {
         .arg(folder_arg(&folder))
         .args(added)
         .env(BASEDIRS, &folder)
+        .env(VERBATIM, "CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH")
         .exec();
     fail!("running {SCCACHE}: {error}")
 }

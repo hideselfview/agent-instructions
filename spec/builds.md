@@ -241,7 +241,10 @@ The spec uses these words:
   checkout: builds' compiler wrapper has rustc write the folder it compiles in
   as `.`, and a build script's output folder as `/OUT_DIR`. sccache strips that
   folder before it hashes a compile, so a crate one checkout compiled is a cache
-  hit in every other checkout on the host.
+  hit in every other checkout on the host. A crate that compiles in its own
+  folder's path as text (`env!("CARGO_MANIFEST_DIR")`) is the exception: it
+  holds its checkout's path, so sccache hashes that path and the crate comes
+  only from its own checkout's compiles.
 - Only `cargo test`, `clippy`, `check` and `doc`, `cargo nextest run` and
   `list`, and `cargo mutants` may go to a host: every other subcommand, such as
   `build`, `run`, `bench`, `rustc` or `install`, stays on this Mac. Such a run's
