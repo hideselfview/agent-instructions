@@ -15,10 +15,7 @@ fn a_stand_in_folder_gives_its_programs_and_refuses_the_rest() {
     let refused = system.path(Program::Launchctl).unwrap_err().text();
     assert_eq!(
         refused,
-        format!(
-            "BUILDS_SYSTEM names the stand-in folder {}, which has no launchctl, so builds runs none",
-            folder.display()
-        )
+        "BUILDS_SYSTEM names a stand-in folder with no launchctl, so builds runs none"
     );
     assert!(system.command(Program::Launchctl).is_err());
 }
@@ -44,10 +41,7 @@ fn a_script_runs_the_stand_in_folders_programs() {
     );
     assert_eq!(
         String::from_utf8_lossy(&said.stderr).trim(),
-        format!(
-            "BUILDS_SYSTEM names the stand-in folder {}, which has no launchctl, so builds runs none",
-            folder.display()
-        )
+        "BUILDS_SYSTEM names a stand-in folder with no launchctl, so builds runs none"
     );
     assert_eq!(system.path(Program::Ioreg).unwrap(), ioreg);
 }

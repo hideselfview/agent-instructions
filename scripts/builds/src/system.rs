@@ -167,13 +167,11 @@ impl System {
     }
 
     /// The path builds runs <program> at; under a stand-in folder that lacks
-    /// it, a failure that names the program and the folder.
+    /// it, a failure that names the program.
     pub fn path(&self, program: Program) -> Result<PathBuf> {
         let path = self.location(program);
-        if let System::StandIn(folder) = self
-            && !path.is_file()
-        {
-            fail!("{}", lacking(folder, program));
+        if matches!(self, System::StandIn(_)) && !path.is_file() {
+            fail!("{}", lacking(program));
         }
         Ok(path)
     }
@@ -199,7 +197,7 @@ impl System {
             } else {
                 format!(
                     "echo {} >&2; return 127",
-                    crate::host::sh_quote(&lacking(folder, program))
+                    crate::host::sh_quote(&lacking(program))
                 )
             };
             script.push_str(&format!("{name}() {{ {run}; }}\n"));
@@ -242,11 +240,11 @@ impl System {
     }
 }
 
-/// Why builds runs no <program> under the stand-in folder <folder>.
-fn lacking(folder: &Path, program: Program) -> String {
+/// Why builds runs no <program> under a stand-in folder. The text names no
+/// path, so a script's length does not depend on where the folder is.
+fn lacking(program: Program) -> String {
     format!(
-        "{VARIABLE} names the stand-in folder {}, which has no {}, so builds runs none",
-        folder.display(),
+        "{VARIABLE} names a stand-in folder with no {}, so builds runs none",
         program.name()
     )
 }
