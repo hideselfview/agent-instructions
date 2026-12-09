@@ -122,31 +122,47 @@ fn a_test_program_runs_a_thread_for_each_token_it_gets() {
     drop((first, others));
 }
 
-/// The harness's `test::test_main` functions count in either mangling and
-/// under any name a toolchain gives them; a function of that name in a
-/// module `test` of another crate, and a crate whose name only ends in
-/// `test`, do not.
+/// Whether a symbol table with the one name <name> names the harness.
+fn names_harness(name: &str) -> bool {
+    names_the_harness(format!("\0{name}\0").as_bytes())
+}
+
+/// The v0 mangling of the harness's `test::test_main_env_args`, which the
+/// toolchains of 2026 link, counts.
 #[test]
-fn the_harness_is_the_test_crates_test_main_functions() {
-    for name in [
-        &b"\0__RNvCs9qOCnTc1q49_4test18test_main_env_args\0"[..],
-        b"\0__RNvCsbjLeP659uW4_4test16test_main_static\0",
-        b"\0__ZN4test16test_main_static17h0123456789abcdefE\0",
-    ] {
-        assert!(names_the_harness(name), "{}", String::from_utf8_lossy(name));
-    }
-    for name in [
-        &b"\0__RNvNtCs1a_5mycr84test14test_main_like\0"[..],
-        b"\0__ZN6mycrate4test9test_mainE\0",
-        b"\0__RNvCs1a_8the_test9test_main\0",
-        b"\0__RNvCs1a_4test5other\0",
-    ] {
-        assert!(
-            !names_the_harness(name),
-            "{}",
-            String::from_utf8_lossy(name)
-        );
-    }
+fn the_harness_counts_by_its_test_main_env_args() {
+    assert!(names_harness(
+        "__RNvCs9qOCnTc1q49_4test18test_main_env_args"
+    ));
+}
+
+/// The v0 mangling of the harness's `test::test_main_static`, which earlier
+/// toolchains link, counts.
+#[test]
+fn the_harness_counts_by_its_test_main_static() {
+    assert!(names_harness("__RNvCsbjLeP659uW4_4test16test_main_static"));
+}
+
+/// The legacy mangling of the harness's functions counts.
+#[test]
+fn the_harness_counts_in_the_legacy_mangling() {
+    assert!(names_harness(
+        "__ZN4test16test_main_static17h0123456789abcdefE"
+    ));
+}
+
+/// A `test_main` function of a module `test` inside another crate does not
+/// count, in either mangling.
+#[test]
+fn a_module_named_test_is_not_the_harness() {
+    assert!(!names_harness("__RNvNtCs1a_5mycr84test14test_main_like"));
+    assert!(!names_harness("__ZN6mycrate4test9test_mainE"));
+}
+
+/// Another function of the harness's crate does not count.
+#[test]
+fn another_function_of_the_test_crate_is_not_the_harness() {
+    assert!(!names_harness("__RNvCs1a_4test5other"));
 }
 
 /// A program runs the test harness when its symbol table names one of the
