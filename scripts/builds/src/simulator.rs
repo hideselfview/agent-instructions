@@ -680,6 +680,7 @@ pub fn boot(
     // `NICE` below where it started (reservations.rs `NICE`; renice -n adds to
     // the current value), and the processes it starts later inherit that.
     log.change(Change::Boot, (name, udid), why, || {
+        clear_wallpaper_store(run, name, udid)?;
         run(
             &format!(
                 "xcrun simctl bootstatus {udid} -b && renice -n {} -p $(pgrep -f '[l]aunchd_sim.*'{udid})",
@@ -690,6 +691,34 @@ pub fn boot(
         )
         .map(|_| ())
     })
+}
+
+/// The folder of a device's data that the iOS 27 simulator runtime fills with
+/// wallpaper data on every boot, about 300 MB each time, and never clears:
+/// 12 GB on one device. The runtime makes it again, so it is not worth keeping.
+const WALLPAPER_STORE: &str = "Library/Application Support/PRBPosterExtensionDataStore";
+
+/// Deletes the wallpaper store (`WALLPAPER_STORE`) from the data of the device
+/// <name>, whose id is <udid>, with <run> as for `ready`, before `boot` boots
+/// it. The data is read through the device's `data` link, which leads to the
+/// builds root. A device that does not list as shut down keeps its data, since
+/// a booted device writes there.
+fn clear_wallpaper_store(
+    run: &mut dyn FnMut(&str, &str) -> Result<String>,
+    name: &str,
+    udid: &str,
+) -> Result<()> {
+    let udid = sh_quote(udid);
+    run(
+        &format!(
+            r#"udid={udid}
+if xcrun simctl list devices | grep -F "($udid) (Shutdown)" > /dev/null; then
+  rm -rf "$HOME/Library/Developer/CoreSimulator/Devices/$udid/data/{WALLPAPER_STORE}"
+fi"#
+        ),
+        &format!("deleting the wallpaper store of the shut down simulator device {name}"),
+    )
+    .map(|_| ())
 }
 
 /// Ends every app of the device <name>, whose id is <udid>, with <run> as for

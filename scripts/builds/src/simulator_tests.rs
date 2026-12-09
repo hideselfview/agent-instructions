@@ -419,6 +419,7 @@ create) if [ -f "$HOME/create-says" ]; then cat "$HOME/create-says"; exit 0; fi
   mkdir -p "$devices/NEW/data" && echo app > "$devices/NEW/data/app" && echo "$3 $4" > "$HOME/created" && echo NEW ;;
 delete) rm -rf "$devices/$3" ;;
 bootstatus) touch "$HOME/booted-$3" ;;
+list) cat "$HOME/list-says" ;;
 *) exit 1 ;;
 esac
 "#,
@@ -856,4 +857,52 @@ fn a_failed_listing_ends_nothing_and_fails() {
     );
     assert!(end_apps(&mut run, "builds-2", "UDID-2").is_err());
     assert!(!scratch.places().home.join("uninstalled").exists());
+}
+
+/// Makes the data of device <udid> in <scratch>'s home, with a file of the
+/// wallpaper store and a file beside it, and makes `xcrun simctl list devices`
+/// say <state> of the device.
+fn device_with_wallpaper_store(scratch: &crate::testing::Scratch, udid: &str, state: &str) {
+    let data = device_folder(scratch, udid).join("data/Library/Application Support");
+    std::fs::create_dir_all(data.join("PRBPosterExtensionDataStore/posters")).unwrap();
+    std::fs::write(
+        data.join("PRBPosterExtensionDataStore/posters/a"),
+        "wallpaper",
+    )
+    .unwrap();
+    std::fs::write(data.join("keep"), "kept").unwrap();
+    std::fs::write(
+        scratch.places().home.join("list-says"),
+        format!("== Devices ==\n    builds-1 ({udid}) ({state}) \n"),
+    )
+    .unwrap();
+}
+
+/// A boot deletes the wallpaper store of a device that lists as shut down,
+/// before it boots, and keeps the device's other data.
+#[test]
+fn a_boot_deletes_the_wallpaper_store_of_the_shut_down_device_first() {
+    let scratch = crate::testing::Scratch::new("simulator-boot-wallpaper");
+    let (_, mut run) = fake_host(&scratch, r#"{"devices": {}}"#.to_string());
+    device_with_wallpaper_store(&scratch, "UD", "Shutdown");
+    let places = scratch.places();
+    let log = Log::new(&places, "local", "a test");
+    boot(&mut run, &log, "builds-1", "UD", "a test").unwrap();
+    let data = device_folder(&scratch, "UD").join("data/Library/Application Support");
+    assert!(!data.join("PRBPosterExtensionDataStore").exists());
+    assert!(data.join("keep").is_file());
+    assert!(scratch.places().home.join("booted-UD").exists());
+}
+
+/// A device that does not list as shut down keeps its data.
+#[test]
+fn a_boot_leaves_the_data_of_a_device_that_is_not_shut_down() {
+    let scratch = crate::testing::Scratch::new("simulator-boot-wallpaper-booted");
+    let (_, mut run) = fake_host(&scratch, r#"{"devices": {}}"#.to_string());
+    device_with_wallpaper_store(&scratch, "UD", "Booted");
+    let places = scratch.places();
+    let log = Log::new(&places, "local", "a test");
+    boot(&mut run, &log, "builds-1", "UD", "a test").unwrap();
+    let data = device_folder(&scratch, "UD").join("data/Library/Application Support");
+    assert!(data.join("PRBPosterExtensionDataStore/posters/a").is_file());
 }

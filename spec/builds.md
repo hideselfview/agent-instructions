@@ -620,8 +620,14 @@ The spec uses these words:
   `launchd_sim`, which launchd starts and whose processes inherit its priority,
   by 5 nice values, whoever boots it, since the device stays booted for later
   steps. The processes of the person's own job run at the normal priority.
-  builds does not use macOS's background class, which confines a process to the
-  efficiency cores.
+- Before builds boots a simulator device that `simctl list devices` shows as
+  shut down, it deletes the folder
+  `Library/Application Support/PRBPosterExtensionDataStore` from the device's
+  data (reached through the device's `data` link). The iOS 27 runtime adds about
+  300 MB of wallpaper data to it at every boot and never clears it, and the
+  runtime makes the folder again. builds never touches the data of a device that
+  is not shut down. builds does not use macOS's background class, which confines
+  a process to the efficiency cores.
 - A step leaves the devices it booted booted, and its Gradle daemon and Kotlin
   daemon running. The next step that leases a booted device skips the boot, and
   a step leases a booted device before any other. Each round, the builds daemon
