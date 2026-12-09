@@ -222,9 +222,9 @@ pub fn page(
             },
         );
     }
-    // Projects in the order of their oldest job, each project's jobs in the
-    // pool's order: oldest first. A stable sort keeps one host's jobs in the
-    // order its pool gave.
+    // Each project's jobs in the pool's order: oldest first. A stable sort
+    // keeps one host's jobs in the order its pool gave. The projects come by
+    // name, with `OTHER` last, so a project keeps its place as its jobs end.
     all.sort_by_key(|(started, _, _)| *started);
     for (_, project, row) in all {
         match page.projects.iter_mut().find(|p| p.project == project) {
@@ -235,6 +235,8 @@ pub fn page(
             }),
         }
     }
+    page.projects
+        .sort_by(|a, b| (a.project == OTHER, &a.project).cmp(&(b.project == OTHER, &b.project)));
     page
 }
 

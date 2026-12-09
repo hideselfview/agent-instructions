@@ -142,3 +142,49 @@ fn a_host_whose_pool_cannot_be_read_is_an_error_not_a_pool() {
     assert_eq!(page.errors, vec!["m1: no token pool".to_string()]);
     assert!(page.pools.is_empty() && page.projects.is_empty());
 }
+
+/// A project's jobs sit under one heading, whichever host they run on and
+/// however they interleave with another project's, and the projects come by
+/// name with "other" last, so no heading moves as jobs end.
+#[test]
+fn a_project_has_one_heading_and_the_projects_keep_a_stable_order() {
+    let (paths, projects) = maps();
+    let page = page(
+        &[
+            pool(
+                "local",
+                14,
+                vec![
+                    job("builds cargo check in /w/side-11", 1_000, 1, false, 0),
+                    job("bae's mac-1, step a", 2_000, 1, false, 0),
+                    job("run something", 2_500, 1, false, 0),
+                ],
+            ),
+            pool(
+                "m1",
+                10,
+                vec![
+                    job("bae's mac-2, step b", 3_000, 1, false, 0),
+                    job("builds cargo check in /w/side-11", 4_000, 1, false, 0),
+                ],
+            ),
+        ],
+        &[],
+        &paths,
+        &projects,
+    );
+    let names: Vec<&str> = page.projects.iter().map(|p| p.project.as_str()).collect();
+    assert_eq!(names, vec!["bae", "builds", OTHER]);
+    let bae: Vec<(&str, &str)> = page.projects[0]
+        .jobs
+        .iter()
+        .map(|j| (j.host.as_str(), j.agent.as_str()))
+        .collect();
+    assert_eq!(bae, vec![("local", "mac-1"), ("m1", "mac-2")]);
+    let builds: Vec<&str> = page.projects[1]
+        .jobs
+        .iter()
+        .map(|j| j.host.as_str())
+        .collect();
+    assert_eq!(builds, vec!["local", "m1"]);
+}
