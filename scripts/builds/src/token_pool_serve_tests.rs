@@ -356,9 +356,7 @@ fn the_pool_answers_jobs_with_its_tokens_and_joined_jobs() {
 fn a_token_read_from_a_part_comes_back_when_the_part_ends() {
     let pool = running("pool-part", 1);
     let job = Joined::join(&pool.dir, 1_000, "job").unwrap();
-    let part = crate::token_pool_job::JoinedPart::join(job.fifo())
-        .unwrap()
-        .unwrap();
+    let part = Joined::join_part(job.fifo()).unwrap().unwrap();
     let mut read = std::fs::File::open(part.fifo()).unwrap();
     let mut byte = [0u8];
     std::io::Read::read_exact(&mut read, &mut byte).unwrap();

@@ -60,7 +60,7 @@
 //! when the compile ends. rustc runs on that token, and takes the
 //! extra tokens of its code generation threads from a FIFO of the wrapper's,
 //! which the wrapper joins to the pool as a part of the job
-//! (token_pool_job.rs `JoinedPart`) and gives rustc as its jobserver
+//! (token_pool_job.rs `Joined::join_part`) and gives rustc as its jobserver
 //! (`MAKEFLAGS` and `CARGO_MAKEFLAGS`) in place of the one cargo gave it. The
 //! pool counts every token it handed through that FIFO as free again when
 //! the wrapper's connection closes, so a rustc that is killed while it holds
@@ -436,7 +436,7 @@ fn compile_locked(
             process,
         )? {
             compile_place::Took::Here(Some(held)) => {
-                let part = crate::token_pool_job::JoinedPart::join(fifo)?;
+                let part = crate::token_pool_job::Joined::join_part(fifo)?;
                 Some((held, part))
             }
             compile_place::Took::Here(None) => None,
@@ -456,7 +456,7 @@ fn compile_locked(
             token
                 .as_ref()
                 .and_then(|(_, part)| part.as_ref())
-                .map(crate::token_pool_job::JoinedPart::fifo),
+                .map(crate::token_pool_job::Joined::fifo),
         ),
         recorded.as_ref(),
     )?;
