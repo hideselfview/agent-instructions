@@ -1,15 +1,24 @@
 //! `builds token [--count N] -- <command> [<args>...]`: runs a command while
-//! it holds N core tokens (the token pool's contract).
+//! it holds N core tokens of its job (the token pool's contract).
 //!
-//! A job's tokens are the bytes of the named pipe whose path is in
-//! `BUILDS_TOKENS`. This process takes N bytes from the pipe, one read each
-//! (a read waits while the pipe is empty), runs the command with the same
-//! standard streams and environment, and writes the same bytes back when the
-//! command ends, by an exit or a signal, or when this process gets SIGINT,
-//! SIGTERM or SIGHUP, which it passes to the command first. It exits with the
-//! command's code, or 128 plus the signal that ended the command or this
-//! process. With `BUILDS_TOKENS` unset or empty it takes no token and becomes
-//! the command (exec).
+//! The job is the one whose FIFO is in `BUILDS_TOKENS`. This process asks
+//! the job's pool for each token over the pool's socket, as a request of the
+//! job (token_request.rs), one after the other, waiting until the pool grants
+//! each, then runs the command with the same standard streams and
+//! environment. Each token stays this process's until it ends: it holds the
+//! request's connection open, and the kernel closes the connection when the
+//! process ends, by an exit, a signal or SIGKILL, so the pool counts the
+//! token as free again however the process ends. A token read from the FIFO
+//! instead stays lost when its reader is killed before it writes it back, and
+//! the pool then counts it as held by the job until the job ends.
+//!
+//! A SIGINT, SIGTERM or SIGHUP goes to the command first. One that comes
+//! while this process waits for a token ends the wait: it gives back the
+//! tokens it got, runs nothing, and exits with 128 plus the signal. It exits
+//! with the command's code, or 128 plus the signal that ended the command.
+//! With `BUILDS_TOKENS` unset or empty it takes no token and becomes the
+//! command (exec); with no pool socket beside the job's FIFO it runs the
+//! command with no token, as a compile does.
 //!
 //! It runs before every other start-up step of builds (main.rs), because
 //! the target runner starts it for each test process: it opens no store and reads no
@@ -18,13 +27,16 @@
 //! on.
 
 use std::ffi::OsString;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::path::Path;
 use std::process::Command;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicI32, Ordering};
 
-/// The environment variable that holds the path of the job's pipe.
+use crate::token_request::{Held, Stop, Taken};
+
+/// The environment variable that holds the path of the job's FIFO.
 pub const VARIABLE: &str = "BUILDS_TOKENS";
 
 /// The command's word after `builds`.
@@ -34,6 +46,8 @@ pub const COMMAND: &str = "token";
 static CHILD: AtomicI32 = AtomicI32::new(0);
 /// The first stop signal this process got, 0 for none.
 static STOPPED_BY: AtomicI32 = AtomicI32::new(0);
+/// What ends a wait for a token when a stop signal comes.
+static STOP: OnceLock<Stop> = OnceLock::new();
 
 const STOP_SIGNALS: [i32; 3] = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP];
 
@@ -48,33 +62,54 @@ pub fn run(words: &[OsString]) -> i32 {
             return 2;
         }
     };
-    let path = std::env::var_os(VARIABLE).filter(|path| !path.is_empty());
-    let Some(path) = path else {
+    let fifo = std::env::var_os(VARIABLE).filter(|path| !path.is_empty());
+    let Some(fifo) = fifo else {
         let error = Command::new(&command[0]).args(&command[1..]).exec();
         return spawn_failed(&command[0], &error);
     };
-    let pipe = match open(&path) {
-        Ok(pipe) => pipe,
+    let stop = match Stop::new() {
+        Ok(stop) => STOP.get_or_init(|| stop),
         Err(error) => {
-            crate::output::warn(format!(
-                "builds token: opening {}: {error}",
-                std::path::Path::new(&path).display()
-            ));
+            crate::output::warn(format!("builds token: {}", error.text()));
             return 1;
         }
     };
     install_handlers();
-    let mut held = Vec::with_capacity(count);
-    let code = match take(&pipe, count, &mut held) {
+    let held = match take(Path::new(&fifo), count, stop) {
         Err(error) => {
-            crate::output::warn(format!("builds token: reading a token: {error}"));
-            1
+            crate::output::warn(format!("builds token: taking a token: {}", error.text()));
+            return 1;
         }
-        Ok(Some(signal)) => 128 + signal,
-        Ok(None) => run_command(command),
+        Ok(Took::Stopped) => return 128 + STOPPED_BY.load(Ordering::SeqCst),
+        Ok(Took::Held(held)) => held,
     };
-    give_back(&pipe, &held);
+    let code = run_command(command);
+    drop(held);
     code
+}
+
+/// What a wait for a process's tokens got.
+enum Took {
+    /// The tokens the pool granted; none when no pool listens beside the
+    /// FIFO.
+    Held(Vec<Held>),
+    /// A stop signal came before the pool granted them all: the tokens
+    /// granted so far went back.
+    Stopped,
+}
+
+/// Takes <count> tokens of the job whose FIFO is <fifo>, one request after
+/// the other, until <stop> stops the wait.
+fn take(fifo: &Path, count: usize, stop: &Stop) -> crate::fail::Result<Took> {
+    let mut held = Vec::with_capacity(count);
+    while held.len() < count {
+        match crate::token_request::take_unless_stopped(fifo, stop)? {
+            Taken::Held(token) => held.push(token),
+            Taken::NoPool => break,
+            Taken::Stopped => return Ok(Took::Stopped),
+        }
+    }
+    Ok(Took::Held(held))
 }
 
 /// The number of tokens and the command that <words> name.
@@ -123,85 +158,19 @@ fn number(word: &std::ffi::OsStr) -> Result<usize, String> {
     }
 }
 
-/// The pipe, open for reading and writing: the open does not wait for a
-/// writer, and this process can write back what it took.
-fn open(path: &OsString) -> std::io::Result<OwnedFd> {
-    let path = std::ffi::CString::new(path.as_bytes())
-        .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
-    loop {
-        let fd = unsafe { libc::open(path.as_ptr(), libc::O_RDWR | libc::O_CLOEXEC) };
-        if fd >= 0 {
-            return Ok(unsafe { OwnedFd::from_raw_fd(fd) });
-        }
-        let error = std::io::Error::last_os_error();
-        if error.kind() != std::io::ErrorKind::Interrupted {
-            return Err(error);
-        }
-    }
-}
-
-/// Reads <count> bytes into <held>, one at a time, waiting while the pipe is
-/// empty. Some(signal) when a stop signal ended the wait; <held> then holds
-/// what was taken.
-fn take(pipe: &OwnedFd, count: usize, held: &mut Vec<u8>) -> std::io::Result<Option<i32>> {
-    while held.len() < count {
-        let mut byte = 0u8;
-        let read = unsafe { libc::read(pipe.as_raw_fd(), (&mut byte as *mut u8).cast(), 1) };
-        if read == 1 {
-            held.push(byte);
-            continue;
-        }
-        let error = std::io::Error::last_os_error();
-        if read < 0 && error.kind() == std::io::ErrorKind::Interrupted {
-            let signal = STOPPED_BY.load(Ordering::SeqCst);
-            if signal != 0 {
-                return Ok(Some(signal));
-            }
-            continue;
-        }
-        return Err(if read == 0 {
-            std::io::Error::from(std::io::ErrorKind::UnexpectedEof)
-        } else {
-            error
-        });
-    }
-    // A signal that came while the last token arrived still stops this run.
-    Ok(match STOPPED_BY.load(Ordering::SeqCst) {
-        0 => None,
-        signal => Some(signal),
-    })
-}
-
-/// Writes <held> back to the pipe.
-fn give_back(pipe: &OwnedFd, held: &[u8]) {
-    let mut left = held;
-    while !left.is_empty() {
-        let wrote = unsafe { libc::write(pipe.as_raw_fd(), left.as_ptr().cast(), left.len()) };
-        if wrote < 0 {
-            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
-                continue;
-            }
-            crate::output::warn(format!(
-                "builds token: returning {} tokens: {}",
-                left.len(),
-                std::io::Error::last_os_error()
-            ));
-            return;
-        }
-        left = &left[wrote as usize..];
-    }
-}
-
 extern "C" fn pass_on(signal: libc::c_int) {
-    // Only async-signal-safe calls: atomics and kill.
+    // Only async-signal-safe calls: atomics, write and kill.
     let _ = STOPPED_BY.compare_exchange(0, signal, Ordering::SeqCst, Ordering::SeqCst);
+    if let Some(stop) = STOP.get() {
+        stop.stop();
+    }
     let child = CHILD.load(Ordering::SeqCst);
     if child > 0 {
         unsafe { libc::kill(child, signal) };
     }
 }
 
-/// Handlers without SA_RESTART, so a signal ends a wait for a token.
+/// Handlers for the stop signals, which end a wait for a token.
 fn install_handlers() {
     for signal in STOP_SIGNALS {
         unsafe {
@@ -247,3 +216,7 @@ fn spawn_failed(program: &OsString, error: &std::io::Error) -> i32 {
         126
     }
 }
+
+#[cfg(test)]
+#[path = "token_tests.rs"]
+mod tests;

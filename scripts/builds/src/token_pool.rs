@@ -7,9 +7,11 @@
 //! its commands run on by connecting to the pool's socket (`socket`) and
 //! naming a FIFO of its own in the pool's folder (`jobs_dir`), and its
 //! commands get that FIFO in `BUILDS_TOKENS`, and as make's jobserver
-//! (`MAKEFLAGS` and `CARGO_MAKEFLAGS`) except for cargo's own. Each process of
-//! the job takes a token by reading a byte from the FIFO and gives it back by
-//! writing the byte back. The job
+//! (`MAKEFLAGS` and `CARGO_MAKEFLAGS`) except for cargo's own. A make-style
+//! process of the job, such as rustc's code generation threads or a Gradle
+//! task, takes a token by reading a byte from the FIFO and gives it back by
+//! writing the byte back; the compiler wrappers and `builds token` ask the
+//! pool for theirs over the socket (below). The job
 //! stays joined while its connection stays open: the kernel closes the
 //! connection when the job's process exits, however it exits, and the pool
 //! then counts every token it handed the job as its own again, so a crashed
@@ -51,6 +53,13 @@
 //! job's, as one its processes hold from the FIFO does, and rustc takes its
 //! extra code generation threads from the job's FIFO (`MAKEFLAGS`), with the
 //! granted token as its own.
+//!
+//! `builds token` (token.rs), which runs each wrapped Xcode tool, test
+//! process and helper program of a job, asks for its tokens in the same way,
+//! so each token it holds comes back when it ends, however it ends. A token
+//! that a process read from the FIFO stays out when the process is killed
+//! before it writes the token back, and the pool counts it as the job's until
+//! the job ends.
 //!
 //! The C and C++ compilers that cargo's build scripts start ask for their
 //! tokens in the same way, through the wrapper `builds cargo` names in the

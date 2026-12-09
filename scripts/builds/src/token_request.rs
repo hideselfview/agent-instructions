@@ -1,7 +1,8 @@
 //! A request for one core token over the token pool's socket
 //! (token_pool.rs): how the compiler wrapper (rustc_wrapper.rs) takes the
-//! token of each crate it compiles, and the C compiler wrapper
-//! (cc_wrapper.rs) the token of each compile a build script starts.
+//! token of each crate it compiles, the C compiler wrapper (cc_wrapper.rs)
+//! the token of each compile a build script starts, and `builds token`
+//! (token.rs) the tokens of the command it runs.
 //!
 //! The wrapper learns the job it runs for from `BUILDS_TOKENS`, the FIFO of
 //! the job its `builds cargo` run joined, which is in the jobs folder of the
@@ -13,7 +14,7 @@
 //! killed, so a compile that crashes never keeps a token.
 //!
 //! With no `BUILDS_TOKENS`, or no socket beside the job's FIFO, the compile
-//! takes no token, as `builds token` does.
+//! takes no token.
 //!
 //! A pool that stops, as when `builds install` starts a pool of new code,
 //! ends every connection. A request that waits then asks the new pool again,

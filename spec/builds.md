@@ -616,17 +616,22 @@ The spec uses these words:
     another host unless `--host` names it, since it cannot tell which files and
     programs the command needs there.
 - `builds token [--count N] -- <command>...` runs a command while it holds N
-  core tokens (1 without `--count`). A job's tokens are the bytes of the named
-  pipe whose path is in `BUILDS_TOKENS`: `builds token` reads N bytes, waiting
-  while the pipe holds fewer, runs the command with the same standard streams
-  and environment, and writes the same bytes back when the command ends by an
-  exit or a signal. It exits with the command's code, or 128 plus the signal
-  that ended the command. A SIGINT, SIGTERM or SIGHUP that reaches it goes to
-  the command first; one that arrives while it waits returns the tokens it took,
-  runs nothing and exits with 128 plus the signal. With `BUILDS_TOKENS` unset or
-  empty it takes no token and runs the command in its own place. It is the one
-  way wrappers, scripts and helper programs take tokens, and it starts before
-  anything else of builds does.
+  core tokens (1 without `--count`) of the job whose pipe is in `BUILDS_TOKENS`.
+  It asks the job's pool for each token over the pool's socket, as a request of
+  the job, one after the other, as a compile's wrapper does (below), and waits
+  until the pool grants each. It then runs the command with the same standard
+  streams and environment, and holds each request's connection open until the
+  command ends. The kernel closes those connections when `builds token` ends,
+  however it ends, SIGKILL included, so the pool counts its tokens as free again
+  at once: no token that `builds token` took stays out after it ended, so the
+  job's next tool never waits for one. It exits with the command's code, or 128
+  plus the signal that ended the command. A SIGINT, SIGTERM or SIGHUP that
+  reaches it goes to the command first; one that arrives while it waits gives
+  back the tokens it got, runs nothing and exits with 128 plus the signal. With
+  `BUILDS_TOKENS` unset or empty it takes no token and runs the command in its
+  own place, and with no pool socket beside the job's pipe it runs the command
+  with no token. It is the one way wrappers, scripts and helper programs take
+  tokens, and it starts before anything else of builds does.
   - On a Mac, `builds cargo test`, `bench` and `run` and
     `builds cargo nextest run` and `list` pass cargo the `--config` argument
     `target.'cfg(all())'.runner=["<builds>", "token", "--"]`, so each test
@@ -752,7 +757,12 @@ The spec uses these words:
       kept spares for 100 ms, it waits twice as long for its next spare each
       time, up to 1.6 s.
     - The pool takes only tokens that no process has read, so a process keeps
-      each token it reads until it gives it back.
+      each token it reads until it gives it back. A process that is killed
+      before it writes a token back loses it, and the pool counts the token as
+      the job's until the job ends, so only make-style tools read the pipe:
+      rustc's code generation threads (`MAKEFLAGS`) and Gradle's tasks. The
+      compiler wrappers and `builds token` take their tokens as requests
+      (below).
     - A job's compiles do not read their tokens from the pipe. The compiler
       wrapper of each crate that a cargo run compiles asks the pool over its
       socket for one token, naming the job's pipe (`BUILDS_TOKENS`), once it
@@ -772,18 +782,19 @@ The spec uses these words:
   - A job whose pool starts again, as when `builds install` starts a pool of new
     code, carries on and fails nothing. The old pool, which the service manager
     stops with SIGTERM, writes the tokens it handed each joined job (in its pipe
-    or held by its processes, `builds token` among them) to
-    `.token-pool/handed.json`, and the new pool reads the file when it starts.
-    Each job joins the new pool again with its pipe and its start, keeps its
-    place in line, and the new pool counts those tokens as the job's. A compile
-    that holds a granted token tells the new pool with a `keep`, which the pool
-    grants at once and counts as the job's. A request that waited asks the new
-    pool again. A joined job joins again for as long as it runs; a job that
-    starts while no pool answers, and a request, try again for 30 seconds from
-    the moment a pool last had them, and only then fail. A pool that crashes
-    writes no file, and the tokens its jobs' processes held then are no job's in
-    the new pool until they come back. The pool binds its socket beside its path
-    and renames it onto the path, so a socket is there at every moment.
+    or read from it by its processes) to `.token-pool/handed.json`, and the new
+    pool reads the file when it starts. Each job joins the new pool again with
+    its pipe and its start, keeps its place in line, and the new pool counts
+    those tokens as the job's. A compile that holds a granted token tells the
+    new pool with a `keep`, which the pool grants at once and counts as the
+    job's, and so does a `builds token` that holds one. A request that waited
+    asks the new pool again. A joined job joins again for as long as it runs; a
+    job that starts while no pool answers, and a request, try again for 30
+    seconds from the moment a pool last had them, and only then fail. A pool
+    that crashes writes no file, and the tokens its jobs' processes held then
+    are no job's in the new pool until they come back. The pool binds its socket
+    beside its path and renames it onto the path, so a socket is there at every
+    moment.
   - The pool hands out no token while macOS's memory pressure level
     (`kern.memorystatus_vm_pressure_level`) is not normal (1), and takes back
     each token that a process gives back meanwhile; a process that holds a token
