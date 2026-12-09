@@ -228,6 +228,11 @@ impl Bounds {
         x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
     }
 
+    /// Whether the box has no width or no height, so nothing of it shows.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.width <= 0.0 || self.height <= 0.0
+    }
+
     /// The smallest box that holds <first> and every box of <rest>.
     pub(crate) fn union(first: Bounds, rest: impl IntoIterator<Item = Bounds>) -> Bounds {
         rest.into_iter().fold(first, |a, b| {

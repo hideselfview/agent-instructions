@@ -288,7 +288,7 @@ pub(crate) async fn render_row(
         .run(DescribeNodeParams::builder().object_id(object).build())
         .await
         .map_err(board::protocol)?;
-    if rect.width <= 0.0 || rect.height <= 0.0 {
+    if rect.is_empty() {
         return Err(PreviewError::EmptyRow {
             component: component.to_string(),
             state: state.to_string(),

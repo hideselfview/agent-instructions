@@ -96,8 +96,7 @@ pub(crate) fn entries(list: &[Element]) -> Vec<Entry> {
             Role::Text | Role::Image | Role::Other => words.is_empty(),
             _ => false,
         };
-        let no_area = element.role == Role::Text
-            && (element.bounds.width <= 0.0 || element.bounds.height <= 0.0);
+        let no_area = element.role == Role::Text && element.bounds.is_empty();
         if structure
             || no_area
             || (element.role == Role::Text && inside_control[index])
