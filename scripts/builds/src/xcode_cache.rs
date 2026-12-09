@@ -148,7 +148,10 @@ pub fn settings_for(
     let Some(xcode) = installed(system)? else {
         return ensure(places, &checkout, false, None);
     };
-    let builds = std::env::current_exe().context(|| "finding this builds".to_string())?;
+    // The installed builds, which install replaces in place: the copy this
+    // process runs from (current_exe) may be a versioned one that a later
+    // install deletes, which would leave every wrapper naming a missing program.
+    let builds = crate::links::path(&places.home, "builds");
     crate::xcode_toolchain::ensure(places, &default_toolchain(system)?, &xcode.text, &builds)?;
     ensure(
         places,
