@@ -888,7 +888,13 @@ pub fn run(
             log(&line)?;
         }
         for unlent in pool.unlent() {
+            // The pool forgets an unlent request whose connection closes,
+            // so each one it lists has its connection.
             let Some(at) = asked.iter().position(|one| one.request == unlent.request) else {
+                log(&format!(
+                    "the pool refused a waiting request of the job that started at {} ms when its lender ended, and holds no connection for it",
+                    unlent.request.job.started_ms
+                ))?;
                 continue;
             };
             let one = asked.remove(at);

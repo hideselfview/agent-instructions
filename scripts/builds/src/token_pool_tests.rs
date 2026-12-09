@@ -747,6 +747,22 @@ fn a_waiting_borrower_that_needs_more_than_the_pool_once_its_lender_ends_is_refu
     assert_eq!(pool.free(), 2);
 }
 
+/// A request refused as unlent whose connection closes before the refusal
+/// reaches it is no longer listed as unlent.
+#[test]
+fn an_unlent_request_that_ends_is_no_longer_unlent() {
+    let start = Instant::now();
+    let mut pool: Pool<Fake> = Pool::new(2);
+    let (age, _) = pool.join(1_000, "job", Fake::default(), start);
+    let outer = pool.ask(age, want(2, Some("outer"), None)).unwrap();
+    pool.step(start, Pressure::Normal);
+    pool.granted();
+    let inner = pool.ask(age, want(3, None, Some("outer"))).unwrap();
+    pool.end(outer);
+    pool.end(inner);
+    assert!(pool.unlent().is_empty());
+}
+
 /// A borrower whose lender ends, as when the `builds token` above it is
 /// killed, keeps the token it runs on; it comes back when the borrower ends.
 #[test]

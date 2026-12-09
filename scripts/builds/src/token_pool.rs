@@ -849,6 +849,7 @@ impl<P: Pipe> Pool<P> {
     /// returns the line to log.
     pub fn leave(&mut self, age: Age, now: Instant) -> Option<String> {
         let job = self.jobs.remove(&age)?;
+        self.newly_unlent.retain(|unlent| unlent.request.job != age);
         let ran = now.saturating_duration_since(job.joined_at);
         let on_average = |held: f64, seconds: f64| {
             if seconds > 0.0 { held / seconds } else { 0.0 }
@@ -1128,6 +1129,9 @@ impl<P: Pipe> Pool<P> {
         job.waiting.retain(|waiting| *waiting != request);
         job.trying.retain(|trying| *trying != request);
         let Some(asked) = job.requests.remove(&request) else {
+            // A request refused as unlent is no longer asked: its
+            // connection closed before the refusal reached it.
+            self.newly_unlent.retain(|unlent| unlent.request != request);
             return;
         };
         let (lender, mut passing) = match asked.lent_by() {
