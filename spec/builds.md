@@ -818,21 +818,39 @@ The spec uses these words:
   run on this Mac, in a copy of the build's worktree into which builds first
   copies the folders of the app's `built` lines, so that the iOS tests and shots
   here read the bridge and the app built there. Such a build goes to a Mac that
-  can show its windows and has the floor plus 20 GiB free, and, when its first
-  step starts now on any (the things it uses are free there and no job ahead
-  waits there for one of them), to one of those. Among them it waits for a core
-  in each Mac's token pool at once, as its first step, oldest job first across
-  the Macs, and goes to the Mac where that step would finish first (the token
-  pool section above). Its placements then end, which frees the token it was
-  granted, since the build may still wait there for another build's turn in its
-  worktree and for the worktree's locks; its steps join that pool at the build's
-  start, so each gets the next free token before every job that started after
-  it. While builds is paused, a build that is not the person's places nothing
-  and goes to the Mac whose pool has the most free tokens, less the tokens that
-  hungry jobs there wait for, a Mac whose memory pressure is not normal last and
-  this Mac on a tie, as it does when no pool takes its placement. A Mac that
-  fails the build for a reason that is not the code, or that holds a window step
-  another Mac can run now, loses the build to the other Mac.
+  can show its windows and has the floor plus 20 GiB free, and, when the first
+  of its steps that run in its worktree starts now on any (the things it uses
+  are free there and no job ahead waits there for one of them), to one of those.
+  Among them it waits for a core in each Mac's token pool at once, as that step,
+  oldest job first across the Macs, and goes to the Mac where that step would
+  finish first (the token pool section above). Its placements then end, which
+  frees the token it was granted, since the build may still wait there for
+  another build's turn in its worktree and for the worktree's locks; its steps
+  join that pool at the build's start, so each gets the next free token before
+  every job that started after it. While builds is paused, a build that is not
+  the person's places nothing and goes to the Mac whose pool has the most free
+  tokens, less the tokens that hungry jobs there wait for, a Mac whose memory
+  pressure is not normal last and this Mac on a tie, as it does when no pool
+  takes its placement. A Mac that fails the build for a reason that is not the
+  code, or that holds a window step another Mac can run now, loses the build to
+  the other Mac.
+- Which steps move on their own. A stored step (a step with `stored` lines, such
+  as the iOS, Mac and Android bridges) that the store does not answer here is
+  placed on its own: it waits for a core in both Macs' pools at once and runs on
+  the Mac where it would finish first, in the build's worktree there (a job
+  worktree at the same commit), through that Mac's own store; then builds copies
+  the outputs its `stored` lines declare to the build's worktree. On the other
+  Mac the step's time grows by the copy of its outputs, at the rate the link
+  copies (1.7 GB of the iOS bridge's outputs in 2.1 s), and, when that Mac has
+  not run the step in the last 7 days, by what a cold tree adds: the average of
+  the step's first run in a worktree, less that of a run after the same worktree
+  ran it, over its last 500 passed runs. A step the repo keeps here, one that
+  opens windows and one in the simulator does not move on its own. Every other
+  step reads the compile tree of the steps before it, such as the dependency
+  files Xcode wrote that the screen field check reads, which no line of
+  `.app-build` declares, so it runs in the build's worktree: on the other Mac it
+  would find a cold tree, and the soonest finish would keep it with the steps
+  before it anyway.
 - A build whose steps change a file of the commit it builds, or add one that no
   ignore rule covers, fails and names the files; in a job worktree builds also
   puts the worktree back on its commit, and in the worktree it was run from

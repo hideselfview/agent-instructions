@@ -323,6 +323,86 @@ impl AppJob {
         )
     }
 
+    /// The Mac other than the build's that may run <step>, a stored step,
+    /// when the step would finish first there: the step waits for a core in
+    /// the pools of both Macs at once, as its own job, and goes where it
+    /// would finish first, with what running on the other Mac adds there
+    /// (<away>, app_step_place.rs) (token_place.rs `place_among`). Its
+    /// placements end once it has its Mac, and the step joins that pool at
+    /// the build's start. None when the step stays on the build's Mac: it
+    /// would finish first there, no other Mac may take the build's steps
+    /// (`Hosts::pick`, which says why), or builds is paused and the build is
+    /// not the person's.
+    pub fn place_step(
+        &self,
+        step: &str,
+        away: &dyn Fn(&Host) -> Result<crate::token_place::Extra>,
+    ) -> Result<Option<Host>> {
+        if !self.person && crate::pause::read(&self.places)?.is_some() {
+            return Ok(None);
+        }
+        let (started_ms, what) = self.pool_job(step);
+        let placement = crate::token_place::new_name();
+        let mut hosts = Hosts::new(&self.places, &self.ssh, self.lane, &self.takes);
+        let other = match hosts.pick(
+            std::slice::from_ref(&self.host.name),
+            ((&placement, started_ms, &what), self.person),
+            &|words| note(words),
+        ) {
+            Ok((name, _)) => crate::host::named(&self.places, &name)?,
+            Err(error) => {
+                note(format!(
+                    "step {step} stays on {}: {}",
+                    crate::host::place(&self.host.name),
+                    error.text()
+                ));
+                return Ok(None);
+            }
+        };
+        let placement = crate::token_place::new_name();
+        let ways = vec![
+            (
+                crate::token_place::way_on(
+                    &self.places,
+                    &self.ssh,
+                    &self.host,
+                    (&placement, started_ms, &what),
+                )?,
+                crate::token_place::Extra::default(),
+            ),
+            (
+                crate::token_place::way_on(
+                    &self.places,
+                    &self.ssh,
+                    &other,
+                    (&placement, started_ms, &what),
+                )?,
+                away(&other)?,
+            ),
+        ];
+        // The placements end as the value drops here.
+        match crate::token_place::place_among(ways, (&placement, started_ms, &what), &|words| {
+            note(words)
+        })? {
+            Ok(won) if won.at == 1 => {
+                note(format!(
+                    "step {step} would finish first on {}, so it runs there",
+                    crate::host::place(&other.name)
+                ));
+                Ok(Some(other))
+            }
+            Ok(_) => Ok(None),
+            Err(gone) => {
+                note(format!(
+                    "step {step} stays on {}: no token pool took its placement ({})",
+                    crate::host::place(&self.host.name),
+                    gone.join("; ")
+                ));
+                Ok(None)
+            }
+        }
+    }
+
     /// <step> of this build as a job of a host's token pool (token_pool.rs):
     /// when the build started, in milliseconds since 1970, and the words that
     /// name the step.
@@ -331,6 +411,12 @@ impl AppJob {
             self.joined_at * 1000,
             job_what(&self.repo, &self.tree, step),
         )
+    }
+
+    /// The ssh the build reaches its Macs with, the repo and the app it
+    /// builds.
+    pub fn reach(&self) -> (&Ssh, &str, Lane) {
+        (&self.ssh, &self.repo, self.lane)
     }
 
     /// The folder of this Mac's token pool, which the build's steps here

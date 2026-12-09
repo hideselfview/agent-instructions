@@ -42,6 +42,7 @@ mod app_platform;
 mod app_remote;
 mod app_shots_drop;
 mod app_site;
+mod app_step_place;
 mod app_timing;
 mod app_tree;
 mod args;

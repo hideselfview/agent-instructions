@@ -874,6 +874,52 @@ cat .new"#,
         Ok(())
     }
 
+    /// Replaces what the output patterns <outputs> of a stored step
+    /// (step_store.rs) match in the checkout <into> on this Mac with what
+    /// they match in the worktree, which the step ran in.
+    pub fn bring_outputs(&mut self, outputs: &[String], into: &Path) -> Result<()> {
+        let patterns = output_words(outputs)?;
+        for output in outputs {
+            for path in crate::step_store::matches(into, output)? {
+                let path = into.join(path);
+                let removed = if path.is_dir() {
+                    std::fs::remove_dir_all(&path)
+                } else {
+                    std::fs::remove_file(&path)
+                };
+                removed.context(|| format!("removing {}", path.display()))?;
+            }
+        }
+        let script = format!("cd {} && tar -cf - {patterns}", sh_quote(&self.locate()));
+        let host = self.host.name.clone();
+        self.unpack(
+            &script,
+            into,
+            &format!("the outputs of a step from host {host}"),
+        )
+    }
+
+    /// Replaces what the output patterns <outputs> of a stored step match in
+    /// the worktree with what they match in the checkout <from> on this Mac,
+    /// which the step ran in.
+    pub fn send_outputs(&mut self, outputs: &[String], from: &Path) -> Result<()> {
+        let patterns = output_words(outputs)?;
+        let mut tar = Command::new("sh");
+        tar.arg("-c").arg(format!(
+            "cd {} && tar -cf - {patterns}",
+            sh_quote(&from.to_string_lossy())
+        ));
+        let receive = self.transport().command(&format!(
+            "cd {} && rm -rf {patterns} && tar -xf -",
+            sh_quote(&self.locate())
+        ))?;
+        crate::remote::pipe(
+            tar,
+            receive,
+            &format!("the outputs of a step to host {}", self.host.name),
+        )
+    }
+
     /// Copies each of <paths> (folders of the worktree) from the host to
     /// `local_folder()/<path>`, replacing what is there; a path the build
     /// has not made is left out.
@@ -896,6 +942,23 @@ cat .new"#,
             self.unpack(script, &into, &format!("{path} from host {host}"))
         })
     }
+}
+
+/// The output patterns <outputs> as words of a shell line, which the shell
+/// that runs it expands where the files are. Fails for a pattern that holds
+/// a character the shell would read as more than a path and a `*`.
+fn output_words(outputs: &[String]) -> Result<String> {
+    for output in outputs {
+        if !output
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/._-*".contains(c))
+        {
+            fail!(
+                "the output pattern {output:?} holds a character builds does not pass to a shell"
+            );
+        }
+    }
+    Ok(outputs.join(" "))
 }
 
 /// Replaces each of <paths> (folders of the checkout <worktree>) in the

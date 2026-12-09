@@ -51,6 +51,7 @@ fn run_steps(
         watch,
         system,
         holding_folder(),
+        None,
     )
 }
 
@@ -3352,4 +3353,36 @@ fn a_lane_is_told_the_host_the_caller_chose() {
         words.windows(2).any(|pair| pair == ["--host", "m1"]),
         "{words:?}"
     );
+}
+
+/// The config of one stored step, `bridge`, and one step that is not,
+/// `compile`, in the android app.
+fn stored_and_not() -> Config {
+    parse_config(
+        "step android bridge ./build.sh\nstored bridge inputs src\nstored bridge outputs out/lib\nstored bridge env FEATURES\nstep android compile ./compile.sh\n",
+    )
+    .unwrap()
+}
+
+/// A stored step may run on the other Mac, with the outputs it declares.
+#[test]
+fn a_stored_step_may_run_on_the_other_mac() {
+    let config = stored_and_not();
+    assert_eq!(movable(&config.steps[0]), Some(vec!["out/lib".to_string()]));
+}
+
+/// A step that declares no outputs reads the compile tree before it, so it
+/// runs in the build's tree.
+#[test]
+fn a_step_that_is_not_stored_runs_in_the_builds_tree() {
+    let config = stored_and_not();
+    assert_eq!(movable(&config.steps[1]), None);
+}
+
+/// A stored step the repo keeps on this Mac stays.
+#[test]
+fn a_stored_step_kept_here_stays() {
+    let mut config = stored_and_not();
+    config.steps[0].place = app_place::Where::Here;
+    assert_eq!(movable(&config.steps[0]), None);
 }

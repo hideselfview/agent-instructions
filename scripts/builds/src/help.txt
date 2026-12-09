@@ -880,6 +880,13 @@ While builds is paused, a build that is not the person's places nothing and
 goes to the Mac whose token pool has the most free tokens, less the tokens
 that hungry jobs there wait for, a Mac whose memory pressure is not normal
 last and this Mac on a tie, as it does when no pool takes its placement.
+A stored step (one with `stored` lines, such as a bridge) that the store does
+not answer here is placed on its own, among the build's Mac and the other: it
+runs where it would finish first, counting a cold tree on a Mac that has not
+run it in 7 days and the copy of its outputs, in the build's job worktree
+there, and its declared outputs come back to the build's worktree. Every other
+step reads the compile tree of the steps before it, so it runs in the build's
+worktree.
 When a Mac fails a build for a reason that is not the code (below), or holds
 a window step that another Mac can run now, the build leaves it and runs on
 the other Mac.

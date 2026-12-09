@@ -960,6 +960,7 @@ fn run_steps(
     watch: bool,
     system: &System,
     programs: &Path,
+    other: Option<OtherMac>,
 ) -> Result<Ended> {
     run_steps_with(
         held,
@@ -975,6 +976,7 @@ fn run_steps(
             programs,
             prepared: false,
             pool_root: held.pool_root(),
+            other,
         },
     )
 }
@@ -1052,6 +1054,26 @@ trait StepRunner {
         })
     }
 
+    /// The project's store, whose recorded steps say how long a step takes
+    /// in a cold tree (app_step_place.rs); None for a runner with none.
+    fn store_database(&self) -> Option<PathBuf> {
+        None
+    }
+
+    /// The bytes that the output patterns <outputs> match in the checkout,
+    /// when the checkout is on this Mac; zero for one on another Mac.
+    fn home_bytes(&self, _outputs: &[String]) -> Result<u64> {
+        Ok(0)
+    }
+
+    /// Readies the checkout's tree on <host>, the other Mac, for a stored
+    /// step that runs there (`movable`): claims it at the checkout's commit.
+    /// False when <host> took no tree, which the runner says: the step then
+    /// runs in the checkout. Fails for a runner that has no other Mac.
+    fn stage_away(&mut self, _host: &crate::host::Host) -> Result<bool> {
+        fail!("this build's steps have no tree on another Mac")
+    }
+
     /// Runs <step> (of <kind>) for at most <limit>, in the simulator devices
     /// <simulator> when given, watching for a line of `HOST_FAULTS` when
     /// given where to keep it, and giving each line of its output to the
@@ -1074,6 +1096,19 @@ trait StepRunner {
         read: &group_run::EachLine,
         overrun: &group_run::OverrunWatch,
     ) -> Result<Within>;
+}
+
+/// The outputs of <step> when it may run on the other Mac on its own: a
+/// stored step, whose outputs its `stored` lines declare, so they can come
+/// back to the build's tree; and not one the repo keeps here, one that opens
+/// windows or one in the simulator. Every other step reads the compile tree
+/// of the steps before it, which no line declares, so it runs in the build's
+/// tree.
+fn movable(step: &Step) -> Option<Vec<String>> {
+    if step.place == app_place::Where::Here || step.window.is_some() || step.simulator.is_some() {
+        return None;
+    }
+    crate::step_store::Stored::unwrap(&step.command).map(|(_, stored, _)| stored.outputs)
 }
 
 /// The kind of <step>, by its name: a test class, a shots run or a step.
@@ -1192,6 +1227,20 @@ struct LocalSteps<'a> {
     /// The folder of this Mac's token pool, which the steps join
     /// (`Places::token_pool`).
     pool_root: &'a Path,
+    /// The build's tree on the other Mac, where its stored steps may run;
+    /// None for a runner whose steps all run in <top>.
+    other: Option<OtherMac<'a>>,
+}
+
+/// The tree on the other Mac of a build whose tree is on this Mac, where its
+/// stored steps run when they would finish first there (`movable`).
+struct OtherMac<'a> {
+    with: &'a StepsWith<'a>,
+    ssh: &'a Ssh,
+    repo: &'a str,
+    lane: Lane,
+    /// The tree there, once a step placed there claimed it.
+    remote: Option<RemoteApp>,
 }
 
 impl StepRunner for LocalSteps<'_> {
@@ -1260,6 +1309,47 @@ impl StepRunner for LocalSteps<'_> {
         )
     }
 
+    fn store_database(&self) -> Option<PathBuf> {
+        self.other.as_ref().and_then(|other| other.with.database())
+    }
+
+    fn home_bytes(&self, outputs: &[String]) -> Result<u64> {
+        crate::app_step_place::outputs_bytes(self.top, outputs)
+    }
+
+    fn stage_away(&mut self, host: &crate::host::Host) -> Result<bool> {
+        let top = self.top;
+        let Some(other) = self.other.as_mut() else {
+            fail!("this build's steps have no tree on another Mac");
+        };
+        if other.remote.is_some() {
+            return Ok(true);
+        }
+        let sha = crate::app_config::run_git(top, &["rev-parse", "HEAD"])?
+            .trim()
+            .to_string();
+        match RemoteApp::claim(
+            other.with.places,
+            other.ssh,
+            (other.repo, other.lane),
+            host,
+            (top, &sha),
+        )? {
+            Ok(remote) => {
+                other.remote = Some(remote);
+                Ok(true)
+            }
+            Err(said) => {
+                note(format!(
+                    "host {} took no job worktree for the build's stored steps, so they run in {}: {said}",
+                    host.name,
+                    top.display()
+                ));
+                Ok(false)
+            }
+        }
+    }
+
     /// A shots run compares with its before run, read where the cache holds
     /// it, takes the board pictures earlier runs drew from the cache's picture
     /// folder, and caches the findings it printed. While the shots program
@@ -1276,6 +1366,37 @@ impl StepRunner for LocalSteps<'_> {
         read: &group_run::EachLine,
         overrun: &group_run::OverrunWatch,
     ) -> Result<Within> {
+        // A stored step that reserved on the other Mac runs in the build's
+        // tree there, and its outputs come back here (`movable`).
+        if reservation.host != crate::host::LOCAL {
+            let top = self.top;
+            let Some(OtherMac {
+                with,
+                remote: Some(remote),
+                ..
+            }) = self.other.as_mut()
+            else {
+                fail!(
+                    "step {} runs on host {}, and the build has no tree there",
+                    step.name,
+                    reservation.host
+                );
+            };
+            let outputs = movable(step).unwrap_or_default();
+            let ran = run_remote_step(
+                remote,
+                step,
+                limit,
+                kind,
+                simulator,
+                (reservation, job),
+                with,
+                fault,
+                read,
+                overrun,
+            );
+            return bring_back(ran, || remote.bring_outputs(&outputs, top));
+        }
         let (top, shots) = (self.top, self.shots);
         let kept = group_run::Captured::default();
         let sampler = {
@@ -1380,6 +1501,20 @@ impl StepRunner for RemoteSteps<'_> {
         self.make_copy()
     }
 
+    fn store_database(&self) -> Option<PathBuf> {
+        self.with.database()
+    }
+
+    /// This Mac is the other Mac of a tree on a host: a stored step runs
+    /// in the tree's copy here (`DeviceCopy`), which needs none of the
+    /// `built` folders, since a stored step reads only its declared inputs.
+    fn stage_away(&mut self, _host: &crate::host::Host) -> Result<bool> {
+        if self.copy.is_none() {
+            self.copy = Some(DeviceCopy::claim(self.remote, self.with)?);
+        }
+        Ok(true)
+    }
+
     fn results_folder(&self) -> PathBuf {
         self.remote.local_folder()
     }
@@ -1468,6 +1603,7 @@ impl StepRunner for RemoteSteps<'_> {
                 programs: with.programs.dir(),
                 prepared: false,
                 pool_root: &with.places.token_pool,
+                other: None,
             }
             .run(
                 step,
@@ -1480,6 +1616,14 @@ impl StepRunner for RemoteSteps<'_> {
                 overrun,
             );
             let top = copy.top.clone();
+            // A stored step's outputs go to the build's tree on the host
+            // (`movable`).
+            let ran = match movable(step) {
+                Some(outputs) if step.simulator.is_none() => {
+                    bring_back(ran, || self.remote.send_outputs(&outputs, &top))
+                }
+                _ => ran,
+            };
             return bring_back(ran, || {
                 copy_results(&top, with.results, &self.remote.local_folder())
             });
@@ -1579,13 +1723,34 @@ fn run_steps_with(
                 crate::step_store::Look::Absent { lock: None, .. } => {}
             }
         }
-        let step = locked.as_ref().unwrap_or(step);
         // The checkout's toolchain, prepare programs and tools come before the
         // first reservation, so that the waits for their locks hold no place.
         if !prepared {
             runner.prepare()?;
             prepared = true;
         }
+        // A stored step may run on the other Mac, in its tree there, when it
+        // would finish first there; its outputs then come back. That tree's
+        // own store keeps its outputs, so the step runs there through the
+        // store as it is, and the lock of its key here stays held meanwhile.
+        let away_host = match movable(step) {
+            Some(outputs) => held.place_step(&step.name, &|other| {
+                crate::app_step_place::away_extra(
+                    runner.store_database().as_deref(),
+                    (&step.name, &other.name),
+                    runner.home_bytes(&outputs)?,
+                )
+            })?,
+            None => None,
+        };
+        let away_host = match away_host {
+            Some(host) if runner.stage_away(&host)? => Some(host),
+            _ => None,
+        };
+        let step = match away_host {
+            Some(_) => step,
+            None => locked.as_ref().unwrap_or(step),
+        };
         // The step asks the checkout's host's record once for its cores, its
         // memory and the things it uses, and holds them while it runs. Its
         // commands get the cores in `BUILDS_CORES` and the reservation's id,
@@ -1601,7 +1766,7 @@ fn run_steps_with(
         if device_host.is_some() {
             runner.stage_for_device()?;
         }
-        let reservation = match &device_host {
+        let reservation = match device_host.as_ref().or(away_host.as_ref()) {
             Some(host) => held.take_on(ask_of(step), host)?,
             None => held.take(ask_of(step))?,
         };
@@ -1982,6 +2147,16 @@ impl Site {
                 with.watch,
                 &tree.system,
                 with.programs.dir(),
+                {
+                    let (ssh, repo, lane) = held.reach();
+                    Some(OtherMac {
+                        with,
+                        ssh,
+                        repo,
+                        lane,
+                        remote: None,
+                    })
+                },
             ),
             Site::Remote(remote) => run_steps_with(
                 held,
@@ -2019,6 +2194,25 @@ struct StepsWith<'a> {
     /// Where the project's store is, which records a step's `builds cargo`
     /// runs.
     places: &'a Places,
+}
+
+impl StepsWith<'_> {
+    /// The project's store, which records the build's steps; None for a
+    /// build of no project, and when the project's store cannot be named,
+    /// which this says.
+    fn database(&self) -> Option<PathBuf> {
+        let project = self.project?;
+        match crate::lists::store::Store::named(self.places, project) {
+            Ok(store) => Some(store.database()),
+            Err(error) => {
+                note(format!(
+                    "builds places the build's stored steps with no record of their cold trees: {}",
+                    error.text()
+                ));
+                None
+            }
+        }
+    }
 }
 
 /// Runs <step> (of <kind>) in the checkout on a host under the build's
@@ -3433,8 +3627,13 @@ fn build_lane(
         drives_ui: crate::app_platform::of(lane).opens_windows()
             && steps.iter().any(|step| step.window.is_some()),
     };
-    // The build goes to a Mac where its first step starts.
-    let Some(first) = steps.first() else {
+    // The build goes to a Mac where the first of its steps that run in its
+    // tree starts: its stored steps place themselves (`movable`).
+    let Some(first) = steps
+        .iter()
+        .find(|step| movable(step).is_none())
+        .or(steps.first())
+    else {
         return Err(no_lane_steps(lane).into());
     };
     let takes = app_place::Takes {
