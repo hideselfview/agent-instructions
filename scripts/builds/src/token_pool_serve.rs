@@ -55,7 +55,10 @@
 //! handed each joined job, in its FIFO or held by its processes, to the
 //! handoff file in its folder (`handoff`), and the next pool reads the file
 //! when it starts: a job that joins it again with the same FIFO and start
-//! keeps those tokens counted as its own (`Pool::adopt`). A pool that crashes writes no file, and the tokens its
+//! keeps those tokens counted as its own (`Pool::adopt`). The file also
+//! names each job's lenders whose loans moved to another lender when they
+//! ended, so the requests that still name them borrow from that lender
+//! when they keep their tokens (`Pool::adopt_moved`). A pool that crashes writes no file, and the tokens its
 //! jobs' processes held then count as no job's until they come back.
 
 use std::collections::BTreeMap;
@@ -669,7 +672,15 @@ pub fn handoff(dir: &Path) -> PathBuf {
     dir.join("handed.json")
 }
 
-/// The tokens a pool handed one joined job, which it hands the next pool.
+/// What a pool that stops hands the next pool in its handoff file.
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct Handoff {
+    handed: Vec<Handed>,
+    moved: Vec<Moved>,
+}
+
+/// The tokens a pool handed through the FIFO of one joined job or part,
+/// which it hands the next pool.
 #[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct Handed {
     fifo: PathBuf,
@@ -677,11 +688,28 @@ struct Handed {
     tokens: u32,
 }
 
-/// Reads and deletes the handoff file of the pool folder <dir>: the tokens
-/// each job held under the last pool, by its FIFO and start. None when the
-/// last pool wrote none, as when it crashed; an error, with the file
+/// The lenders of one joined job whose loans moved when they ended, by
+/// name, with the name of the lender each one's moved to (token_pool.rs
+/// `Pool::moved`), which a pool hands the next pool.
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct Moved {
+    fifo: PathBuf,
+    started_ms: i64,
+    lenders: BTreeMap<String, String>,
+}
+
+/// What the last pool handed this one, by the FIFO and start of each job
+/// or part, which a job or part that joins again adopts.
+#[derive(Default)]
+struct Adopted {
+    tokens: BTreeMap<(PathBuf, i64), u32>,
+    moved: BTreeMap<(PathBuf, i64), BTreeMap<String, String>>,
+}
+
+/// Reads and deletes the handoff file of the pool folder <dir>. None when
+/// the last pool wrote none, as when it crashed; an error, with the file
 /// deleted, when the file does not read.
-fn take_handoff(dir: &Path) -> Result<Option<BTreeMap<(PathBuf, i64), u32>>> {
+fn take_handoff(dir: &Path) -> Result<Option<Adopted>> {
     let file = handoff(dir);
     let Some(text) =
         crate::whole_file::read_if_present(&file, |path| std::fs::read_to_string(path))?
@@ -689,16 +717,22 @@ fn take_handoff(dir: &Path) -> Result<Option<BTreeMap<(PathBuf, i64), u32>>> {
         return Ok(None);
     };
     crate::whole_file::remove_if_present(&file)?;
-    let handed: Vec<Handed> = match serde_json::from_str(&text) {
-        Ok(handed) => handed,
+    let handoff: Handoff = match serde_json::from_str(&text) {
+        Ok(handoff) => handoff,
         Err(error) => fail!("{} does not read: {error}", file.display()),
     };
-    Ok(Some(
-        handed
+    Ok(Some(Adopted {
+        tokens: handoff
+            .handed
             .into_iter()
             .map(|one| ((one.fifo, one.started_ms), one.tokens))
             .collect(),
-    ))
+        moved: handoff
+            .moved
+            .into_iter()
+            .map(|one| ((one.fifo, one.started_ms), one.lenders))
+            .collect(),
+    }))
 }
 
 /// Listens on the socket <path>, unless a pool answers there already. The
@@ -752,7 +786,7 @@ pub fn run(
                 "the pool counts none of the tokens the last pool handed its jobs: {}",
                 error.text()
             ))?;
-            BTreeMap::new()
+            Adopted::default()
         }
     };
     while !stop.load(Ordering::SeqCst) {
@@ -953,6 +987,17 @@ pub fn run(
             }
         }
     }
+    let moved: Vec<Moved> = clients
+        .iter()
+        .filter_map(|client| {
+            let lenders = pool.moved(client.age)?;
+            (!lenders.is_empty()).then(|| Moved {
+                fifo: client.fifo.clone(),
+                started_ms: client.age.started_ms,
+                lenders: lenders.clone(),
+            })
+        })
+        .collect();
     let handed: Vec<Handed> = clients
         .iter()
         .filter_map(|client| {
@@ -970,11 +1015,7 @@ pub fn run(
             })
         }))
         .collect();
-    crate::whole_file::write(
-        &handoff(dir),
-        serde_json::to_string(&handed).expect("a handoff serializes"),
-    )?;
-    log(&format!(
+    let said = format!(
         "the pool stops and hands the next pool the {} it handed {}",
         crate::text::counted(
             handed.iter().map(|one| one.tokens as usize).sum(),
@@ -982,7 +1023,12 @@ pub fn run(
             "tokens"
         ),
         crate::text::counted(handed.len(), "job", "jobs")
-    ))
+    );
+    crate::whole_file::write(
+        &handoff(dir),
+        serde_json::to_string(&Handoff { handed, moved }).expect("a handoff serializes"),
+    )?;
+    log(&said)
 }
 
 /// Whether the job's connection <stream>, which poll found readable, has
@@ -1007,12 +1053,13 @@ fn closed(stream: &UnixStream) -> bool {
 /// job's join, which the pool joins, or a process's request for a token,
 /// which the pool adds to its job's requests, or keeps granted. A job that
 /// joins with a FIFO and start that the last pool's handoff names (in
-/// <adopted>) keeps the tokens the last pool handed it. A connection that says nothing
+/// <adopted>) keeps the tokens the last pool handed it, and the lenders
+/// whose loans moved. A connection that says nothing
 /// readable within 2 seconds, or that closes before the answer, is logged and
 /// dropped.
 fn welcome(
     pool: &mut Pool<Fifo>,
-    (clients, adopted): (&[Client], &mut BTreeMap<(PathBuf, i64), u32>),
+    (clients, adopted): (&[Client], &mut Adopted),
     mut stream: UnixStream,
     jobs: &Path,
     now: Instant,
@@ -1111,9 +1158,13 @@ fn welcome(
         }
     };
     let (age, said) = pool.join(ask.started_ms, &ask.what, fifo, now);
-    let adopts = adopted.remove(&(ask.fifo.clone(), ask.started_ms));
+    let key = (ask.fifo.clone(), ask.started_ms);
+    let adopts = adopted.tokens.remove(&key);
     if let Some(tokens) = adopts {
         pool.adopt(age, tokens);
+    }
+    if let Some(moved) = adopted.moved.remove(&key) {
+        pool.adopt_moved(age, moved);
     }
     log(&format!(
         "{said} (process {}, {}){}",
@@ -1206,7 +1257,7 @@ fn take(
 /// connection <stream>. The part's FIFO is in the pool's jobs folder <jobs>.
 fn join_part(
     pool: &mut Pool<Fifo>,
-    (clients, adopted): (&[Client], &mut BTreeMap<(PathBuf, i64), u32>),
+    (clients, adopted): (&[Client], &mut Adopted),
     mut stream: UnixStream,
     (line, jobs): (&str, &Path),
     now: Instant,
@@ -1236,7 +1287,7 @@ fn join_part(
             return Ok(Welcomed::Neither);
         }
     };
-    if let Some(tokens) = adopted.remove(&(fifo.clone(), part.job.started_ms)) {
+    if let Some(tokens) = adopted.tokens.remove(&(fifo.clone(), part.job.started_ms)) {
         pool.adopt_part(part, tokens);
     }
     let answered = stream

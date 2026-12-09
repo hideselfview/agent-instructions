@@ -720,6 +720,42 @@ fn a_borrower_of_an_ended_borrower_borrows_from_the_lender_above() {
     assert_eq!(tokens_of(&pool, age, start), 1);
     pool.end(inner);
     assert_eq!(pool.granted(), [other]);
+    pool.end(other);
+    let late = pool.ask(age, want(1, None, Some("middle"))).unwrap();
+    assert_eq!(
+        pool.granted(),
+        [late],
+        "a request that names the ended one borrows from its lender"
+    );
+}
+
+/// After the pool starts again, a borrower that names a lender that ended
+/// under the last pool borrows from the lender its loans moved to, which
+/// the last pool handed this one.
+#[test]
+fn a_kept_borrower_of_an_ended_lender_borrows_from_the_lender_its_loans_moved_to() {
+    let start = Instant::now();
+    let mut old: Pool<Fake> = Pool::new(1);
+    let (age, _) = old.join(1_000, "job", Fake::default(), start);
+    let outer = old.ask(age, want(1, Some("outer"), None)).unwrap();
+    old.step(start, Pressure::Normal);
+    let middle = old
+        .ask(age, want(1, Some("middle"), Some("outer")))
+        .unwrap();
+    let borrower = old.ask(age, want(1, None, Some("middle"))).unwrap();
+    assert_eq!(old.granted(), [outer, middle, borrower]);
+    old.end(middle);
+    let moved = old.moved(age).unwrap().clone();
+    let mut pool: Pool<Fake> = Pool::new(1);
+    let (age, _) = pool.join(1_000, "job", Fake::default(), start);
+    pool.adopt_moved(age, moved);
+    let inner = pool.keep(age, want(1, None, Some("middle")), 1).unwrap();
+    let outer = pool.keep(age, want(1, Some("outer"), None), 0).unwrap();
+    assert_eq!(pool.borrowed(inner), Some(1));
+    assert_eq!(tokens_of(&pool, age, start), 1, "the token counts once");
+    pool.end(inner);
+    pool.end(outer);
+    assert_eq!(pool.free(), 1);
 }
 
 /// A waiting borrower whose lender ends, and that needs more tokens than the

@@ -607,6 +607,11 @@ struct Job<P> {
     minute_requests_waited: f64,
     /// How long it was hungry while the pool put nothing in its FIFO.
     waited: Duration,
+    /// The name of each of its lenders that ended while requests borrowed
+    /// from it, and the name of the lender their loans moved to, which the
+    /// processes that still name it borrow from (`Pool::end`). The next
+    /// pool gets them in the handoff (`Pool::moved`).
+    moved: BTreeMap<String, String>,
 }
 
 impl<P: Pipe> Job<P> {
@@ -657,11 +662,36 @@ impl<P: Pipe> Job<P> {
         (self.held().saturating_sub(before), errors)
     }
 
-    /// The granted request that lends its tokens as <name>.
+    /// The name of the lender that a request naming <name> borrows from:
+    /// <name>, or the lender its loans moved to when it ended (`moved`).
+    fn lender_now(&self, name: &str) -> String {
+        let mut now = name;
+        // A lender's loans move only to a lender that runs, so the names
+        // never lead back; the count bounds a handoff that says otherwise.
+        for _ in 0..=self.moved.len() {
+            match self.moved.get(now) {
+                Some(to) => now = to,
+                None => break,
+            }
+        }
+        now.to_string()
+    }
+
+    /// Whether <asked> names <name> as its lender, now (`lender_now`).
+    fn borrows_from_name(&self, asked: &Asked, name: &str) -> bool {
+        asked
+            .borrows_from
+            .as_deref()
+            .is_some_and(|from| self.lender_now(from) == name)
+    }
+
+    /// The granted request that a request naming <name> borrows from
+    /// (`lender_now`).
     fn lender_named(&self, name: &str) -> Option<Request> {
+        let name = self.lender_now(name);
         self.requests
             .iter()
-            .find(|(_, asked)| asked.granted && asked.lends_as.as_deref() == Some(name))
+            .find(|(_, asked)| asked.granted && asked.lends_as.as_deref() == Some(name.as_str()))
             .map(|(request, _)| *request)
     }
 
@@ -696,7 +726,7 @@ impl<P: Pipe> Job<P> {
             .waiting
             .iter()
             .copied()
-            .filter(|waiting| self.requests[waiting].borrows_from.as_deref() == Some(name.as_str()))
+            .filter(|waiting| self.borrows_from_name(&self.requests[waiting], &name))
             .collect();
         let mut granted = Vec::new();
         for borrower in borrowers {
@@ -831,6 +861,7 @@ impl<P: Pipe> Pool<P> {
                 minute_held: 0.0,
                 minute_requests_waited: 0.0,
                 waited: Duration::ZERO,
+                moved: BTreeMap::new(),
             },
         );
         let older = self.jobs.range(..age).count();
@@ -1012,7 +1043,7 @@ impl<P: Pipe> Pool<P> {
                             from: Lender::Unkept,
                             ..
                         })
-                    ) && asked.borrows_from.as_deref() == Some(name.as_str())
+                    ) && job.borrows_from_name(asked, &name)
                 })
                 .map(|(borrower, _)| *borrower)
                 .collect();
@@ -1033,6 +1064,22 @@ impl<P: Pipe> Pool<P> {
                 .get(&request)?
                 .borrowed(),
         )
+    }
+
+    /// The lenders of the job at <age> whose loans moved when they ended, by
+    /// name, with the name of the lender each one's moved to: what a later
+    /// pool adopts (`adopt_moved`).
+    pub fn moved(&self, age: Age) -> Option<&BTreeMap<String, String>> {
+        Some(&self.jobs.get(&age)?.moved)
+    }
+
+    /// Adds to the job at <age> the lenders whose loans moved under an
+    /// earlier pool, in <moved> (`moved`), before its requests keep their
+    /// tokens.
+    pub fn adopt_moved(&mut self, age: Age, moved: BTreeMap<String, String>) {
+        if let Some(job) = self.jobs.get_mut(&age) {
+            job.moved.extend(moved);
+        }
     }
 
     /// Counts <tokens> that an earlier pool handed the job at <age> through
@@ -1144,6 +1191,15 @@ impl<P: Pipe> Pool<P> {
             .filter(|(_, borrower)| borrower.borrowed_from(request) > 0)
             .map(|(borrower, _)| *borrower)
             .collect();
+        // The processes that name it as their lender name it still, and
+        // borrow from its lender from now on.
+        if let (Some(lender), Some(name), false) = (lender, &asked.lends_as, borrowers.is_empty()) {
+            let to = job.requests[&lender]
+                .lends_as
+                .clone()
+                .expect("a lender lends under a name");
+            job.moved.insert(name.clone(), to);
+        }
         for borrower in borrowers {
             let asked = job.requests.get_mut(&borrower).expect("listed above");
             let passed = asked.borrowed().min(passing);

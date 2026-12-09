@@ -879,14 +879,16 @@ The spec uses these words:
     granted token tells the new pool with a `keep`, which the pool grants at
     once and counts as the job's, and so does a `builds token` that holds its
     tokens; a keep says how many it borrowed and from which lender, and the new
-    pool counts them once, as the lender's, whichever of the two keeps first. A
-    request that waited asks the new pool again. A joined job joins again for as
-    long as it runs; a job that starts while no pool answers, and a request, try
-    again for 30 seconds from the moment a pool last had them, and only then
-    fail. A pool that crashes writes no file, and the tokens its jobs' processes
-    held then are no job's in the new pool until they come back. The pool binds
-    its socket beside its path and renames it onto the path, so a socket is
-    there at every moment.
+    pool counts them once, as the lender's, whichever of the two keeps first.
+    The handoff file also names each lender whose loans moved to its own lender
+    when it ended, so a keep that names it borrows from that lender. A request
+    that waited asks the new pool again. A joined job joins again for as long as
+    it runs; a job that starts while no pool answers, and a request, try again
+    for 30 seconds from the moment a pool last had them, and only then fail. A
+    pool that crashes writes no file, and the tokens its jobs' processes held
+    then are no job's in the new pool until they come back. The pool binds its
+    socket beside its path and renames it onto the path, so a socket is there at
+    every moment.
   - The pool hands out no token while macOS's memory pressure level
     (`kern.memorystatus_vm_pressure_level`) is not normal (1), and takes back
     each token that a process gives back meanwhile; a process that holds a token
