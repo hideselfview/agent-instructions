@@ -9,9 +9,9 @@
 //! commands get that FIFO in `BUILDS_TOKENS`, and as make's jobserver
 //! (`MAKEFLAGS` and `CARGO_MAKEFLAGS`) except for cargo's own. A make-style
 //! process of the job takes a token by reading a byte from the FIFO and gives
-//! it back by writing the byte back, as a Gradle task does; the compiler
-//! wrappers and `builds token` ask the pool for theirs over the socket
-//! (below), and rustc reads a FIFO of its own (parts, below). The job
+//! it back by writing the byte back; the compiler wrappers, `builds token`
+//! and Gradle's tasks ask the pool for theirs over the socket (below), and
+//! rustc reads a FIFO of its own (parts, below). The job
 //! stays joined while its connection stays open: the kernel closes the
 //! connection when the job's process exits, however it exits, and the pool
 //! then counts every token it handed the job as its own again, so a crashed
@@ -63,7 +63,7 @@
 //! that needs more than it has (`Refused`).
 //!
 //! `builds token` (token.rs), which runs each wrapped Xcode tool, test
-//! process and helper program of a job, asks for its tokens in
+//! process, helper program and Gradle task of a job, asks for its tokens in
 //! the same way, so each token it holds comes back when it ends, however it
 //! ends. A token that a process read from the FIFO stays out when the process
 //! is killed before it writes the token back, and the pool counts it as the

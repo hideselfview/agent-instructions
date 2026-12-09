@@ -1,6 +1,5 @@
 import org.gradle.api.Action
 import org.gradle.api.Task
-import org.gradle.api.provider.Property
 import org.gradle.api.provider.Provider
 import org.gradle.api.services.BuildService
 import org.gradle.api.services.BuildServiceParameters
@@ -8,15 +7,15 @@ import org.gradle.build.event.BuildEventsListenerRegistry
 import org.gradle.tooling.events.FinishEvent
 import org.gradle.tooling.events.OperationCompletionListener
 import org.gradle.tooling.events.task.TaskFinishEvent
-import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 
-// Gradle task token init script: each task that does work takes bytes from the FIFO named in
-// BUILDS_TOKENS when it starts, one for each thread it runs at once, and writes them back when
-// Gradle reports the task finished, whether it succeeded, failed or was skipped.
+// Gradle task token init script: each task that does work takes core tokens of the job whose FIFO
+// is named in BUILDS_TOKENS when it starts, one for each thread it runs at once, and gives them
+// back when Gradle reports the task finished, whether it succeeded, failed or was skipped. The
+// task's tokens are one request of a `builds token --count N` process, which the pool grants all
+// at once, and which holds them until its input closes: the task's finish closes it, and so does
+// the end of the Gradle daemon, however it ends, so a killed daemon keeps no token.
 //   - A Kotlin compile takes KOTLIN_THREADS, because the Kotlin compiler daemon is started with
 //     -XX:ActiveProcessorCount=KOTLIN_THREADS (below), which caps its threads at that number.
 //   - The Android Gradle plugin (AGP) sets no task's thread count: it runs D8 on the calling
@@ -31,8 +30,9 @@ import javax.inject.Inject
 //     RESOURCE_MERGE_THREADS.
 //   - Every other task takes one.
 // No task takes more than half of Gradle's --max-workers, which builds sets to the host's
-// tokens: a task that asked for every token would wait forever for the ones that its own job's
-// other processes hold, such as the one `builds run` holds for its command.
+// tokens: a request waits until all of its tokens are free at once, and no younger request gets
+// a token meanwhile, so a task that asked for every token would hold the whole host idle while
+// it waits.
 //
 // Nothing here may refer to a top-level function or value of this script: the class that does
 // would be an inner class of the script object, which Gradle can neither instantiate as a
@@ -66,46 +66,56 @@ object Pool {
         return threads.coerceIn(1, maxOf(1, workers / 2))
     }
 
-    // Two tasks that each hold some of the bytes they need and wait for more could wait on
-    // each other forever, so the tasks that take several bytes take them one task at a time.
-    // Tasks that take one byte hold nothing while they wait, and never wait on this lock.
-    private val several = Any()
-
     // System.getProperties() hands out a different object on each call (and each thread), so
     // it can neither be locked on nor read-then-written: two tasks that start together would
     // each create a set, and one of them would lose its entries. putIfAbsent is atomic.
     @Suppress("UNCHECKED_CAST")
-    private fun held(): MutableMap<String, Int> {
+    private fun held(): MutableMap<String, Process> {
         val props = System.getProperties()
-        props.putIfAbsent(KEY, ConcurrentHashMap<String, Int>())
-        return props[KEY] as MutableMap<String, Int>
+        props.putIfAbsent(KEY, ConcurrentHashMap<String, Process>())
+        return props[KEY] as MutableMap<String, Process>
     }
 
-    private fun take(pipe: String, count: Int) {
-        // blocks while the pipe is empty
-        FileInputStream(pipe).use { input -> repeat(count) { input.read() } }
+    // Starts `builds token --count <count>` for the job whose FIFO is <pipe>, borrowing first
+    // from <lender> (BUILDS_TOKEN_LENDER), and returns it once it holds the tokens: its command
+    // says so on a line, then waits for its input to close. The daemon's own environment may be
+    // another build's, so the process gets this build's values.
+    private fun take(pipe: String, lender: String?, count: Int): Process {
+        val builds = System.getProperty("user.home") + "/.local/bin/builds"
+        val start = ProcessBuilder(
+            builds, "token", "--count", count.toString(), "--",
+            "sh", "-c", "echo held; exec cat >/dev/null",
+        ).redirectError(ProcessBuilder.Redirect.INHERIT)
+        start.environment()["BUILDS_TOKENS"] = pipe
+        start.environment().remove("BUILDS_TOKEN_LENDER")
+        if (!lender.isNullOrEmpty()) start.environment()["BUILDS_TOKEN_LENDER"] = lender
+        val process = start.start()
+        val said = process.inputStream.bufferedReader().readLine()
+        if (said != "held") {
+            process.destroy()
+            throw IllegalStateException(
+                "builds token did not take $count core tokens of $pipe: it exited with ${process.waitFor()}"
+            )
+        }
+        return process
     }
 
-    fun acquire(pipe: String, path: String, tokens: Int, ownActions: Int) {
+    fun acquire(pipe: String, lender: String?, path: String, tokens: Int, ownActions: Int) {
         if (ownActions == 0) return          // a lifecycle task does no work and takes no token
-        if (tokens == 1) take(pipe, 1) else synchronized(several) { take(pipe, tokens) }
-        held()[path] = tokens
+        held()[path] = take(pipe, lender, tokens)
     }
 
-    // Idempotent: only the first call for a task writes its bytes back.
-    fun release(pipe: String, path: String) {
-        val tokens = held().remove(path) ?: return
-        FileOutputStream(pipe).use { out -> repeat(tokens) { out.write(1) } }
+    // Idempotent: only the first call for a task gives its tokens back.
+    fun release(path: String) {
+        val holder = held().remove(path) ?: return
+        holder.outputStream.close()
+        holder.waitFor()
     }
 }
 
-abstract class TokenListener : BuildService<TokenListener.P>, OperationCompletionListener {
-    interface P : BuildServiceParameters {
-        val pipe: Property<String>
-    }
+abstract class TokenListener : BuildService<BuildServiceParameters.None>, OperationCompletionListener {
     override fun onFinish(event: FinishEvent) {
-        val pipe = parameters.pipe.orNull?.takeIf { it.isNotEmpty() } ?: return
-        if (event is TaskFinishEvent) Pool.release(pipe, event.descriptor.taskPath)
+        if (event is TaskFinishEvent) Pool.release(event.descriptor.taskPath)
     }
 }
 
@@ -113,25 +123,30 @@ abstract class TokenListener : BuildService<TokenListener.P>, OperationCompletio
 // actions and the tokens are counted when the task runs, which sees every action the plugins
 // added and the buckets AGP set. The pipe is
 // read when the task runs too: a run outside a job has none, and its tasks take no token.
-class Acquire(private val pipe: Provider<String>, private val path: String, private val workers: Int) : Action<Task> {
+class Acquire(
+    private val pipe: Provider<String>,
+    private val lender: Provider<String>,
+    private val path: String,
+    private val workers: Int,
+) : Action<Task> {
     override fun execute(t: Task) {
         val named = pipe.orNull?.takeIf { it.isNotEmpty() } ?: return
-        Pool.acquire(named, path, Pool.tokensFor(t, workers), t.actions.size - 1)
+        Pool.acquire(named, lender.orNull, path, Pool.tokensFor(t, workers), t.actions.size - 1)
     }
 }
 
 interface Reg { @get:Inject val registry: BuildEventsListenerRegistry }
 
-// The job's pipe is a value of the run, not of the build's configuration: each job has a pipe of
-// its own, and a configuration that read it would be calculated again for every job. So every
-// run, in a job or not, configures the same actions and service, and they read BUILDS_TOKENS
-// only while tasks run, which keeps it out of the configuration cache's inputs and gives the
-// tasks of runs in and out of jobs the same build cache keys.
+// The job's pipe and lender are values of the run, not of the build's configuration: each job has
+// a pipe of its own, and a configuration that read it would be calculated again for every job.
+// So every run, in a job or not, configures the same actions and service, and they read
+// BUILDS_TOKENS and BUILDS_TOKEN_LENDER only while tasks run, which keeps them out of the
+// configuration cache's inputs and gives the tasks of runs in and out of jobs the same build
+// cache keys.
 gradle.rootProject {
     val pipe = providers.environmentVariable("BUILDS_TOKENS")
-    val svc = gradle.sharedServices.registerIfAbsent("builds-tokens", TokenListener::class.java) {
-        parameters.pipe.set(pipe)
-    }
+    val lender = providers.environmentVariable("BUILDS_TOKEN_LENDER")
+    val svc = gradle.sharedServices.registerIfAbsent("builds-tokens", TokenListener::class.java) {}
     objects.newInstance(Reg::class.java).registry.onTaskCompletion(svc)
     allprojects {
         // The Kotlin compiler daemon, which compiles in its own JVM, gets the JVM arguments
@@ -140,6 +155,6 @@ gradle.rootProject {
         val base = (findProperty("kotlin.daemon.jvmargs") ?: findProperty("org.gradle.jvmargs") ?: "").toString()
         extra["kotlin.daemon.jvmargs"] = "$base -XX:ActiveProcessorCount=${Pool.KOTLIN_THREADS}".trim()
         val workers = gradle.startParameter.maxWorkerCount
-        tasks.configureEach { doFirst(Acquire(pipe, path, workers)) }
+        tasks.configureEach { doFirst(Acquire(pipe, lender, path, workers)) }
     }
 }

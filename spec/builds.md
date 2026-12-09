@@ -724,17 +724,21 @@ The spec uses these words:
   through `builds host setup-here`, on each host, which every Gradle run reads.
   When `BUILDS_TOKENS` is set, each task takes its tokens (below) when its own
   work starts and returns them when Gradle reports the task finished, whether
-  the task succeeded, failed or was skipped. A task that has no action of its
-  own, such as `assembleFullDebug` or `preBuild`, takes none, and neither does a
-  task that is up to date or comes from the cache, since none of them runs an
-  action. With `BUILDS_TOKENS` unset or empty no task takes a token. The script
-  reads `BUILDS_TOKENS` only while tasks run, so every run, in a job or not, has
-  the same configuration: each job's pipe has a path of its own, and a
-  configuration that read the path would miss Gradle's configuration cache in
-  every job, and its tasks would get build cache keys that runs outside jobs
-  never share. A task takes one token for each thread it runs at once, and the
-  script counts them as the task starts. The script leaves `--max-workers` as it
-  is.
+  the task succeeded, failed or was skipped. The task's tokens are one request
+  of a `builds token --count N` that the script starts, with this run's
+  `BUILDS_TOKENS` and `BUILDS_TOKEN_LENDER`, and that holds them until its input
+  closes: the task's finish closes it, and so does the end of the Gradle daemon,
+  however it ends, so a daemon that is killed keeps no token. A task that has no
+  action of its own, such as `assembleFullDebug` or `preBuild`, takes none, and
+  neither does a task that is up to date or comes from the cache, since none of
+  them runs an action. With `BUILDS_TOKENS` unset or empty no task takes a
+  token. The script reads `BUILDS_TOKENS` and `BUILDS_TOKEN_LENDER` only while
+  tasks run, so every run, in a job or not, has the same configuration: each
+  job's pipe has a path of its own, and a configuration that read the path would
+  miss Gradle's configuration cache in every job, and its tasks would get build
+  cache keys that runs outside jobs never share. A task takes one token for each
+  thread it runs at once, and the script counts them as the task starts. The
+  script leaves `--max-workers` as it is.
   - A Kotlin compile takes 4 tokens, and the script starts the Kotlin compiler
     daemon with `-XX:ActiveProcessorCount=4` (added to the daemon's own
     `kotlin.daemon.jvmargs`, else `org.gradle.jvmargs`), so the compiler's
@@ -756,12 +760,9 @@ The spec uses these words:
     and resource merging used 2.9 and takes 3.
   - Every other task takes one token.
   - No task takes more than half of Gradle's `--max-workers`, which builds sets
-    to the host's tokens: a task that asked for every token would wait forever
-    for the ones its own job's other processes hold, such as the one
-    `builds run` holds for its command.
-  - The script reads the tokens of a task that takes more than one token one
-    task at a time, so two such tasks that each hold part of their tokens never
-    wait on each other.
+    to the host's tokens: a request waits until all of its tokens are free at
+    once, and no younger request gets a token meanwhile, so a task that asked
+    for every token would hold the whole host idle while it waits.
 - Each build host runs one token pool, which hands the host's cores out to jobs
   as tokens, one token for each core unless `builds token-pool size <count>` set
   fewer on that host (`cores` goes back to one for each core), which starts the
@@ -814,10 +815,10 @@ The spec uses these words:
     - The pool takes only tokens that no process has read, so a process keeps
       each token it reads until it gives it back. A process that is killed
       before it writes a token back loses it, and the pool counts the token as
-      the job's until the job ends, so only make-style tools read the job's
-      pipe: Gradle's tasks, and a make-style tool that a job's command runs
-      itself (`MAKEFLAGS`). The compiler wrappers and `builds token` take their
-      tokens as requests, and rustc reads a pipe of its own (below).
+      the job's until the job ends. So no tool of builds reads the job's pipe:
+      the compiler wrappers, `builds token` and Gradle's tasks take their tokens
+      as requests, and rustc reads a pipe of its own (below). Only a make-style
+      tool that a job's command runs itself reads the job's pipe (`MAKEFLAGS`).
     - A process of a job whose make-style tool reads tokens from a pipe, as a
       compile's rustc does, gives the tool a pipe of its own in the pool's
       folder, which it joins to the pool over the pool's socket as a part of the

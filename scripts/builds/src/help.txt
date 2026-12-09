@@ -753,9 +753,8 @@ TAKING A CORE TOKEN FOR A COMMAND
 A job's commands get the path of the job's named pipe in the environment
 variable BUILDS_TOKENS, and the path names the job to its pool. Every wrapper, script and helper program
 takes its tokens with `builds token`, and nothing else of theirs reads or
-writes the pipe: only make-style tools take a token by reading a byte from it,
-Gradle's tasks and a make-style tool that a job's command runs itself
-(MAKEFLAGS).
+writes the pipe: only a make-style tool that a job's command runs itself takes
+a token by reading a byte from it (MAKEFLAGS).
 
   {token}
       Asks the job's token pool for N tokens (1 without --count) as one
@@ -836,18 +835,21 @@ Gradle run reads. With BUILDS_TOKENS set, each Gradle task that has an action
 of its own takes its tokens (below) when it starts and returns them when Gradle
 reports the task finished, by success, failure or skip. Lifecycle tasks (assemble,
 preBuild) and tasks that are up to date or come from the cache take none. With
-BUILDS_TOKENS unset or empty no task takes one. The script reads BUILDS_TOKENS
-only while tasks run, so a job's pipe changes nothing that Gradle's
-configuration cache or build cache keys read. A task takes a token for each
-thread it runs at once, and a task that takes several reads them one task at a
-time. A Kotlin compile takes 4, and the script starts the Kotlin compiler daemon
+BUILDS_TOKENS unset or empty no task takes one. A task's tokens are one
+request of a `builds token --count N` that the script starts and that holds
+them until its input closes, which the task's finish does, and so does the
+end of the Gradle daemon, however it ends. The script reads BUILDS_TOKENS and
+BUILDS_TOKEN_LENDER only while tasks run, so a job's pipe changes nothing that
+Gradle's configuration cache or build cache keys read. A task takes a token
+for each thread it runs at once. A Kotlin compile takes 4, and the script starts the Kotlin compiler daemon
 with -XX:ActiveProcessorCount=4 so its threads stay within them. A dex build
 takes one for each bucket of its classes (half the processors unless
 android.dexingNumberOfBuckets sets it), since the Android Gradle plugin runs one
 Gradle worker for each bucket and has no thread setting. A dex merge takes 4
 and resource merging 3, the most cores each used in any second of bae's app
 build, rounded up. Every other task takes 1, and no task takes more than half
-of --max-workers.
+of --max-workers, since a request waits until all its tokens are free and no
+younger request gets one meanwhile.
 
 
 RUNNING OTHER HEAVY COMMANDS

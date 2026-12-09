@@ -21,8 +21,22 @@ fn install_writes_the_script_to_gradles_init_folder_and_replaces_an_older_copy()
 #[test]
 fn the_script_takes_tokens_only_from_the_jobs_pipe_and_skips_tasks_that_do_no_work() {
     assert!(SCRIPT.contains("providers.environmentVariable(\"BUILDS_TOKENS\")"));
+    assert!(SCRIPT.contains("providers.environmentVariable(\"BUILDS_TOKEN_LENDER\")"));
     assert!(!SCRIPT.contains("System.getenv"));
     assert!(SCRIPT.contains("if (ownActions == 0) return"));
+}
+
+/// A task's tokens are one request of a `builds token` that holds them until
+/// its input closes, so a killed daemon keeps none; the script reads and
+/// writes no FIFO itself.
+#[test]
+fn a_tasks_tokens_are_one_request_of_a_builds_token_that_ends_with_the_daemon() {
+    assert!(SCRIPT.contains(
+        "builds, \"token\", \"--count\", count.toString(), \"--\",\n            \"sh\", \"-c\", \"echo held; exec cat >/dev/null\","
+    ));
+    assert!(SCRIPT.contains("holder.outputStream.close()"));
+    assert!(!SCRIPT.contains("FileInputStream"));
+    assert!(!SCRIPT.contains("FileOutputStream"));
 }
 
 #[test]
