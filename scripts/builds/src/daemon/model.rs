@@ -129,6 +129,9 @@ struct State {
     sccache: Option<crate::health::SccacheServer>,
     /// Each host's 1-minute load over the last ten minutes, by host name.
     host_load: HashMap<String, VecDeque<(i64, f64)>>,
+    /// Each host's pages swapped since boot at its latest readings, for the
+    /// swapping rate of the last minute (`hosts::swap_rate`).
+    host_swap: HashMap<String, VecDeque<(i64, u64)>>,
     /// What the daemon last read of each repo's branches, by the repo's main
     /// checkout; the daemon reads them again when any checkout of the repo
     /// changes.
@@ -226,6 +229,8 @@ struct PageRead {
     health: Option<HealthReading>,
     /// The other hosts' load cards, empty before the first reading.
     hosts: Vec<super::hosts::HostPage>,
+    /// This Mac's memory, None before the first reading or while it fails.
+    local_memory: Option<super::hosts::MemoryPage>,
     /// Each host's Rust compile cache hit rates over the last hour, day and week.
     compile_cache: Vec<crate::sccache_history::HostRates>,
     compile_cache_error: Option<String>,
@@ -871,7 +876,17 @@ impl Model {
                     state
                         .host_load
                         .retain(|name, _| hosts.iter().any(|host| host.name == *name));
+                    state.host_swap.retain(|name, _| {
+                        name == "local" || hosts.iter().any(|host| host.name == *name)
+                    });
                     for host in &mut hosts {
+                        if let Some(memory) = &mut host.memory
+                            && let Some(pages) = memory.swapped_pages
+                        {
+                            let samples = state.host_swap.entry(host.name.clone()).or_default();
+                            memory.swapping_per_second =
+                                super::hosts::swap_rate(samples, now, pages);
+                        }
                         let kept = state.host_load.entry(host.name.clone()).or_default();
                         if let Some(load) = host.load {
                             kept.push_back((now, load[0]));
@@ -890,6 +905,28 @@ impl Model {
                     }
                 }
                 Err(error) => crate::output::note(format!("reading the hosts: {}", error.text())),
+            }
+            match crate::host::read_memory_here(&ssh) {
+                Ok(memory) => {
+                    let mut page = super::hosts::MemoryPage::of(&memory);
+                    let mut state = self.state.lock().expect("no panic holding it");
+                    if let Some(pages) = page.swapped_pages {
+                        let samples = state.host_swap.entry("local".to_string()).or_default();
+                        page.swapping_per_second =
+                            super::hosts::swap_rate(samples, now_seconds(), pages);
+                    }
+                    if state.page.local_memory.as_ref() != Some(&page) {
+                        state.page.local_memory = Some(page);
+                        self.changes.advance();
+                    }
+                }
+                Err(error) => {
+                    crate::output::note(format!("reading this Mac's memory: {error}"));
+                    let mut state = self.state.lock().expect("no panic holding it");
+                    if state.page.local_memory.take().is_some() {
+                        self.changes.advance();
+                    }
+                }
             }
             // When a reading fails, the scan is dropped, so nothing judges
             // from an old one.
@@ -1729,6 +1766,7 @@ impl Model {
                 .or_else(|| state.health.as_ref().and_then(HealthReading::failure))
                 .map(ToString::to_string),
             hosts: state.hosts,
+            local_memory: state.local_memory,
             compile_cache: state.compile_cache,
             compile_cache_error: state.compile_cache_error,
             warm_stop_errors: state.warm_stop_errors,
@@ -2268,6 +2306,8 @@ pub struct Page {
     /// Why the last health run for the coordinators failed, so that a
     /// coordinator may have missed its report.
     pub coordinator_report_error: Option<String>,
+    /// This Mac's memory, for its row of the host strip.
+    pub local_memory: Option<super::hosts::MemoryPage>,
     /// Every job of the core ledger: those that wait for cores first, in line
     /// order, then those that run.
     pub core_jobs: Vec<super::core_jobs::CoreJob>,

@@ -677,6 +677,20 @@ pub fn read_probe(ssh: &Ssh, target: Option<&str>) -> std::result::Result<Probe,
     parse_probe(&said).map_err(|fail| fail.text())
 }
 
+/// This Mac's memory, which `SCRIPT` of host_memory.rs reads on the probe's
+/// shell without the rest of the probe.
+pub fn read_memory_here(ssh: &Ssh) -> std::result::Result<Memory, String> {
+    let script = format!(
+        "{}\n{}",
+        crate::host_platform::SCRIPT,
+        crate::host_memory::SCRIPT
+    );
+    let command = command_on(ssh, None, &script, Terminal::None).map_err(Fail::text)?;
+    let said = output_of(command, "reading this Mac's memory")?;
+    let platform = crate::host_platform::Platform::parse(&said).map_err(|fail| fail.text())?;
+    Memory::parse(&said, platform.os).map_err(|fail| fail.text())
+}
+
 /// Asks <host>, and keeps its record of refusing jobs current with the
 /// answer: `probe` records a host whose git fails as refusing jobs, and
 /// removes the record of a host whose git runs. A host that does not answer

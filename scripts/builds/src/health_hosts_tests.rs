@@ -14,6 +14,7 @@ pub fn facts(name: &str, load_15: f64, free_percent: u32, pressure: Pressure) ->
             total_bytes: 32 << 30,
             swap_used_mib: 0.0,
             pressure,
+            vm: None,
         },
         cpu: Some((61, 28)),
         boot_waits: 1,

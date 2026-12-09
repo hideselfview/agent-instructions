@@ -14,12 +14,29 @@ fn reads_the_lines_the_script_prints() {
             total_bytes: 16_000_000_000,
             swap_used_mib: 12.5,
             pressure: Pressure::Warning,
+            vm: None,
         }
     );
     assert_eq!(
         memory.text(),
         "memory pressure warning, 61% free, swap 12M used"
     );
+}
+
+/// A Mac's compressor and swap figures come from the script's `vm_stat`
+/// lines.
+#[test]
+fn reads_the_compressor_and_the_pages_swapped_of_a_mac() {
+    let text = "memory_free_percent=61\nmemory_bytes=51539607552\nswap_used_mib=0\nmemory_pressure_level=1\ncompressor_bytes=4400000000\ncompressed_bytes=9800000000\nswapped_pages=1234\n";
+    assert_eq!(
+        Memory::parse(text, Os::Mac).unwrap().vm,
+        Some(Vm {
+            compressor_bytes: 4_400_000_000,
+            compressed_bytes: 9_800_000_000,
+            swapped_pages: 1234,
+        })
+    );
+    assert_eq!(Memory::parse(text, Os::Linux).unwrap().vm, None);
 }
 
 /// One test for each answer that lacks a line or a value, which fails the

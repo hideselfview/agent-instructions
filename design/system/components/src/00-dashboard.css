@@ -52,16 +52,20 @@ h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
 .fig.line .row { align-items: center; gap: 8px; }
 .fig.line .v { font-size: 16px; }
 .fig.line .h { white-space: nowrap; }
-.fig .v.bad { color: var(--bad); }
-/* A host's figure: its name over its core count, then its load, cache hit rate and free space with room between them; the hosts stack in a column. */
+/* The hosts, one row each: a grid whose columns line up from host to host, each figure a small label above its value. */
 .hosts { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
-.fig.roomy { padding: 8px 18px; }
-.fig.roomy .row { gap: 22px; }
-.fig.roomy .row svg[aria-label] { width: 120px; }
-.fig .hl { display: flex; flex-direction: column; line-height: 1.15; }
-.fig .hl small { color: var(--muted-2); font-size: 9.5px; }
-.fig .hl small.bad { color: var(--bad); font-weight: 600; }
-.fig .pair { display: inline-flex; align-items: baseline; gap: 6px; }
+.fig.hostrow { display: grid; grid-template-columns: 52px 204px 56px 58px 90px 56px 48px; column-gap: 20px; width: max-content; align-items: center; padding: 8px 14px; white-space: nowrap; }
+.hostrow .it { display: flex; flex-direction: column; gap: 2px; }
+.hostrow .it.name { margin-right: -10px; }
+.hostrow .lb { font-size: 11px; color: var(--muted-2); }
+.hostrow .lb.bad { color: var(--bad); font-weight: 600; }
+.hostrow .vl { font: 500 15px var(--font-mono); color: var(--text); display: flex; align-items: center; gap: 8px; height: 20px; }
+.hostrow .vl small { font: 400 11px var(--font-sans); color: var(--muted-2); margin-left: 2px; }
+.hostrow .vl small.held { font: 400 11px var(--font-mono); margin-left: 0; }
+.hostrow .nm { font: 600 14px var(--font-sans); }
+.hostrow .ok { color: var(--accent); }
+.hostrow .vl.bad, .hostrow .bad { color: var(--bad); }
+.hostrow .warn { color: var(--warn); }
 /* The Needs attention box: leftover work (each with its commits and age) and
    parked work (each with what it waits on), one compact row each. */
 .attn { display: flex; flex-direction: column; gap: 12px; background: var(--you-bg); border-radius: 10px; padding: 12px 14px 14px; }

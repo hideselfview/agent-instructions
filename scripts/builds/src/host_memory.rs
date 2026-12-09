@@ -66,13 +66,28 @@ pub struct Memory {
     /// The swap in use, in MiB.
     pub swap_used_mib: f64,
     pub pressure: Pressure,
+    /// What macOS's compressor and swap have done; None on Linux.
+    pub vm: Option<Vm>,
+}
+
+/// What `vm_stat` says of a Mac's compressor and swap.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Vm {
+    /// The memory the compressor takes, in bytes: "Pages occupied by
+    /// compressor" times the page size.
+    pub compressor_bytes: u64,
+    /// The pages the compressor holds, in bytes: "Pages stored in
+    /// compressor" times the page size.
+    pub compressed_bytes: u64,
+    /// The pages swapped in and out since boot: "Swapins" plus "Swapouts".
+    pub swapped_pages: u64,
 }
 
 /// Runs on the host (as part of the probe script, after the lines that set
 /// `os`, host_platform.rs) to print the lines `Memory::parse` reads.
 ///
 /// On macOS the kernel reports its own pressure level, `memory_pressure` the
-/// free share, and awk turns the unit of `vm.swapusage`'s used amount (K, M
+/// free share, `vm_stat` the compressor's size and the pages swapped, and awk turns the unit of `vm.swapusage`'s used amount (K, M
 /// or G) into MiB.
 /// Linux reports no level of its own, so the script prints no level line:
 /// the free share is /proc/meminfo's MemAvailable, the memory the kernel can
@@ -84,6 +99,7 @@ Darwin)
   echo memory_free_percent=$(memory_pressure | awk '/free percentage/{gsub("%","",$NF); print $NF}')
   echo memory_bytes=$(sysctl -n hw.memsize)
   echo memory_pressure_level=$(sysctl -n kern.memorystatus_vm_pressure_level)
+  vm_stat | awk -v size=$(sysctl -n hw.pagesize) '{n=$NF; gsub("[.]","",n)} /^Pages occupied by compressor/{o=n} /^Pages stored in compressor/{c=n} /^Swapins/{i=n} /^Swapouts/{u=n} END{print "compressor_bytes=" o*size; print "compressed_bytes=" c*size; print "swapped_pages=" i+u}'
   echo swap_used_mib=$(sysctl -n vm.swapusage | awk '{for(i=1;i<=NF;i++) if($i=="used"){v=$(i+2); u=substr(v,length(v)); n=substr(v,1,length(v)-1)+0; if(u=="G")n*=1024; else if(u=="K")n/=1024; printf "%.2f", n}}')
   ;;
 *)
@@ -120,11 +136,28 @@ impl Memory {
                 Pressure::of_available_percent(u64::from(free_percent))
             }
         };
+        let number = |key: &str| -> Result<u64> {
+            let text = value(key)?;
+            match text.parse() {
+                Ok(number) => Ok(number),
+                Err(_) => fail!("the host's {key} is not a number: {text:?}"),
+            }
+        };
+        // A Mac whose `vm_stat` printed no figures has no `Vm`.
+        let vm = match (os, crate::host::answer_value(text, "compressor_bytes")) {
+            (crate::host_platform::Os::Mac, Some(_)) => Some(Vm {
+                compressor_bytes: number("compressor_bytes")?,
+                compressed_bytes: number("compressed_bytes")?,
+                swapped_pages: number("swapped_pages")?,
+            }),
+            _ => None,
+        };
         Ok(Memory {
             free_percent,
             total_bytes,
             swap_used_mib,
             pressure,
+            vm,
         })
     }
 
@@ -146,6 +179,7 @@ impl Memory {
             total_bytes: 32 << 30,
             swap_used_mib: 0.0,
             pressure: Pressure::Normal,
+            vm: None,
         }
     }
 }

@@ -1781,7 +1781,8 @@ STATUS, HEALTH AND THE DASHBOARD
       --to-coordinators`) and shows why a run failed, adds a queue item when a new stable Rust release
       is newer than a project's pin, and keeps every checkout's state
       current. The page shows each host's name and
-      cores, load, compile cache hit rate over the last hour and free space,
+      cores, load, sccache hit rate over the last hour, memory pressure,
+      compressor size, swapping and free space,
       and each lane's wait times; a Needs attention box (work with
       commits waiting to land and no claim, and each held or kept worktree);
       each repo's app build lanes with their queues and Build buttons and its

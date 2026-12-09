@@ -61,16 +61,20 @@ h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
 .fig.line .row { align-items: center; gap: 8px; }
 .fig.line .v { font-size: 16px; }
 .fig.line .h { white-space: nowrap; }
-.fig .v.bad { color: var(--bad); }
-/* A host's figure: its name over its core count, then its load, cache hit rate and free space with room between them; the hosts stack in a column. */
+/* The hosts, one row each: a grid whose columns line up from host to host, each figure a small label above its value. */
 .hosts { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
-.fig.roomy { padding: 8px 18px; }
-.fig.roomy .row { gap: 22px; }
-.fig.roomy .row svg[aria-label] { width: 120px; }
-.fig .hl { display: flex; flex-direction: column; line-height: 1.15; }
-.fig .hl small { color: var(--muted-2); font-size: 9.5px; }
-.fig .hl small.bad { color: var(--bad); font-weight: 600; }
-.fig .pair { display: inline-flex; align-items: baseline; gap: 6px; }
+.fig.hostrow { display: grid; grid-template-columns: 52px 204px 56px 58px 90px 56px 48px; column-gap: 20px; width: max-content; align-items: center; padding: 8px 14px; white-space: nowrap; }
+.hostrow .it { display: flex; flex-direction: column; gap: 2px; }
+.hostrow .it.name { margin-right: -10px; }
+.hostrow .lb { font-size: 11px; color: var(--muted-2); }
+.hostrow .lb.bad { color: var(--bad); font-weight: 600; }
+.hostrow .vl { font: 500 15px var(--mono); color: var(--text); display: flex; align-items: center; gap: 8px; height: 20px; }
+.hostrow .vl small { font: 400 11px var(--sans); color: var(--muted-2); margin-left: 2px; }
+.hostrow .vl small.held { font: 400 11px var(--mono); margin-left: 0; }
+.hostrow .nm { font: 600 14px var(--sans); }
+.hostrow .ok { color: var(--accent); }
+.hostrow .vl.bad, .hostrow .bad { color: var(--bad); }
+.hostrow .warn { color: var(--warn); }
 .attn { display: flex; flex-direction: column; gap: 12px; background: var(--you-bg); border-radius: 10px; padding: 12px 14px 14px; }
 .attn > h2 { margin: 0; font-size: 16px; font-weight: 700; }
 .attn-list { display: flex; flex-direction: column; gap: 6px; }
@@ -1003,40 +1007,40 @@ function svg(tag, attrs) {
 }
 function figure(cls, title, ...kids) { return h("div", {class: "fig" + (cls ? " " + cls : ""), title}, ...kids); }
 
-// A host's figure: its name with its core count under it, the 1, 5 and
-// 15-minute load averages with a line of the last ten minutes against the core
-// count (dashed), the share of Rust compiles its compile cache answered over
-// the last hour, then the free space of its build volume. This Mac's load
-// comes from the daemon's own samples (<load>) and its free space from <volume>;
-// another host's come from its probe (a host of hosts.rs, <host>). A host that
-// git fails on says "refuses jobs" in red in place of its core count, and one
-// that did not answer says so in place of the averages, with what went wrong as
-// the title. <rates> is the host's row of the state's compile_cache.
-function hostFigure(name, load, host, rates, volume) {
+// A host's row of the strip, each figure a small label above its value, in
+// columns that line up from one host to the next: the host's name with its
+// core count under it; the 1, 5 and 15-minute load averages with a line of the
+// last ten minutes against the core count (dashed); the share of Rust compiles
+// sccache answered from a cache over the last hour; the memory pressure
+// level; the memory the compressor takes of the Mac's total; the pages
+// swapped in and out per second over the last minute; and the free space of
+// the build volume. This Mac's load comes from the daemon's own samples
+// (<load>), its free space from <volume> and its memory from <memory>;
+// another host's come from its probe (a host of hosts.rs, <host>). A host
+// that git fails on says "refuses jobs" in red in place of its core count,
+// and one that did not answer says so in place of the averages, with what
+// went wrong as the title. <rates> is the host's row of the state's
+// compile_cache.
+function gigabytes(bytes) { return (bytes / 1073741824).toFixed(1) + "G"; }
+function hostFigure(name, load, host, rates, memory, volume) {
   const cores = load ? load.cores : host ? host.cores : null;
-  const sub = host && host.refuses
-    ? h("small", {class: "bad", title: "git fails there: " + host.refuses}, "refuses jobs")
-    : cores === null ? null : h("small", {}, cores + " cores");
-  const label = h("span", {class: "h hl", title: "Host " + name}, name, sub);
-  const free = volume
-    ? h("span", {class: "v" + (volume.free_kib < volume.floor_kib ? " bad" : ""),
-        title: "Free space on the build volume; red under its " + wholeSize(volume.floor_kib) + " floor, where builds warn; they stop under " + wholeSize(volume.hard_floor_kib)},
-        wholeSize(volume.free_kib), h("small", {}, "free"))
-    : host && host.free_kib !== null
-      ? h("span", {class: "v", title: "Free space on the disk of " + name + ", as its last probe read it"}, wholeSize(host.free_kib), h("small", {}, "free"))
-      : null;
-  const cache = h("span", {class: "pair", title: "Share of Rust compiles the sccache server answered from its cache over the last hour, on " + name},
-    h("span", {class: "h"}, "cache"), hourShare(rates));
-  let averages;
+  const item = (label, value, title, cls) =>
+    h("div", {class: "it" + (cls ? " " + cls : ""), title}, h("span", {class: "lb"}, label), value);
+  const nameItem = h("div", {class: "it name", title: "Host " + name},
+    h("span", {class: "vl nm"}, name),
+    host && host.refuses
+      ? h("span", {class: "lb bad", title: "git fails there: " + host.refuses}, "refuses jobs")
+      : h("span", {class: "lb"}, cores === null ? "" : cores + " cores"));
+  let loadItem;
   if (host && host.load === null) {
-    averages = [h("span", {class: "v bad", title: host.unreachable}, "not answering")];
+    loadItem = item("load", h("span", {class: "vl bad", title: host.unreachable}, "not answering"), "Load averages on " + name);
   } else if (!load) {
-    averages = [h("span", {class: "h"}, "reading the load")];
+    loadItem = item("load", h("span", {class: "vl"}, "reading"), "Load averages on " + name + ", read while the daemon runs");
   } else {
     const width = 120, height = 28;
     const points = load.history;
     const top = Math.max(load.cores * 1.25, ...points.map(p => p[1]), 1);
-    const line = svg("svg", {width: String(width), height: String(height), viewBox: "0 0 " + width + " " + height, role: "img",
+    const line = svg("svg", {width: "84", height: String(height), viewBox: "0 0 " + width + " " + height, role: "img",
       "aria-label": "load over the last ten minutes"});
     const y = v => (height - 1 - (height - 2) * v / top).toFixed(1);
     line.append(svg("line", {class: "cores", x1: "0", x2: String(width), y1: y(load.cores), y2: y(load.cores)}));
@@ -1044,23 +1048,47 @@ function hostFigure(name, load, host, rates, volume) {
       const t0 = points[0][0], span = Math.max(1, points[points.length - 1][0] - t0);
       line.append(svg("polyline", {class: "spark", points: points.map(p => ((p[0] - t0) / span * width).toFixed(1) + "," + y(p[1])).join(" ")}));
     }
-    averages = [h("span", {class: "v", title: "1, 5 and 15-minute load averages on " + load.cores + " cores"}, load.now.map(n => n.toFixed(1)).join(" ")), line];
+    loadItem = item("load", h("span", {class: "vl ld"}, load.now.map(n => n.toFixed(1)).join(" "), line),
+      "1, 5 and 15-minute load averages on " + load.cores + " cores; the line is the last ten minutes against the cores");
   }
-  return figure("line roomy", "Load, compile cache hit rate and free space on " + name,
-    h("div", {class: "row"}, label, ...averages, cache, free));
-}
-// The hit rate of Rust compiles through sccache over the last hour (<rates> is
-// a host's row of the state's compile_cache), with its count of compiles as the
-// title and a "~" where the history starts after the hour's start. A host with
-// no rate yet says so.
-function hourShare(rates) {
-  const rate = rates && rates.windows.find(([name]) => name === "hour")[1];
-  if (!rate) return h("span", {class: "v", title: "hour: no history yet"}, "–", h("small", {}, "hour"));
-  const all = rate.hits + rate.misses;
-  const partial = rate.since > state.generated_at - 3600;
-  const text = all === 0 ? "–" : Math.round(rate.hits * 100 / all) + "%";
-  return h("span", {class: "v", title: "hour: " + rate.hits + " of " + all + " Rust compiles answered by the cache" + (partial ? ", counted since " + new Date(rate.since * 1000).toLocaleString() : "")},
-    (partial ? "~" : "") + text, h("small", {}, "hour"));
+  const none = h("span", {class: "vl"}, "\u2014");
+  const rate = rates && rates.windows.find(([window]) => window === "hour")[1];
+  let cache = none, cacheTitle = "Share of " + name + "'s Rust compiles in the last hour that sccache answered from a cache: no history yet";
+  if (rate) {
+    const all = rate.hits + rate.misses;
+    const partial = rate.since > state.generated_at - 3600;
+    cache = h("span", {class: "vl"}, all === 0 ? "\u2014" : (partial ? "~" : "") + Math.round(rate.hits * 100 / all) + "%");
+    cacheTitle = "Share of " + name + "'s Rust compiles in the last hour that sccache answered from a cache, its own or the shared one on the M1 (" + rate.hits + " of " + all + (partial ? ", counted since " + new Date(rate.since * 1000).toLocaleString() : "") + "). It leaves out builds' stored step outputs and Xcode's and Gradle's caches.";
+  }
+  let pressure = none, compressor = none, swapping = none;
+  let pressureTitle = "Memory pressure level: no reading", compressorTitle = "Memory the compressor takes: no reading", swappingTitle = "Pages swapped: no reading";
+  if (memory) {
+    const level = memory.pressure === "warning" ? "warn" : memory.pressure;
+    pressure = h("span", {class: "vl"}, h("span", {class: level === "normal" ? "ok" : level === "warn" ? "warn" : "bad"}, level));
+    pressureTitle = "Memory pressure level on " + name + ": normal, warn or critical. The token pool hands out no token above normal.";
+    const total = Math.round(memory.total_bytes / 1073741824) + "G";
+    if (memory.compressor_bytes !== null) {
+      compressor = h("span", {class: "vl"}, gigabytes(memory.compressor_bytes), h("small", {class: "held"}, "/ " + total));
+      compressorTitle = "Memory the compressor takes, of the " + total + " of " + name + "; it holds " + gigabytes(memory.compressed_bytes) + " of pages.";
+    }
+    if (memory.swapping_per_second !== null) {
+      swapping = h("span", {class: "vl"}, String(Math.round(memory.swapping_per_second)), h("small", {}, "/s"));
+      swappingTitle = "Pages written to and read from swap per second over the last minute; swap in use: " + Math.round(memory.swap_used_mib) + "M.";
+    }
+  }
+  let free = none, freeTitle = "Free space on the build volume of " + name + ": no reading";
+  if (volume) {
+    free = h("span", {class: "vl" + (volume.free_kib < volume.floor_kib ? " bad" : "")}, wholeSize(volume.free_kib));
+    freeTitle = "Free space on the build volume; red under its " + wholeSize(volume.floor_kib) + " floor, where builds warn; they stop under " + wholeSize(volume.hard_floor_kib);
+  } else if (host && host.free_kib !== null) {
+    free = h("span", {class: "vl"}, wholeSize(host.free_kib));
+    freeTitle = "Free space on the disk of " + name + ", as its last probe read it";
+  }
+  return h("div", {class: "fig hostrow", title: "Load, compile cache, memory and free space on " + name},
+    nameItem, loadItem,
+    item("sccache", cache, cacheTitle), item("memory", pressure, pressureTitle),
+    item("compressor", compressor, compressorTitle), item("swapping", swapping, swappingTitle),
+    item("free", free, freeTitle));
 }
 
 // ---- The app build wait figures: per lane, the median queue wait and a bar
@@ -1237,8 +1265,8 @@ function render() {
   document.getElementById("errors").append(...timingErrors.map(e => h("div", {class: "error"}, "The app build times: " + e)));
   const lanes = waitLanes();
   const rateOf = name => state.compile_cache.find(r => r.host === name);
-  const hostRows = [hostFigure("local", state.load, null, rateOf("local"), state.volume),
-    ...state.hosts.map(host => hostFigure(host.name, host.load && {now: host.load, cores: host.cores, history: host.history}, host, rateOf(host.name), null))];
+  const hostRows = [hostFigure("local", state.load, null, rateOf("local"), state.local_memory, state.volume),
+    ...state.hosts.map(host => hostFigure(host.name, host.load && {now: host.load, cores: host.cores, history: host.history}, host, rateOf(host.name), host.memory, null))];
   document.getElementById("top").replaceChildren(h("div", {class: "hosts"}, ...hostRows),
     ...state.warm_stop_errors.map(([host, why]) => figure("bad line", why, h("div", {class: "row"}, h("span", {class: "h"}, host), h("span", {class: "v"}, "cannot stop unused devices or daemons")))),
     ...(state.compile_cache_error ? [figure("bad line", state.compile_cache_error, h("div", {class: "row"}, h("span", {class: "h"}, "cache"), h("span", {class: "v"}, "history not readable")))] : []),
