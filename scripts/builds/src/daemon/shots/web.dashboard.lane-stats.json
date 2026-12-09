@@ -3087,6 +3087,10 @@
     "compressor_bytes": 4400000000,
     "compressed_bytes": 9800000000,
     "swapping_per_second": 0.0
+   },
+   "simulator": {
+    "booted": 1,
+    "waiting": 3
    }
   },
   "lists": {

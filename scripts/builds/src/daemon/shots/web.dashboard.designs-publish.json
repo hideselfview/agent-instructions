@@ -1269,6 +1269,10 @@
     "pools": [],
     "projects": [],
     "errors": []
+   },
+   "simulator": {
+    "booted": 1,
+    "waiting": 3
    }
   },
   "lists": {
