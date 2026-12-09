@@ -167,6 +167,45 @@ fn a_cleanup_deletes_a_free_worktrees_folders_whole_and_records_what_it_did() {
 }
 
 #[test]
+fn a_worktree_whose_build_dirs_do_not_read_stops_no_cleanup() {
+    let scratch = Scratch::new("cleanup-unreadable");
+    let tool = scratch.tool(0);
+    idle_side(&scratch, &tool);
+    let main = scratch.dir.join("demo");
+    git(&main, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let old = scratch.dir.join("demo-worktrees/side-3");
+    git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            &old.display().to_string(),
+        ],
+    );
+    let checkout = Checkout::find(&old.display().to_string()).unwrap();
+    crate::setup::setup(&tool, &crate::testing::no_ssh(), &checkout).unwrap();
+    let kept = checkout.build_root(&tool.places).join("target/blob");
+    fill(&kept, 2048);
+    age_all(&checkout.build_root(&tool.places).join("target"), 2);
+    // A line that the format of the commit it came from allowed and this one
+    // does not.
+    std::fs::write(old.join(".build-dirs"), "target 1G app 1G\n").unwrap();
+    let tool = scratch.tool(1 << 30);
+    cmd_cleanup(
+        &tool,
+        &crate::args::Args::of(crate::command::Command::Cleanup, &[]).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        last(&tool.places).unwrap().is_some(),
+        "the cleanup did not finish"
+    );
+    assert!(kept.exists(), "the unreadable worktree's folder was pruned");
+}
+
+#[test]
 fn a_record_round_trips_and_a_damaged_one_is_an_error() {
     let scratch = Scratch::new("cleanup-record");
     let places = scratch.places();

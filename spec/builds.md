@@ -1283,6 +1283,10 @@ The spec uses these words:
   day (0:00, 6:00, 12:00 and 18:00 on a Mac), and whenever a builds command asks
   for one. An install that loads the service again moves none of those times,
   and a Mac that slept through one runs the cleanup when it wakes.
+- A checkout whose `.build-dirs` does not read, such as a worktree on a commit
+  from before the file's format changed, stops no cleanup: the cleanup says so,
+  leaves that checkout's build folders alone, and prunes every other folder and
+  store.
 - Disk is never a question for the person: under the floor, the coordinator
   starts no new work until builds frees room.
 

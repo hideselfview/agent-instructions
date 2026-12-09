@@ -356,12 +356,43 @@ pub fn prune_shared(tool: &Tool, run: Run) -> Result<()> {
 }
 
 /// Prune build tools and check free space after the other cleanup steps
-/// (floor.rs `keep_floor`).
-pub fn prune_tools_and_floor(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
+/// (floor.rs `keep_floor`). The floor reads the build folders of each root
+/// but those at <unreadable>, whose manifests do not read.
+pub fn prune_tools_and_floor(
+    tool: &Tool,
+    roots: &[Root],
+    unreadable: &[PathBuf],
+    run: Run,
+) -> Result<()> {
     prune_cargo_git(tool, roots, run)?;
     prune_installed(tool, roots, run)?;
     crate::built_tools::prune_tools(&tool.places, roots, run)?;
-    crate::floor::keep_floor(tool, roots, run)
+    let readable: Vec<Root> = roots
+        .iter()
+        .filter(|root| !unreadable.contains(&root.path))
+        .cloned()
+        .collect();
+    crate::floor::keep_floor(tool, &readable, run)
+}
+
+/// The paths of <roots> whose checkout's `.build-dirs` does not read, such
+/// as a worktree on a commit from before the file's format changed, each
+/// said once. The cleanup leaves the build folders of each alone and prunes
+/// every other root's, so one checkout's file stops no other's pruning.
+fn unreadable_manifests(roots: &[Root]) -> Vec<PathBuf> {
+    let mut unreadable = Vec::new();
+    for root in roots {
+        let Some(checkout) = &root.live else { continue };
+        if let Err(error) = build_dirs(&checkout.top) {
+            note(format!(
+                "left the build folders of {} alone: {}",
+                root.path.display(),
+                error.text()
+            ));
+            unreadable.push(root.path.clone());
+        }
+    }
+    unreadable
 }
 
 /// The entries one listing rule picks, deleted together, or counted on a
@@ -810,7 +841,11 @@ pub fn clean(
     crate::remote_worktrees::prune(&tool.places, &ssh, run, job_idle)?;
     prune_hosts(&tool.places, &ssh, options)?;
     let roots = tool.roots()?;
+    let unreadable = unreadable_manifests(&roots);
     for root in &roots {
+        if unreadable.contains(&root.path) {
+            continue;
+        }
         let Some(checkout) = &root.live else {
             let (path, top) = (root.path.display(), root.top.display());
             if run.dry() {
@@ -844,7 +879,7 @@ pub fn clean(
     prune_shared(tool, run)?;
     prune_agents(tool, run)?;
     // Read again: the roots of the checkouts that are gone were deleted above.
-    prune_tools_and_floor(tool, &tool.roots()?, run)?;
+    prune_tools_and_floor(tool, &tool.roots()?, &unreadable, run)?;
     if !run.dry() {
         empty_trash(tool)?;
     }
