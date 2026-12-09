@@ -1788,7 +1788,7 @@ STATUS, HEALTH AND THE DASHBOARD
       current. The page shows each host's name and
       cores, load, sccache hit rate over the last hour, memory pressure,
       compressor size, swapping and free space,
-      and each lane's wait times; a Needs attention box (work with
+      in one band with the title; a Needs attention box (work with
       commits waiting to land and no claim, and each held or kept worktree);
       each repo's app build lanes with their queues and Build buttons and its
       worktree cards; and the lists: Waiting on you (the stack, in the order

@@ -3,10 +3,6 @@
   "ready": "#l-body .l-section",
   "steps": [
    {
-    "click": "#top .fig.wait",
-    "until": "#wait-open .wp-steps"
-   },
-   {
     "click": "article.lane[data-key=\"lane android\"] .lane-more",
     "until": "article.lane[data-key=\"lane android\"] .lane-menu-pop"
    }
