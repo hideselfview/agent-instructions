@@ -1105,8 +1105,8 @@ function hostFigure(name, load, host, rates, memory, volume, simulator) {
   }
   return h("div", {class: "fig hostrow", title: "Load, compile cache, memory and free space on " + name},
     nameItem, loadItem,
-    item("sccache", cache, cacheTitle), item("memory", pressure, pressureTitle),
-    item("compressor", compressor, compressorTitle), item("swapping", swapping, swappingTitle),
+    item("cache", cache, cacheTitle), item("memory", pressure, pressureTitle),
+    item("compressor", compressor, compressorTitle), item("swap", swapping, swappingTitle),
     item("free", free, freeTitle),
     simulator ? item("ios sims", h("span", {class: "vl"}, String(simulator.booted), h("small", {class: "held"}, simulator.waiting + " wait")),
       "iOS simulator devices booted on " + name + ", and the steps that wait for one now and that " + name + " can take. `builds simulator devices <count>` sets how many stay booted.") : null);
