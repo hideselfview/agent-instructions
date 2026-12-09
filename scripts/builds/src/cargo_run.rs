@@ -155,9 +155,6 @@ pub struct CargoRun {
     /// The hook check that started it, when one did: its run's start and its
     /// position.
     pub hook_check: Option<(i64, u32)>,
-    /// What its own reservation gave it (cargo_run_reservation.rs); None for
-    /// a run inside a step's or a job's reservation.
-    pub granted: Option<crate::reservations::Given>,
 }
 
 /// Writes <run>, which named <crates>, ended as <outcome> says and ran on
@@ -199,9 +196,6 @@ pub fn record_run(
     let id = tx.last_insert_rowid();
     crate::cargo_run_crate::record(&tx, id, crates)?;
     crate::cargo_run_outcome::record(&tx, id, outcome)?;
-    if let Some(granted) = &run.granted {
-        crate::cargo_run_reservation::record(&tx, id, granted)?;
-    }
     if let Some(tree) = tree {
         crate::cargo_run_commit::record(&tx, id, Path::new(&run.worktree), tree)?;
     }
@@ -603,10 +597,6 @@ pub fn cmd_cargo(
                 lock_wait: exited.lock_wait,
                 took: began.elapsed(),
                 hook_check,
-                granted: match &reservation {
-                    Reserved::Held(held, _) => Some(crate::reservations::Given::of(held)),
-                    Reserved::Inherited(_) => None,
-                },
             };
             let crates = crate::cargo_run_crate::named(args);
             let outcome = watch.outcome(exited.code);
@@ -1663,7 +1653,6 @@ mod tests {
         let scratch = Scratch::new("cargo-run-record");
         let path = scratch.dir.join(crate::db::DATABASE);
         let run = CargoRun {
-            granted: None,
             worktree: "/d/bae".into(),
             started_at: 100,
             subcommand: Some("nextest run".into()),
@@ -1754,7 +1743,6 @@ mod tests {
         let scratch = Scratch::new("cargo-run-last-host");
         let path = scratch.dir.join(crate::db::DATABASE);
         let run = |worktree: &str, started_at: i64, subcommand: &str, host: &str| CargoRun {
-            granted: None,
             worktree: worktree.into(),
             started_at,
             subcommand: Some(subcommand.into()),

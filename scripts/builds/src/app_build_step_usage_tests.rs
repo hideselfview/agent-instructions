@@ -101,7 +101,7 @@ fn a_read_keeps_the_figures_the_hold_printed() {
 }
 
 /// A run read back holds what each step used, the CPU time of each interval
-/// of its run among it, and what each step was granted and waited for.
+/// of its run among it.
 #[test]
 fn a_run_read_back_holds_what_each_step_used() {
     let scratch = Scratch::new("step-usage-read");
@@ -109,18 +109,6 @@ fn a_run_read_back_holds_what_each_step_used() {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     drop(crate::db::open(&path, crate::db::Make::Allowed).unwrap());
     let step = |name: &str, usage: Option<StepUsage>| StepRecord {
-        granted: usage.as_ref().map(|_| crate::reservations::Granted {
-            grant: crate::reservations::Grant {
-                asked_ms: 1_000_000_500,
-                granted_ms: 1_000_001_500,
-                tools: 2,
-            },
-            waits: Some(vec![crate::reservations::Waited {
-                host: "m1".into(),
-                reason: crate::reservations::WaitReason::Windows,
-                ms: 900,
-            }]),
-        }),
         name: name.to_string(),
         kind: StepKind::Step,
         started_at: 1_000_002,

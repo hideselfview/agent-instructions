@@ -363,20 +363,15 @@ The spec uses these words:
     lock on its checkout's build folder, which it keeps until cargo reports it
     has compiled, so a run that waits for another run's compile in the same
     folder holds no core token while it waits.
-- For each cargo run and each step of an app build of its own, builds records
-  when the job asked for its place and when it got it, the cores its tools ran
-  with, and how long it waited for each of its hosts for each reason; for each
-  step it also records the CPU time its processes used in each interval of about
-  5 seconds of its run, which shows its peaks. Each time a waiting job looks at
-  the hosts, builds takes for each host the first reason of these that keeps the
-  job off it: builds is paused; a job there holds the windows the job needs; a
-  stop of unused Gradle daemons holds their lock; jobs hold every simulator
-  device the job may use there; a job ahead of it in line waits there for a
-  thing the job uses too; or a process outside builds' records holds a lock the
-  job needs. The time until the next look counts for that reason. For each such
-  cargo run, builds also records the most physical memory (footprint) that its
-  processes on the host that ran it had at once, cargo, rustc and the test
-  programs included.
+- For each step of an app build of its own, builds records the CPU time its
+  processes used in each interval of about 5 seconds of its run, which shows its
+  peaks. Each time a waiting job looks at the hosts, builds takes for each host
+  the first reason of these that keeps the job off it: builds is paused; a job
+  there holds the windows the job needs; a stop of unused Gradle daemons holds
+  their lock; jobs hold every simulator device the job may use there; a job
+  ahead of it in line waits there for a thing the job uses too; or a process
+  outside builds' records holds a lock the job needs. The job's record in the
+  ledger carries the reasons of its latest look, which the dashboard shows.
 - builds records why each build compiled. For each `builds cargo` run of
   `build`, `check`, `clippy`, `doc`, `rustc`, `rustdoc`, `test` or `bench` whose
   stderr passes through builds (a run whose stderr is a terminal prints its
@@ -1124,14 +1119,14 @@ The spec uses these words:
   wait first, with the same fields, the host it runs on, and for a waiting job
   how long it has waited and what it waits for on each host that can take it. A
   waiting job's record in the ledger carries, for each of its hosts, the reason
-  its latest look found (as for the wait records above); the job rewrites the
-  record when one of these changes, and leaves it as it is after a look that
-  changes none. The dashboard names each host's reason: "waits 4m for the
-  windows on m1", and for the other reasons "for the Gradle lock", "for a
-  simulator device", "behind a job ahead of it", "for a lock outside builds" and
-  "until builds resumes". When the reasons differ by host, it names each host's:
-  "waits 4m: m1 for a simulator device, local for the windows". A job that has
-  not looked yet reads "waits 0m for its first look at m1 or local". Its buttons
+  its latest look found (as for the reasons above); the job rewrites the record
+  when one of these changes, and leaves it as it is after a look that changes
+  none. The dashboard names each host's reason: "waits 4m for the windows on
+  m1", and for the other reasons "for the Gradle lock", "for a simulator
+  device", "behind a job ahead of it", "for a lock outside builds" and "until
+  builds resumes". When the reasons differ by host, it names each host's: "waits
+  4m: m1 for a simulator device, local for the windows". A job that has not
+  looked yet reads "waits 0m for its first look at m1 or local". Its buttons
   that change state work only from this Mac.
 
 ## Shared compile cache

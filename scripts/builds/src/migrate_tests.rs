@@ -296,7 +296,7 @@ fn a_store_from_before_picture_builds_gains_their_table() {
 }
 
 /// A store of the schema before builds recorded what each job waited for
-/// gains the tables and equals a fresh schema.
+/// loses the tables of what jobs were granted and equals a fresh schema.
 #[test]
 fn a_store_from_before_the_jobs_waits_gains_their_tables() {
     let scratch = Scratch::new("move-job-wait");
@@ -314,40 +314,9 @@ fn a_store_from_before_the_jobs_waits_gains_their_tables() {
     );
 }
 
-/// A grant that a store recorded before builds kept waits keeps its figures
-/// and says that builds kept none of its waits.
-#[test]
-fn a_grant_from_before_the_jobs_waits_says_its_waits_were_not_kept() {
-    let scratch = Scratch::new("move-job-wait-grant");
-    let places = scratch.places();
-    let path = store_at(
-        &places.lists.join("bae"),
-        &db::schema_before_job_wait(),
-        BEFORE_JOB_WAIT_STAMP,
-    );
-    let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(
-        "INSERT INTO builds_cargo_runs (id, worktree, started_at, subcommand, host, cores, load, ms)
-             VALUES (1, '/d/bae', 100, 'test', 'm1', 10, 1.0, 30000);
-         INSERT INTO builds_cargo_run_reservation (run_id, asked_ms, granted_ms, tools)
-             VALUES (1, 100000, 160000, 4);",
-    )
-    .unwrap();
-    drop(conn);
-    migrate_stores(&places).unwrap();
-    let conn = db::open(&path, db::Make::Never).unwrap();
-    let grant: (i64, i64, u32, bool) = conn
-        .query_row(
-            "SELECT asked_ms, granted_ms, tools, waits_kept FROM builds_cargo_run_reservation WHERE run_id = 1",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-        )
-        .unwrap();
-    assert_eq!(grant, (100_000, 160_000, 4, false));
-}
-
 /// A store of the schema before builds recorded what each job was granted
-/// and its CPU time over its run gains the tables and equals a fresh schema.
+/// and its CPU time over its run gains the CPU tables and equals a fresh
+/// schema.
 #[test]
 fn a_store_from_before_the_jobs_records_gains_their_tables() {
     let scratch = Scratch::new("move-job-record");
@@ -416,6 +385,34 @@ fn a_store_from_before_run_usage_moves_to_a_fresh_schema() {
         &db::schema_before_run_usage(),
         BEFORE_RUN_USAGE_STAMP,
     );
+    migrate_stores(&places).unwrap();
+    let conn = db::open(&path, db::Make::Never).unwrap();
+    assert_eq!(
+        db::schema_rows(&conn).unwrap(),
+        db::schema_rows(&db::memory()).unwrap()
+    );
+}
+
+/// A store that records what each job was granted and waited for loses those
+/// tables, rows and all, and equals a fresh schema.
+#[test]
+fn a_store_that_records_what_jobs_were_granted_loses_those_tables() {
+    let scratch = Scratch::new("move-no-job-grants");
+    let places = scratch.places();
+    let path = store_at(
+        &places.lists.join("bae"),
+        &db::schema_before_no_job_grants(),
+        BEFORE_NO_JOB_GRANTS_STAMP,
+    );
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO builds_cargo_run_reservation (run_id) VALUES (1);
+             INSERT INTO builds_cargo_run_wait (run_id) VALUES (1);
+             INSERT INTO app_build_step_reservation (run_id) VALUES (1);
+             INSERT INTO app_build_step_wait (run_id) VALUES (1);",
+        )
+        .unwrap();
     migrate_stores(&places).unwrap();
     let conn = db::open(&path, db::Make::Never).unwrap();
     assert_eq!(

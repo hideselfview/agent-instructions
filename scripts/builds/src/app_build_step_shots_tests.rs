@@ -64,7 +64,6 @@ fn a_finished_step_took_every_shot_from_the_folder_or_shot_every_one() {
 
 fn step(name: &str, kind: StepKind, shots: Option<ShotsUse>) -> StepRecord {
     StepRecord {
-        granted: None,
         name: name.to_string(),
         kind,
         started_at: 1_000_002,

@@ -143,10 +143,6 @@ pub struct StepRecord {
     /// (app_build_step_usage.rs); None for a step whose hold printed no
     /// figures.
     pub usage: Option<crate::app_build_step_usage::StepUsage>,
-    /// When the step asked for its reservation and got it, and the cores its
-    /// tools ran with (app_build_step_reservation.rs); None for a step builds
-    /// recorded before it kept them.
-    pub granted: Option<crate::reservations::Granted>,
     /// The Swift files xcodebuild compiled in the step, for each target
     /// (app_build_step_swift.rs); empty for a step that compiled none.
     pub swift: Vec<crate::app_build_step_swift::TargetFiles>,
@@ -230,7 +226,6 @@ impl Timer {
     /// The record of the step <name> of <kind>.
     pub fn finish(self, name: &str, kind: StepKind, result: StepResult) -> StepRecord {
         StepRecord {
-            granted: None,
             name: name.to_string(),
             kind,
             started_at: self.started_at,
@@ -418,7 +413,6 @@ pub fn record(path: &Path, run: &RunRecord) -> Result<()> {
     crate::app_build_step_failure::record(&tx, id, &run.steps)?;
     crate::app_build_step_shots::record(&tx, id, &run.steps)?;
     crate::app_build_step_usage::record(&tx, id, &run.steps)?;
-    crate::app_build_step_reservation::record(&tx, id, &run.steps)?;
     crate::app_build_step_swift::record(&tx, id, &run.steps)?;
     if let Some(base) = &run.base {
         crate::app_build_bases::record(&tx, id, base)?;
@@ -524,7 +518,6 @@ pub fn read_named_run(path: &Path) -> Result<RunRecord> {
     let mut said = crate::app_build_step_failure::read(&conn, id)?;
     let mut used = crate::app_build_step_shots::read(&conn, id)?;
     let mut measured = crate::app_build_step_usage::read(&conn, id)?;
-    let mut granted = crate::app_build_step_reservation::read(&conn, id)?;
     let mut compiled = crate::app_build_step_swift::read(&conn, id)?;
     let steps: Vec<StepRow> = conn
         .prepare(
@@ -563,7 +556,6 @@ pub fn read_named_run(path: &Path) -> Result<RunRecord> {
                 ))
             })?;
         run.steps.push(StepRecord {
-            granted: granted.remove(&(position as u32)),
             name,
             kind,
             started_at,

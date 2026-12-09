@@ -271,7 +271,6 @@ fn a_hosts_units_reach_the_watch_and_not_the_caller() {
 
 fn run_of(started_at: i64) -> CargoRun {
     CargoRun {
-        granted: None,
         worktree: "/d/bae".into(),
         started_at,
         subcommand: Some("build".into()),

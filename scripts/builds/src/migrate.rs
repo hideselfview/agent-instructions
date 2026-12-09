@@ -80,13 +80,17 @@ const BEFORE_RUN_USAGE_STAMP: i64 = 969_434_588;
 /// step did, which nothing read.
 const BEFORE_NO_JOB_USAGE_STAMP: i64 = 316_641_380;
 
+/// The stamp of the schema before builds stopped recording what each job was
+/// granted and waited for, which nothing read.
+const BEFORE_NO_JOB_GRANTS_STAMP: i64 = 2_083_326_035;
+
 /// The stamp of today's schema (`db::STAMP`). A change to the schema changes
 /// its stamp, and builds then fails to compile until the change gives it a
 /// move from the schema before it, since every store carries that stamp: the
 /// change adds the move, puts that stamp in `STAMPS` under a name that says
 /// what the schema lacked, and sets this to the new schema's stamp, which the
 /// compiler's error names.
-const SCHEMA_STAMP: i64 = 2_083_326_035;
+const SCHEMA_STAMP: i64 = 505_469_321;
 
 // The compiler refuses a schema whose stamp is not SCHEMA_STAMP. A const
 // assert could not print the new stamp, so the check compares two array
@@ -95,7 +99,8 @@ const SCHEMA_STAMP: i64 = 2_083_326_035;
 const _: [(); SCHEMA_STAMP as usize] = [(); db::STAMP as usize];
 
 /// Every stamp a store can carry that `move_store` moves.
-const STAMPS: [i64; 18] = [
+const STAMPS: [i64; 19] = [
+    BEFORE_NO_JOB_GRANTS_STAMP,
     BEFORE_NO_JOB_USAGE_STAMP,
     BEFORE_RUN_USAGE_STAMP,
     BEFORE_COMPILE_REASONS_STAMP,
@@ -225,13 +230,14 @@ pub fn move_store(path: &Path) -> Result<()> {
     }
     // Every store older than these lacks the units each build compiled, and a
     // store of the schema before them lacks only those.
-    if found != BEFORE_NO_JOB_USAGE_STAMP && found != BEFORE_RUN_USAGE_STAMP {
+    if found != BEFORE_NO_JOB_GRANTS_STAMP
+        && found != BEFORE_NO_JOB_USAGE_STAMP
+        && found != BEFORE_RUN_USAGE_STAMP
+    {
         if found != BEFORE_COMPILE_REASONS_STAMP && found != BEFORE_CARGO_RUN_MEMORY_STAMP {
-            // Every older store lacks the jobs' waits, and a store of the schema
-            // before them lacks only those.
+            // Every older store lacks the CPU time of each step's intervals, and
+            // a store of the schema before it lacks only that.
             if found != BEFORE_JOB_WAIT_STAMP {
-                // Every older store lacks the jobs' records, and a store of the schema
-                // before them lacks only those.
                 if found != BEFORE_JOB_RECORD_STAMP {
                     // Every older store lacks the picture builds, and a store of the schema
                     // before them lacks only those.
@@ -276,25 +282,22 @@ pub fn move_store(path: &Path) -> Result<()> {
                     }
                     tx.execute_batch(db::APP_BUILD_PICTURE_RUN_PART).sql()?;
                 }
-                for part in db::JOB_RECORD_PARTS {
-                    tx.execute_batch(part).sql()?;
-                }
-            }
-            if found == BEFORE_JOB_WAIT_STAMP {
-                mark_grants_without_waits(&tx)?;
-            }
-            for part in db::JOB_WAIT_PARTS {
-                tx.execute_batch(part).sql()?;
+                tx.execute_batch(db::APP_BUILD_STEP_CPU_PART).sql()?;
             }
         }
         for part in db::COMPILE_REASON_PARTS {
             tx.execute_batch(part).sql()?;
         }
     }
-    // Every store from before builds stopped recording what jobs used holds
-    // some of these tables, which no part of today's schema holds.
+    // Every store from before builds stopped recording what jobs used, were
+    // granted and waited for holds some of these tables, which no part of
+    // today's schema holds.
     tx.execute_batch(
-        "DROP TABLE IF EXISTS app_build_step_work;
+        "DROP TABLE IF EXISTS builds_cargo_run_wait;
+         DROP TABLE IF EXISTS builds_cargo_run_reservation;
+         DROP TABLE IF EXISTS app_build_step_wait;
+         DROP TABLE IF EXISTS app_build_step_reservation;
+         DROP TABLE IF EXISTS app_build_step_work;
          DROP TABLE IF EXISTS builds_cargo_run_memory;
          DROP TABLE IF EXISTS builds_cargo_run_cpu;
          DROP TABLE IF EXISTS builds_cargo_run_usage;
@@ -320,37 +323,6 @@ pub fn move_store(path: &Path) -> Result<()> {
     }
     tx.commit().sql()?;
     crate::output::note(format!("moved {} to today's schema", path.display()));
-    Ok(())
-}
-
-/// Makes the tables of the jobs' grants again with the column that says
-/// whether builds kept a grant's waits, which no grant before had: each row
-/// keeps its figures and says no.
-fn mark_grants_without_waits(tx: &rusqlite::Transaction) -> Result<()> {
-    let tables = [
-        (
-            "builds_cargo_run_reservation",
-            db::CARGO_RUN_RESERVATION_PART,
-            "run_id, asked_ms, granted_ms, tools",
-        ),
-        (
-            "app_build_step_reservation",
-            db::APP_BUILD_STEP_RESERVATION_PART,
-            "run_id, position, asked_ms, granted_ms, tools",
-        ),
-    ];
-    for (table, part, columns) in tables {
-        tx.execute_batch(&format!(
-            "ALTER TABLE {table} RENAME TO {table}_before_waits;"
-        ))
-        .sql()?;
-        tx.execute_batch(part).sql()?;
-        tx.execute_batch(&format!(
-            "INSERT INTO {table} ({columns}, waits_kept) SELECT {columns}, 0 FROM {table}_before_waits;
-             DROP TABLE {table}_before_waits;"
-        ))
-        .sql()?;
-    }
     Ok(())
 }
 

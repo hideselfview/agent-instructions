@@ -1238,7 +1238,7 @@ fn a_picked_jobs_command_carries_its_reservation_on_the_host() {
         format!(
             "{} {} /pool/jobs/1.0\n",
             picked.reservation.id(),
-            picked.reservation.grant.tools
+            picked.reservation.cores()
         )
     );
 }

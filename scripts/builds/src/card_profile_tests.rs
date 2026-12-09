@@ -42,7 +42,6 @@ fn landed_card(scratch: &Scratch) -> (crate::lists::store::Store, Id) {
     let path = store.database();
     // A cargo run the agent made, and one a hook check made.
     let cargo = |at: i64, ms: u64, hook: Option<(i64, u32)>| crate::cargo_run::CargoRun {
-        granted: None,
         worktree: WORKTREE.into(),
         started_at: at,
         subcommand: Some("nextest run".into()),
@@ -269,7 +268,6 @@ fn landed_card(scratch: &Scratch) -> (crate::lists::store::Store, Id) {
             outcome: crate::run_end::RunEnd::Passed,
             load: None,
             steps: vec![crate::app_timing::StepRecord {
-                granted: None,
                 at_merge_base: None,
                 name: "build".into(),
                 kind: crate::app_timing::StepKind::Step,
@@ -471,7 +469,6 @@ fn a_failed_cargo_run_that_a_later_run_passed_after_a_fix_shows_as_fixed() {
     crate::cargo_run::record_run(
         &store.database(),
         &crate::cargo_run::CargoRun {
-            granted: None,
             worktree: WORKTREE.into(),
             started_at: T0 + 90,
             subcommand: Some("nextest run".into()),
@@ -607,7 +604,6 @@ fn a_failed_shots_step_names_its_shots_in_the_cards_failures_and_totals() {
             outcome: crate::run_end::RunEnd::Failed,
             load: None,
             steps: vec![crate::app_timing::StepRecord {
-                granted: None,
                 at_merge_base: None,
                 name: "shots mac.a.".into(),
                 kind: crate::app_timing::StepKind::Shots,

@@ -436,7 +436,6 @@ fn a_recorded_app_build_run_reaches_the_feeds_hooks_and_health() {
         outcome: crate::run_end::RunEnd::Passed,
         load: None,
         steps: vec![StepRecord {
-            granted: None,
             at_merge_base: None,
             name: "macos".into(),
             kind: StepKind::Step,

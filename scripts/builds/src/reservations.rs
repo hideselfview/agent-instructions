@@ -630,57 +630,13 @@ impl std::fmt::Debug for Holds {
 pub struct Reservation {
     path: PathBuf,
     pub host: String,
-    /// When its job asked for it and got it, and the cores of its host,
-    /// which its tools run with.
-    pub grant: Grant,
-    /// What its job waited for between its ask and its grant (`WaitClock`).
-    waits: Vec<Waited>,
+    /// The cores of its host, which its tools run with.
+    tools: u32,
     /// The locks of its things.
     holds: Holds,
     /// Whether the job runs `NICE` below its starter (`lower_priority`): every job but the
     /// person's.
     lowered: bool,
-}
-
-/// When a job asked for its reservation and got it, in milliseconds since
-/// 1970, and the cores its tools ran with: its host's cores.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct Grant {
-    pub asked_ms: i64,
-    pub granted_ms: i64,
-    pub tools: u32,
-}
-
-impl Grant {
-    /// The grant in the columns of <row> from <at> on, in the order of the
-    /// fields.
-    #[cfg(test)]
-    fn from_row(row: &rusqlite::Row, at: usize) -> rusqlite::Result<Grant> {
-        Ok(Grant {
-            asked_ms: row.get(at)?,
-            granted_ms: row.get(at + 1)?,
-            tools: row.get(at + 2)?,
-        })
-    }
-}
-
-/// What a live reservation gave its job: its grant and what it waited for
-/// before it (`WaitClock`), which the store records
-/// (cargo_run_reservation.rs, app_build_step_reservation.rs).
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct Given {
-    pub grant: Grant,
-    pub waits: Vec<Waited>,
-}
-
-impl Given {
-    /// What <reservation> gave its job: its grant, and its waits before it.
-    pub fn of(reservation: &Reservation) -> Given {
-        Given {
-            grant: reservation.grant,
-            waits: reservation.waits.clone(),
-        }
-    }
 }
 
 /// What <read> makes of each entry of a record's field <text>: its entries
@@ -698,116 +654,6 @@ fn entries_in<T>(
             parts.next().is_none().then_some(found)
         })
         .collect()
-}
-
-/// A grant as the store records it: its figures, and what its job waited
-/// for (cargo_run_wait.rs, app_build_step_wait.rs), None for a grant that
-/// builds recorded before it kept waits.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct Granted {
-    pub grant: Grant,
-    pub waits: Option<Vec<Waited>>,
-}
-
-impl From<Given> for Granted {
-    fn from(given: Given) -> Granted {
-        Granted {
-            grant: given.grant,
-            waits: Some(given.waits),
-        }
-    }
-}
-
-/// The columns a store keeps of a grant: its figures, then whether builds
-/// kept what its job waited for.
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct GrantRow {
-    pub grant: Grant,
-    pub waits_kept: bool,
-}
-
-#[cfg(test)]
-impl GrantRow {
-    /// The grant in the columns of <row> from <at> on: its ask, its grant,
-    /// its tools and whether builds kept its waits.
-    pub fn from_row(row: &rusqlite::Row, at: usize) -> rusqlite::Result<GrantRow> {
-        Ok(GrantRow {
-            grant: Grant::from_row(row, at)?,
-            waits_kept: row.get(at + 3)?,
-        })
-    }
-
-    /// The grant, with <waits>, the waits the store kept of it, when builds
-    /// kept them.
-    pub fn with_waits(self, waits: Vec<Waited>) -> Granted {
-        Granted {
-            grant: self.grant,
-            waits: self.waits_kept.then_some(waits),
-        }
-    }
-}
-
-/// How long a job waited for one of its hosts for one reason, in
-/// milliseconds.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct Waited {
-    pub host: String,
-    pub reason: WaitReason,
-    pub ms: u64,
-}
-
-impl Waited {
-    /// The wait that a store row of <what> records as its host, its reason's
-    /// word (`WaitReason::word`) and its milliseconds.
-    #[cfg(test)]
-    pub fn from_stored((host, reason, ms): (String, String, i64), what: &str) -> Result<Waited> {
-        let Some(reason) = WaitReason::parse(&reason) else {
-            fail!("{what} waited for {host} for {reason:?}, which builds does not know");
-        };
-        Ok(Waited {
-            host,
-            reason,
-            ms: ms as u64,
-        })
-    }
-}
-
-/// The time a job has waited for each of its hosts, by reason, as the looks
-/// of its wait find it: the time from one look to the next counts for the
-/// reasons the first one found.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct WaitClock {
-    waited: std::collections::BTreeMap<(String, WaitReason), u64>,
-    /// When the last look was, in milliseconds since 1970, and the reasons it
-    /// found; None before the first look and after a look that found none.
-    last: Option<(i64, Vec<(String, WaitReason)>)>,
-}
-
-impl WaitClock {
-    /// Counts the time to a look at <at_ms> for the reasons of the last look,
-    /// and keeps the reasons of <looks> as this look's.
-    pub(crate) fn look(&mut self, at_ms: i64, looks: &[Look]) {
-        let reasons: Vec<(String, WaitReason)> = looks
-            .iter()
-            .map(|look| (look.host.clone(), look.reason))
-            .collect();
-        if let Some((last_ms, found)) = self.last.take() {
-            let ms = at_ms.saturating_sub(last_ms).max(0) as u64;
-            for key in found {
-                *self.waited.entry(key).or_default() += ms;
-            }
-        }
-        self.last = (!reasons.is_empty()).then_some((at_ms, reasons));
-    }
-
-    /// What the job waited for, by host and then reason.
-    pub(crate) fn waits(self) -> Vec<Waited> {
-        self.waited
-            .into_iter()
-            .map(|((host, reason), ms)| Waited { host, reason, ms })
-            .collect()
-    }
 }
 
 /// Reserves on this Mac a job of kind <job> that uses none of its things: it
@@ -855,16 +701,13 @@ impl Reservation {
 
     /// The cores of its host, which its job's tools run with.
     pub fn cores(&self) -> u32 {
-        self.grant.tools
+        self.tools
     }
 
     /// The variables that give the job's commands the cores of its host
     /// (`VARIABLE`) and mark its processes as the job's (`ID_VARIABLE`).
     pub fn variables(&self) -> [(&'static str, String); 2] {
-        [
-            (VARIABLE, self.grant.tools.to_string()),
-            (ID_VARIABLE, self.id()),
-        ]
+        [(VARIABLE, self.tools.to_string()), (ID_VARIABLE, self.id())]
     }
 
     /// The name of the simulator device the job leased, when it asked for
@@ -932,16 +775,10 @@ impl Reservation {
     /// <path>, which a test wrote.
     #[cfg(test)]
     pub fn for_test(path: PathBuf, host: &str, cores: u32) -> Reservation {
-        let now = millis(crate::job_claim::now_nanos());
         Reservation {
             path,
             host: host.to_string(),
-            grant: Grant {
-                asked_ms: now,
-                granted_ms: now,
-                tools: cores,
-            },
-            waits: Vec::new(),
+            tools: cores,
             holds: Holds::default(),
             lowered: false,
         }
@@ -972,11 +809,6 @@ impl Drop for Reservation {
             ));
         }
     }
-}
-
-/// The milliseconds since 1970 of <nanos>, nanoseconds since 1970.
-fn millis(nanos: u128) -> i64 {
-    (nanos / 1_000_000) as i64
 }
 
 /// The folder of the record <path>.
@@ -1947,7 +1779,6 @@ pub fn reserve(
     // after any reading wakes the next wait, and a lock that a pass watches
     // keeps its one watching thread through the later passes.
     let change = crate::lock_wake::Change::start(&dir)?;
-    let mut clock = WaitClock::default();
     loop {
         let exits: Vec<i32>;
         let unrecorded: Unrecorded;
@@ -1980,10 +1811,8 @@ pub fn reserve(
                 &now,
                 paused.is_some(),
             )?;
-            let looked_ms = millis(crate::job_claim::now_nanos());
             match decision {
                 Decision::Starts(host, holds) => {
-                    clock.look(looked_ms, &[]);
                     let id = format!("{pid}.{number}");
                     let path = dir.join(format!("reserved.{id}"));
                     let held = Held {
@@ -2004,11 +1833,7 @@ pub fn reserve(
                         .find(|capacity| capacity.host == held.host)
                         .expect("the job starts on one of its hosts")
                         .cores;
-                    let reservation = Reservation::start(
-                        path,
-                        (&held, holds, cores),
-                        (joined, std::mem::take(&mut clock).waits()),
-                    );
+                    let reservation = Reservation::start(path, (&held, holds, cores));
                     drop(lock);
                     drop(pending);
                     return Ok(Some(reservation));
@@ -2017,7 +1842,6 @@ pub fn reserve(
                     unrecorded: files,
                     looks,
                 } => {
-                    clock.look(looked_ms, &looks);
                     pending.rewrite(looks)?;
                     let now_seconds = crate::job_claim::now_nanos() as i64 / 1_000_000_000;
                     if said.is_none_or(|at| now_seconds - at >= SAY_EVERY_SECONDS)
@@ -2061,13 +1885,8 @@ pub fn reserve(
 impl Reservation {
     /// The reservation of <held>, whose record is <path> in the ledger's
     /// folder, with the locks of its things (<holds>), on a host of <cores>
-    /// cores, which its job asked for at <asked> (nanoseconds since 1970)
-    /// and got after it waited <waits>.
-    fn start(
-        path: PathBuf,
-        (held, holds, cores): (&Held, Holds, u32),
-        (asked, waits): (u128, Vec<Waited>),
-    ) -> Reservation {
+    /// cores.
+    fn start(path: PathBuf, (held, holds, cores): (&Held, Holds, u32)) -> Reservation {
         // The person's own jobs keep the priority they have.
         let lowered = held.standing.priority != Priority::Person;
         if lowered {
@@ -2076,12 +1895,7 @@ impl Reservation {
         Reservation {
             path,
             host: held.host.clone(),
-            grant: Grant {
-                asked_ms: millis(asked),
-                granted_ms: millis(held.started),
-                tools: cores,
-            },
-            waits,
+            tools: cores,
             holds,
             lowered,
         }
@@ -2215,12 +2029,7 @@ fn upkeep_hold(dir: &Path, host: &str, what: &str, holds: Holds) -> Result<Reser
         path,
         host: host.to_string(),
         // An upkeep hold takes what is free at once, and runs no tools.
-        grant: Grant {
-            asked_ms: millis(held.started),
-            granted_ms: millis(held.started),
-            tools: 0,
-        },
-        waits: Vec::new(),
+        tools: 0,
         holds,
         lowered: false,
     })

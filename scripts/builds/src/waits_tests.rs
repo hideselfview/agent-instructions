@@ -104,7 +104,6 @@ fn a_store_gives_each_kind_its_own_rows_and_leaves_out_other_cargo_runs() {
     )
     .unwrap();
     let cargo = |subcommand: &str, ms: u64, hook_check: Option<(i64, u32)>| CargoRun {
-        granted: None,
         worktree: "/d/bae".into(),
         started_at: 1_001,
         subcommand: Some(subcommand.into()),
@@ -150,7 +149,6 @@ fn a_store_gives_each_kind_its_own_rows_and_leaves_out_other_cargo_runs() {
     )
     .unwrap();
     let step = |name: &str, wall_ms: u64| crate::app_timing::StepRecord {
-        granted: None,
         at_merge_base: None,
         name: name.into(),
         kind: crate::app_timing::StepKind::Step,

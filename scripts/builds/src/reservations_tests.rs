@@ -347,34 +347,6 @@ fn a_job_waits_for_a_lock_held_outside_the_record_until_it_frees() {
     drop(waiter.join().unwrap());
 }
 
-/// A job that waited for the windows gives that wait with its grant.
-#[test]
-fn a_job_that_waited_for_the_windows_gives_the_wait_with_its_grant() {
-    let scratch = Scratch::new("ledger-wait-reason");
-    let places = scratch.places();
-    let hosts = [capacity("mac", 4)];
-    let first = take_at_once(
-        &places,
-        &using(ask(Job::Xcodebuild, &hosts, None), WINDOWS_ALONE),
-    );
-    let (waiter, started) = start_waiting(
-        &places,
-        &hosts,
-        |hosts| using(ask(Job::Xcodebuild, hosts, None), WINDOWS_ALONE),
-        normal(),
-    );
-    drop(first);
-    started.recv().unwrap();
-    let waits = Given::of(&waiter.join().unwrap()).waits;
-    assert_eq!(
-        waits
-            .iter()
-            .map(|waited| (waited.host.as_str(), waited.reason))
-            .collect::<Vec<_>>(),
-        [("mac", WaitReason::Windows)]
-    );
-}
-
 /// A record of a job on mac that holds <named>.
 fn held_on_mac(named: Named, uses: Use) -> Held {
     Held {
@@ -812,39 +784,6 @@ fn no_two_wait_reasons_share_a_word() {
 fn a_wait_reasons_word_names_it() {
     assert_eq!(WaitReason::parse("device"), Some(WaitReason::Device));
     assert_eq!(WaitReason::parse("memory"), None);
-}
-
-/// The time from one look to the next counts for each host's reason at the
-/// first, and a look that finds no reason ends the count.
-#[test]
-fn a_wait_counts_each_stretch_between_looks_for_the_reasons_of_its_first_look() {
-    let look = |host: &str, reason| Look {
-        host: host.to_string(),
-        reason,
-    };
-    let mut clock = WaitClock::default();
-    clock.look(
-        1_000,
-        &[
-            look("mac", WaitReason::Windows),
-            look("m1", WaitReason::Line),
-        ],
-    );
-    clock.look(3_000, &[look("mac", WaitReason::Device)]);
-    clock.look(3_500, &[]);
-    let waited = |host: &str, reason, ms| Waited {
-        host: host.to_string(),
-        reason,
-        ms,
-    };
-    assert_eq!(
-        clock.waits(),
-        [
-            waited("m1", WaitReason::Line, 2_000),
-            waited("mac", WaitReason::Windows, 2_000),
-            waited("mac", WaitReason::Device, 500),
-        ]
-    );
 }
 
 /// The record of a person's job in <places>' ledger, whose path the test
