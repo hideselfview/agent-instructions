@@ -23,3 +23,10 @@ fn the_script_takes_tokens_only_from_the_jobs_pipe_and_skips_tasks_that_do_no_wo
     assert!(SCRIPT.contains("System.getenv(\"BUILDS_TOKENS\")"));
     assert!(SCRIPT.contains("if (ownActions == 0) return"));
 }
+
+#[test]
+fn a_kotlin_compile_takes_as_many_tokens_as_the_processors_its_daemon_sees() {
+    assert!(SCRIPT.contains("const val KOTLIN_THREADS = 4"));
+    assert!(SCRIPT.contains("-XX:ActiveProcessorCount=${Pool.KOTLIN_THREADS}"));
+    assert!(SCRIPT.contains("org.jetbrains.kotlin.gradle.tasks.KotlinCompile"));
+}

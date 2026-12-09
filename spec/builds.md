@@ -463,9 +463,19 @@ The spec uses these words:
   whether the task succeeded, failed or was skipped. A task that has no action
   of its own, such as `assembleFullDebug` or `preBuild`, takes none, and neither
   does a task that is up to date or comes from the cache, since none of them
-  runs an action. With `BUILDS_TOKENS` unset or empty the script does nothing.
-  The Android Gradle plugin has no setting for D8's thread count, so builds sets
-  none.
+  runs an action. With `BUILDS_TOKENS` unset or empty the script does nothing. A
+  Kotlin compile takes 4 tokens, and the script starts the Kotlin compiler
+  daemon with `-XX:ActiveProcessorCount=4` (added to the daemon's own
+  `kotlin.daemon.jvmargs`, else `org.gradle.jvmargs`), so the compiler's threads
+  stay within the tokens it holds. The script reads the 4 tokens one task at a
+  time, so two compiles that each hold part of their tokens never wait on each
+  other. The script leaves `--max-workers` as it is. Every other task takes one
+  token: dex building, dex merging and resource merging run as Gradle workers in
+  Gradle's own daemon, which `--max-workers` sizes, and the one JVM setting that
+  caps them (`-XX:ActiveProcessorCount` in `org.gradle.jvmargs`) can only be set
+  in a properties file for the whole daemon, where it slows dex building to a
+  third of its speed at 4. The Android Gradle plugin has no setting for D8's
+  thread count.
 - Each build host runs one token pool, which hands the host's cores out to jobs
   as tokens, one token for each core. `builds install` starts it on this Mac and
   `builds host setup` on each other host, as a launchd job (a systemd unit on
