@@ -1172,9 +1172,25 @@ The spec uses these words:
   load there. It listens only on the recorded address and stores each entry as a
   file in `caches/sccache-shared` of the host's build root. `builds install` and
   `builds host setup` give each Mac's sccache server the cache's address.
-- A compile never waits on the shared cache. When the server is stopped or the
-  cable is unplugged, sccache compiles and keeps the result in the Mac's own
-  disk cache.
+- A compile does not wait on the shared cache. Each Mac runs two sccache servers
+  over its one disk cache folder: one whose cache has the shared cache as its
+  second level, and one on port 4228 whose only level is the disk. Each file
+  that one server writes is a hit for the other, and each server counts only the
+  files it knows against the size cap, so together they may keep up to twice the
+  cap. At the start of each run that compiles Rust (a cargo run, an app build, a
+  job on the other Mac), builds sends the cache server one HTTP request with a
+  limit of 200 ms. The run compiles through the first server when the server
+  answers and through the second when it does not, as when the server is stopped
+  or the cable is unplugged. builds keeps no state of the answer, so the shared
+  cache comes back for the first run that starts after the server answers. A run
+  that loses the shared cache while it runs waits at most 1 second (sccache's
+  read timeout, which the first server's job sets) for each compile that finds
+  no hit on the disk, and the first server starts without asking the shared
+  cache first.
+- `builds health` prints a needs-action line while the cache server does not
+  answer, with the command that starts it again. A host at an IPv4 address that
+  accepts no connection on ssh's port within 1 second counts as down at once,
+  for health and for placement, instead of after ssh's 10 seconds.
 - `builds prune` and the cleanup job on the host that serves the cache delete
   each file that no compile read or wrote for 24 hours, then the files that
   compiles read least recently until the cache is under 100 GiB, and say how

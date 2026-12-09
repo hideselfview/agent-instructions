@@ -114,3 +114,105 @@ fn the_servers_job_is_a_file_of_its_own() {
     assert!(text.contains("<string>/v/.sccache-shared/httpd.conf</string>"));
     assert_ne!(LABEL, crate::service_manager::LABEL);
 }
+
+/// A server on a free port that answers each request with <reply>, or never
+/// answers when <reply> is None.
+fn server(reply: Option<&'static str>) -> SocketAddr {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            std::thread::spawn(move || {
+                let mut request = [0u8; 64];
+                let _ = std::io::Read::read(&mut stream, &mut request);
+                match reply {
+                    Some(reply) => {
+                        let _ = stream.write_all(reply.as_bytes());
+                    }
+                    None => std::thread::sleep(Duration::from_secs(5)),
+                }
+            });
+        }
+    });
+    address
+}
+
+#[test]
+fn a_server_that_answers_with_any_status_answers() {
+    let limit = Duration::from_millis(500);
+    assert!(answers_at(
+        server(Some("HTTP/1.0 404 Not Found\r\n\r\n")),
+        limit
+    ));
+    assert!(answers_at(server(Some("HTTP/1.1 200 OK\r\n\r\n")), limit));
+}
+
+#[test]
+fn a_server_that_is_stopped_or_hung_does_not_answer_within_the_limit() {
+    let closed = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap()
+    };
+    let limit = Duration::from_millis(200);
+    let start = Instant::now();
+    assert!(!answers_at(closed, limit));
+    assert!(!answers_at(server(None), limit));
+    assert!(!answers_at(server(Some("not http")), limit));
+    assert!(
+        start.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        start.elapsed()
+    );
+}
+
+#[test]
+fn health_says_what_to_run_when_the_server_does_not_answer() {
+    assert_eq!(down_finding(None, false), None);
+    assert_eq!(down_finding(Some(&record()), true), None);
+    let advice = down_finding(Some(&record()), false).unwrap();
+    assert!(
+        advice
+            .text
+            .contains("host m1 does not answer at 10.77.0.2:4227")
+    );
+    assert_eq!(
+        advice.command.as_deref(),
+        Some("builds host cache-server m1 10.77.0.2")
+    );
+}
+
+#[test]
+fn a_mac_script_points_the_run_at_the_second_server_only_when_the_probe_fails() {
+    let role = Role {
+        address: "127.0.0.1".parse().unwrap(),
+        serves: false,
+    };
+    let script = role.probe_script();
+    assert!(script.contains("curl -s -m 0.2 -o /dev/null http://127.0.0.1:4227/"));
+    let run = |curl_exit: i32| {
+        // A curl that exits with <curl_exit> stands in for the real one.
+        let scratch = Scratch::new("probe-script");
+        let curl = scratch.dir.join("curl");
+        std::fs::write(&curl, format!("#!/bin/sh\nexit {curl_exit}\n")).unwrap();
+        std::fs::set_permissions(&curl, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        let output = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!("{script}printf '%s' \"$SCCACHE_SERVER_PORT\""))
+            .env("PATH", format!("{}:/usr/bin:/bin", scratch.dir.display()))
+            .env_remove("SCCACHE_SERVER_PORT")
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert_eq!(run(0), "");
+    assert_eq!(
+        run(7),
+        if cfg!(target_os = "macos") {
+            "4228"
+        } else {
+            ""
+        }
+    );
+}

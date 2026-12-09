@@ -1560,9 +1560,19 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
       WebDAV server there (Apple's httpd) that stores the cache in the
       host's build root under `caches/sccache-shared`, and gives each Mac's
       sccache server that address as the second level of its cache, so a crate
-      that either Mac compiled is a hit on both. With the server stopped or
-      the cable unplugged, a compile still succeeds from the Mac's own disk
-      cache. `prune` deletes each cache file that no compile used for 24
+      that either Mac compiled is a hit on both. Each Mac runs a second
+      sccache server on port 4228 over the same disk cache, with no shared
+      level. At the start of each run (a cargo run, an app build, a job on the
+      other Mac) builds sends the cache server one HTTP request with a limit
+      of 200 ms: the run compiles through the first server when it answers,
+      and through the second when it does not (server stopped, cable
+      unplugged), at the speed of the Mac's own cache, with no wait for the
+      shared one. The next run asks again, so the shared cache comes back
+      with the first run that starts after the server answers. A run that
+      loses the shared cache while it runs waits at most 1 second (sccache's
+      read timeout) for each compile that misses the disk cache. `builds
+      health` lists the cache server under needs action while it does not
+      answer. `prune` deletes each cache file that no compile used for 24
       hours, then the least recently used ones while the cache is over 100
       GiB, and says how many it deleted and when a compile last used the
       newest of them. With no words, `cache-server` says which host serves and

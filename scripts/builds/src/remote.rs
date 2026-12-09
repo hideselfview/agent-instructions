@@ -1059,8 +1059,19 @@ fn run_command_said(
     let lifeline = Lifeline::claim()?;
     let run = job_id();
     let started = crate::app_timing::now();
+    let cache_port = match crate::shared_cache::read(transport.places)? {
+        Some(record) if transport.host.target.is_some() => {
+            crate::shared_cache::Role::of(Some(&record), &transport.host.name, Os::Mac)
+                .map(|role| role.probe_script())
+                .unwrap_or_default()
+        }
+        _ => String::new(),
+    };
     let mut child = transport
-        .command(&run_script(transport.host, worktree, command, &run, hold))?
+        .command(&format!(
+            "{cache_port}{}",
+            run_script(transport.host, worktree, command, &run, hold)
+        ))?
         // The command's lifeline (`run_script`): this process holds the
         // pipe's only write end until the command has ended or a stop signal
         // cuts it (`Lifeline`), and the kernel closes it when this process

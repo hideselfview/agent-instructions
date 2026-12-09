@@ -763,3 +763,19 @@ fn the_ninth_command_to_a_host_runs_on_a_second_master_connection() {
     assert_eq!(on_first, 8);
     assert!(control_path(&commands[8]).ends_with("/%C-1"));
 }
+
+#[test]
+fn a_host_at_an_address_that_accepts_no_connection_is_down_at_once() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    assert_eq!(silent_on("me@127.0.0.1", port), Ok(()));
+    drop(listener);
+    let said = silent_on("me@127.0.0.1", port).unwrap_err();
+    assert!(
+        said.starts_with("127.0.0.1 accepts no connection on port "),
+        "{said}"
+    );
+    assert!(said.ends_with("so the host is down"), "{said}");
+    // A machine named, not numbered, is left to ssh.
+    assert_eq!(silent_on("me@m1.local", port), Ok(()));
+}

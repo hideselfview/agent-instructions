@@ -12,11 +12,20 @@
 //! mod_dav, run by a launchd job of its own (`LABEL`). No Linux host takes
 //! part, since the cable joins Macs.
 //!
-//! A compile never waits on the shared cache: with the server stopped or the
-//! cable unplugged, sccache reads and writes its own disk cache only and
-//! compiles. The cache is bounded by size, least recently used first
+//! A compile does not wait on the shared cache. Each Mac runs two sccache
+//! servers over its one disk cache folder: the main one, whose chain has the
+//! shared cache as its second level, and a second one, on `LOCAL_PORT`,
+//! whose only level is the disk. At the start of each run builds asks the
+//! shared cache's server one HTTP request with a short limit (`answers`), and
+//! the run compiles through the main server if it answers, else through the
+//! second one (`Role::run_port`, `Role::probe_script`). The next run asks
+//! again, so the shared cache comes back for the first run that starts after
+//! it answers, and no state is kept. A run that started while the shared
+//! cache answered and loses it keeps its compile through the main server,
+//! which gives up on each read after `SHARED_READ_SECONDS`. The cache is bounded by size, least recently used first
 //! (`prune`) and deleted after a day without a read or a write, because a file's access time says when a compile last read it.
 
+use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
@@ -33,6 +42,10 @@ use crate::tool::Tool;
 
 /// The TCP port of the WebDAV server.
 pub const PORT: u16 = 4227;
+
+/// How long the check at the start of a run waits for the server to answer.
+/// The server answers in about 3 ms over the cable.
+pub const ANSWER_LIMIT: Duration = Duration::from_millis(200);
 
 /// The folder of the cache's files, in the build root's caches. It is none of
 /// `manifest::SHARED_CACHES`: no tool looks for it, and neither the floor nor
@@ -141,6 +154,24 @@ impl Role {
         Ok(Some(Role { address, serves }))
     }
 
+    /// The port a run starts now sets as its SCCACHE_SERVER_PORT: None to
+    /// use the main server, when the shared cache's server answers
+    /// (`answers`), else `LOCAL_PORT`.
+    pub fn run_port(&self) -> Option<u16> {
+        (!answers(self.address, ANSWER_LIMIT)).then_some(crate::sccache::LOCAL_PORT)
+    }
+
+    /// The shell lines that make `run_port`'s choice in a script that a Mac
+    /// runs over ssh: one request to the server with the same limit.
+    pub fn probe_script(&self) -> String {
+        format!(
+            "if [ \"$(uname -s)\" = Darwin ] && ! curl -s -m {limit} -o /dev/null {endpoint}/; then SCCACHE_SERVER_PORT={port}; export SCCACHE_SERVER_PORT; fi\n",
+            limit = ANSWER_LIMIT.as_secs_f64(),
+            endpoint = self.endpoint(),
+            port = crate::sccache::LOCAL_PORT
+        )
+    }
+
     /// The words that give a host this role, for `builds host setup-here`.
     pub fn words(&self) -> String {
         let serve = if self.serves { " --serve" } else { "" };
@@ -245,6 +276,71 @@ fn manager() -> Manager {
         label: LABEL,
     }
 }
+
+/// Whether the WebDAV server at <address> answers one HTTP request, with any
+/// status, within <limit> in all.
+pub fn answers(address: Ipv4Addr, limit: Duration) -> bool {
+    answers_at(SocketAddr::from((address, PORT)), limit)
+}
+
+fn answers_at(server: SocketAddr, limit: Duration) -> bool {
+    let start = Instant::now();
+    let Ok(mut stream) = TcpStream::connect_timeout(&server, limit) else {
+        return false;
+    };
+    let left = limit
+        .saturating_sub(start.elapsed())
+        .max(Duration::from_millis(1));
+    let mut head = [0u8; 5];
+    stream.set_write_timeout(Some(left)).is_ok()
+        && stream.set_read_timeout(Some(left)).is_ok()
+        && stream.write_all(b"HEAD / HTTP/1.0\r\n\r\n").is_ok()
+        && stream.read_exact(&mut head).is_ok()
+        && &head == b"HTTP/"
+}
+
+/// This Mac's role, when a host serves the shared cache and this one is a
+/// Mac.
+pub fn local_role(places: &Places) -> Result<Option<Role>> {
+    Ok(Role::of(
+        read(places)?.as_ref(),
+        crate::host::LOCAL,
+        Os::here(),
+    ))
+}
+
+/// The finding that the shared cache's server does not answer, which `builds
+/// health` prints under "needs action": None when no host serves the cache
+/// or <answered> says the server answers. Runs compile without the shared
+/// cache meanwhile, so the finding names the command that starts the server
+/// again.
+pub fn down_finding(record: Option<&Record>, answered: bool) -> Option<crate::health::Advice> {
+    let record = record.filter(|_| !answered)?;
+    Some(crate::health::Advice::run(
+        format!(
+            "the shared compile cache's server on host {host} does not answer at {address}:{PORT}, so builds compile from each Mac's own cache until it does. If the cable is plugged in, start the server with",
+            host = record.host,
+            address = record.address
+        ),
+        format!(
+            "builds host cache-server {} {}",
+            record.host, record.address
+        ),
+    ))
+}
+
+/// `down_finding` for the server of the record under <places>, which it asks
+/// now.
+pub fn down_finding_now(places: &Places) -> Result<Option<crate::health::Advice>> {
+    let record = read(places)?;
+    let answered = record
+        .as_ref()
+        .is_none_or(|record| answers(record.address, HEALTH_LIMIT));
+    Ok(down_finding(record.as_ref(), answered))
+}
+
+/// How long health waits for the server to answer.
+const HEALTH_LIMIT: Duration = Duration::from_secs(1);
 
 /// Whether something accepts connections on <address>'s port.
 fn listening(address: Ipv4Addr) -> bool {

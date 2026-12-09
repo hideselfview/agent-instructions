@@ -18,6 +18,16 @@ use crate::system::{Program, System};
 /// unit file.
 pub const LABEL: &str = "local.sccache-server";
 
+/// The name of the job of the second server, which keeps no shared cache
+/// level (`local_job_text`).
+pub const LOCAL_LABEL: &str = "local.sccache-server-local";
+
+/// How long, in whole seconds, a compile waits for the shared cache to answer
+/// a read, which sccache counts in whole seconds. Without it a read from an
+/// address that drops packets waits 60 seconds, and a compile that finds no
+/// disk hit waits for it.
+pub const SHARED_READ_SECONDS: u32 = 1;
+
 /// The service manager of OS `os`, for the job named `label`: one type for
 /// the sccache server's job and the cleanup service's (cleanup_service.rs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,9 +84,17 @@ impl Manager {
     pub fn job_text(self, sccache: &Path, home: &Path, tmp: &Path, shared: Option<&str>) -> String {
         let log = home.join(self.log_file());
         match self.os {
-            Os::Mac => plist(sccache, &log, tmp, shared),
+            Os::Mac => plist(&Server::Main { shared }, sccache, &log, tmp),
             Os::Linux => unit(sccache, &log, tmp),
         }
+    }
+
+    /// What the job file of the second server holds (macOS only: a Linux host
+    /// has no shared cache): the same server as the main one, listening on
+    /// `LOCAL_PORT` with the disk cache as its only level, so it compiles the
+    /// same whether or not the shared cache answers.
+    pub fn local_job_text(sccache: &Path, home: &Path, tmp: &Path) -> String {
+        plist(&Server::Local, sccache, &home.join(LOCAL_LOG_FILE), tmp)
     }
 
     /// What the manager says about the server's job, or None when it has
@@ -269,19 +287,54 @@ pub(crate) fn run(system: &System, program: Program, args: &[&str]) -> Result<()
     Ok(())
 }
 
+/// The file the second server writes its errors to, relative to the home
+/// folder.
+pub const LOCAL_LOG_FILE: &str = "Library/Logs/sccache-server-local.log";
+
+/// Which of a Mac's two sccache servers a job runs.
+enum Server<'a> {
+    /// The server on sccache's default port, whose chain has the shared
+    /// cache's WebDAV server as its second level when <shared> is its URL.
+    Main { shared: Option<&'a str> },
+    /// The server on `LOCAL_PORT`, whose only level is the disk cache.
+    Local,
+}
+
 /// launchd's job for the server at <sccache>, writing its errors to <log> and
 /// its scratch files to <tmp>.
-fn plist(sccache: &Path, log: &Path, tmp: &Path, shared: Option<&str>) -> String {
+fn plist(server: &Server, sccache: &Path, log: &Path, tmp: &Path) -> String {
     // With a shared cache, the server keeps its own disk cache as the first
-    // level and reads and writes the WebDAV server as the second, so a
-    // server that cannot reach it still compiles and caches on its disk.
-    let shared = shared
-        .map(|endpoint| {
+    // level and reads and writes the WebDAV server as the second. A read
+    // that the shared cache does not answer ends after
+    // `SHARED_READ_SECONDS`, and the server starts without asking the shared
+    // cache first, so a server whose shared cache is down still compiles and
+    // caches on its disk. The second server never asks the shared cache, and
+    // a run uses it while the shared cache does not answer
+    // (shared_cache.rs `answers`). Both read and write one disk folder: a
+    // file one wrote is a hit for the other, and each counts only the files
+    // it knows against the cap, so together they may keep up to twice the
+    // cap.
+    let (label, port, shared) = match server {
+        Server::Main { shared } => (
+            LABEL,
+            String::new(),
+            shared
+                .map(|endpoint| {
+                    format!(
+                        "\n    <key>SCCACHE_MULTILEVEL_CHAIN</key>\n    <string>disk,webdav</string>\n    <key>SCCACHE_WEBDAV_ENDPOINT</key>\n    <string>{endpoint}</string>\n    <key>SCCACHE_CACHE_READ_TIMEOUT_SECS</key>\n    <string>{SHARED_READ_SECONDS}</string>\n    <key>SCCACHE_SKIP_CACHE_CHECK</key>\n    <string>1</string>"
+                    )
+                })
+                .unwrap_or_default(),
+        ),
+        Server::Local => (
+            LOCAL_LABEL,
             format!(
-                "\n    <key>SCCACHE_MULTILEVEL_CHAIN</key>\n    <string>disk,webdav</string>\n    <key>SCCACHE_WEBDAV_ENDPOINT</key>\n    <string>{endpoint}</string>"
-            )
-        })
-        .unwrap_or_default();
+                "\n    <key>SCCACHE_SERVER_PORT</key>\n    <string>{}</string>",
+                crate::sccache::LOCAL_PORT
+            ),
+            String::new(),
+        ),
+    };
     // One server on sccache's default TCP port, started with a TMPDIR of its
     // own on the build volume, where fseventsd keeps no history of its
     // writes: a server inherits the TMPDIR of whichever client starts it, and
@@ -302,7 +355,7 @@ fn plist(sccache: &Path, log: &Path, tmp: &Path, shared: Option<&str>) -> String
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>{LABEL}</string>
+  <string>{label}</string>
   <key>ProgramArguments</key>
   <array>
     <string>/bin/sh</string>
@@ -318,7 +371,7 @@ fn plist(sccache: &Path, log: &Path, tmp: &Path, shared: Option<&str>) -> String
     <key>SCCACHE_IDLE_TIMEOUT</key>
     <string>0</string>
     <key>SCCACHE_ERROR_LOG</key>
-    <string>{log}</string>{shared}
+    <string>{log}</string>{port}{shared}
   </dict>
   <key>SoftResourceLimits</key>
   <dict>
@@ -371,6 +424,35 @@ mod tests {
     fn only_launchd_keeps_a_requirement_for_the_jobs_program() {
         assert!(Manager::sccache(Os::Mac).keeps_program_requirement());
         assert!(!Manager::sccache(Os::Linux).keeps_program_requirement());
+    }
+
+    /// The second server's job lists no shared cache and its own port, and
+    /// the main server's job, with a shared cache, ends a read that the
+    /// shared cache does not answer after a second and skips the check of it
+    /// at start.
+    #[test]
+    fn the_second_server_never_asks_the_shared_cache_and_the_main_one_gives_up_on_it() {
+        let local = Manager::local_job_text(
+            Path::new("/bin/sccache"),
+            Path::new("/h"),
+            Path::new("/v/.sccache-tmp"),
+        );
+        assert!(local.contains("<string>local.sccache-server-local</string>"));
+        assert!(local.contains("<key>SCCACHE_SERVER_PORT</key>\n    <string>4228</string>"));
+        assert!(local.contains("/h/Library/Logs/sccache-server-local.log"));
+        assert!(!local.contains("WEBDAV") && !local.contains("MULTILEVEL"));
+        let main = Manager::sccache(Os::Mac).job_text(
+            Path::new("/bin/sccache"),
+            Path::new("/h"),
+            Path::new("/v/.sccache-tmp"),
+            Some("http://10.77.0.2:4227"),
+        );
+        assert!(main.contains("<string>local.sccache-server</string>"));
+        assert!(!main.contains("SCCACHE_SERVER_PORT"));
+        assert!(
+            main.contains("<key>SCCACHE_CACHE_READ_TIMEOUT_SECS</key>\n    <string>1</string>")
+        );
+        assert!(main.contains("<key>SCCACHE_SKIP_CACHE_CHECK</key>\n    <string>1</string>"));
     }
 
     /// A Mac told of the shared cache runs its server with the shared

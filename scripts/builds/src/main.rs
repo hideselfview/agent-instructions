@@ -215,6 +215,7 @@ mod rust_toolchain;
 mod rustc_wrapper;
 mod sccache;
 mod sccache_history;
+mod sccache_local;
 mod sccache_readings;
 mod schema_adds;
 mod scratch_board;

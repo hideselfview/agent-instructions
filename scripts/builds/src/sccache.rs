@@ -14,6 +14,11 @@ use crate::fail::{Context, Result};
 /// The TCP port the server listens on: sccache's default.
 pub const PORT: u16 = 4226;
 
+/// The TCP port of a Mac's second server, whose only cache level is its disk
+/// (service_manager.rs `LOCAL_LABEL`). A run uses it while the shared cache
+/// does not answer (shared_cache.rs `run_port`).
+pub const LOCAL_PORT: u16 = 4228;
+
 /// Keep processes with a build's TMPDIR in client mode. Stock sccache 0.13
 /// can try to start a server if a compile's connection fails, even when
 /// SCCACHE_START_SERVER is 0. The server must open SCCACHE_ERROR_LOG before

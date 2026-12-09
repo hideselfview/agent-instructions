@@ -135,7 +135,7 @@ fn link_cache(dir: &Path, link: &Path, home: &Path) -> Result<()> {
 }
 
 /// The first executable named <name> on PATH.
-fn on_path(name: &str) -> Option<PathBuf> {
+pub(crate) fn on_path(name: &str) -> Option<PathBuf> {
     std::env::var_os("PATH").and_then(|path| on_path_in(name, &path))
 }
 
@@ -312,6 +312,16 @@ const START_LIMIT: Duration = Duration::from_secs(10);
 /// that the manager's server is the one listening. It fails, with what the
 /// manager and the server's log say, when it is not.
 pub fn run_sccache_server(
+    places: &Places,
+    system: &crate::system::System,
+    shared: Option<&crate::shared_cache::Role>,
+) -> Result<()> {
+    run_main_sccache_server(places, system, shared)?;
+    crate::sccache_local::install(places, system, shared)
+}
+
+/// `run_sccache_server` for the main server, on sccache's default port.
+fn run_main_sccache_server(
     places: &Places,
     system: &crate::system::System,
     shared: Option<&crate::shared_cache::Role>,

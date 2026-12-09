@@ -630,9 +630,44 @@ pub fn parse_probe(text: &str) -> Result<Probe> {
     })
 }
 
+/// How long a probe waits for a host at an IPv4 address to accept a
+/// connection on ssh's port, before it counts the host as down. A host on the
+/// cable or the local network answers in milliseconds, and ssh itself waits
+/// `CONNECT_SECONDS` for a host that drops its packets.
+const REACH_LIMIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Fails with why <target> (`user@machine`) is down when `machine` is an IPv4
+/// address that accepts no connection on port {port} within `REACH_LIMIT`, so a
+/// host whose cable is unplugged counts as down after a second and no ssh
+/// waits its ten seconds. A target that names a machine by name, or has a
+/// port of its own, is left to ssh.
+fn silent(target: &str) -> std::result::Result<(), String> {
+    silent_on(target, 22)
+}
+
+fn silent_on(target: &str, port: u16) -> std::result::Result<(), String> {
+    let machine = target
+        .rsplit_once('@')
+        .map_or(target, |(_, machine)| machine);
+    let Ok(address) = machine.parse::<std::net::Ipv4Addr>() else {
+        return Ok(());
+    };
+    std::net::TcpStream::connect_timeout(&std::net::SocketAddr::from((address, port)), REACH_LIMIT)
+        .map(|_| ())
+        .map_err(|error| {
+            format!(
+                "{machine} accepts no connection on port {port} within {} second ({error}), so the host is down",
+                REACH_LIMIT.as_secs()
+            )
+        })
+}
+
 /// Runs `probe_script` on the host <target> names, or on this Mac for None,
 /// and reads its answer. The error says what ssh or the script printed.
 pub fn read_probe(ssh: &Ssh, target: Option<&str>) -> std::result::Result<Probe, String> {
+    if let Some(target) = target {
+        silent(target)?;
+    }
     let command = command_on(ssh, target, &probe_script(), Terminal::None).map_err(Fail::text)?;
     let what = match target {
         Some(target) => format!("ssh to {target}"),

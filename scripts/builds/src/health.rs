@@ -2426,6 +2426,18 @@ fn report(
         &health.locks,
     ));
     timing.done("read installed builds");
+    match crate::shared_cache::down_finding_now(&tool.places) {
+        Ok(down) => health
+            .findings
+            .extend(down.map(|advice| Finding::new(FindingKind::Host, advice))),
+        Err(error) => health.findings.push(Finding::new(
+            FindingKind::Host,
+            Advice::said(format!(
+                "builds could not check whether the shared compile cache's server answers: {}",
+                error.text()
+            )),
+        )),
+    }
     match output {
         Output::Text => {
             let caller = crate::health_new::caller_name(&tool.session)?;
