@@ -89,7 +89,10 @@ fn wrapper(real: &Path, builds: &Path, tool: &str) -> String {
 /// Makes the toolchain for the Xcode toolchain <real> (the one that has
 /// `usr/bin/clang`), whose `xcodebuild -version` text is <xcode>, with
 /// wrappers that run <builds>, unless it exists as that stamp says. Returns
-/// its folder. A toolchain made for another Xcode is replaced.
+/// its folder. A toolchain made for another Xcode is replaced. Several
+/// builds on one Mac start Xcode steps at once and may all find the toolchain
+/// stale, so a process makes it only while it holds the lock `lock_path`:
+/// the first makes it, and each one that waited finds its stamp.
 pub fn ensure(places: &Places, real: &Path, xcode: &str, builds: &Path) -> Result<PathBuf> {
     let made = folder(places);
     let stamp = stamp(real, xcode, builds);
@@ -99,29 +102,34 @@ pub fn ensure(places: &Places, real: &Path, xcode: &str, builds: &Path) -> Resul
     if stamped(&made) {
         return Ok(made);
     }
+    let lock = lock_path(places);
+    std::fs::create_dir_all(&places.root)
+        .context(|| format!("creating {}", places.root.display()))?;
+    let _lock = crate::flock::lock_creating(&lock, libc::LOCK_EX)?;
+    if stamped(&made) {
+        return Ok(made);
+    }
     let parent = toolchains_dir(places);
     std::fs::create_dir_all(&parent).context(|| format!("creating {}", parent.display()))?;
     // Beside the toolchains folder, so that no search of it finds the
-    // half-made toolchain and the rename stays on one volume.
+    // half-made toolchain and the rename stays on one volume. A process that
+    // died while it made one left it here.
     let new = parent
         .parent()
         .unwrap_or(&parent)
-        .join(format!(".{FOLDER}.new-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&new);
+        .join(format!(".{FOLDER}.new"));
+    crate::owned_tree::remove(&new).context(|| format!("deleting {}", new.display()))?;
     build(&new, real, builds, &stamp)?;
-    match std::fs::remove_dir_all(&made) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => crate::fail!("removing {}: {error}", made.display()),
-    }
-    if let Err(error) = std::fs::rename(&new, &made) {
-        // Another builds made the same toolchain in between.
-        let _ = std::fs::remove_dir_all(&new);
-        if !stamped(&made) {
-            crate::fail!("making {}: {error}", made.display());
-        }
-    }
+    crate::owned_tree::remove(&made).context(|| format!("deleting {}", made.display()))?;
+    std::fs::rename(&new, &made)
+        .context(|| format!("moving {} to {}", new.display(), made.display()))?;
     Ok(made)
+}
+
+/// The file whose lock a process holds while it makes the toolchain
+/// (`ensure`).
+fn lock_path(places: &Places) -> PathBuf {
+    places.root.join(".xcode-toolchain.lock")
 }
 
 /// Writes the toolchain into the folder <at>.

@@ -681,12 +681,14 @@ The spec uses these words:
   service and the Swift driver run in no wrapped tool, and the step's hold takes
   the tokens of the cores they use (above). builds makes the toolchain again
   when the selected Xcode's path or version, the path of `builds`, or the text
-  of the wrappers changes. A run whose one argument asks the tool for its
-  version (`-v`, `-version`, `--version` or `-version_details`), as Xcode's
-  build service asks each tool before it builds, does no work and takes no
-  token. Settings that name the wrappers (`SWIFT_EXEC`, `CC`, `LD`) are not
-  used: Xcode then turns explicit modules off, and it ignores a toolchain named
-  by a path.
+  of the wrappers changes. Builds that start Xcode steps at the same time and
+  all find the toolchain out of date make it once between them: one makes it
+  while it holds a lock, and each of the others then finds it made. A run whose
+  one argument asks the tool for its version (`-v`, `-version`, `--version` or
+  `-version_details`), as Xcode's build service asks each tool before it builds,
+  does no work and takes no token. Settings that name the wrappers
+  (`SWIFT_EXEC`, `CC`, `LD`) are not used: Xcode then turns explicit modules
+  off, and it ignores a toolchain named by a path.
 - The same settings file turns on Xcode's compilation cache, with one store on
   the build volume (`caches/xcode-cas`), and maps the checkout's working tree
   and build folder to the same names in every checkout, so that one checkout's

@@ -207,3 +207,34 @@ fn a_toolchain_made_for_the_same_xcode_is_left_and_another_is_made_again() {
         .collect();
     assert_eq!(left, ["Toolchains"], "no half-made toolchain stays");
 }
+
+#[test]
+fn builds_that_find_the_toolchain_stale_at_once_make_it_once_and_none_fails() {
+    let scratch = Scratch::new("xcode-toolchain-at-once");
+    let places = scratch.places();
+    let real = real_toolchain(&scratch, "real.xctoolchain");
+    let builds = Path::new("/opt/builds");
+    // Each round has every call find the toolchain made for another Xcode.
+    for round in 0..10 {
+        let xcode = format!("Xcode 27.{round}\n");
+        let start = std::sync::Barrier::new(8);
+        let made: Vec<Result<PathBuf>> = std::thread::scope(|scope| {
+            let calls: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        start.wait();
+                        ensure(&places, &real, &xcode, builds)
+                    })
+                })
+                .collect();
+            calls.into_iter().map(|call| call.join().unwrap()).collect()
+        });
+        for made in made {
+            made.unwrap();
+        }
+        assert_eq!(
+            std::fs::read_to_string(folder(&places).join(STAMP)).unwrap(),
+            stamp(&real, &xcode, builds)
+        );
+    }
+}
