@@ -15,7 +15,8 @@
 //!
 //! A tool started inside a wrapped tool takes no second token: the clang that
 //! links starts ld, and one token covers both. A compile that Xcode's cache
-//! answers starts no tool and takes no token.
+//! answers starts no tool and takes no token, and neither does a run that
+//! only asks a tool for its version (`PROBES`).
 
 use std::path::{Path, PathBuf};
 
@@ -50,26 +51,37 @@ pub fn folder(places: &Places) -> PathBuf {
     toolchains_dir(places).join(FOLDER)
 }
 
-/// What the toolchain is made from: the Xcode's own toolchain folder
-/// <real>, the Xcode's version text <xcode> and the `builds` that the
-/// wrappers run, <builds>. A toolchain whose stamp differs is made again.
+/// What the toolchain is made from: the Xcode's version text <xcode>, and
+/// the wrappers, which name the Xcode's own toolchain folder <real> and the
+/// `builds` <builds> they run. A toolchain whose stamp differs is made again.
 fn stamp(real: &Path, xcode: &str, builds: &Path) -> String {
-    format!(
-        "{}\n{}\n{}\n",
-        real.display(),
-        builds.display(),
-        xcode.trim()
-    )
+    let wrappers: String = WRAPPED
+        .iter()
+        .map(|tool| wrapper(real, builds, tool))
+        .collect();
+    format!("{}\n{wrappers}", xcode.trim())
 }
+
+/// The arguments of a tool's run that only asks the tool for its version,
+/// as Xcode's build service does of each tool before it builds (`ld -v`,
+/// `ld -version_details`): a run whose one argument is one of these does no
+/// work, and takes no token.
+const PROBES: [&str; 4] = ["-v", "-version", "--version", "-version_details"];
 
 /// The wrapper script for <tool> of the toolchain <real>.
 fn wrapper(real: &Path, builds: &Path, tool: &str) -> String {
     let tool = crate::host::sh_quote(&real.join("usr/bin").join(tool).to_string_lossy());
     let builds = crate::host::sh_quote(&builds.to_string_lossy());
+    let probes = PROBES
+        .iter()
+        .map(|probe| format!("1:{probe}"))
+        .collect::<Vec<_>>()
+        .join("|");
     format!(
         "#!/bin/sh\n\
          # Made by builds (xcode_toolchain.rs): runs the tool under a core token.\n\
          if [ -n \"${HELD}\" ]; then exec {tool} \"$@\"; fi\n\
+         case \"$#:$1\" in {probes}) exec {tool} \"$@\";; esac\n\
          {HELD}=1 exec {builds} token -- {tool} \"$@\"\n"
     )
 }

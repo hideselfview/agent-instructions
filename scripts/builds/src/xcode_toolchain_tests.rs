@@ -104,6 +104,47 @@ fn a_wrapper_runs_the_real_tool_under_a_token_and_a_tool_inside_it_takes_none() 
     );
 }
 
+/// A run whose one argument asks the tool for its version does no work,
+/// and runs the real tool with no token; the same flag beside other
+/// arguments, as in `clang -v -c a.c`, runs under a token.
+#[test]
+fn a_version_probe_takes_no_token() {
+    let scratch = Scratch::new("xcode-toolchain-probe");
+    let places = scratch.places();
+    let real = real_toolchain(&scratch, "real.xctoolchain");
+    let calls = scratch.dir.join("calls");
+    let builds = scratch.script(
+        "builds",
+        &format!(
+            "echo \"builds $*\" >> {}; shift 2; exec \"$@\"",
+            calls.display()
+        ),
+    );
+    let real_ld = real.join("usr/bin/ld");
+    std::fs::write(
+        &real_ld,
+        format!("#!/bin/sh\necho \"ld $*\" >> {}\n", calls.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&real_ld, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let made = ensure(&places, &real, "Xcode 27.2\n", &builds).unwrap();
+    for args in [&["-v"][..], &["-version_details"], &["-v", "a.o"]] {
+        let status = std::process::Command::new(made.join("usr/bin/ld"))
+            .args(args)
+            .env_remove("BUILDS_TOKEN_HELD")
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    assert_eq!(
+        std::fs::read_to_string(&calls).unwrap(),
+        format!(
+            "ld -v\nld -version_details\nbuilds token -- {} -v a.o\nld -v a.o\n",
+            real_ld.display()
+        )
+    );
+}
+
 #[test]
 fn a_toolchain_made_for_the_same_xcode_is_left_and_another_is_made_again() {
     let scratch = Scratch::new("xcode-toolchain-stamp");
@@ -115,6 +156,14 @@ fn a_toolchain_made_for_the_same_xcode_is_left_and_another_is_made_again() {
     std::fs::write(&marker, "").unwrap();
     ensure(&places, &real, "Xcode 27.2\n", builds).unwrap();
     assert!(marker.exists(), "a current toolchain stays");
+    std::fs::write(
+        made.join(STAMP),
+        format!("{}\n{}\nXcode 27.2\n", real.display(), builds.display()),
+    )
+    .unwrap();
+    ensure(&places, &real, "Xcode 27.2\n", builds).unwrap();
+    assert!(!marker.exists(), "wrappers of other text make it again");
+    std::fs::write(&marker, "").unwrap();
     ensure(&places, &real, "Xcode 27.3\n", builds).unwrap();
     assert!(!marker.exists(), "a new Xcode version makes it again");
     let other = real_toolchain(&scratch, "other.xctoolchain");

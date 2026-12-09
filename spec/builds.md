@@ -652,10 +652,13 @@ The spec uses these words:
   Each Swift compile, C compile and link then holds one token while it runs, and
   a compile that Xcode's compilation cache answers starts no tool and takes
   none. A wrapped tool that another wrapped tool starts, such as the `ld` that
-  `clang` starts, takes no token of its own (`BUILDS_TOKEN_HELD`). Xcode's build
-  service and the Swift driver run in no wrapped tool, and the step's hold takes
-  the tokens of the cores they use (above). builds makes the toolchain again
-  when the selected Xcode's path or version, or the path of `builds`, changes.
+  `clang` starts, takes no token of its own (`BUILDS_TOKEN_HELD`). A run whose
+  one argument asks the tool for its version (`-v`, `-version`, `--version` or
+  `-version_details`), as Xcode's build service asks each tool before it builds,
+  does no work and takes no token. Xcode's build service and the Swift driver
+  run in no wrapped tool, and the step's hold takes the tokens of the cores they
+  use (above). builds makes the toolchain again when the selected Xcode's path
+  or version, the path of `builds`, or the text of the wrappers changes.
   Settings that name the wrappers (`SWIFT_EXEC`, `CC`, `LD`) are not used: Xcode
   then turns explicit modules off, and it ignores a toolchain named by a path.
 - The same settings file turns on Xcode's compilation cache, with one store on
