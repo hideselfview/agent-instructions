@@ -122,9 +122,9 @@ fn live_is_the_rule_the_live_rule_file_names() {
     let places = scratch.places();
     let live = rule_named(&places, "live").unwrap();
     assert!(live.apps_on_this_mac && live.cargo_off_this_mac);
-    assert_eq!(live.devices_booted, 3);
+    assert_eq!(live.devices_booted, 2);
     assert!(!live.shuts_idle_devices);
-    assert_eq!(live.idle_device, IdleDevice::Fixed(512 << 20));
+    assert_eq!(live.idle_device, IdleDevice::Fixed(2048 << 20));
     let before = rule_named(&places, "before-2026-12-08").unwrap();
     assert_eq!(before, Rule::BASE);
     std::fs::write(places.live_rule_file(), "before-2026-12-08+p70\n").unwrap();
@@ -153,7 +153,7 @@ fn the_live_rule_counts_each_platforms_checkouts() {
             rule.lane_checkouts.ios,
             rule.lane_checkouts.android
         ],
-        [2, 2, 1]
+        [2, 2, 2]
     );
     let more = Rule::named("checkouts-mac-3+checkouts-web-1").unwrap();
     assert_eq!((more.lane_checkouts.mac, more.lane_checkouts.web), (3, 1));

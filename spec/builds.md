@@ -419,7 +419,7 @@ The spec uses these words:
 - Live builds runs under one rule, named by the first line of the file
   `live-rule` beside the lists' folder, or by the default name when the file
   does not exist:
-  `apps-local+cargo-m1+devices-3+never-shut+idle-512m+checkouts-mac-2+checkouts-ios-2+checkouts-android-1+mem-50+job-max-4g`.
+  `apps-local+cargo-m1+devices-2+never-shut+idle-2048m+checkouts-mac-2+checkouts-ios-2+checkouts-android-2+mem-50+job-max-4g`.
   The replay (below) takes the same words, so a rule that a replay ranks first
   goes live by changing that one line. Each operation, such as taking an app
   checkout, booking a step or a simulator round, reads the file when its ask
@@ -439,10 +439,11 @@ The spec uses these words:
   rule fails every job that reads it, naming the file. `before-2026-12-08` names
   the rule builds ran under before 2026-12-08. The person decided the live
   rule's settings that day, and that exact accounting of an idle device's memory
-  is not the point: an idle device books 0.5 GB, and memory must never get badly
-  overcommitted, so no job starts on a host whose memory pressure is not normal,
-  until it is normal again, except the person's own job and a job that takes
-  back its own cores.
+  is not the point: an idle device books 2 GB, a size the person set that the
+  `mem-` share leaves as it is, and memory must never get badly overcommitted,
+  so no job starts on a host whose memory pressure is not normal, until it is
+  normal again, except the person's own job and a job that takes back its own
+  cores.
 - `builds replay` runs the jobs that every project's store recorded over a span
   of local time through builds' own admission code, on simulated hosts, under
   the live rule or each other rule that it names, all on one reading of the
@@ -523,13 +524,13 @@ The spec uses these words:
   book, not a count, limits how many run on a host, and runs of different builds
   use the host's devices at the same time. A device that a step runs in books
   the most a device used while a step ran, from the step's measured runs. A
-  booted device that no job runs in books what the rule says: 0.5 GB under the
-  live rule, or what its processes use now under `idle-measured`. When a step
-  that ran in a device ends, builds ends the apps that run in the device
-  (`simctl terminate` of each), so an idle device holds only the simulator's own
-  processes. A host's memory pressure that is not normal keeps every job but the
-  person's and one that takes back its own cores off the host until it is
-  normal.
+  booted device that no job runs in books what the rule says: 2 GB under the
+  live rule, whatever its `mem-` share, or what its processes use now under
+  `idle-measured`. When a step that ran in a device ends, builds ends the apps
+  that run in the device (`simctl terminate` of each), so an idle device holds
+  only the simulator's own processes. A host's memory pressure that is not
+  normal keeps every job but the person's and one that takes back its own cores
+  off the host until it is normal.
 - A host's record says whether it keeps simulator devices
   (`builds host simulators <name> keep|none`); this Mac always keeps them. A
   step in the simulator of an app checkout on a host that keeps none runs on
@@ -614,10 +615,10 @@ The spec uses these words:
   On those hosts no other job's need for memory shuts one down. This Mac keeps
   its simulator devices booted: the daemon never shuts one down on host local
   for being idle, and still reads them each round and logs each change. Under
-  the live rule (`devices-3`, `never-shut`) the daemon boots builds-1, builds-2
-  and builds-3 at its start and each device it finds shut down at a later round,
-  and no device shuts down for a job that waits for memory; the job waits. Under
-  a rule with `shut-for-memory`, a device there shuts down only for a job that
+  the live rule (`devices-2`, `never-shut`) the daemon boots builds-1 and
+  builds-2 at its start and each device it finds shut down at a later round, and
+  no device shuts down for a job that waits for memory; the job waits. Under a
+  rule with `shut-for-memory`, a device there shuts down only for a job that
   waits for memory. When a waiting job has the cores it needs on this Mac and
   its things are free, but not the memory, and it would fit if the booted
   devices that no job runs in were shut down, builds first lets each waiting
@@ -683,21 +684,22 @@ The spec uses these words:
   checkouts its rule counts for its platform (`checkouts-mac-N`,
   `checkouts-ios-N`, `checkouts-android-N`), the agents' own included, and under
   a rule that runs every app build on this Mac only the checkouts on this Mac
-  count, since no build takes another. The live rule counts 2 for the mac lane,
-  2 for ios and 1 for android, from this Mac's disk: on 2026-12-08 its build
-  volume had 40 GiB free against the removal target of 50 GiB (floor 30 plus
-  margin 20), with its 6 checkouts of bae taking 165.0 GiB (android 28.4, ios
-  22.3 and 21.6, mac 29.4, 32.0 and 31.3). Counting each lane at its largest
-  checkout, 2 mac checkouts take 64.0 GiB, 2 ios take 44.6 and 1 android takes
-  28.4, 137.0 GiB in all, which leaves 40 + 165.0 - 137.0 = 68.0 GiB free, 18.0
-  GiB above the target. A mac checkout has grown to 42 GiB; if both did, the 2
-  take 84 GiB, 157.0 GiB in all, and 48.0 GiB stay free, 2.0 GiB under the
-  target, where the prune would remove a checkout that no build used in the last
-  24 hours and never a lane's last. A rule that counts more checkouts, such as
-  one more for the mac lane (about 32 GiB), takes the volume under the target at
-  once, so the disk decides the counts the search may try. The rest of the
-  paragraph below states what a rule without `apps-local` does, and the terms
-  for this Mac's disk that both share.
+  count, since no build takes another. The live rule counts 2 for each lane; the
+  person raised android from 1 to 2 on 2026-12-08, once this Mac's build volume
+  had about 109 GiB free. The first counts came from this Mac's disk: on
+  2026-12-08 its build volume had 40 GiB free against the removal target of 50
+  GiB (floor 30 plus margin 20), with its 6 checkouts of bae taking 165.0 GiB
+  (android 28.4, ios 22.3 and 21.6, mac 29.4, 32.0 and 31.3). Counting each lane
+  at its largest checkout, 2 mac checkouts take 64.0 GiB, 2 ios take 44.6 and 1
+  android takes 28.4, 137.0 GiB in all, which leaves 40 + 165.0 - 137.0 = 68.0
+  GiB free, 18.0 GiB above the target. A mac checkout has grown to 42 GiB; if
+  both did, the 2 take 84 GiB, 157.0 GiB in all, and 48.0 GiB stay free, 2.0 GiB
+  under the target, where the prune would remove a checkout that no build used
+  in the last 24 hours and never a lane's last. A rule that counts more
+  checkouts, such as one more for the mac lane (about 32 GiB), takes the volume
+  under the target at once, so the disk decides the counts the search may try.
+  The rest of the paragraph below states what a rule without `apps-local` does,
+  and the terms for this Mac's disk that both share.
 - App builds run in app checkouts that builds hands to no agent. Under a rule
   without `apps-local`, builds adds app checkouts while builds wait, on the
   build host with the most room: of the hosts with unreserved cores for the

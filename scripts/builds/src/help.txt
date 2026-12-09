@@ -1305,7 +1305,7 @@ a device that a job runs in books the most a device used while a step ran,
 and the Gradle and Kotlin daemons of builds book the most they used
 together, once while one of them runs or a job uses them. A device that no
 job runs in books what the rule says (`idle-<N>m` books N MiB, which the live
-rule sets to 512; `idle-measured` books what its processes use now, not its
+rule sets to 2048, whatever the `mem-` share; `idle-measured` books what its processes use now, not its
 peak: builds counts that memory in its own and takes the rest of the memory in
 use from what it can book, so the device takes from that only what macOS
 counts it using, its compressed memory at its compressed size). When a step
@@ -1332,7 +1332,7 @@ placed first in the queue, then every other job. A job takes any host with
 room for it, even one that a job ahead of it waits for, unless that job has
 room there too.
 This Mac keeps its simulator devices booted while no job uses them. Under the
-live rule it keeps builds-1, -2 and -3 booted (`devices-3`): the builds daemon
+live rule it keeps builds-1 and -2 booted (`devices-2`): the builds daemon
 boots each one it finds shut down, at its start and at each round, and never
 shuts one down (`never-shut`). Under a rule with `shut-for-memory`, it shuts
 one down only for a job that waits for memory: when a waiting job has its cores
@@ -1351,7 +1351,7 @@ and what waits.
 THE LIVE RULE. Live builds runs under one rule, the first line of the file
 `live-rule` beside the lists' folder, or this one when the file does not exist:
 
-  apps-local+cargo-m1+devices-3+never-shut+idle-512m+checkouts-mac-2+checkouts-ios-2+checkouts-android-1+mem-50+job-max-4g
+  apps-local+cargo-m1+devices-2+never-shut+idle-2048m+checkouts-mac-2+checkouts-ios-2+checkouts-android-2+mem-50+job-max-4g
 
 `builds replay` (REPLAY) takes the same words, so the rule that a replay ranks
 first goes live by changing that one line. Each word sets one setting: where

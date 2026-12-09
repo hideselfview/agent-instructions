@@ -2936,3 +2936,12 @@ fn job_max_caps_each_jobs_booking_after_its_share() {
         None
     );
 }
+
+#[test]
+fn an_idle_devices_fixed_share_books_as_it_is_under_mem() {
+    let rule = Rule::named("idle-2048m+mem-50").unwrap();
+    assert_eq!(rule.idle_device, IdleDevice::Fixed(2 * GB));
+    let base = Rule::named(Rule::DEFAULT_NAME).unwrap();
+    assert_eq!(base.idle_device, IdleDevice::Fixed(2 * GB));
+    assert_eq!(base.devices_booted, 2);
+}

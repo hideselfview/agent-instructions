@@ -683,10 +683,11 @@ impl Rule {
 
     /// The name of the rule live builds runs under when the file
     /// `Places::live_rule_file` does not exist: every app build on this Mac,
-    /// a cargo run on m1 whenever it has room, the 3 devices booted and
-    /// never shut down, an idle device booking 0.5 GB, every memory booking
-    /// halved, and no job booking more than 4 GiB.
-    pub const DEFAULT_NAME: &'static str = "apps-local+cargo-m1+devices-3+never-shut+idle-512m+checkouts-mac-2+checkouts-ios-2+checkouts-android-1+mem-50+job-max-4g";
+    /// a cargo run on m1 whenever it has room, 2 devices booted and never
+    /// shut down, an idle device booking 2 GiB, 2 app checkouts for each
+    /// lane, every other memory booking halved, and no job booking more than
+    /// 4 GiB.
+    pub const DEFAULT_NAME: &'static str = "apps-local+cargo-m1+devices-2+never-shut+idle-2048m+checkouts-mac-2+checkouts-ios-2+checkouts-android-2+mem-50+job-max-4g";
 
     /// The rule that <name> names: `BASE` with each word of the name, joined
     /// with `+`, applied in order (`change`).
@@ -818,9 +819,10 @@ impl Rule {
     }
 
     /// The memory that a job, a device or the Gradle daemons book when their
-    /// processes use <used>: the share the rule books (`memory_percent`). Every
-    /// memory booking passes through here, so a replay of the rule books what
-    /// the live rule does.
+    /// processes use <used>: the share the rule books (`memory_percent`).
+    /// Every booking of measured memory passes through here, so a replay of
+    /// the rule books what the live rule does; an idle device's fixed share
+    /// (`IdleDevice::Fixed`) is a size the person set and books as it is.
     pub(crate) fn memory_booking(&self, used: u64) -> u64 {
         (u128::from(used) * u128::from(self.memory_percent) / 100) as u64
     }
@@ -2685,8 +2687,9 @@ impl<'a> HostNow<'a> {
     }
 
     /// The memory that the devices no job runs in, all but <running>, book,
-    /// by the rule's `IdleDevice`: the fixed share of each booted one, or what
-    /// the processes of each use now, measured while no step holds them.
+    /// by the rule's `IdleDevice`: the fixed share of each booted one, which
+    /// `memory_percent` leaves as it is, or `memory_booking` of what the
+    /// processes of each use now, measured while no step holds them.
     ///
     /// The person's rule (decision 1219): "an idle device books the memory
     /// it really uses once macOS compresses it (about 5 GB), not its peak".
@@ -2704,10 +2707,10 @@ impl<'a> HostNow<'a> {
         self.idle_devices(running)
             .map(|(_, bytes)| bytes)
             .sum::<u64>()
-            + self.rule.memory_booking(match self.rule.idle_device {
-                IdleDevice::Measured => self.unseen_memory,
+            + match self.rule.idle_device {
+                IdleDevice::Measured => self.rule.memory_booking(self.unseen_memory),
                 IdleDevice::Fixed(bytes) => bytes * self.unseen_devices as u64,
-            })
+            }
     }
 
     /// The devices builds has seen that book memory and that no job runs in,
@@ -2725,10 +2728,9 @@ impl<'a> HostNow<'a> {
     /// books nothing.
     fn idle_booking(&self, device: &DeviceNow) -> Option<u64> {
         match self.rule.idle_device {
-            IdleDevice::Measured => device.memory,
+            IdleDevice::Measured => device.memory.map(|used| self.rule.memory_booking(used)),
             IdleDevice::Fixed(bytes) => device.booted.then_some(bytes),
         }
-        .map(|used| self.rule.memory_booking(used))
     }
 
     /// The devices the reservations there run in.
