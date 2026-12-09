@@ -90,6 +90,9 @@ fn crate_layout(scratch: &Scratch) -> (PathBuf, Vec<OsString>, Vec<(String, OsSt
     }
     std::fs::write(crate_dir.join("src/lib.rs"), "pub fn x() {}").unwrap();
     std::fs::write(crate_dir.join("Cargo.toml"), "").unwrap();
+    // The crate's own target folder holds nothing it reads.
+    std::fs::create_dir_all(crate_dir.join("target/debug")).unwrap();
+    std::fs::write(crate_dir.join("target/debug/libx.rlib"), "").unwrap();
     std::fs::write(shared.join("table.sql"), "").unwrap();
     std::fs::write(
         out.join("x-abc.d"),
@@ -167,6 +170,19 @@ fn a_compile_whose_libraries_share_its_folder_stays() {
     let out = folder.join("target/debug/build/x/abc/out");
     args.extend(["-L".into(), format!("dependency={}", out.display()).into()]);
     assert!(inputs(&args, &folder, &env_of(&env)).unwrap().is_err());
+}
+
+/// A crate folder that builds cannot read fails the plan, since the files
+/// the compile reads there are unknown.
+#[test]
+fn a_crate_folder_that_does_not_read_fails() {
+    let scratch = Scratch::new("remote-compile-unreadable");
+    let (folder, args, env) = crate_layout(&scratch);
+    let src = folder.join("x/src");
+    std::fs::set_permissions(&src, std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
+    let result = inputs(&args, &folder, &env_of(&env));
+    std::fs::set_permissions(&src, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    assert!(result.is_err());
 }
 
 /// With no dep-info of an earlier compile, the files the compile reads

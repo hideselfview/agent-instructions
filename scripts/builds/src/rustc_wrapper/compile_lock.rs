@@ -117,7 +117,7 @@ pub fn key(args: &[OsString], folder: &Path, manifest_dir: Option<&Path>) -> Opt
 
 /// Adds to <found> the files under <folder> that are not in a folder whose name
 /// starts with `target`, leaving out what it cannot list.
-pub fn sources(folder: &Path, found: &mut Vec<PathBuf>) {
+fn sources(folder: &Path, found: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return;
     };

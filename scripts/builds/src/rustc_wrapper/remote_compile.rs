@@ -259,10 +259,16 @@ pub fn inputs(
     }
     let mut sources = Vec::new();
     if let Some(manifest) = env("CARGO_MANIFEST_DIR") {
-        super::compile_lock::sources(Path::new(&manifest), &mut sources);
+        // A crate's own target folder holds what it builds, not what it
+        // reads.
+        all_files(
+            Path::new(&manifest),
+            &|name| name.starts_with("target"),
+            &mut sources,
+        )?;
     }
     if let Some(out_dir) = env("OUT_DIR") {
-        all_files(Path::new(&out_dir), &mut sources)?;
+        all_files(Path::new(&out_dir), &|_| false, &mut sources)?;
     }
     for source in &sources {
         if source
@@ -352,15 +358,22 @@ fn names_its_folder(file: &Path) -> Result<Option<String>> {
     Ok(None)
 }
 
-/// Adds every file under <folder> to <found>.
-fn all_files(folder: &Path, found: &mut Vec<PathBuf>) -> Result<()> {
+/// Adds every file under <folder> to <found>, but none in a folder whose
+/// name <skipped> says to leave out.
+fn all_files(
+    folder: &Path,
+    skipped: &dyn Fn(&str) -> bool,
+    found: &mut Vec<PathBuf>,
+) -> Result<()> {
     for entry in std::fs::read_dir(folder).context(|| format!("reading {}", folder.display()))? {
         let entry = entry.context(|| format!("reading {}", folder.display()))?;
         let kind = entry
             .file_type()
             .context(|| format!("reading {}", entry.path().display()))?;
         if kind.is_dir() {
-            all_files(&entry.path(), found)?;
+            if !skipped(&entry.file_name().to_string_lossy()) {
+                all_files(&entry.path(), skipped, found)?;
+            }
         } else if kind.is_file() {
             found.push(entry.path());
         }
