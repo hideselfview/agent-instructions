@@ -133,7 +133,15 @@ impl Keeper {
     /// job takes a token.
     pub fn of_fifo(fifo: &Path, cores: u32) -> Option<Keeper> {
         let socket = crate::token_pool::socket_of_fifo(fifo)?;
-        socket.exists().then(|| Keeper {
+        socket
+            .exists()
+            .then(|| Keeper::of_joined(fifo, socket, cores))
+    }
+
+    /// The keeper of the job whose FIFO is <fifo>, which joined the pool
+    /// that listens on <socket>, on a host of <cores>.
+    pub fn of_joined(fifo: &Path, socket: PathBuf, cores: u32) -> Keeper {
+        Keeper {
             fifo: fifo.to_path_buf(),
             socket,
             cap: cores,
@@ -143,7 +151,7 @@ impl Keeper {
             job_ms: 0,
             pool_ms: None,
             unanswered: None,
-        })
+        }
     }
 
     /// Takes in the look at <now>, when the job's work had used <cpu_ms> in

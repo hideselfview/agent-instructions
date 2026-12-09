@@ -200,14 +200,8 @@ fn hold(
             )];
         }
     };
-    let Some(mut keeper) =
-        crate::step_tokens::Keeper::of_fifo(job.fifo(), crate::procs::cores() as u32)
-    else {
-        return vec![format!(
-            "no token pool listens beside {}, so {what} held no tokens",
-            job.fifo().display()
-        )];
-    };
+    let mut keeper =
+        crate::step_tokens::Keeper::of_joined(job.fifo(), socket, crate::procs::cores() as u32);
     let mut why = Vec::new();
     loop {
         match cpu() {
