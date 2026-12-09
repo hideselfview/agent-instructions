@@ -473,6 +473,15 @@ The spec uses these words:
   - The comparison program that builds starts to compare a cached run's pictures
     again (`builds shots recheck`, which `builds shots check-program` and the
     cache lookups start) runs under `builds token --` and holds one token.
+- `builds install` writes an init script to `~/.gradle/init.d`, which every
+  Gradle run reads. When `BUILDS_TOKENS` is set, each task takes one token when
+  its own work starts and returns it when Gradle reports the task finished,
+  whether the task succeeded, failed or was skipped. A task that has no action
+  of its own, such as `assembleFullDebug` or `preBuild`, takes none, and neither
+  does a task that is up to date or comes from the cache, since none of them
+  runs an action. With `BUILDS_TOKENS` unset or empty the script does nothing.
+  The Android Gradle plugin has no setting for D8's thread count, so builds sets
+  none.
 - Live builds runs under one rule, named by the first line of the file
   `live-rule` beside the lists' folder, or by the default name when the file
   does not exist:

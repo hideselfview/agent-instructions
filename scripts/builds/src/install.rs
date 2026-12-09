@@ -623,6 +623,7 @@ fn install_the_rest(tool: &Tool) -> Result<()> {
         }
     }
     crate::cargo_program::install_all(home)?;
+    crate::gradle_tokens::install(home)?;
     run_sccache_server(
         &tool.places,
         &tool.system,

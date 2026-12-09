@@ -644,6 +644,13 @@ through the runner.
 The comparison program that builds starts to compare a cached run's pictures
 again (`builds shots recheck`) runs under `builds token --` and holds one token.
 
+`builds install` also writes an init script to ~/.gradle/init.d, which every
+Gradle run reads. With BUILDS_TOKENS set, each Gradle task that has an action
+of its own takes one token when it starts and returns it when Gradle reports
+the task finished, by success, failure or skip. Lifecycle tasks (assemble,
+preBuild) and tasks that are up to date or come from the cache take none. With
+BUILDS_TOKENS unset or empty the script does nothing.
+
 
 RUNNING OTHER HEAVY COMMANDS
 

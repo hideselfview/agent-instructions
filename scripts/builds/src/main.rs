@@ -124,6 +124,7 @@ mod free_worktrees;
 mod fsevents_log;
 mod git;
 mod glob;
+mod gradle_tokens;
 mod health;
 mod health_actions;
 mod health_fix;
