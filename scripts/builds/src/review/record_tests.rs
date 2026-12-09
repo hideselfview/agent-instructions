@@ -542,7 +542,7 @@ fn the_review_state_counts_every_table_the_verdict_reads() {
         .collect::<std::result::Result<_, _>>()
         .unwrap();
     let counted = "review_allowed review_call review_closed review_dispute review_finding review_kept review_kept_correction review_kept_open review_landing review_marked_mechanical review_run review_settle_again";
-    let unread = "review_branch_agent review_exchange review_exchange_time review_judge review_judge_told review_verdict";
+    let unread = "review_branch_agent review_exchange review_exchange_time review_judge review_judge_told review_judge_verdict review_over_cap review_verdict";
     let mut known: Vec<String> = format!("{counted} {unread}")
         .split(' ')
         .map(String::from)
