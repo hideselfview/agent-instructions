@@ -344,29 +344,28 @@ fn compile(
     Ok(crate::fail::exit_code(status) as u8)
 }
 
-/// The folders on the build volume of <places> that the wrapper writes, when
-/// the volume has its caches: the clone store, the compile locks, the
-/// compiles' records and the hit store.
-fn volume(places: &crate::places::Places) -> Option<[PathBuf; 4]> {
-    places.caches().is_dir().then(|| {
-        [
-            clone_store::root(places),
-            compile_lock::root(places),
-            compile_record::root(places),
-            compile_hits::root(places),
-        ]
-    })
+/// The folders on the build volume that the wrapper writes.
+struct Volume {
+    /// The clone store (`clone_store`).
+    store: PathBuf,
+    /// The compile locks (`compile_lock`).
+    locks: PathBuf,
+    /// The compiles' records (`compile_record`).
+    records: PathBuf,
+    /// The hit store (`compile_hits`).
+    hits: PathBuf,
 }
 
-/// The folders of the build volume that `compile_locked` uses (`volume`):
-/// the clone store, the compile locks, the compiles' records and the hit
-/// store.
-type Folders<'a> = (
-    Option<&'a Path>,
-    Option<&'a Path>,
-    Option<&'a Path>,
-    Option<&'a Path>,
-);
+/// The folders on the build volume of <places> that the wrapper writes, when
+/// the volume has its caches.
+fn volume(places: &crate::places::Places) -> Option<Volume> {
+    places.caches().is_dir().then(|| Volume {
+        store: clone_store::root(places),
+        locks: compile_lock::root(places),
+        records: compile_record::root(places),
+        hits: compile_hits::root(places),
+    })
+}
 
 /// Whether <args> compile a crate, which takes a core token: rustc's call
 /// names the crate and the folder it writes to, and the calls cargo makes to
@@ -382,9 +381,10 @@ fn compiles(args: &[OsString]) -> bool {
     has("--crate-name") && has("--out-dir")
 }
 
-/// `compile`, holding the lock of the compile's key under <locks> while it
-/// runs, when it has a key (`compile_lock::key`). Once it holds the lock, a
-/// compile that the hit store <hits> has a record of takes the record's
+/// `compile`, with the caches of the build volume <volume> when it has them.
+/// The compile holds the lock of its key while it runs, when it has a key
+/// (`compile_lock::key`). Once it holds the lock, a compile that the hit
+/// store has a record of takes the record's
 /// outputs and prints what the compile printed (`compile_hits`), with no
 /// sccache, rustc or token. Any other compile takes a core token of the job
 /// <fifo> when it is of a crate, so that a compile that waits for another's
@@ -399,23 +399,25 @@ fn compile_locked(
     args: &[OsString],
     folder: &Path,
     added: Option<OsString>,
-    (store, locks, records, hits): Folders,
+    volume: Option<&Volume>,
     process: &Process,
     fifo: Option<&Path>,
 ) -> Result<u8> {
     let manifest = process.var("CARGO_MANIFEST_DIR").map(PathBuf::from);
     let checkout = process.var(roots::VARIABLE).map(PathBuf::from);
     let roots = roots::Roots::of(folder, checkout.as_deref());
-    let key = locks
-        .or(hits)
-        .and_then(|_| compile_lock::key(args, &roots, manifest.as_deref()));
-    let _lock = locks
-        .zip(key.as_ref())
-        .and_then(|(root, key)| compile_lock::take(root, &key.text));
-    let recorded = hits.zip(key.as_ref()).and_then(|(root, key)| {
-        let variables = process.variables.clone();
-        compile_hits::Compile::of(root, args, &roots, added.as_deref(), key, variables)
+    let keyed = volume.and_then(|volume| {
+        compile_lock::key(args, &roots, manifest.as_deref()).map(|key| (volume, key))
     });
+    let _lock = keyed
+        .as_ref()
+        .and_then(|(volume, key)| compile_lock::take(&volume.locks, &key.text));
+    let recorded = keyed.as_ref().and_then(|(volume, key)| {
+        let variables = process.variables.clone();
+        compile_hits::Compile::of(&volume.hits, args, &roots, added.as_deref(), key, variables)
+    });
+    let store = volume.map(|volume| volume.store.as_path());
+    let records = volume.map(|volume| volume.records.as_path());
     if let Some(printed) = recorded.as_ref().and_then(compile_hits::Compile::place) {
         printed.print();
         return Ok(0);
@@ -518,17 +520,13 @@ pub fn run(args: &[OsString]) -> Result<std::process::ExitCode> {
     let added = added_arg(out_dir.as_deref())?;
     crate::output::finish();
     let volume = volume(&process.places);
-    let [store, locks, records, hits] = match &volume {
-        Some(folders) => folders.each_ref().map(|folder| Some(folder.as_path())),
-        None => [None; 4],
-    };
     let fifo = crate::token_request::job_fifo(&|name| process.var(name));
     let code = compile_locked(
         OsStr::new(SCCACHE),
         args,
         &folder,
         added,
-        (store, locks, records, hits),
+        volume.as_ref(),
         &process,
         fifo.as_deref(),
     )?;
@@ -659,6 +657,16 @@ mod tests {
         assert!(outputs(&args).is_err(), "an output folder that is gone");
     }
 
+    /// The caches of a build volume in the folder of <scratch>.
+    fn scratch_volume(scratch: &Scratch) -> Volume {
+        Volume {
+            store: scratch.dir.join("store"),
+            locks: scratch.dir.join("locks"),
+            records: scratch.dir.join("records"),
+            hits: scratch.dir.join("hits"),
+        }
+    }
+
     fn stored(store: &Path) -> usize {
         capped_store::tops_in(store)
             .unwrap()
@@ -729,11 +737,12 @@ mod tests {
     fn a_crates_compile_that_passes_is_recorded() {
         let scratch = Scratch::new("rustc-wrapper-record");
         let program = fake_sccache(&scratch);
-        let (folder, out, records) = (
+        let (folder, out, volume) = (
             scratch.dir.join("checkout"),
             scratch.dir.join("out"),
-            scratch.dir.join("records"),
+            scratch_volume(&scratch),
         );
+        let records = &volume.records;
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::create_dir_all(&out).unwrap();
         let process = Process {
@@ -746,7 +755,7 @@ mod tests {
                 &rustc_args(&out, exit),
                 &folder,
                 None,
-                (None, None, Some(&records), None),
+                Some(&volume),
                 &process,
                 None,
             )
@@ -754,9 +763,9 @@ mod tests {
         };
         let key = compile_record::Key::of(&rustc_args(&out, "0"), &|_| None).unwrap();
         assert_eq!(run("1"), 1);
-        assert!(compile_record::read(&records, &key).unwrap().is_empty());
+        assert!(compile_record::read(records, &key).unwrap().is_empty());
         assert_eq!(run("0"), 0);
-        let recorded = compile_record::read(&records, &key).unwrap();
+        let recorded = compile_record::read(records, &key).unwrap();
         assert_eq!(recorded.len(), 1);
         assert_eq!(recorded[0].host, crate::host::LOCAL);
         assert_eq!(recorded[0].out_bytes, 100_000);
@@ -830,11 +839,7 @@ mod tests {
         std::fs::create_dir_all(toolchain.join("lib")).unwrap();
         std::fs::write(toolchain.join("bin/rustc"), "").unwrap();
         std::fs::write(toolchain.join("lib/librustc_driver-1.dylib"), "").unwrap();
-        let (store, locks, hits) = (
-            scratch.dir.join("store"),
-            scratch.dir.join("locks"),
-            scratch.dir.join("hits"),
-        );
+        let volume = scratch_volume(&scratch);
         let log = scratch.dir.join("log");
         let compile_in = |name: &str| {
             let folder = scratch.dir.join(name);
@@ -868,7 +873,7 @@ mod tests {
                 &args,
                 &folder,
                 None,
-                (Some(&store), Some(&locks), None, Some(&hits)),
+                Some(&volume),
                 &process,
                 None,
             )
@@ -921,8 +926,10 @@ mod tests {
         fifo: Option<&Path>,
     ) -> Vec<String> {
         let program = slow_sccache(scratch);
-        let (folder, locks) = (scratch.dir.join("checkout"), scratch.dir.join("locks"));
+        let (folder, volume) = (scratch.dir.join("checkout"), scratch_volume(scratch));
+        let out = scratch.dir.join("out");
         std::fs::create_dir_all(&folder).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
         let process = Process {
             places: scratch.places(),
             variables: Vec::new(),
@@ -930,8 +937,8 @@ mod tests {
         let log = scratch.dir.join("log");
         std::thread::scope(|scope| {
             for (name, kind) in runs {
-                let (program, folder, locks, log, process) =
-                    (&program, &folder, &locks, &log, &process);
+                let (program, folder, volume, out, log, process) =
+                    (&program, &folder, &volume, &out, &log, &process);
                 scope.spawn(move || {
                     let args: Vec<OsString> = [
                         "rustc",
@@ -940,7 +947,7 @@ mod tests {
                         "--crate-type",
                         kind,
                         "--out-dir",
-                        "/out",
+                        &out.to_string_lossy(),
                         "--log",
                         &log.to_string_lossy(),
                     ]
@@ -952,7 +959,7 @@ mod tests {
                         &args,
                         folder,
                         None,
-                        (None, Some(locks), None, None),
+                        Some(volume),
                         process,
                         fifo,
                     )
