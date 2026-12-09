@@ -7,9 +7,10 @@
 //! While the work runs, a thread of the command joins the host's token pool
 //! as a job of its own, which started when the work did, and once a second
 //! (`step_meter::EVERY`) reads the CPU time of the work (`TreeMeter`): the
-//! command's own threads and every process below it, apart from each process
-//! that joined the pool as a job of its own, such as a `builds cargo` run,
-//! and the processes below that, which hold that job's tokens. It gives the
+//! time of the command's own threads and every process below it, less the
+//! time of each process that joined the pool as a job of its own, such as a
+//! `builds cargo` run, and of the processes below that, which hold that
+//! job's tokens. It gives the
 //! time to the keeper that the hold of an app build's step uses
 //! (step_tokens.rs), which holds a token of the job for each core the work
 //! kept busy over the last `step_tokens::WINDOW`, as requests the pool grants
@@ -27,12 +28,13 @@ use std::time::Instant;
 
 use crate::fail;
 use crate::fail::Result;
+use crate::procs::Processes;
 use crate::step_meter::Reader;
 
 /// The CPU milliseconds a command's work has used so far.
 pub type Cpu = Box<dyn FnMut() -> Result<u64> + Send>;
 
-/// A process the meter counts, by its pid and start.
+/// A process a tree's time counts, by its pid and start.
 type Key = (i32, i64);
 
 /// A counted process as the last look saw it: its parent, and the CPU
@@ -43,59 +45,35 @@ struct Seen {
     cpu: f64,
 }
 
-/// The CPU time of a command's work: its own threads' and that of each
-/// process below it outside the jobs of their own.
-pub struct TreeMeter {
-    root: i32,
+/// The CPU time of the processes of some trees: their roots, which change
+/// from look to look, and every process below them.
+#[derive(Default)]
+struct TreeTime {
     seen: HashMap<Key, Seen>,
     /// The CPU seconds of counted processes that ended and passed their time
     /// to no counted process.
     kept: f64,
 }
 
-impl TreeMeter {
-    /// The meter of the command whose process is <root>.
-    pub fn new(root: i32) -> TreeMeter {
-        TreeMeter {
-            root,
-            seen: HashMap::new(),
-            kept: 0.0,
-        }
-    }
-
-    /// Reads the processes once, and returns the CPU milliseconds the work
-    /// has used so far: the root's own, and that of each process below it
-    /// apart from <jobs>, the processes that joined the pool as jobs of
-    /// their own, and the processes below them. A process that ended counts
-    /// what the last look read of it, unless its parent, or the parent of
-    /// each ended parent in turn, still counts and so took its time; the
-    /// root's waited children count in none, since a job's process among
-    /// them would pass on that job's time. Fails when the root's CPU time
-    /// does not read.
-    pub fn look(&mut self, reader: &dyn Reader, jobs: &HashSet<i32>) -> Result<u64> {
-        let processes = reader.processes()?;
-        let Some(root) = reader.usage(self.root) else {
-            fail!("the CPU time of process {} does not read", self.root);
-        };
+impl TreeTime {
+    /// Reads the trees of <roots> in <processes>, and returns the CPU
+    /// seconds their processes have used so far: each one's own and that of
+    /// the children it waited for. A process that ended counts what the last
+    /// look read of it, unless its parent, or the parent of each ended
+    /// parent in turn, still counts and so took its time.
+    fn look(&mut self, processes: &Processes, reader: &dyn Reader, roots: &[i32]) -> f64 {
         let mut now: HashMap<Key, Seen> = HashMap::new();
-        let mut below = vec![self.root];
-        while let Some(parent) = below.pop() {
-            for child in processes.children(parent) {
-                if jobs.contains(&child.pid) {
-                    continue;
-                }
-                // A process with no usage ended since the listing: the next
-                // look finds it gone.
-                if let Some(usage) = reader.usage(child.pid) {
-                    now.insert(
-                        (child.pid, child.started),
-                        Seen {
-                            ppid: child.ppid,
-                            cpu: usage.own_cpu + usage.children_cpu,
-                        },
-                    );
-                }
-                below.push(child.pid);
+        for pid in processes.descendants_parents_first(roots.iter().copied()) {
+            // A process with no usage ended since the listing: the next look
+            // finds it gone.
+            if let (Some(process), Some(usage)) = (processes.get(pid), reader.usage(pid)) {
+                now.insert(
+                    (pid, process.started),
+                    Seen {
+                        ppid: process.ppid,
+                        cpu: usage.own_cpu + usage.children_cpu,
+                    },
+                );
             }
         }
         let counted: HashSet<i32> = now.keys().map(|(pid, _)| *pid).collect();
@@ -120,16 +98,68 @@ impl TreeMeter {
             }
         };
         for (key, gone) in &self.seen {
-            // A process that still runs outside the counted ones, as one
-            // that joined the pool since, passes its time to no one.
+            // A process that still runs outside the trees passes its time to
+            // no one.
             if now.contains_key(key) || (!runs(key) && passed_on(gone.ppid)) {
                 continue;
             }
             self.kept += gone.cpu;
         }
         self.seen = now;
-        let live: f64 = self.seen.values().map(|seen| seen.cpu).sum();
-        Ok(((root.own_cpu + self.kept + live) * 1000.0).round() as u64)
+        self.kept + self.seen.values().map(|seen| seen.cpu).sum::<f64>()
+    }
+}
+
+/// The CPU time of a command's work: the time of the command's whole tree,
+/// less that of each tree in it whose root joined the pool as a job of its
+/// own.
+pub struct TreeMeter {
+    root: i32,
+    all: TreeTime,
+    jobs: TreeTime,
+}
+
+impl TreeMeter {
+    /// The meter of the command whose process is <root>.
+    pub fn new(root: i32) -> TreeMeter {
+        TreeMeter {
+            root,
+            all: TreeTime::default(),
+            jobs: TreeTime::default(),
+        }
+    }
+
+    /// Reads the processes once, and returns the CPU milliseconds the work
+    /// has used so far: the time of the root's tree, less that of each tree
+    /// below the root whose root is among <jobs>, the processes that joined
+    /// the pool as jobs of their own and hold that job's tokens. A job's
+    /// process that ends passes its time to its parent in the root's tree,
+    /// and its tree counts what the last look read of it, so the work gains
+    /// what the job used after that look. Fails when the root's CPU time
+    /// does not read.
+    pub fn look(&mut self, reader: &dyn Reader, jobs: &HashSet<i32>) -> Result<u64> {
+        let processes = reader.processes()?;
+        if reader.usage(self.root).is_none() {
+            fail!("the CPU time of process {} does not read", self.root);
+        }
+        let below = processes.descendants_parents_first(std::iter::once(self.root));
+        // The topmost jobs, since a job's tree holds the jobs below it.
+        let job_roots: Vec<i32> = below
+            .iter()
+            .copied()
+            .filter(|pid| *pid != self.root && jobs.contains(pid))
+            .filter(|pid| {
+                !processes
+                    .ancestry(*pid)
+                    .iter()
+                    .skip(1)
+                    .take_while(|process| process.pid != self.root)
+                    .any(|process| jobs.contains(&process.pid))
+            })
+            .collect();
+        let all = self.all.look(&processes, reader, &[self.root]);
+        let in_jobs = self.jobs.look(&processes, reader, &job_roots);
+        Ok(((all - in_jobs).max(0.0) * 1000.0).round() as u64)
     }
 }
 

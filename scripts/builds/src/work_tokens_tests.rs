@@ -85,17 +85,34 @@ fn the_work_leaves_out_each_job_of_its_own() {
     assert_eq!(meter.look(&host, &HashSet::from([300])).unwrap(), 3_500);
 }
 
-/// A process that ended under the command counts what the last look read
-/// of it, and the command's waited children count no more than that.
+/// A process that ended under the command passes its whole time to the
+/// command, which waited for it.
 #[test]
-fn an_ended_child_of_the_command_keeps_its_last_time() {
+fn an_ended_child_passes_its_time_to_the_command() {
     let mut host = Host::of_root(1.0);
     host.run(200, ROOT, 2.0);
     let mut meter = TreeMeter::new(ROOT);
-    meter.look(&host, &HashSet::new()).unwrap();
+    assert_eq!(meter.look(&host, &HashSet::new()).unwrap(), 3_000);
     host.end(200);
     host.reaped(ROOT, 2.5);
-    assert_eq!(meter.look(&host, &HashSet::new()).unwrap(), 3_000);
+    assert_eq!(meter.look(&host, &HashSet::new()).unwrap(), 3_500);
+}
+
+/// A job's process that ends under a counted parent, which waits for it,
+/// adds to the work only what the job used after the last look saw it.
+#[test]
+fn an_ended_job_adds_only_its_time_after_the_last_look() {
+    let mut host = Host::of_root(0.0);
+    host.run(200, ROOT, 0.1);
+    host.run(300, 200, 1.0);
+    host.run(301, 300, 9.0);
+    let jobs = HashSet::from([300]);
+    let mut meter = TreeMeter::new(ROOT);
+    assert_eq!(meter.look(&host, &jobs).unwrap(), 100);
+    host.end(301);
+    host.end(300);
+    host.reaped(200, 11.0);
+    assert_eq!(meter.look(&host, &jobs).unwrap(), 1_100);
 }
 
 /// A process that ended under a counted parent, which waited for it, counts
