@@ -1279,6 +1279,10 @@ The spec uses these words:
   but deletes nothing, and says so. While another `builds cargo` run holds the
   worktree's build guard, builds deletes nothing, says so, and leaves the copies
   to a later run. A run that fails or is stopped counts as a run.
+- Each host's cleanup service runs a cleanup every 6 hours, at the same times of
+  day (0:00, 6:00, 12:00 and 18:00 on a Mac), and whenever a builds command asks
+  for one. An install that loads the service again moves none of those times,
+  and a Mac that slept through one runs the cleanup when it wakes.
 - Disk is never a question for the person: under the floor, the coordinator
   starts no new work until builds frees room.
 

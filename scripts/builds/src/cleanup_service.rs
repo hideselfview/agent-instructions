@@ -1,6 +1,6 @@
 //! The service manager's job that runs `builds cleanup` on each host:
 //! launchd on macOS, the user's systemd on Linux. The job starts on a timer
-//! every CLEANUP_HOURS hours and when a builds command asks the manager to
+//! every CLEANUP_HOURS hours, which no load of the job starts again, and when a builds command asks the manager to
 //! start it (`start`), which does nothing while the job runs, so one cleanup
 //! runs at a time. The job is the only process that deletes from the build
 //! volume (cleanup.rs). It runs a copy of builds named for builds' version
@@ -177,8 +177,8 @@ pub fn install(places: &crate::places::Places, system: &System) -> Result<()> {
     programs.remove_others(version)
 }
 
-/// launchd's job: runs `<builds> cleanup` every CLEANUP_HOURS hours, and
-/// when `kickstart` asks. It has no KeepAlive, so it runs only then.
+/// launchd's job: runs `<builds> cleanup` every CLEANUP_HOURS hours, at
+/// fixed times of day (`calendar_times`), and when `kickstart` asks. It has no KeepAlive, so it runs only then.
 fn plist(builds: &Path, log: &Path) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -193,8 +193,9 @@ fn plist(builds: &Path, log: &Path) -> String {
     <string>{builds}</string>
     <string>cleanup</string>
   </array>
-  <key>StartInterval</key>
-  <integer>{seconds}</integer>
+  <key>StartCalendarInterval</key>
+  <array>
+{times}  </array>
   <key>StandardOutPath</key>
   <string>{log}</string>
   <key>StandardErrorPath</key>
@@ -208,8 +209,25 @@ fn plist(builds: &Path, log: &Path) -> String {
 "#,
         builds = builds.display(),
         log = log.display(),
-        seconds = CLEANUP_HOURS * 3600
+        times = calendar_times()
     )
+}
+
+/// The plist's StartCalendarInterval entries: each hour of the day that
+/// CLEANUP_HOURS divides, on the hour. launchd starts a StartInterval timer
+/// again whenever it loads the job, and each install that changes builds'
+/// version loads it, so an interval never ends while installs come more
+/// often than it. A time of day stays where it is across loads, and launchd
+/// runs a time the Mac slept through once it wakes.
+fn calendar_times() -> String {
+    (0..24)
+        .step_by(CLEANUP_HOURS as usize)
+        .map(|hour| {
+            format!(
+                "    <dict>\n      <key>Hour</key>\n      <integer>{hour}</integer>\n      <key>Minute</key>\n      <integer>0</integer>\n    </dict>\n"
+            )
+        })
+        .collect()
 }
 
 /// systemd's service for the job (`plist`): one run, which the timer or
