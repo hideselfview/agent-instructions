@@ -56,12 +56,12 @@ h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
 .fig.line .v { font-size: 16px; }
 .fig.line .h { white-space: nowrap; }
 /* The hosts, one row each: a grid whose columns line up from host to host, each figure a small label above its value. */
-.fig.hostrow { display: grid; grid-template-columns: 52px 204px 56px 58px 90px 56px 64px 88px; column-gap: 20px; width: max-content; align-items: center; padding: 8px 14px; white-space: nowrap; }
+.fig.hostrow { display: grid; grid-template-columns: 52px 176px 48px 54px 76px 52px 56px 60px; column-gap: 12px; width: max-content; align-items: center; padding: 8px 14px; white-space: nowrap; }
 .hostrow .it { display: flex; flex-direction: column; gap: 2px; }
 .hostrow .it.name { margin-right: -10px; }
 .hostrow .lb { font-size: 11px; color: var(--muted-2); }
 .hostrow .lb.bad { color: var(--bad); font-weight: 600; }
-.hostrow .vl { font: 500 15px var(--mono); color: var(--text); display: flex; align-items: center; gap: 8px; height: 20px; }
+.hostrow .vl { font: 500 14px var(--mono); color: var(--text); display: flex; align-items: center; gap: 8px; height: 20px; }
 .hostrow .vl small { font: 400 11px var(--sans); color: var(--muted-2); margin-left: 2px; }
 .hostrow .vl small.held { font: 400 11px var(--mono); margin-left: 0; }
 .hostrow .nm { font: 600 14px var(--sans); }
@@ -223,7 +223,7 @@ table.jobs { border-collapse: collapse; width: 100%; font-size: 12.5px; }
 .jobs tr:first-child + tr td { border-top: none; }
 .jobs th { text-align: left; font-weight: 600; color: var(--muted); padding: 6px 16px 6px 0; border-bottom: 1px solid var(--line); }
 .jobs td { padding: 7px 16px 7px 0; border-top: 1px solid var(--line-soft); vertical-align: baseline; }
-.jobs td:nth-child(2), .jobs td:nth-child(3) { font-family: var(--mono); }
+.jobs td:nth-child(2), .jobs td:nth-child(3) { font-family: var(--mono); white-space: nowrap; }
 .jobs th.num, .jobs td.num { text-align: right; font-family: var(--mono); }
 .jobs .st { font-size: 11.5px; font-weight: 600; padding: 2px 7px; border-radius: 6px; background: var(--line-soft); }
 .jobs .st.run { color: var(--accent); }
@@ -1057,7 +1057,7 @@ function hostFigure(name, load, host, rates, memory, volume, simulator) {
     const width = 120, height = 28;
     const points = load.history;
     const top = Math.max(load.cores * 1.25, ...points.map(p => p[1]), 1);
-    const line = svg("svg", {width: "84", height: String(height), viewBox: "0 0 " + width + " " + height, role: "img",
+    const line = svg("svg", {width: "64", height: String(height), viewBox: "0 0 " + width + " " + height, role: "img",
       "aria-label": "load over the last ten minutes"});
     const y = v => (height - 1 - (height - 2) * v / top).toFixed(1);
     line.append(svg("line", {class: "cores", x1: "0", x2: String(width), y1: y(load.cores), y2: y(load.cores)}));
@@ -1106,7 +1106,7 @@ function hostFigure(name, load, host, rates, memory, volume, simulator) {
     item("sccache", cache, cacheTitle), item("memory", pressure, pressureTitle),
     item("compressor", compressor, compressorTitle), item("swapping", swapping, swappingTitle),
     item("free", free, freeTitle),
-    simulator ? item("ios sims", h("span", {class: "vl"}, String(simulator.booted), h("small", {class: "held"}, simulator.waiting + " waiting")),
+    simulator ? item("ios sims", h("span", {class: "vl"}, String(simulator.booted), h("small", {class: "held"}, simulator.waiting + " wait")),
       "iOS simulator devices booted on " + name + ", and the steps that wait for one now and that " + name + " can take. `builds simulator devices <count>` sets how many stay booted.") : h("div"));
 }
 
