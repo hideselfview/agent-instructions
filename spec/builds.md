@@ -462,9 +462,13 @@ The spec uses these words:
   succeeded, failed or was skipped. A task that has no action of its own, such
   as `assembleFullDebug` or `preBuild`, takes none, and neither does a task that
   is up to date or comes from the cache, since none of them runs an action. With
-  `BUILDS_TOKENS` unset or empty the script does nothing. A Kotlin compile takes
-  4 tokens, and the script starts the Kotlin compiler daemon with
-  `-XX:ActiveProcessorCount=4` (added to the daemon's own
+  `BUILDS_TOKENS` unset or empty no task takes a token. The script reads
+  `BUILDS_TOKENS` only while tasks run, so every run, in a job or not, has the
+  same configuration: each job's pipe has a path of its own, and a configuration
+  that read the path would miss Gradle's configuration cache in every job, and
+  its tasks would get build cache keys that runs outside jobs never share. A
+  Kotlin compile takes 4 tokens, and the script starts the Kotlin compiler
+  daemon with `-XX:ActiveProcessorCount=4` (added to the daemon's own
   `kotlin.daemon.jvmargs`, else `org.gradle.jvmargs`), so the compiler's threads
   stay within the tokens it holds. The script reads the 4 tokens one task at a
   time, so two compiles that each hold part of their tokens never wait on each

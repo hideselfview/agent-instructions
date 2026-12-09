@@ -1,6 +1,7 @@
 import org.gradle.api.Action
 import org.gradle.api.Task
 import org.gradle.api.provider.Property
+import org.gradle.api.provider.Provider
 import org.gradle.api.services.BuildService
 import org.gradle.api.services.BuildServiceParameters
 import org.gradle.build.event.BuildEventsListenerRegistry
@@ -75,32 +76,40 @@ abstract class TokenListener : BuildService<TokenListener.P>, OperationCompletio
         val pipe: Property<String>
     }
     override fun onFinish(event: FinishEvent) {
-        if (event is TaskFinishEvent) Pool.release(parameters.pipe.get(), event.descriptor.taskPath)
+        val pipe = parameters.pipe.orNull?.takeIf { it.isNotEmpty() } ?: return
+        if (event is TaskFinishEvent) Pool.release(pipe, event.descriptor.taskPath)
     }
 }
 
 // Added as each task's first action, so the task's own actions are the ones after it. The
-// count is read when the task runs, which sees every action the plugins added.
-class Acquire(private val pipe: String, private val path: String, private val tokens: Int) : Action<Task> {
-    override fun execute(t: Task) = Pool.acquire(pipe, path, tokens, t.actions.size - 1)
+// count is read when the task runs, which sees every action the plugins added. The pipe is
+// read when the task runs too: a run outside a job has none, and its tasks take no token.
+class Acquire(private val pipe: Provider<String>, private val path: String, private val tokens: Int) : Action<Task> {
+    override fun execute(t: Task) {
+        val named = pipe.orNull?.takeIf { it.isNotEmpty() } ?: return
+        Pool.acquire(named, path, tokens, t.actions.size - 1)
+    }
 }
 
 interface Reg { @get:Inject val registry: BuildEventsListenerRegistry }
 
-val pipePath: String? = System.getenv("BUILDS_TOKENS")?.takeIf { it.isNotEmpty() }
-if (pipePath != null) {
-    gradle.rootProject {
-        val svc = gradle.sharedServices.registerIfAbsent("builds-tokens", TokenListener::class.java) {
-            parameters.pipe.set(pipePath)
-        }
-        objects.newInstance(Reg::class.java).registry.onTaskCompletion(svc)
-        allprojects {
-            // The Kotlin compiler daemon, which compiles in its own JVM, gets the JVM arguments
-            // it would have got (kotlin.daemon.jvmargs, else org.gradle.jvmargs) and a cap on
-            // the processors its threads see, which is the tokens each Kotlin compile holds.
-            val base = (findProperty("kotlin.daemon.jvmargs") ?: findProperty("org.gradle.jvmargs") ?: "").toString()
-            extra["kotlin.daemon.jvmargs"] = "$base -XX:ActiveProcessorCount=${Pool.KOTLIN_THREADS}".trim()
-            tasks.configureEach { doFirst(Acquire(pipePath, path, Pool.tokensFor(this))) }
-        }
+// The job's pipe is a value of the run, not of the build's configuration: each job has a pipe of
+// its own, and a configuration that read it would be calculated again for every job. So every
+// run, in a job or not, configures the same actions and service, and they read BUILDS_TOKENS
+// only while tasks run, which keeps it out of the configuration cache's inputs and gives the
+// tasks of runs in and out of jobs the same build cache keys.
+gradle.rootProject {
+    val pipe = providers.environmentVariable("BUILDS_TOKENS")
+    val svc = gradle.sharedServices.registerIfAbsent("builds-tokens", TokenListener::class.java) {
+        parameters.pipe.set(pipe)
+    }
+    objects.newInstance(Reg::class.java).registry.onTaskCompletion(svc)
+    allprojects {
+        // The Kotlin compiler daemon, which compiles in its own JVM, gets the JVM arguments
+        // it would have got (kotlin.daemon.jvmargs, else org.gradle.jvmargs) and a cap on
+        // the processors its threads see, which is the tokens each Kotlin compile holds.
+        val base = (findProperty("kotlin.daemon.jvmargs") ?: findProperty("org.gradle.jvmargs") ?: "").toString()
+        extra["kotlin.daemon.jvmargs"] = "$base -XX:ActiveProcessorCount=${Pool.KOTLIN_THREADS}".trim()
+        tasks.configureEach { doFirst(Acquire(pipe, path, Pool.tokensFor(this))) }
     }
 }

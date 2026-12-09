@@ -4,8 +4,10 @@
 //!
 //! Every Gradle run reads the scripts in `~/.gradle/init.d`, whoever starts it
 //! (bae's scripts call `./gradlew` themselves, so builds cannot add an
-//! argument). The script does nothing when `BUILDS_TOKENS` is unset or empty,
-//! so a Gradle run outside a job is unchanged.
+//! argument). Its tasks take no token when `BUILDS_TOKENS` is unset or empty,
+//! as in a Gradle run outside a job, and the script reads the variable only
+//! while tasks run, so the configuration and its cache are the same in every
+//! run.
 
 use std::path::{Path, PathBuf};
 

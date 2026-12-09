@@ -20,7 +20,8 @@ fn install_writes_the_script_to_gradles_init_folder_and_replaces_an_older_copy()
 
 #[test]
 fn the_script_takes_tokens_only_from_the_jobs_pipe_and_skips_tasks_that_do_no_work() {
-    assert!(SCRIPT.contains("System.getenv(\"BUILDS_TOKENS\")"));
+    assert!(SCRIPT.contains("providers.environmentVariable(\"BUILDS_TOKENS\")"));
+    assert!(!SCRIPT.contains("System.getenv"));
     assert!(SCRIPT.contains("if (ownActions == 0) return"));
 }
 

@@ -732,7 +732,9 @@ Gradle run reads. With BUILDS_TOKENS set, each Gradle task that has an action
 of its own takes one token when it starts and returns it when Gradle reports
 the task finished, by success, failure or skip. Lifecycle tasks (assemble,
 preBuild) and tasks that are up to date or come from the cache take none. With
-BUILDS_TOKENS unset or empty the script does nothing. A Kotlin compile takes 4
+BUILDS_TOKENS unset or empty no task takes one. The script reads BUILDS_TOKENS
+only while tasks run, so a job's pipe changes nothing that Gradle's
+configuration cache or build cache keys read. A Kotlin compile takes 4
 tokens, read one task at a time, and the script starts the Kotlin compiler
 daemon with -XX:ActiveProcessorCount=4 so its threads stay within them. Every
 other task takes 1: only Kotlin has a thread cap that leaves --max-workers alone.
