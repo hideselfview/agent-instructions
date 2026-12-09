@@ -289,8 +289,16 @@ impl Compile {
         for (_, folder) in capped_store::folders_in(&records)? {
             let file = folder.join(RECORD);
             // Held while reading, so that no add moves the record out
-            // meanwhile; a record an add moved out answers nothing.
+            // meanwhile. An add moves a record's whole folder, so a record
+            // whose folder is gone answers nothing, and one whose folder
+            // lacks its compile.json is damaged.
             let Some(_held) = capped_store::hold_unit(&file)? else {
+                if folder
+                    .try_exists()
+                    .context(|| format!("checking {}", folder.display()))?
+                {
+                    fail!("the compile record {} has no {RECORD}", folder.display());
+                }
                 continue;
             };
             let text = std::fs::read(&file).context(|| format!("reading {}", file.display()))?;

@@ -485,6 +485,25 @@ fn a_crate_that_reads_its_folder_is_answered_only_in_its_own_checkout() {
 }
 
 #[test]
+fn a_record_that_lost_its_compile_json_fails_its_placement() {
+    let scratch = Scratch::new("compile-hits-damaged");
+    let (store, rustc) = (scratch.dir.join("store"), toolchain(&scratch));
+    let one = checkout(&scratch, "one", "");
+    let out = one.join("target/debug/deps");
+    std::fs::write(out.join("libx-abc.rmeta"), "m").unwrap();
+    std::fs::write(out.join("libx-abc.rlib"), "r").unwrap();
+    std::fs::write(out.join("x-abc.d"), "src/lib.rs:\n").unwrap();
+    let compile = compile_in(&store, &rustc, &one, &[]).unwrap();
+    compile.record(&Printed::default());
+    let record = capped_store::folders_in(&compile.records()).unwrap()[0]
+        .1
+        .clone();
+    std::fs::remove_file(record.join(RECORD)).unwrap();
+    let failed = compile.try_place().unwrap_err().text();
+    assert!(failed.contains("has no compile.json"), "{failed}");
+}
+
+#[test]
 fn the_cap_deletes_the_least_recently_used_record_first() {
     let scratch = Scratch::new("compile-hits-prune");
     let tool = scratch.tool(1);
