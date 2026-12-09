@@ -397,7 +397,8 @@ fn named_test_lines(
 }
 
 /// The test line of <lane> for <program> among <pickers>, which a line of
-/// <keyword> names; fails when there is none.
+/// <keyword> (`opens-windows`, `no-simulator`, `test-time`) names; fails when
+/// there is none.
 fn named_picker<'a>(
     pickers: &'a mut [Picker],
     keyword: &str,
@@ -1328,14 +1329,7 @@ pub fn parse_config(text: &str) -> Result<Config> {
         }
     }
     for (lane, program, limits) in test_times {
-        let named = lane_and_program_word(lane, program.as_deref());
-        match pickers
-            .iter_mut()
-            .find(|picker| picker.is(lane, PickKind::Class, program.as_deref()))
-        {
-            Some(picker) => picker.limits = Some(limits),
-            None => fail!("{CONFIG}: test-time names {named}, which has no `test {named}` line"),
-        }
+        named_picker(&mut pickers, "test-time", lane, program.as_deref())?.limits = Some(limits);
     }
     for step in rules
         .iter()
