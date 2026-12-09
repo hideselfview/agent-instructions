@@ -299,6 +299,10 @@ pub fn cmd_programs(
         .args(&command[1..])
         .env("PATH", path)
         .env(crate::xcode_cache::ENV, xcode_cache)
+        .env(
+            crate::swift_packages::ENV,
+            crate::swift_packages::dir(places),
+        )
         .spawn()
         .context(|| format!("running {}", command[0]))?;
     let status = child

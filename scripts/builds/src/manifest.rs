@@ -376,7 +376,9 @@ const GIB: u64 = 1024 * 1024;
 /// The shared caches. Caps are about twice each cache's size when they got
 /// them (Oct 2026: gradle 3.4G, npm 0.3G, nuget 2.6G, swiftpm 1.0G). The Xcode compilation
 /// cache holds each distinct compile once: 0.6G after one cold build of the
-/// bae app's unsigned tree (Nov 2026), so 10G holds many commits' changes. Old
+/// bae app's unsigned tree (Nov 2026), so 10G holds many commits' changes. The
+/// Swift packages folder holds one resolution of each lock file: 3.1G for each of
+/// bae's two apps (Dec 2026). Old
 /// Gradle, AGP and NuGet package versions pile up as dependencies move, and
 /// deleting a cache costs every checkout a download, so the cap leaves room
 /// rather than fitting tightly. sccache's cap is the size `install` writes
@@ -433,6 +435,12 @@ pub const SHARED_CACHES: &[SharedCache] = &[
     SharedCache {
         name: crate::xcode_cache::CAS,
         cap_kib: 10 * GIB,
+        link: None,
+        settings: &[],
+    },
+    SharedCache {
+        name: crate::swift_packages::NAME,
+        cap_kib: 12 * GIB,
         link: None,
         settings: &[],
     },

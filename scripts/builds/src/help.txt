@@ -1628,9 +1628,19 @@ the floor it warns, naming the biggest folders: start no more agents until
 it can. Only under the hard floor of 10 GiB (BUILDS_HARD_FLOOR_GIB) do setup and the other commands fail,
 before the build starts.
 
+Every step that builds runs gets BUILDS_SWIFT_PACKAGES, the folder
+caches/swift-packages of the build volume. A repo's scripts resolve each Xcode
+project's Swift packages into the folder there named for the project's lock
+file, which every checkout of the Mac at the same lock file shares, so Xcode
+unpacks a package's binary frameworks once per Mac. Two resolutions into one
+empty folder at once fail with "Couldn't check out revision", so the scripts
+hold a lock on <folder>.lock while they resolve.
+
 When xcodebuild fails with "Couldn't check out revision" or "file not found"
 on a SwiftPM dependency (often Sparkle), its cache is corrupt: disconnect any
-VPN, delete the app's Xcode build trees, its SourcePackages folder and
+VPN, delete the app's Xcode build trees, the packages folder that the failing
+xcodebuild's -clonedSourcePackagesDirPath names (in a builds step, a folder of
+caches/swift-packages; leave its .lock file) and
 ~/Library/Caches/org.swift.swiftpm/repositories/<dependency>*, and run the
 repo's build script again. Every script that resolves packages and every
 script that builds after it must pass the same xcodebuild flags,

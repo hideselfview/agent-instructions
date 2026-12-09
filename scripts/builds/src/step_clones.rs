@@ -1,8 +1,7 @@
 //! The clone store (rustc_wrapper/clone_store.rs) for the files an app step
 //! writes in its checkout's build folders.
 //!
-//! Xcode writes each compile its cache answers as a new file, SwiftPM unpacks
-//! each package's binary artifacts into every checkout, and the Android
+//! Xcode writes each compile its cache answers as a new file, and the Android
 //! bridge's strip and Gradle's build cache write new files too: the same bytes
 //! in each checkout, each copy on its own blocks. When a step that `builds
 //! programs hold` runs ends, `share` hands the store each file of at least

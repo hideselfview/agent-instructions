@@ -292,8 +292,7 @@ The spec uses these words:
   no blocks a clone still uses.
 - Files that an app step writes in its worktree's build folders share disk
   blocks through the same store. Xcode writes each compile its cache answers as
-  a new file, SwiftPM unpacks each package's binary artifacts into every
-  checkout, and Gradle unpacks each task its build cache answers, so each
+  a new file, and Gradle unpacks each task its build cache answers, so each
   checkout's folders would otherwise take their full size. When a step that
   `builds programs hold` runs ends, builds hashes each file of at least 64 KiB
   in a folder of the checkout's `.build-dirs` whose status changed after the
@@ -302,6 +301,19 @@ The spec uses these words:
   Gradle then find the file unchanged. A file that a process holds open, such as
   a Gradle daemon's cache, stays as written. The step's status stays its
   command's, and when the sharing fails the step prints one line why.
+- Xcode unpacks each Swift package's binary artifacts once per Mac and lock
+  file, not once per build tree. Every step that `builds programs hold` runs
+  gets `BUILDS_SWIFT_PACKAGES`, the folder `caches/swift-packages` of the build
+  volume, and a repo's scripts resolve each Xcode project's packages into the
+  folder there named for the hash of the project's `Package.resolved`, passing
+  it as every xcodebuild's `-clonedSourcePackagesDirPath`. Every checkout of the
+  Mac whose lock file has the same bytes shares that folder, and a lock file
+  with other bytes gets a folder of its own. Two resolutions into one empty
+  folder at once fail ("Couldn't check out revision"), so each script resolves
+  while it holds an exclusive lock on `<folder>.lock`. An xcodebuild that finds
+  the folder resolved changes nothing in it but its `workspace-state.json`. The
+  folder is a shared cache with a cap of 12 GiB, which `builds prune` replaces
+  whole when it is over the cap and nothing wrote to it lately.
 - Only `cargo test`, `clippy`, `check`, `doc`, `build` and `rustc`,
   `cargo nextest run` and `list`, and `cargo mutants` may go to a host: every
   other subcommand, such as `run`, `bench` or `install`, stays on this Mac. Such
