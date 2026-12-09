@@ -390,7 +390,7 @@ fn libraries_in(folder: &Path, found: &mut Vec<PathBuf>) -> Result<()> {
             .context(|| format!("reading {}", folder.display()))?
             .path();
         if path.extension().is_some_and(|extension| {
-            ["rmeta", "rlib", "dylib", "so"]
+            ["rmeta", "rlib", "dylib"]
                 .iter()
                 .any(|kind| extension == *kind)
         }) {

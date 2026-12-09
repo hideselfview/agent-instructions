@@ -393,7 +393,6 @@ fn record_here(
             records,
             key,
             &compile_record::Compile {
-                key: key.text().to_string(),
                 at_ms: crate::token_pool_job::now_ms(),
                 host: crate::host::LOCAL.to_string(),
                 ms: took.as_millis() as u64,

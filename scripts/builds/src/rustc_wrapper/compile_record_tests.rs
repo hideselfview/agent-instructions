@@ -11,7 +11,6 @@ fn version(version: &'static str) -> impl Fn(&str) -> Option<OsString> {
 
 fn compile(host: &str, ms: u64, out_bytes: u64) -> Compile {
     Compile {
-        key: "k".to_string(),
         at_ms: 1,
         host: host.to_string(),
         ms,

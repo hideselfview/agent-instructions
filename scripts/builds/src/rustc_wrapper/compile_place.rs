@@ -174,7 +174,6 @@ fn arrived(
         super::clone_store::share(store, &super::outputs(args)?);
     }
     let compile = Compile {
-        key: key.text().to_string(),
         at_ms: crate::token_pool_job::now_ms(),
         host: host.name.clone(),
         ms: sent.took.as_millis() as u64,

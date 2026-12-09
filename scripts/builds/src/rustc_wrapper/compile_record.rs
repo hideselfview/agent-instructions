@@ -114,8 +114,6 @@ impl Key {
 /// One compile of a key.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Compile {
-    /// The key, as text.
-    pub key: String,
     /// When the compile ended, in milliseconds since 1970.
     pub at_ms: i64,
     /// The host the compile ran on: `local` for the host whose record this

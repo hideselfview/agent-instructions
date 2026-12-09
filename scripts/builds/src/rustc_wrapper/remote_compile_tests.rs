@@ -205,7 +205,6 @@ fn offer() -> Offer {
 
 fn record(host: &str, ms: u64) -> super::super::compile_record::Compile {
     super::super::compile_record::Compile {
-        key: "x".to_string(),
         at_ms: 1,
         host: host.to_string(),
         ms,
