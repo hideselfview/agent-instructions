@@ -1896,7 +1896,10 @@ file it matches hands {crates} every crate, for that line alone.
       non-zero if any did. It refuses, naming each file, when a staged file
       also has unstaged changes. The figures say where each check ran and
       under what load: `122.8s on local, load 21/14` means 122.8 seconds on
-      this Mac at a one-minute load of 21 on 14 cores.
+      this Mac at a one-minute load of 21 on 14 cores. While the lines run,
+      the run holds a token of the host's pool for each core their processes
+      keep busy outside the jobs they join, such as a `builds cargo` run's,
+      as the cleanup does (DISK); no line waits for a token.
   {checks run #2}
       Runs the check and fix lines that the files the branch changed since it
       left <rev> match, over those files as HEAD has them, and leaves HEAD,

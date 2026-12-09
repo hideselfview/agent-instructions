@@ -1280,6 +1280,13 @@ The spec uses these words:
   formatters and static checks on the staged files, and refuses a staged file
   that also has unstaged changes.
 - `builds checks run --since` checks a whole branch without moving HEAD.
+- While the hook's lines, or those of `builds checks run --since`, run, the run
+  holds tokens of its host's pool for the cores they keep busy, as the cleanup
+  does (Builds): it joins the pool as the job `builds checks in <worktree>` and
+  holds a token for each core that its lines' processes used over the last 5
+  seconds, apart from each process that joined the pool as a job of its own,
+  such as a `builds cargo` run, and the processes below that. Each line starts
+  as it did and never waits for the pool or a token.
 - `builds land` runs the checks that read the whole tree, and the compile check,
   on every landing.
 

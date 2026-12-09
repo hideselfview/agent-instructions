@@ -457,7 +457,15 @@ fn run_checks(
             })
         })
         .collect();
-    run_picked(top, &picked, &hook_checks, Fixes::Stage, run, started)
+    run_picked(
+        &machine.places.token_pool,
+        top,
+        &picked,
+        &hook_checks,
+        Fixes::Stage,
+        run,
+        started,
+    )
 }
 
 /// What a run does with the files a `fix` changed.
@@ -470,11 +478,36 @@ enum Fixes {
     PutBack,
 }
 
+/// Runs <picked> in <top> as `run_lines` does, while this process holds
+/// tokens of the host's pool, whose folder is <pool>, for the cores the
+/// lines' processes keep busy outside the jobs they join (work_tokens.rs).
+fn run_picked(
+    pool: &Path,
+    top: &Path,
+    picked: &[Planned],
+    hook_checks: &[Option<String>],
+    fixes: Fixes,
+    run: Option<&mut Run>,
+    started: Moment,
+) -> Result<()> {
+    let tokens = crate::work_tokens::Hold::start(
+        pool.to_path_buf(),
+        crate::token_pool_job::now_ms(),
+        format!("builds checks in {}", top.display()),
+        crate::work_tokens::this_process(pool.to_path_buf()),
+    );
+    let result = run_lines(top, picked, hook_checks, fixes, run, started);
+    for why in tokens.finish() {
+        note(why);
+    }
+    result
+}
+
 /// Runs <picked> in <top>, each line with its value of <hook_checks>: the
 /// fixes first, one at a time in file order, doing with the files they change
 /// what <fixes> says, then every check at the same time. Records each line in
 /// <run> and fails, naming the lines that failed, when any did.
-fn run_picked(
+fn run_lines(
     top: &Path,
     picked: &[Planned],
     hook_checks: &[Option<String>],
@@ -652,7 +685,15 @@ pub fn run_range(machine: Machine, top: &Path, since: &str) -> Result<()> {
         Some(&base),
     )?;
     let hook_checks = vec![None; picked.len()];
-    run_picked(top, &picked, &hook_checks, Fixes::PutBack, None, started)
+    run_picked(
+        &machine.places.token_pool,
+        top,
+        &picked,
+        &hook_checks,
+        Fixes::PutBack,
+        None,
+        started,
+    )
 }
 
 /// Prints how <planned> ran, prints its output and adds its name to <failed>

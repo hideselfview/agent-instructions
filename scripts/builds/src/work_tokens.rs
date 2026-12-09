@@ -1,6 +1,8 @@
 //! The tokens that a builds command whose work takes no token of its own
 //! holds for the cores that work keeps busy: the cleanup (cleanup.rs), whose
-//! disk walks run on its own threads and whose deletes run in `rm`.
+//! disk walks run on its own threads and whose deletes run in `rm`, and a
+//! `builds checks run` (checks_run.rs), whose lines run formatters and static
+//! checks such as `cargo machete`.
 //!
 //! While the work runs, a thread of the command joins the host's token pool
 //! as a job of its own, which started when the work did, and once a second
