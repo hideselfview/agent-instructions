@@ -157,6 +157,18 @@ fn a_compile_reads_its_folder_its_dep_info_and_its_libraries() {
     assert_eq!(found, expected);
 }
 
+/// A compile whose dependencies' libraries share its output folder, as in
+/// cargo's layout of one `deps` folder, reads libraries builds cannot tell,
+/// and it stays.
+#[test]
+fn a_compile_whose_libraries_share_its_folder_stays() {
+    let scratch = Scratch::new("remote-compile-shared-deps");
+    let (folder, mut args, env) = crate_layout(&scratch);
+    let out = folder.join("target/debug/build/x/abc/out");
+    args.extend(["-L".into(), format!("dependency={}", out.display()).into()]);
+    assert!(inputs(&args, &folder, &env_of(&env)).unwrap().is_err());
+}
+
 /// With no dep-info of an earlier compile, the files the compile reads
 /// outside its folder are unknown, and it stays.
 #[test]

@@ -20,8 +20,10 @@
 //! the same paths here, with what rustc printed. The files it reads are the
 //! crate's folder, the sources and other files the dep-info of its last
 //! compile names, its build script's output folder, and the libraries of its
-//! dependencies. A compile whose last compile left no dep-info, which would
-//! name the files it reads outside its folder, stays here.
+//! dependencies, each in the dependency's own output folder. A compile whose
+//! last compile left no dep-info, which would name the files it reads outside
+//! its folder, stays here, and so does one whose dependencies' libraries
+//! share its output folder, as in cargo's older layout of one `deps` folder.
 //!
 //! These stay here too: a compile of anything but a library (a binary, a
 //! test, a procedural macro, a `dylib`, `cdylib` or `staticlib`, each of
@@ -279,7 +281,17 @@ pub fn inputs(
     }
     for search in values(args, "-L") {
         if let Some(dir) = search.strip_prefix("dependency=") {
-            libraries_in(&absolute(dir), &mut found)?;
+            let dir = absolute(dir);
+            // cargo's older layout names one folder of every crate's
+            // libraries, where the compile writes too: the libraries it
+            // reads there are unknown.
+            if dir == out_dir {
+                return Ok(Err(format!(
+                    "its dependencies' libraries share its output folder {}",
+                    out_dir.display()
+                )));
+            }
+            libraries_in(&dir, &mut found)?;
         }
     }
     found.sort();
@@ -356,8 +368,9 @@ fn all_files(folder: &Path, found: &mut Vec<PathBuf>) -> Result<()> {
     Ok(())
 }
 
-/// Adds to <found> the libraries in <folder>, a dependency's output folder,
-/// that rustc reads for the crates it depends on.
+/// Adds to <found> the libraries in <folder>, a dependency's own output
+/// folder (cargo's build-dir layout), that rustc reads for the crates it
+/// depends on.
 fn libraries_in(folder: &Path, found: &mut Vec<PathBuf>) -> Result<()> {
     for entry in std::fs::read_dir(folder).context(|| format!("reading {}", folder.display()))? {
         let path = entry
