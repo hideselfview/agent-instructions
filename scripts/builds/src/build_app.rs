@@ -339,9 +339,9 @@ fn build_app(tool: &Tool, args: &crate::args::Args) -> Result<()> {
         lane.word(),
         platform.step(&first_config)?.name
     );
-    let (mut site, host, placed) = loop {
+    let (mut site, host) = loop {
         let placement = crate::token_place::new_name();
-        let (name, passed_over, placed) = hosts.pick(
+        let (name, passed_over) = hosts.pick(
             &left,
             ((&placement, joined_at * 1000, &placing), true),
             &|words| note(words),
@@ -352,10 +352,10 @@ fn build_app(tool: &Tool, args: &crate::args::Args) -> Result<()> {
         let host = crate::host::named(places, &name)?;
         if host.target.is_none() {
             let site = Site::job_here(places, &ssh, (repo, &source), &sha, &tool.changed)?;
-            break (site, host, placed);
+            break (site, host);
         }
         match RemoteApp::claim(places, &ssh, (repo, lane), &host, (&source, &sha))? {
-            Ok(remote) => break (Site::Remote(remote), host, placed),
+            Ok(remote) => break (Site::Remote(remote), host),
             Err(said) => {
                 note(format!(
                     "host {name} took no job worktree for the build: {said}"
@@ -375,7 +375,6 @@ fn build_app(tool: &Tool, args: &crate::args::Args) -> Result<()> {
             joined_at,
             worktree: None,
             person: true,
-            placed,
         },
         takes,
     )?;

@@ -661,9 +661,10 @@ before it joins any (`token-pool place` on another host). A placement stands
 in the pool's line at its job's start, and the pool grants it one token, in
 its answer when a token is free for it then, else when its turn comes. The
 job starts on one host and ends its other placements, which frees any token
-they were granted. Its placement there keeps its token until the job has
-joined that pool (`token-pool join --placed`), so no younger job takes the
-core while the job sets up. The Jobs table of the dashboard shows the
+they were granted. A cargo run's placement there keeps its token until the
+run has joined that pool (`token-pool join --placed`), so no younger job takes
+the core while the run sets up; an app build ends that placement too once it
+has its Mac (APP BUILDS). The Jobs table of the dashboard shows the
 placements of a job as one row that waits on every host it names, then as the
 row of the host that granted it a token, which starts.
 

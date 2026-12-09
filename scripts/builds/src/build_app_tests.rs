@@ -280,7 +280,6 @@ fn assert_the_build_runs_in_its_steps_reservation(lane: Lane) {
             joined_at: 0,
             worktree: None,
             person: true,
-            placed: None,
         },
         crate::app_place::Takes {
             allowed: Where::Here,

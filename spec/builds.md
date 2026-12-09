@@ -556,12 +556,13 @@ The spec uses these words:
     pool answers it at once with its free tokens and the jobs that wait for one,
     and grants it one token in that answer when a token is free for it then,
     else when its turn comes. The job starts on one host and ends its placements
-    on the others, which frees any token they were granted. Its placement there
-    keeps its token until the job has joined that pool, whose join ends the
-    placement (`builds token-pool join --placed`), so no younger job takes the
-    core the job starts on while it sets up. A placement whose pool starts again
-    before it was granted asks the new pool again; a granted one holds nothing
-    more.
+    on the others, which frees any token they were granted. A cargo run's
+    placement there keeps its token until the run has joined that pool, whose
+    join ends the placement (`builds token-pool join --placed`), so no younger
+    job takes the core the run starts on while it sets up. An app build ends
+    that placement too once it has its Mac (app builds, below). A placement
+    whose pool starts again before it was granted asks the new pool again; a
+    granted one holds nothing more.
   - The pool answers `jobs` over its socket with its tokens and each joined job
     and placement, the oldest first: the tokens its processes hold, whether it
     holds none and wants one (it waits), how long it waited (until now while it
@@ -814,15 +815,16 @@ The spec uses these words:
   waits there for one of them), to one of those. Among them it waits for a core
   in each Mac's token pool at once, as its first step, oldest job first across
   the Macs, and goes to the Mac where that step would finish first (the token
-  pool section above); its placement there keeps its token until its first step
-  to run joins that pool, and a first step that runs on this Mac in the
-  simulator ends it. While builds is paused, a build that is not the person's
-  places nothing and goes to the Mac whose pool has the most free tokens, less
-  the tokens that hungry jobs there wait for, a Mac whose memory pressure is not
-  normal last and this Mac on a tie, as it does when no pool takes its
-  placement. A Mac that fails the build for a reason that is not the code, or
-  that holds a window step another Mac can run now, loses the build to the other
-  Mac.
+  pool section above). Its placements then end, which frees the token it was
+  granted, since the build may still wait there for another build's turn in its
+  worktree and for the worktree's locks; its steps join that pool at the build's
+  start, so each gets the next free token before every job that started after
+  it. While builds is paused, a build that is not the person's places nothing
+  and goes to the Mac whose pool has the most free tokens, less the tokens that
+  hungry jobs there wait for, a Mac whose memory pressure is not normal last and
+  this Mac on a tie, as it does when no pool takes its placement. A Mac that
+  fails the build for a reason that is not the code, or that holds a window step
+  another Mac can run now, loses the build to the other Mac.
 - A build whose steps change a file of the commit it builds, or add one that no
   ignore rule covers, fails and names the files; in a job worktree builds also
   puts the worktree back on its commit, and in the worktree it was run from

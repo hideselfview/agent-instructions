@@ -87,7 +87,7 @@ pub fn take(fifo: &Path) -> Result<Option<Held>> {
                 why
             }
         };
-        if away.too_long(Instant::now(), ANSWER_WITHIN) {
+        if away.too_long(Instant::now()) {
             fail!(
                 "the token pool at {} did not grant a token for {}: {why}",
                 socket.display(),

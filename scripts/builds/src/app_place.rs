@@ -368,9 +368,12 @@ impl<'a> Hosts<'a> {
     /// where its first step would finish first (token_place.rs
     /// `place_among`), where the build waits for a core on each at once as
     /// <job> (the placement's name, when the build started in milliseconds
-    /// since 1970, and its words). The placement on that host comes back
-    /// with it, to hold the token until the build's first step to run joins
-    /// the host's pool. While builds is paused, a build that is not the
+    /// since 1970, and its words). Its placements end once it has its host,
+    /// which frees the token it was granted: the build then sets up its tree
+    /// there, which may wait for another build's turn and for the tree's
+    /// locks, and its steps join the pool at the build's start, so that each
+    /// gets the next free token before every job that started after it.
+    /// While builds is paused, a build that is not the
     /// <person>'s places nothing, and takes the first host in the order of
     /// `by_room`, as it does when no pool takes the placement. Comes with a
     /// line for each host passed over. Fails, naming why each host was passed
@@ -380,7 +383,7 @@ impl<'a> Hosts<'a> {
         left: &[String],
         (job, person): ((&str, i64, &str), bool),
         say: &dyn Fn(String),
-    ) -> Result<(String, Vec<String>, Option<crate::token_place::Placed>)> {
+    ) -> Result<(String, Vec<String>)> {
         let takes = self.rooms.takes;
         let (hosts, mut skipped) = self.allowed(left)?;
         let (hosts, undrawn) = if takes.windows != crate::host_display::Windows::default() {
@@ -415,10 +418,8 @@ impl<'a> Hosts<'a> {
                 ));
             }
             match crate::token_place::place_among(ways, job, say)? {
-                Ok(won) => {
-                    let name = candidates[won.at].clone();
-                    return Ok((name, skipped, Some(won)));
-                }
+                // The placement ends as it drops here.
+                Ok(won) => return Ok((candidates[won.at].clone(), skipped)),
                 Err(gone) => skipped.push(format!(
                     "every token pool ({}), which took no placement: {}",
                     candidates
@@ -431,7 +432,7 @@ impl<'a> Hosts<'a> {
             }
         }
         match candidates.into_iter().next() {
-            Some(first) => Ok((first, skipped, None)),
+            Some(first) => Ok((first, skipped)),
             None if skipped.is_empty() && !left.is_empty() => fail!(
                 "the {} build left {}, and no other Mac may take it",
                 self.lane.word(),

@@ -246,7 +246,7 @@ fn on_socket(
                 why
             }
         };
-        if away.too_long(Instant::now(), AWAY_LIMIT) {
+        if away.too_long(Instant::now()) {
             tell(Heard::Gone(format!(
                 "no token pool at {} took the placement for {} s: {why}",
                 socket.display(),

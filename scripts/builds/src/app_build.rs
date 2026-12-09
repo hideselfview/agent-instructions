@@ -742,7 +742,7 @@ fn step_stays_here(step: &Step) -> bool {
 
 /// Where an app's tree must be to run all of <steps>: on this Mac when any of
 /// them stays there (`step_stays_here`), else on the Mac where its first
-/// step would start first (app_place.rs `Hosts`).
+/// step would finish first (app_place.rs `Hosts`).
 pub fn place_of(steps: &[Step]) -> app_place::Where {
     if steps.iter().any(step_stays_here) {
         app_place::Where::Here
@@ -1069,22 +1069,11 @@ trait StepRunner {
         limit: Duration,
         kind: StepKind,
         simulator: Option<&str>,
-        step_job: (&crate::reservations::Reservation, PoolJob),
+        step_job: (&crate::reservations::Reservation, (i64, &str)),
         fault: Option<&Found>,
         read: &group_run::EachLine,
         overrun: &group_run::OverrunWatch,
     ) -> Result<Within>;
-}
-
-/// A step as a job of its host's token pool (token_pool.rs): when its build
-/// started, in milliseconds since 1970, the words that name it, and the
-/// build's placement in that pool, which its join ends, for the first step
-/// to run (app_place.rs `Hosts::pick`).
-#[derive(Clone, Copy)]
-pub struct PoolJob<'a> {
-    pub started_ms: i64,
-    pub what: &'a str,
-    pub placed: Option<&'a str>,
 }
 
 /// The kind of <step>, by its name: a test class, a shots run or a step.
@@ -1282,7 +1271,7 @@ impl StepRunner for LocalSteps<'_> {
         limit: Duration,
         kind: StepKind,
         simulator: Option<&str>,
-        (reservation, job): (&crate::reservations::Reservation, PoolJob),
+        (reservation, job): (&crate::reservations::Reservation, (i64, &str)),
         fault: Option<&Found>,
         read: &group_run::EachLine,
         overrun: &group_run::OverrunWatch,
@@ -1309,14 +1298,9 @@ impl StepRunner for LocalSteps<'_> {
         let tokens = crate::token_pool_job::Tokens::of_env(
             self.pool_root,
             &|name| std::env::var_os(name),
-            job.started_ms,
-            job.what,
+            job.0,
+            job.1,
         )?;
-        // The step's join ends the build's placement here (app_place.rs
-        // `Hosts::pick`).
-        if let Some(placed) = job.placed {
-            crate::token_pool_serve::release(&crate::token_pool::socket(self.pool_root), placed)?;
-        }
         let (mut command, _writing) = if takes_pictures(step) {
             (shots.local_command(step), Some(shots.writing()?))
         } else {
@@ -1459,7 +1443,7 @@ impl StepRunner for RemoteSteps<'_> {
         limit: Duration,
         kind: StepKind,
         simulator: Option<&str>,
-        (reservation, job): (&crate::reservations::Reservation, PoolJob),
+        (reservation, job): (&crate::reservations::Reservation, (i64, &str)),
         fault: Option<&Found>,
         read: &group_run::EachLine,
         overrun: &group_run::OverrunWatch,
@@ -1680,23 +1664,12 @@ fn run_steps_with(
             });
         let overrun = group_run::OverrunWatch::new(check);
         let (started_ms, what) = held.pool_job(&step.name);
-        // The build's placement holds the token its first step to run starts
-        // on, until that step joins the pool of the Mac it was placed on; a
-        // step that runs on another Mac ends it, which frees the token.
-        let placed = held.take_placement().filter(|_| device_host.is_none());
         let outcome = runner.run(
             step,
             limit,
             kind,
             udid,
-            (
-                &reservation,
-                PoolJob {
-                    started_ms,
-                    what: &what,
-                    placed: placed.as_ref().map(|placed| placed.name.as_str()),
-                },
-            ),
+            (&reservation, (started_ms, &what)),
             watch.then_some(&found),
             &each,
             &overrun,
@@ -2065,7 +2038,7 @@ fn run_remote_step(
     limit: Duration,
     kind: StepKind,
     simulator: Option<&str>,
-    (reservation, job): (&crate::reservations::Reservation, PoolJob),
+    (reservation, job): (&crate::reservations::Reservation, (i64, &str)),
     with: &StepsWith,
     fault: Option<&Found>,
     read: &group_run::EachLine,
@@ -2120,7 +2093,7 @@ fn run_remote_step(
         uses_gradle(step, kind),
     ));
     let held = reservation.niced(with_variables(
-        crate::token_pool_job::joined_there(job.started_ms, job.what, job.placed, held),
+        crate::token_pool_job::joined_there(job.0, job.1, None, held),
         &variables,
     ));
     let kept = group_run::Captured::default();
@@ -3486,7 +3459,7 @@ fn build_lane(
     let placing = format!("{repo}'s {} build, step {}", lane.word(), first.name);
     loop {
         let placement = crate::token_place::new_name();
-        let (name, passed_over, placed) = hosts.pick(
+        let (name, passed_over) = hosts.pick(
             &left,
             ((&placement, joined_at * 1000, &placing), request.of.person),
             &|words| note(words),
@@ -3523,7 +3496,6 @@ fn build_lane(
                 joined_at,
                 worktree: worktree.clone(),
                 person: request.of.person,
-                placed,
             },
             takes.clone(),
         )?;

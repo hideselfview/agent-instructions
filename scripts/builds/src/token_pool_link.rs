@@ -134,10 +134,12 @@ impl Away {
         self.since = None;
     }
 
-    /// Whether no pool has had it for <limit> at <now>.
-    pub fn too_long(&self, now: Instant, limit: std::time::Duration) -> bool {
-        self.since
-            .is_some_and(|since| now.saturating_duration_since(since) >= limit)
+    /// Whether no pool has had it for `AWAY_LIMIT` at <now>: a pool that
+    /// `builds install` starts again is back well within it.
+    pub fn too_long(&self, now: Instant) -> bool {
+        self.since.is_some_and(|since| {
+            now.saturating_duration_since(since) >= crate::token_pool_service::AWAY_LIMIT
+        })
     }
 }
 

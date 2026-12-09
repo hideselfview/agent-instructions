@@ -52,9 +52,6 @@ pub struct AppJob {
     /// steps stand first in line and run while builds is paused.
     pub person: bool,
     record: crate::app_jobs::Recorded,
-    /// The build's placement in the token pool of its Mac (app_place.rs
-    /// `Hosts::pick`), until its first step to run takes it.
-    placed: Mutex<Option<crate::token_place::Placed>>,
 }
 
 /// What an `AppJob` is for: the repo and app, the Mac and tree, and the
@@ -68,9 +65,6 @@ pub struct For<'a> {
     pub joined_at: i64,
     pub worktree: Option<String>,
     pub person: bool,
-    /// The build's placement in the token pool of <host>, when it was
-    /// placed among several Macs.
-    pub placed: Option<crate::token_place::Placed>,
 }
 
 impl AppJob {
@@ -106,7 +100,6 @@ impl AppJob {
             worktree: of.worktree,
             person: of.person,
             record,
-            placed: Mutex::new(of.placed),
         })
     }
 
@@ -125,7 +118,6 @@ impl AppJob {
                 joined_at: self.joined_at,
                 worktree: self.worktree.clone(),
                 person: self.person,
-                placed: None,
             },
             self.takes.clone(),
         )
@@ -339,15 +331,6 @@ impl AppJob {
             self.joined_at * 1000,
             job_what(&self.repo, &self.tree, step),
         )
-    }
-
-    /// The build's placement in its Mac's token pool, which the first step
-    /// to run takes; None after that, and for a build placed on no pool.
-    pub fn take_placement(&self) -> Option<crate::token_place::Placed> {
-        self.placed
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
     }
 
     /// The folder of this Mac's token pool, which the build's steps here

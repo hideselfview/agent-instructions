@@ -39,10 +39,7 @@ fn takes(places: &Places, allowed: Where) -> Takes {
 
 /// The host a build that is not the person's picks, but for those in
 /// <left>.
-fn pick(
-    hosts: &mut Hosts,
-    left: &[String],
-) -> Result<(String, Vec<String>, Option<crate::token_place::Placed>)> {
+fn pick(hosts: &mut Hosts, left: &[String]) -> Result<(String, Vec<String>)> {
     hosts.pick(
         left,
         ((&crate::token_place::new_name(), 1_000, "build"), false),
