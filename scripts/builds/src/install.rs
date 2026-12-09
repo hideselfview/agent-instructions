@@ -450,10 +450,10 @@ pub fn move_host_state(places: &crate::places::Places, say: &mut dyn FnMut(Strin
 /// out of the live rule's file (reservations.rs `drop_checkout_words`) and
 /// deletes, in each repo's folder on the build volume, the files the app
 /// checkouts' lanes kept: each lane's set of app checkouts, their removal
-/// and owner records, locks and queue (`lane_file`). It also deletes the
-/// dashboard's records of the person's builds that it started in a lane
-/// (`<repo>.<lane>.json` and `.log` in the daemon's runs folder), since the
-/// dashboard starts only shots runs now (daemon/runs.rs). The worktrees of
+/// and owner records, locks and queue (`lane_file`). It also deletes every
+/// record of a run the dashboard started (the `.json` and `.log` files in
+/// the daemon's runs folder): the dashboard starts only shots runs now, and
+/// their record names its commit `commit` (daemon/runs.rs). The worktrees of
 /// the app checkouts stay until the person removes them.
 fn move_to_format_16(places: &crate::places::Places) -> Result<()> {
     crate::reservations::drop_checkout_words(places)?;
@@ -465,9 +465,7 @@ fn move_to_format_16(places: &crate::places::Places) -> Result<()> {
                     .context(|| format!("reading {}", runs.display()))?
                     .path();
                 let name = crate::checkout::file_name(&path);
-                let lane_run = (name.ends_with(".json") || name.ends_with(".log"))
-                    && name.split('.').nth(1).is_some_and(|word| word != "shots");
-                if lane_run {
+                if name.ends_with(".json") || name.ends_with(".log") {
                     std::fs::remove_file(&path)
                         .context(|| format!("deleting {}", path.display()))?;
                 }
@@ -1112,8 +1110,9 @@ mod tests {
     }
 
     /// The move to format 16 deletes each repo folder's lane files and
-    /// keeps its other files, and passes over macOS's own folders at the
-    /// volume's root, which the user cannot read.
+    /// keeps its other files, deletes every run record of the dashboard, and
+    /// passes over macOS's own folders at the volume's root, which the user
+    /// cannot read.
     #[test]
     fn the_move_to_format_16_deletes_the_lane_files_and_reads_no_macos_folder() {
         use std::os::unix::fs::PermissionsExt;
@@ -1123,6 +1122,15 @@ mod tests {
         std::fs::create_dir_all(repo.join("app-mac.locks")).unwrap();
         for file in ["app-mac-checkouts", "app-ios.queue", "side-1.json"] {
             std::fs::write(repo.join(file), "").unwrap();
+        }
+        let runs = places.daemon_dir().join("runs");
+        std::fs::create_dir_all(&runs).unwrap();
+        for file in [
+            "demo.mac.json",
+            "demo.shots.mac.a.json",
+            "demo.shots.mac.a.log",
+        ] {
+            std::fs::write(runs.join(file), "").unwrap();
         }
         let closed = places.root.join(".Spotlight-V100");
         std::fs::create_dir_all(&closed).unwrap();
@@ -1136,6 +1144,7 @@ mod tests {
             .collect();
         left.sort();
         assert_eq!(left, ["side-1.json"]);
+        assert_eq!(std::fs::read_dir(&runs).unwrap().count(), 0);
     }
 
     /// When the stored state has another format, an install moves nothing,
