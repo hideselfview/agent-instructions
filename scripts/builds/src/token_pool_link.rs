@@ -35,12 +35,13 @@ pub enum Answer {
 }
 
 /// Whether <error> on a connection the pool took says that the pool ended
-/// it.
+/// it. macOS refuses a socket option on a connection whose peer has closed
+/// it with EINVAL.
 fn ended(error: &std::io::Error) -> bool {
     matches!(
         error.kind(),
         std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::BrokenPipe
-    )
+    ) || error.raw_os_error() == Some(libc::EINVAL)
 }
 
 /// Connects to the pool at <socket>, sends <line> and reads the answer,
@@ -62,7 +63,15 @@ pub fn ask(socket: &Path, line: &str, within: Option<Duration>) -> Result<Answer
         ),
     };
     let what = || format!("asking the token pool at {}", socket.display());
-    stream.set_read_timeout(within).context(what)?;
+    match stream.set_read_timeout(within) {
+        Ok(()) => {}
+        Err(error) if ended(&error) => {
+            return Ok(Answer::Ended(format!(
+                "the pool ended the connection: {error}"
+            )));
+        }
+        Err(error) => fail!("{}: {error}", what()),
+    }
     match stream.write_all(line.as_bytes()) {
         Ok(()) => {}
         Err(error) if ended(&error) => {
@@ -83,7 +92,13 @@ pub fn ask(socket: &Path, line: &str, within: Option<Duration>) -> Result<Answer
         }
         Err(error) => fail!("{}: {error}", what()),
     }
-    stream.set_read_timeout(None).context(what)?;
+    // A pool that closed the connection after its answer, as it does after
+    // a release, leaves the answer standing: the caller sees the end.
+    match stream.set_read_timeout(None) {
+        Ok(()) => {}
+        Err(error) if ended(&error) => {}
+        Err(error) => fail!("{}: {error}", what()),
+    }
     Ok(Answer::Answered(stream, answer.trim_end().to_string()))
 }
 
