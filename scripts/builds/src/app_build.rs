@@ -1066,6 +1066,16 @@ trait StepRunner {
         false
     }
 
+    /// The tree on <host> where a stored step of the build in the tree
+    /// <tree> (its run's name for it) runs (app_step_place.rs `Tree`).
+    fn away_tree(
+        &self,
+        _tree: &str,
+        _host: &crate::host::Host,
+    ) -> Result<crate::app_step_place::Tree> {
+        fail!("this build's steps have no tree on another Mac")
+    }
+
     /// The project's store, whose recorded steps say how long a step takes
     /// in a cold tree (app_step_place.rs); None for a build of no project.
     fn store_database(&self) -> Option<PathBuf> {
@@ -1329,6 +1339,19 @@ impl StepRunner for LocalSteps<'_> {
         self.other.is_some() && host.target.is_some()
     }
 
+    /// The host's job worktree of this checkout (remote.rs `pinned_name`).
+    fn away_tree(
+        &self,
+        tree: &str,
+        host: &crate::host::Host,
+    ) -> Result<crate::app_step_place::Tree> {
+        Ok(crate::app_step_place::Tree {
+            checkout: format!("{}:{}", host.name, crate::remote::pinned_name(self.top)?),
+            away_of: tree.to_string(),
+            host: host.name.clone(),
+        })
+    }
+
     fn store_database(&self) -> Option<PathBuf> {
         self.other.as_ref().and_then(|other| other.with.database())
     }
@@ -1536,6 +1559,20 @@ impl StepRunner for RemoteSteps<'_> {
     /// tree's copy here (`DeviceCopy`).
     fn can_run_away_on(&self, host: &crate::host::Host) -> bool {
         host.target.is_none()
+    }
+
+    /// The tree's copy here (`DeviceCopy`), which no build runs in but its
+    /// stored and simulator steps.
+    fn away_tree(
+        &self,
+        tree: &str,
+        host: &crate::host::Host,
+    ) -> Result<crate::app_step_place::Tree> {
+        Ok(crate::app_step_place::Tree {
+            checkout: self.remote.copy_name(),
+            away_of: tree.to_string(),
+            host: host.name.clone(),
+        })
     }
 
     fn store_database(&self) -> Option<PathBuf> {
@@ -1791,7 +1828,7 @@ fn run_steps_with(
                         };
                         crate::app_step_place::away_extra(
                             runner.store_database().as_deref(),
-                            (&step.name, &other.name),
+                            (&step.name, &runner.away_tree(&held.tree, other)?),
                             bytes,
                         )
                     },

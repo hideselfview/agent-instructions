@@ -62,36 +62,51 @@ pub fn cold_extra(conn: &Connection, step: &str, path: &Path) -> Result<Duration
     Ok(Duration::from_millis(extra as u64))
 }
 
-/// Whether the Mac <host> ran <step> to its end since <since> (seconds since
-/// 1970), by the database <conn> at <path>: its tree for the step is then
-/// warm.
+/// The runs that ran their steps in one tree on a Mac, as the step records
+/// name them: the runs whose build was in the tree (`checkout`, the run's
+/// tree name, such as `m1:remote-side-14`), and the steps of the build in
+/// `away_of` that ran on the Mac `host` on their own (`movable` in
+/// app_build.rs), which used the tree there.
+pub struct Tree {
+    pub checkout: String,
+    pub away_of: String,
+    pub host: String,
+}
+
+/// Whether the tree <tree> ran <step> to its end since <since> (seconds
+/// since 1970), by the database <conn> at <path>: the tree is then warm for
+/// the step. Warmth is the tree's, not its Mac's: another tree on the same
+/// Mac compiled into its own build folders.
 pub fn ran_lately(
     conn: &Connection,
     step: &str,
-    host: &str,
+    tree: &Tree,
     since: i64,
     path: &Path,
 ) -> Result<bool> {
     conn.query_row(
         "SELECT EXISTS (
              SELECT 1 FROM app_build_steps s
+             JOIN app_build_runs r ON r.id = s.run_id
              JOIN app_build_step_usage u ON u.run_id = s.run_id AND u.position = s.position
-             WHERE s.name = ?1 AND u.host = ?2 AND s.result = 'passed' AND s.started_at >= ?3)",
-        params![step, host, since],
+             WHERE s.name = ?1 AND s.result = 'passed' AND s.started_at >= ?2
+               AND (r.checkout = ?3 OR (r.checkout = ?4 AND u.host = ?5)))",
+        params![step, since, tree.checkout, tree.away_of, tree.host],
         |row| row.get(0),
     )
     .context(|| format!("reading {}", path.display()))
 }
 
-/// What running <step> on the Mac <other> adds to its time there, by the
-/// project's store at <database>: the cold tree's time when <other> has not
-/// run it lately (`ran_lately`), and the time to copy <bytes> of its outputs
-/// back, the size they have in the build's tree from its last run. With no
-/// store, only the copy counts; with no outputs in the build's tree yet,
-/// whose size nothing else gives, only the cold tree does.
+/// What running <step> in the tree <tree> on another Mac adds to its time
+/// there, by the project's store at <database>: the cold tree's time when
+/// the tree has not run it lately (`ran_lately`), and the time to copy
+/// <bytes> of its outputs back, the size they have in the build's tree from
+/// its last run. With no store, only the copy counts; with no outputs in
+/// the build's tree yet, whose size nothing else gives, only the cold tree
+/// does.
 pub fn away_extra(
     database: Option<&Path>,
-    (step, other): (&str, &str),
+    (step, tree): (&str, &Tree),
     bytes: Option<u64>,
 ) -> Result<crate::token_place::Extra> {
     let copy =
@@ -103,7 +118,7 @@ pub fn away_extra(
         return Ok(crate::token_place::Extra(copy));
     };
     let since = crate::app_timing::now() - WARM_FOR_SECONDS;
-    let cold = if ran_lately(&conn, step, other, since, path)? {
+    let cold = if ran_lately(&conn, step, tree, since, path)? {
         Duration::ZERO
     } else {
         cold_extra(&conn, step, path)?

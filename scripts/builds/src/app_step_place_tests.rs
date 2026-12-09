@@ -57,26 +57,72 @@ fn a_cold_tree_adds_the_first_runs_time_over_a_warm_runs() {
     );
 }
 
-/// A Mac that ran the step lately has a warm tree for it, and adds only the
-/// copy of its outputs.
+/// A tree that ran the step lately is warm for it, whether its build was in
+/// the tree or the step came to it from a build on another Mac; another tree
+/// on the same Mac is not.
 #[test]
-fn a_mac_that_ran_the_step_lately_adds_only_the_copy() {
+fn a_tree_that_ran_the_step_lately_is_warm() {
     let scratch = crate::testing::Scratch::new("step-warm");
     let path = store(
         &scratch,
         "bridge",
-        &[("a", "local", 600), ("a", "local", 200)],
+        &[("m1:remote-side-1", "m1", 600), ("side-2", "m1", 200)],
     );
     let conn = Connection::open(&path).unwrap();
-    assert!(ran_lately(&conn, "bridge", "local", 0, &path).unwrap());
-    assert!(!ran_lately(&conn, "bridge", "m1", 0, &path).unwrap());
+    let tree = |checkout: &str, away_of: &str| Tree {
+        checkout: checkout.to_string(),
+        away_of: away_of.to_string(),
+        host: "m1".to_string(),
+    };
+    assert!(
+        ran_lately(
+            &conn,
+            "bridge",
+            &tree("m1:remote-side-1", "side-1"),
+            0,
+            &path
+        )
+        .unwrap()
+    );
+    assert!(
+        ran_lately(
+            &conn,
+            "bridge",
+            &tree("m1:remote-side-2", "side-2"),
+            0,
+            &path
+        )
+        .unwrap()
+    );
+    assert!(
+        !ran_lately(
+            &conn,
+            "bridge",
+            &tree("m1:remote-side-3", "side-3"),
+            0,
+            &path
+        )
+        .unwrap()
+    );
 }
 
 /// The copy of the outputs counts at the link's rate.
 #[test]
 fn the_outputs_copy_counts_at_the_links_rate() {
     assert_eq!(
-        away_extra(None, ("bridge", "m1"), Some(1_600_000_000)).unwrap(),
+        away_extra(
+            None,
+            (
+                "bridge",
+                &Tree {
+                    checkout: "m1:remote-side-1".to_string(),
+                    away_of: "side-1".to_string(),
+                    host: "m1".to_string(),
+                }
+            ),
+            Some(1_600_000_000)
+        )
+        .unwrap(),
         crate::token_place::Extra(Duration::from_secs(2))
     );
 }
