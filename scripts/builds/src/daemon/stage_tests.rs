@@ -65,28 +65,10 @@ fn designs() -> Value {
     })
 }
 
-/// The hooks of one project that holds a repo with runs, app builds and waits.
+/// The hooks of one project that holds app builds.
 fn hooks() -> Value {
-    let run = json!({
-        "at": 1, "repo": "demo", "worktree": "side-1", "branch": null, "base": null,
-        "plan_ms": 5, "total_ms": 50, "files": 1, "added": 2, "removed": 1,
-        "kinds": { "rs": 1 }, "crates": 1,
-        "checks": [{
-            "name": "fmt", "kind": "check", "outcome": "passed", "ms": 10, "crates": 1,
-            "place": null,
-        }],
-    });
     json!({ "projects": [{
         "project": "demo",
-        "repos": [{
-            "repo": "demo", "runs": 1, "median_ms": 50, "slowest_ms": 50,
-            "checks": [{
-                "name": "fmt", "kind": "check", "ran": 1, "skipped": 0, "median_ms": 10,
-                "slowest_ms": 10, "trend": { "recent_ms": 9, "earlier_ms": 10 },
-            }],
-            "trend_runs": 10, "limit_ms": 45_000, "over_count": 0,
-            "over": [], "slowest": [run.clone()], "recent": [run],
-        }],
         "app_builds": { "window_seconds": 100, "repos": [{
             "repo": "demo",
             "lanes": [{
@@ -96,10 +78,6 @@ fn hooks() -> Value {
                     "slowest_ms": 4, "total_ms": 4,
                 }],
             }],
-        }] },
-        "waits": { "rows": [{
-            "kind": "cargo", "day": "2026-11-26", "band": "under 1 s", "count": 1,
-            "median_ms": 5, "total_ms": 5,
         }] },
     }] })
 }
@@ -294,14 +272,7 @@ fn a_fixture_of_the_wrong_shape_fails_to_load() {
 #[test]
 fn a_fixture_with_the_wrong_shape_inside_a_section_fails_to_load() {
     let scratch = Scratch::new("stage-sections");
-    let wrong: [(&str, Value); 17] = [
-        ("/hooks/projects/0/repos/0/runs", json!("one")),
-        ("/hooks/projects/0/repos/0/checks/0/ran", json!(-1)),
-        (
-            "/hooks/projects/0/repos/0/slowest/0/checks/0/ms",
-            json!("ten"),
-        ),
-        ("/hooks/projects/0/repos/0/limit_ms", json!("slow")),
+    let wrong: [(&str, Value); 11] = [
         (
             "/hooks/projects/0/app_builds/repos/0/lanes/0/runs",
             json!("one"),
@@ -310,8 +281,6 @@ fn a_fixture_with_the_wrong_shape_inside_a_section_fails_to_load() {
             "/hooks/projects/0/app_builds/repos/0/lanes/0/steps/0/ran",
             json!(null),
         ),
-        ("/hooks/projects/0/waits/rows/0/count", json!("one")),
-        ("/hooks/projects/0/waits/rows/0/band", json!(3)),
         ("/designs/pages/0/boards/0/w", json!("wide")),
         ("/designs/pages/0/headings/0/boards", json!("A")),
         ("/designs/system/styles/0/css", json!(1)),
@@ -341,7 +310,6 @@ fn a_fixture_with_the_wrong_shape_inside_a_section_fails_to_load() {
             "/hooks/projects/0/app_builds",
             json!({ "error": "no database" }),
         ),
-        ("/hooks/projects/0/waits", json!({ "error": "no database" })),
     ] {
         let mut stage = answers();
         *stage.pointer_mut(place).expect(place) = value;

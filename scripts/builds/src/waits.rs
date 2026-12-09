@@ -12,7 +12,6 @@
 use std::path::Path;
 use std::time::Duration;
 
-use crate::fail;
 use crate::fail::Result;
 use crate::hook_stats::median_of;
 use crate::host::Load;
@@ -194,64 +193,6 @@ pub fn report(project: &str, since: Option<&str>, rows: &[Row]) -> String {
         ));
     }
     out
-}
-
-/// Local midnight at the start of the day before the day of <now>. A day with
-/// a clock change is not 24 hours long, so the function finds yesterday's own
-/// midnight rather than subtracting 24 hours from today's.
-fn start_of_yesterday(now: i64) -> Result<i64> {
-    let today = crate::text::local_day(now);
-    let Some(midnight) = crate::text::local_start_of(&today) else {
-        fail!("today, {today}, has no local midnight");
-    };
-    let yesterday = crate::text::local_day(midnight - 1);
-    match crate::text::local_start_of(&yesterday) {
-        Some(start) => Ok(start),
-        None => fail!("yesterday, {yesterday}, has no local midnight"),
-    }
-}
-
-/// What the dashboard's page reads of the waits: the rows since the start of
-/// yesterday, or why builds cannot read the database.
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(untagged, deny_unknown_fields)]
-pub enum Waits {
-    Failed { error: String },
-    Read { rows: Vec<WaitRow> },
-}
-
-/// One row of the waits: a kind of wait on a day, in a band.
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct WaitRow {
-    pub kind: String,
-    pub day: String,
-    pub band: String,
-    pub count: u32,
-    pub median_ms: u64,
-    pub total_ms: u64,
-}
-
-/// The dashboard's waits for the project store at <path> as of <now>.
-pub fn dashboard_figures(path: &Path, now: i64) -> Waits {
-    match start_of_yesterday(now).and_then(|since| read(path, since)) {
-        Err(error) => Waits::Failed {
-            error: error.text(),
-        },
-        Ok(waits) => Waits::Read {
-            rows: rows(waits, &crate::text::local_day)
-                .iter()
-                .map(|row| WaitRow {
-                    kind: row.kind.word().to_string(),
-                    day: row.day.clone(),
-                    band: band_text(row.band).to_string(),
-                    count: row.count,
-                    median_ms: row.median_ms,
-                    total_ms: row.total_ms,
-                })
-                .collect(),
-        },
-    }
 }
 
 /// `builds waits [--project P] [--since DATE]`.

@@ -937,149 +937,8 @@ fn handed_of(run: &Run) -> (u32, u32) {
     )
 }
 
-/// One hook run as the dashboard's page reads it.
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RunFigures {
-    pub at: i64,
-    pub repo: String,
-    pub worktree: String,
-    pub branch: Option<String>,
-    pub base: Option<String>,
-    pub plan_ms: u64,
-    pub total_ms: u64,
-    pub files: usize,
-    pub added: u64,
-    pub removed: u64,
-    pub kinds: std::collections::BTreeMap<String, u32>,
-    pub crates: u32,
-    pub checks: Vec<RunCheck>,
-}
-
-/// One check of a run, as the dashboard's page reads it.
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RunCheck {
-    pub name: String,
-    pub kind: String,
-    pub outcome: String,
-    pub ms: Option<u64>,
-    pub crates: Option<u32>,
-    pub place: Option<String>,
-}
-
-pub(crate) fn run_figures(run: &Run) -> RunFigures {
-    RunFigures {
-        at: run.at,
-        repo: run.repo.clone(),
-        worktree: run.worktree.clone(),
-        branch: run.branch.clone(),
-        base: run.base.clone(),
-        plan_ms: run.plan_ms,
-        total_ms: run.total_ms,
-        files: run.files.len(),
-        added: run.added(),
-        removed: run.removed(),
-        kinds: kinds_of(run),
-        crates: handed_of(run).1,
-        checks: run
-            .checks
-            .iter()
-            .map(|c| RunCheck {
-                name: c.name.clone(),
-                kind: c.kind.word().to_string(),
-                outcome: c.outcome.word().to_string(),
-                ms: c.outcome.ms(),
-                crates: c.outcome.handed().map(|(_, k)| k),
-                place: c.place_text(),
-            })
-            .collect(),
-    }
-}
-
 /// The dashboard's panels count the runs of the last 12 hours.
 pub const DASHBOARD_WINDOW_SECONDS: i64 = 12 * 60 * 60;
-
-/// What the dashboard's page reads of one repo of a project: its figures and
-/// latest runs since a time, no runs, or why its database can't be read.
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(untagged, deny_unknown_fields)]
-pub enum RepoHooks {
-    Failed { repo: String, error: String },
-    Figures(Box<RepoFigures>),
-    Empty { repo: String, runs: u32 },
-}
-
-/// A repo's figures and latest runs.
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RepoFigures {
-    pub repo: String,
-    pub runs: u32,
-    pub median_ms: u64,
-    pub slowest_ms: u64,
-    pub checks: Vec<CheckFigures>,
-    pub trend_runs: usize,
-    pub limit_ms: u64,
-    pub over_count: u32,
-    pub over: Vec<RunFigures>,
-    pub slowest: Vec<RunFigures>,
-    pub recent: Vec<RunFigures>,
-}
-
-/// One check's figures over a repo's runs.
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CheckFigures {
-    pub name: String,
-    pub kind: String,
-    pub ran: u32,
-    pub skipped: u32,
-    pub median_ms: u64,
-    pub slowest_ms: u64,
-    /// Its latest runs against the ones before; None until enough ran.
-    pub trend: Option<Trend>,
-}
-
-/// The dashboard's hooks for one repo of a project: its figures and latest
-/// runs since <since>, or `error` when the database can't be read.
-fn repo_hooks(repo: &str, path: &Path, since: i64) -> RepoHooks {
-    match stats(path, since, repo) {
-        Ok(None) => RepoHooks::Empty {
-            repo: repo.to_string(),
-            runs: 0,
-        },
-        Ok(Some(stats)) => RepoHooks::Figures(Box::new(RepoFigures {
-            repo: repo.to_string(),
-            runs: stats.runs,
-            median_ms: stats.median_ms,
-            slowest_ms: stats.slowest_ms,
-            checks: stats
-                .checks
-                .iter()
-                .map(|c| CheckFigures {
-                    name: c.name.clone(),
-                    kind: c.kind.word().to_string(),
-                    ran: c.ran,
-                    skipped: c.skipped,
-                    median_ms: c.median_ms,
-                    slowest_ms: c.slowest_ms,
-                    trend: c.trend,
-                })
-                .collect(),
-            trend_runs: TREND_RUNS,
-            limit_ms: LIMIT_MS,
-            over_count: stats.over_count,
-            over: stats.over.iter().map(run_figures).collect(),
-            slowest: stats.slowest.iter().map(run_figures).collect(),
-            recent: stats.recent.iter().map(run_figures).collect(),
-        })),
-        Err(error) => RepoHooks::Failed {
-            repo: repo.to_string(),
-            error: error.text(),
-        },
-    }
-}
 
 /// What the dashboard's page reads of the hook runs, as the `hooks` event and
 /// `/api/hooks` carry it: each project with a store, or why the stores'
@@ -1091,27 +950,12 @@ pub enum Hooks {
     Failed { error: String },
 }
 
-/// One project's hook runs, or why its database can't be read.
+/// One project's app build figures, or why they can't be read.
 #[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct HookProject {
     pub project: String,
-    #[serde(flatten)]
-    pub read: HookRead,
-}
-
-/// What a project's database gave: each repo with runs in it, apart, with the
-/// app builds' and waits' figures, or `error`.
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(untagged, deny_unknown_fields)]
-pub enum HookRead {
-    Read {
-        repos: Vec<RepoHooks>,
-        app_builds: crate::app_timing::AppBuilds,
-        waits: crate::waits::Waits,
-    },
-    Failed {
-        error: String,
-    },
+    pub app_builds: crate::app_timing::AppBuilds,
 }
 
 /// The repos of each of <stores> with the databases that record their app
@@ -1153,43 +997,27 @@ fn app_build_databases(stores: &[Store]) -> Vec<std::result::Result<Vec<RepoData
         .collect()
 }
 
-/// The dashboard's hooks for one project as of <now>; its app builds' figures
-/// read <app_builds> (`app_build_databases`).
+/// The dashboard's figures for one project as of <now>; its app builds'
+/// figures read <app_builds> (`app_build_databases`).
 fn project_json(
     project: &str,
-    path: &Path,
     app_builds: std::result::Result<Vec<RepoDatabases>, String>,
     now: i64,
 ) -> HookProject {
-    let since = now - DASHBOARD_WINDOW_SECONDS;
-    let read = match repos(path) {
-        Ok(repos) => HookRead::Read {
-            repos: repos
-                .iter()
-                .map(|repo| repo_hooks(repo, path, since))
-                .collect(),
-            app_builds: match app_builds {
-                Ok(repos) => crate::app_timing::dashboard_figures(&repos, now),
-                Err(error) => crate::app_timing::AppBuilds::Failed { error },
-            },
-            waits: crate::waits::dashboard_figures(path, now),
-        },
-        Err(error) => HookRead::Failed {
-            error: error.text(),
-        },
-    };
     HookProject {
         project: project.to_string(),
-        read,
+        app_builds: match app_builds {
+            Ok(repos) => crate::app_timing::dashboard_figures(&repos, now),
+            Err(error) => crate::app_timing::AppBuilds::Failed { error },
+        },
     }
 }
 
 /// What tells whether the records `dashboard_json_at` reads changed: in each
-/// store, by project, the last row of each table whose runs it counts (the
-/// hook runs, the app builds' runs and the cargo runs; each run's other rows
-/// come in the same write). Those tables only ever take new rows. Err when
+/// store, by project, the last row of the app builds' runs (each run's other
+/// rows come in the same write). That table only ever takes new rows. Err when
 /// the stores cannot be listed or a database cannot be read.
-pub type DashboardMark = std::result::Result<Vec<(String, [Option<i64>; 3])>, String>;
+pub type DashboardMark = std::result::Result<Vec<(String, Option<i64>)>, String>;
 
 /// The `DashboardMark` of the stores now.
 pub fn dashboard_mark(places: &crate::places::Places) -> DashboardMark {
@@ -1199,40 +1027,29 @@ pub fn dashboard_mark(places: &crate::places::Places) -> DashboardMark {
         .map(|store| {
             let path = store.database();
             let last = match open_for_reading(&path).map_err(|error| error.text())? {
-                None => [None; 3],
-                Some(conn) => {
-                    let mut last = [None; 3];
-                    for (at, table) in ["hook_runs", "app_build_runs", "builds_cargo_runs"]
-                        .into_iter()
-                        .enumerate()
-                    {
-                        last[at] = conn
-                            .query_row(&format!("SELECT MAX(rowid) FROM {table}"), [], |row| {
-                                row.get(0)
-                            })
-                            .map_err(|error| format!("reading {}: {error}", path.display()))?;
-                    }
-                    last
-                }
+                None => None,
+                Some(conn) => conn
+                    .query_row("SELECT MAX(rowid) FROM app_build_runs", [], |row| {
+                        row.get(0)
+                    })
+                    .map_err(|error| format!("reading {}: {error}", path.display()))?,
             };
             Ok((store.project.clone(), last))
         })
         .collect()
 }
 
-/// The dashboard's hooks for every project with a store, as JSON: `{"projects":
-/// [...]}`, or `{"error"}` when the stores' folder can't be listed, as of <now>
-/// (seconds since 1970): only runs that started in the 12 hours before it
-/// count.
+/// The dashboard's app build figures for every project with a store, as JSON:
+/// `{"projects": [...]}`, or `{"error"}` when the stores' folder can't be
+/// listed, as of <now> (seconds since 1970): only runs that started in the 12
+/// hours before it count.
 pub fn dashboard_json_at(places: &crate::places::Places, now: i64) -> String {
     let hooks = match crate::lists::store::stores(places) {
         Ok(stores) => Hooks::Read {
             projects: stores
                 .iter()
                 .zip(app_build_databases(&stores))
-                .map(|(store, app_builds)| {
-                    project_json(&store.project, &store.database(), app_builds, now)
-                })
+                .map(|(store, app_builds)| project_json(&store.project, app_builds, now))
                 .collect(),
         },
         Err(error) => Hooks::Failed {

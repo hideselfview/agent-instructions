@@ -328,58 +328,19 @@ fn a_board_names_the_sf_mono_files_and_the_daemon_serves_them_and_only_them() {
     }
 }
 
-/// Project `demo` with three hook runs in a repo of its own: two over the limit and one under it.
-fn hook_store(_scratch: &Scratch, places: &crate::places::Places) {
-    use crate::checks::Kind;
-    use crate::hook_stats::{CheckRecord, DATABASE, Outcome, Run, record};
-    let store = crate::lists::fixtures::make_store(places, &["demo"]);
-    let run = |at: i64, total_ms: u64, clippy_ms: u64| Run {
-        at,
-        repo: "demo".into(),
-        worktree: "/d/demo".into(),
-        branch: Some("main".into()),
-        base: None,
-        passed: true,
-        plan_ms: 1,
-        total_ms,
-        files: vec![],
-        checks: vec![CheckRecord {
-            name: "clippy".into(),
-            kind: Kind::Check,
-            outcome: Outcome::Ran {
-                result: crate::step_failure::RunResult::Passed,
-                handed: (1, 4),
-                ms: Some(clippy_ms),
-                started: None,
-                cargo: None,
-            },
-        }],
-    };
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs() as i64;
-    // The first ran yesterday, which the panels leave out.
-    for r in [
-        run(now - 30 * 3600, 80_000, 70_000),
-        run(now - 2 * 3600, 90_000, 85_000),
-        run(now - 3600, 20_000, 10_000),
-    ] {
-        record(&store.dir.join(DATABASE), &r).unwrap();
-    }
+/// Project `demo`, with a store and no app builds.
+fn demo_store(places: &crate::places::Places) {
+    crate::lists::fixtures::make_store(places, &["demo"]);
 }
 
 #[test]
-fn the_daemon_serves_the_hook_runs_with_their_over_limit_runs() {
-    let s = server_with("http-hooks", |scratch, places| hook_store(scratch, places));
+fn the_daemon_serves_each_projects_app_build_figures() {
+    let s = server_with("http-hooks", |_, places| demo_store(places));
     let (status, kind, body) = s.get("/api/hooks");
     assert_eq!((status, kind.as_str()), (200, "application/json"));
     let hooks: serde_json::Value = serde_json::from_str(&body).unwrap();
-    let repo = &hooks["projects"][0]["repos"][0];
-    // Of the two runs in the last 12 hours, one took over the limit.
-    assert_eq!(repo["runs"], 2);
-    assert_eq!(repo["over_count"], 1);
-    assert_eq!(repo["over"][0]["total_ms"], 90_000);
+    assert_eq!(hooks["projects"][0]["project"], "demo");
+    assert!(hooks["projects"][0]["app_builds"].is_object(), "{hooks}");
     assert_eq!(s.get("/api/hooks/impact?project=demo").0, 404);
 }
 
@@ -624,9 +585,7 @@ fn next_event(reader: &mut BufReader<TcpStream>, name: &str) -> String {
 
 #[test]
 fn the_dashboard_stream_sends_lists_and_hooks_when_the_volume_is_gone() {
-    let s = server_with("http-stream-without-volume", |scratch, places| {
-        hook_store(scratch, places)
-    });
+    let s = server_with("http-stream-without-volume", |_, places| demo_store(places));
     std::fs::rename(&s.model.places.root, s.scratch.dir.join("other-volume")).unwrap();
 
     let host = format!("127.0.0.1:{}", s.port);
@@ -641,7 +600,7 @@ fn the_dashboard_stream_sends_lists_and_hooks_when_the_volume_is_gone() {
     let lists: serde_json::Value = serde_json::from_str(&next_event(&mut events, "lists")).unwrap();
     assert_eq!(lists["projects"][0]["project"], "demo");
     let hooks: serde_json::Value = serde_json::from_str(&next_event(&mut events, "hooks")).unwrap();
-    assert_eq!(hooks["projects"][0]["repos"][0]["runs"], 2);
+    assert_eq!(hooks["projects"][0]["project"], "demo");
 }
 
 #[test]

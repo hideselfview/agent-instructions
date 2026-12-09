@@ -325,10 +325,11 @@ fn the_feeds_own_reads_change_no_database_and_a_write_does() {
     );
 }
 
-/// A write to a store that records no run leaves the mark of the hook runs'
+/// A write to a store that records no app build run leaves the mark of the
 /// figures as it was, so the feed builds them again only for a new run.
 #[test]
-fn a_write_that_records_no_run_leaves_the_figures_mark() {
+fn a_write_that_records_no_app_build_run_leaves_the_figures_mark() {
+    use crate::app_timing::{RunRecord, record};
     let scratch = Scratch::new("daemon-hooks-mark");
     let places = scratch.places();
     let store = make_store(&places, &["bae"]);
@@ -336,74 +337,27 @@ fn a_write_that_records_no_run_leaves_the_figures_mark() {
     assert!(before.is_ok(), "{before:?}");
     store.write(&stamp(NOON), "touch", |_| Ok(())).unwrap();
     assert_eq!(crate::hook_stats::dashboard_mark(&places), before);
-    crate::hook_stats::record(
-        &store.dir.join(crate::hook_stats::DATABASE),
-        &crate::hook_stats::Run {
-            at: NOON,
-            repo: "demo".into(),
-            worktree: "/d/demo".into(),
-            branch: None,
+    record(
+        &store.dir.join(crate::db::DATABASE),
+        &RunRecord {
+            purpose: crate::app_build_purpose::Purpose::Check,
+            started_at: NOON,
+            repo: "bae".into(),
+            lane: crate::lane::Lane::MAC,
+            checkout: "side-4".into(),
+            built_ref: "branch".into(),
+            requested_commit: None,
+            built_commit: None,
+            who: None,
+            wait_ms: 1,
+            outcome: crate::run_end::RunEnd::Passed,
+            load: None,
             base: None,
-            passed: true,
-            plan_ms: 1,
-            total_ms: 5,
-            files: vec![],
-            checks: vec![],
+            steps: vec![],
         },
     )
     .unwrap();
     assert_ne!(crate::hook_stats::dashboard_mark(&places), before);
-}
-
-#[test]
-fn a_recorded_hook_run_reaches_the_feeds_hooks_json_and_moves_no_version() {
-    use crate::hook_stats::{CheckRecord, DATABASE, Outcome, Run, record};
-    let scratch = Scratch::new("daemon-hooks");
-    let places = scratch.places();
-    let store = make_store(&places, &["bae", "coven"]);
-    // The window ends an hour after the run below, whatever the date is.
-    let feed = Feed::start_with_clock(places, Box::new(|| NOON + 3600));
-    let (version, _) = feed.current();
-    let before = feed.hooks();
-    assert!(before.contains("\"repos\":[]"), "{before}");
-    let (sent, moved) = mpsc::channel();
-    feed.listen(Box::new(move |_| {
-        let _ = sent.send(());
-    }));
-
-    let run = Run {
-        at: NOON,
-        repo: "demo".into(),
-        worktree: "/d/demo".into(),
-        branch: Some("main".into()),
-        base: None,
-        passed: true,
-        plan_ms: 1,
-        total_ms: 5,
-        files: vec![],
-        checks: vec![CheckRecord {
-            name: "fmt".into(),
-            kind: crate::checks::Kind::Check,
-            outcome: Outcome::Ran {
-                result: crate::step_failure::RunResult::Passed,
-                handed: (0, 0),
-                ms: Some(3),
-                started: None,
-                cargo: None,
-            },
-        }],
-    };
-    record(&store.dir.join(DATABASE), &run).unwrap();
-    moved
-        .recv_timeout(HANG_GUARD)
-        .expect("the run reached the feed");
-    let after = feed.hooks();
-    assert!(!std::sync::Arc::ptr_eq(&before, &after));
-    assert!(
-        after.contains("\"runs\":1") && after.contains("\"fmt\""),
-        "{after}"
-    );
-    assert_eq!(feed.current().0, version);
 }
 
 #[test]

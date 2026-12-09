@@ -332,50 +332,6 @@ fn a_day_starts_at_local_midnight_and_a_bad_day_is_none() {
     assert_eq!(crate::text::local_start_of("yesterday"), None);
 }
 
-#[test]
-fn the_dashboard_json_has_each_project_with_its_figures_and_the_latest_runs_first() {
-    let scratch = Scratch::new("hook-json");
-    let places = scratch.places();
-    let store = crate::lists::fixtures::make_store(&places, &["bae", "coven"]);
-    let json: serde_json::Value = serde_json::from_str(&dashboard_json_at(&places, 100)).unwrap();
-    assert_eq!(json["projects"][0]["repos"], serde_json::json!([]));
-    for at in 1..=25 {
-        record(
-            &store.dir.join(DATABASE),
-            &run(at, at as u64 * 10, true, vec![ran("fmt", true, 5)]),
-        )
-        .unwrap();
-    }
-    let json: serde_json::Value = serde_json::from_str(&dashboard_json_at(&places, 100)).unwrap();
-    let project = &json["projects"][0]["repos"][0];
-    assert_eq!(
-        (
-            json["projects"][0]["project"].as_str(),
-            project["repo"].as_str(),
-            project["runs"].as_u64()
-        ),
-        (Some("demo"), Some("bae"), Some(25))
-    );
-    let recent = project["recent"].as_array().unwrap();
-    assert_eq!(
-        (
-            recent.len(),
-            recent[0]["at"].as_i64(),
-            recent[19]["at"].as_i64()
-        ),
-        (RECENT_RUNS, Some(25), Some(6))
-    );
-    assert_eq!(recent[0]["kinds"], serde_json::json!({"rs": 2}));
-    assert_eq!(project["checks"][0]["name"], "fmt");
-    std::fs::write(
-        store.dir.join(DATABASE),
-        "not a database, and long enough to have a header of sorts",
-    )
-    .unwrap();
-    let json: serde_json::Value = serde_json::from_str(&dashboard_json_at(&places, 100)).unwrap();
-    assert!(json["projects"][0]["error"].is_string(), "{json}");
-}
-
 fn check_set(names: &[(&str, u64)]) -> Vec<CheckRecord> {
     names
         .iter()
@@ -486,27 +442,7 @@ fn a_check_gets_a_trend_of_its_latest_runs_against_the_ones_before() {
 }
 
 #[test]
-fn the_dashboard_json_carries_the_flags_and_the_trend() {
-    let scratch = Scratch::new("hook-json-flags");
-    let places = scratch.places();
-    let store = crate::lists::fixtures::make_store(&places, &["demo"]);
-    record(
-        &store.dir.join(DATABASE),
-        &run(1, 99_000, true, check_set(&[("clippy", 90_000)])),
-    )
-    .unwrap();
-    let json: serde_json::Value = serde_json::from_str(&dashboard_json_at(&places, 100)).unwrap();
-    let project = &json["projects"][0]["repos"][0];
-    assert_eq!(project["limit_ms"], 45_000);
-    assert_eq!(project["over_count"], 1);
-    assert_eq!(project["over"][0]["total_ms"], 99_000);
-    assert_eq!(project["over"][0]["worktree"], "/d/bae");
-    assert_eq!(project["over"][0]["checks"][0]["crates"], 0);
-    assert!(project["checks"][0]["trend"].is_null());
-}
-
-#[test]
-fn each_repos_runs_are_kept_apart_in_the_figures_and_the_dashboard() {
+fn each_repos_runs_are_kept_apart_in_the_figures() {
     let scratch = Scratch::new("hook-repos");
     let places = scratch.places();
     let store = crate::lists::fixtures::make_store(&places, &["demo"]);
@@ -533,19 +469,6 @@ fn each_repos_runs_are_kept_apart_in_the_figures_and_the_dashboard() {
     );
     let other = stats(&path, 0, "agent-instructions").unwrap().unwrap();
     assert_eq!((other.runs, other.over_limit.len()), (1, 1));
-    let json: serde_json::Value = serde_json::from_str(&dashboard_json_at(&places, 100)).unwrap();
-    let panels = json["projects"][0]["repos"].as_array().unwrap();
-    let names: Vec<&str> = panels.iter().map(|p| p["repo"].as_str().unwrap()).collect();
-    assert_eq!(names, ["agent-instructions", "bae"]);
-    assert_eq!(panels[1]["runs"], 2);
-    assert_eq!(panels[0]["over"].as_array().unwrap().len(), 1);
-    assert_eq!(
-        (
-            panels[0]["over_count"].as_u64(),
-            panels[1]["over_count"].as_u64()
-        ),
-        (Some(1), Some(0))
-    );
 }
 
 #[test]
@@ -684,35 +607,6 @@ fn a_failed_checks_time_is_not_stored_and_a_passed_checks_time_is() {
             ("detekt".to_string(), None)
         ]
     );
-}
-
-#[test]
-fn the_dashboard_counts_only_runs_of_the_last_12_hours() {
-    let scratch = Scratch::new("hook-json-window");
-    let places = scratch.places();
-    let store = crate::lists::fixtures::make_store(&places, &["demo"]);
-    let now = 10_000_000;
-    let hours = |n: i64| now - n * 3600;
-    // Yesterday's runs: one slow, one fast. Today's: one fast.
-    for (at, total) in [(hours(30), 99_000), (hours(13), 5_000), (hours(2), 7_000)] {
-        record(
-            &store.dir.join(DATABASE),
-            &run(at, total, true, check_set(&[("clippy", total)])),
-        )
-        .unwrap();
-    }
-    let json: serde_json::Value = serde_json::from_str(&dashboard_json_at(&places, now)).unwrap();
-    let repo = &json["projects"][0]["repos"][0];
-    assert_eq!(repo["runs"], 1);
-    assert_eq!(repo["over_count"], 0);
-    assert_eq!(repo["median_ms"], 7_000);
-    assert_eq!(repo["slowest_ms"], 7_000);
-    assert_eq!(repo["recent"].as_array().unwrap().len(), 1);
-    assert_eq!(repo["checks"][0]["ran"], 1);
-    // Twelve hours later, today's run is yesterday's too.
-    let later: serde_json::Value =
-        serde_json::from_str(&dashboard_json_at(&places, now + 11 * 3600)).unwrap();
-    assert_eq!(later["projects"][0]["repos"][0]["runs"], 0);
 }
 
 /// A check comes back with this Mac's load when it started, or with the host

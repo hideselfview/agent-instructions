@@ -18,6 +18,9 @@ pub struct HostPage {
     /// The 1, 5 and 15-minute load averages; None when the host did not
     /// answer.
     pub load: Option<[f64; 3]>,
+    /// The kibibytes free on the host's disk, which its probe reports; None
+    /// when the host did not answer.
+    pub free_kib: Option<u64>,
     /// (seconds since 1970, 1-minute load) for the last ten minutes. The
     /// daemon fills it as it asks; `read` leaves it empty.
     pub history: Vec<(i64, f64)>,
@@ -38,6 +41,7 @@ pub fn read(places: &Places, ssh: &Ssh) -> Result<Vec<HostPage>> {
         .into_iter()
         .map(|(host, probe)| HostPage {
             load: probe.as_ref().ok().map(|probe| probe.load),
+            free_kib: probe.as_ref().ok().map(|probe| probe.free_kib),
             history: Vec::new(),
             unreachable: probe.as_ref().err().cloned(),
             refuses: probe

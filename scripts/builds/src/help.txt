@@ -1780,8 +1780,9 @@ STATUS, HEALTH AND THE DASHBOARD
       coordinators the new lines of the health report every 5 minutes (`health
       --to-coordinators`) and shows why a run failed, adds a queue item when a new stable Rust release
       is newer than a project's pin, and keeps every checkout's state
-      current. The page shows each host's load and
-      free space and each repo's hook times; a Needs attention box (work with
+      current. The page shows each host's name and
+      cores, load, compile cache hit rate over the last hour and free space,
+      and each lane's wait times; a Needs attention box (work with
       commits waiting to land and no claim, and each held or kept worktree);
       each repo's app build lanes with their queues and Build buttons and its
       worktree cards; and the lists: Waiting on you (the stack, in the order
@@ -1870,8 +1871,8 @@ file it matches hands {crates} every crate, for that line alone.
 WAITS
 
 builds records how long agents wait on four kinds of work: the commit hook,
-test runs, the app build queue and app build steps. `builds waits` prints, and
-the dashboard's "waited today" figure opens, the time of each kind per day and
+test runs, the app build queue and app build steps. `builds waits` prints the
+time of each kind per day and
 per band of load per core (under 1, 1 to 2, 2 to 4, and 4 and over), with each
 row's count, median and total, so a person sees which kind of work agents wait
 on longest and how load changes it.

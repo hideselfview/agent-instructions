@@ -42,17 +42,24 @@ h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
 .fig.hook.empty { cursor: default; }
 .fig.hook.empty:hover { border-color: var(--line); }
 .fig svg .b-ok { fill: var(--muted-2); opacity: .55; }
-.fig svg .b-over { fill: var(--warn); }
-.fig svg .limit { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 2 2; }
 .fig .spark { fill: none; stroke: var(--accent); stroke-width: 1.5; }
 .fig .cores { stroke: var(--muted-2); stroke-width: 1; stroke-dasharray: 2 2; }
 .fig.hook svg:not(.glyph) { width: 72px; height: 24px; }
-.fig.hook .h svg.glyph { width: 12px; height: 12px; vertical-align: -1px; }
 .fig .row svg[aria-label] { width: 64px; }
 .fig.line { flex-direction: row; align-items: center; padding: 6px 12px; }
 .fig.line .row { align-items: center; gap: 8px; }
 .fig.line .v { font-size: 16px; }
 .fig.line .h { white-space: nowrap; }
+.fig .v.bad { color: var(--bad); }
+/* A host's figure: its name over its core count, then its load, cache hit rate and free space with room between them; the hosts stack in a column. */
+.hosts { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.fig.roomy { padding: 8px 18px; }
+.fig.roomy .row { gap: 22px; }
+.fig.roomy .row svg[aria-label] { width: 120px; }
+.fig .hl { display: flex; flex-direction: column; line-height: 1.15; }
+.fig .hl small { color: var(--muted-2); font-size: 9.5px; }
+.fig .hl small.bad { color: var(--bad); font-weight: 600; }
+.fig .pair { display: inline-flex; align-items: baseline; gap: 6px; }
 /* The Needs attention box: leftover work (each with its commits and age) and
    parked work (each with what it waits on), one compact row each. */
 .attn { display: flex; flex-direction: column; gap: 12px; background: var(--you-bg); border-radius: 10px; padding: 12px 14px 14px; }
@@ -68,32 +75,21 @@ h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
 .attn-name { font-size: 14px; color: var(--text); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .attn-row .k { font-size: 13px; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* A repo's commit hook details, under the figures. */
+/* The panels that open from a lane's wait figure, under the figures. */
 .hook-open { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
 .hook-open[hidden] { display: none; }
 .ho-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 .ho-head > span { color: var(--muted); }
 .ho-close { margin-left: auto; background: transparent; border: 0; color: var(--muted); font-size: 18px; line-height: 1; cursor: pointer; }
 .ho-close:hover { color: var(--text); }
-.ho-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); gap: 12px 24px; }
 .hook-open h3 { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: var(--muted-2); }
 .hook-open table { border-collapse: collapse; width: 100%; font-size: 12px; }
 .hook-open th { text-align: left; font-weight: 600; color: var(--muted); padding: 3px 10px 3px 0; }
 .hook-open td { padding: 3px 10px 3px 0; border-top: 1px solid var(--line-soft); }
 .hook-open .n { text-align: right; font-variant-numeric: tabular-nums; }
 .hook-open .ok { color: var(--working); } .hook-open .warn { color: var(--warn); } .hook-open .bad { color: var(--bad); }
-.ho-more { font-size: 12px; color: var(--muted); padding-top: 4px; cursor: pointer; background: transparent; border: 0; text-align: left; font-family: var(--font-sans); }
-.ho-more:hover { color: var(--text); }
-.oruns { display: flex; flex-direction: column; }
-.orun { border-top: 1px solid var(--line-soft); }
-.orun summary { padding: 4px 0; font-size: 12px; display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; cursor: pointer; list-style: none; }
-.orun summary::-webkit-details-marker { display: none; }
-.orun .t { font: 500 12px var(--font-mono); color: var(--warn); min-width: 48px; }
-.orun .when, .orun .slow { color: var(--muted); }
-.orun .slow { flex-basis: 100%; padding-left: 58px; }
-.orun .checks { padding: 2px 0 6px 58px; font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 1px; }
 
-/* The app builds' times, under the hook figures' details. */
+/* The app builds' times, under the figures. */
 .app-timing .at-repo { display: flex; flex-direction: column; gap: 8px; }
 .app-timing .at-repo + .at-repo { border-top: 1px solid var(--line); padding-top: 10px; }
 .app-timing .lane-col { color: var(--muted); }

@@ -51,17 +51,24 @@ h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
 .fig.hook.empty { cursor: default; }
 .fig.hook.empty:hover { border-color: var(--line); }
 .fig svg .b-ok, .lane-head .b-ok { fill: var(--muted-2); opacity: .55; }
-.fig svg .b-over { fill: var(--warn); }
-.fig svg .limit { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 2 2; }
 .fig .spark { fill: none; stroke: var(--accent); stroke-width: 1.5; }
 .fig .cores { stroke: var(--muted-2); stroke-width: 1; stroke-dasharray: 2 2; }
 .fig.hook svg:not(.glyph) { width: 72px; height: 24px; }
-.fig.hook .h svg.glyph { width: 12px; height: 12px; vertical-align: -1px; }
 .fig .row svg[aria-label] { width: 64px; }
 .fig.line { flex-direction: row; align-items: center; padding: 6px 12px; }
 .fig.line .row { align-items: center; gap: 8px; }
 .fig.line .v { font-size: 16px; }
 .fig.line .h { white-space: nowrap; }
+.fig .v.bad { color: var(--bad); }
+/* A host's figure: its name over its core count, then its load, cache hit rate and free space with room between them; the hosts stack in a column. */
+.hosts { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.fig.roomy { padding: 8px 18px; }
+.fig.roomy .row { gap: 22px; }
+.fig.roomy .row svg[aria-label] { width: 120px; }
+.fig .hl { display: flex; flex-direction: column; line-height: 1.15; }
+.fig .hl small { color: var(--muted-2); font-size: 9.5px; }
+.fig .hl small.bad { color: var(--bad); font-weight: 600; }
+.fig .pair { display: inline-flex; align-items: baseline; gap: 6px; }
 .attn { display: flex; flex-direction: column; gap: 12px; background: var(--you-bg); border-radius: 10px; padding: 12px 14px 14px; }
 .attn > h2 { margin: 0; font-size: 16px; font-weight: 700; }
 .attn-list { display: flex; flex-direction: column; gap: 6px; }
@@ -75,31 +82,19 @@ h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
 .attn-name { font-size: 14px; color: var(--text); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .attn-row .k { font-size: 13px; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* A repo's commit hook details, under the figures. */
+/* The panels that open from a lane's wait figure, under the figures. */
 .hook-open { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
 .hook-open[hidden] { display: none; }
 .ho-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 .ho-head > span { color: var(--muted); }
 .ho-close { margin-left: auto; background: transparent; border: 0; color: var(--muted); font-size: 18px; line-height: 1; cursor: pointer; }
 .ho-close:hover { color: var(--text); }
-.ho-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); gap: 12px 24px; }
 .hook-open h3 { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: var(--muted-2); }
 .hook-open table { border-collapse: collapse; width: 100%; font-size: 12px; }
 .hook-open th { text-align: left; font-weight: 600; color: var(--muted); padding: 3px 10px 3px 0; }
 .hook-open td { padding: 3px 10px 3px 0; border-top: 1px solid var(--line-soft); }
 .hook-open .n { text-align: right; font-variant-numeric: tabular-nums; }
-.hook-open .wt-band td { color: var(--muted-2); }
 .hook-open .ok { color: var(--working); } .hook-open .warn { color: var(--warn); } .hook-open .bad { color: var(--bad); }
-.ho-more { font-size: 12px; color: var(--muted); padding-top: 4px; cursor: pointer; background: transparent; border: 0; text-align: left; font-family: var(--sans); }
-.ho-more:hover { color: var(--text); }
-.oruns { display: flex; flex-direction: column; }
-.orun { border-top: 1px solid var(--line-soft); }
-.orun summary { padding: 4px 0; font-size: 12px; display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; cursor: pointer; list-style: none; }
-.orun summary::-webkit-details-marker { display: none; }
-.orun .t { font: 500 12px var(--mono); color: var(--warn); min-width: 48px; }
-.orun .when, .orun .slow { color: var(--muted); }
-.orun .slow { flex-basis: 100%; padding-left: 58px; }
-.orun .checks { padding: 2px 0 6px 58px; font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 1px; }
 
 .lanes { align-items: start; }
 /* A lane's checkouts, each with what builds there, and the queue they share. */
@@ -357,9 +352,7 @@ a.l-ref:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; b
     <button class="side-toggle show" id="lists-show" type="button" title="Show the Lists panel"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M10 2.75v10.5"/></svg><span>Lists</span></button>
   </div>
   <div class="conn" id="conn" hidden>Lost the connection to the daemon. This page reconnects by itself.</div>
-  <section class="hook-open" id="hook-open" hidden></section>
   <section class="hook-open wait-open" id="wait-open" hidden></section>
-  <section class="hook-open" id="waits-open" hidden></section>
 </header>
 <section id="findings" class="attn"></section>
 <div id="errors"></div>
@@ -398,16 +391,13 @@ const ORDER = ["waiting-on-you", "waits-unread", "ready-to-land", "in-review", "
 const LISTS_HIDDEN_KEY = "builds-dashboard-lists-hidden";
 let state = null, streamError = "", connectionDown = false;
 let hooks = null, hooksError = "";
-let openHook = null;           // the repo whose commit hook details are open
 let openWait = null;           // "repo lane" of the lane whose app build times are open
-let openWaits = false;         // whether the time agents waited, by kind, is open
 const showFree = new Set();    // repos whose free worktrees are open
 const openQueue = new Set();   // "repo lane" of each lane whose queue is open
 let openMenu = null;           // "repo lane" of the lane whose ⋯ menu is open
 let laneModal = null;          // the modal a lane's menu opened: {kind: "stats" | "build" | "logs", repo, lane}
 const dismissedRuns = new Map(); // "repo lane" -> the run whose result the person dismissed
-const openRuns = new Set();    // hook runs opened to their checks
-const moreOf = new Set();      // which "N more" lines of the hook details are open
+const moreOf = new Set();      // which "N more" lines of a lane's times are open
 
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
@@ -966,24 +956,22 @@ function freeTile(repo, n, open) {
     onclick: () => { if (!showFree.delete(repo.name)) showFree.add(repo.name); render(); }},
     open ? "Hide " + n + " free " + word : "+" + n + " free " + word);
 }
-// Each repo's group: a heading row (the repo's name, and its commit hook
-// figure at the right), its app build lanes, its worktree cards, then one tile
-// that opens its free worktrees. A repo with no app lane and no claimed,
-// unlanded or changed worktree has no cards; it still has its heading row
-// while it has hook runs in the last 12 hours. A repo with neither has no
-// group. The builds repo (agent-instructions) is the last group.
+// Each repo's group: a heading row (the repo's name), its app build lanes, its
+// worktree cards, then one tile that opens its free worktrees. A repo with no
+// app lane and no claimed, unlanded or changed worktree has no group. The
+// builds repo (agent-instructions) is the last group.
 function reposView(root) {
   const last = r => r.name === "agent-instructions" ? 1 : 0;
   const shown = [...state.repos].sort((a, b) => last(a) - last(b)).map(repo => {
     const {sides} = split(repo);
     const quiet = c => c.state === "free" && !(c.git && c.git.uncommitted);
     return {repo, busy: sides.filter(c => !quiet(c)), free: sides.filter(quiet)};
-  }).filter(g => g.busy.length > 0 || g.repo.app_builds.length > 0 || hasHookRuns(g.repo.name));
+  }).filter(g => g.busy.length > 0 || g.repo.app_builds.length > 0);
   const groups = shown.map(({repo, busy, free}) => {
     const group = slot(root, "repo:" + repo.name, () => h("section", {class: "group"},
       h("div", {class: "group-head"}, h("h2", {})), h("div", {class: "lanes"}), h("div", {class: "wts"})));
     const head = group.querySelector(".group-head");
-    head.replaceChildren(h("h2", {}, repoDisplayName(repo.name)), hookFigure(repo.name));
+    head.replaceChildren(h("h2", {}, repoDisplayName(repo.name)));
     const hasCards = busy.length > 0 || repo.app_builds.length > 0;
     const open = hasCards && showFree.has(repo.name) && free.length > 0;
     const lanes = group.querySelector(".lanes");
@@ -1000,6 +988,10 @@ function reposView(root) {
   patch(root, groups.map(g => ({key: g.dataset.key, data: null, make: () => g})));
 }
 
+// A repo's name as the page shows it anywhere: agent-instructions is where
+// builds lives, so the page says builds.
+function repoDisplayName(name) { return name === "agent-instructions" ? "builds" : name; }
+
 // ---- The figures
 const SVG = "http://www.w3.org/2000/svg";
 function svg(tag, attrs) {
@@ -1007,174 +999,66 @@ function svg(tag, attrs) {
   for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
   return el;
 }
-function secs(ms) { return (ms / 1000).toFixed(1) + "s"; }
-function limitText(ms) { return ms / 1000 + " s"; }
 function figure(cls, title, ...kids) { return h("div", {class: "fig" + (cls ? " " + cls : ""), title}, ...kids); }
 
-// A load card: the three averages, a line of the last ten minutes against the
-// core count (dashed), and the core count, on one line. This Mac's comes from
-// the daemon's own samples (<load>), another host's from its probe (a host of
-// hosts.rs, <name> its name). A host that git fails on says "refuses jobs" in
-// red in place of its core count, and one that did not answer says so in place
-// of the averages, with what went wrong as the title. <label> names the card
-// when more than one is shown.
-function loadFigure(load, label, host) {
-  const title = "Load: 1, 5 and 15-minute averages" + (host ? " on " + host.name : "");
-  const name = label ? [h("span", {class: "h"}, label)] : [];
+// A host's figure: its name with its core count under it, the 1, 5 and
+// 15-minute load averages with a line of the last ten minutes against the core
+// count (dashed), the share of Rust compiles its compile cache answered over
+// the last hour, then the free space of its build volume. This Mac's load
+// comes from the daemon's own samples (<load>) and its free space from <volume>;
+// another host's come from its probe (a host of hosts.rs, <host>). A host that
+// git fails on says "refuses jobs" in red in place of its core count, and one
+// that did not answer says so in place of the averages, with what went wrong as
+// the title. <rates> is the host's row of the state's compile_cache.
+function hostFigure(name, load, host, rates, volume) {
+  const cores = load ? load.cores : host ? host.cores : null;
+  const sub = host && host.refuses
+    ? h("small", {class: "bad", title: "git fails there: " + host.refuses}, "refuses jobs")
+    : cores === null ? null : h("small", {}, cores + " cores");
+  const label = h("span", {class: "h hl", title: "Host " + name}, name, sub);
+  const free = volume
+    ? h("span", {class: "v" + (volume.free_kib < volume.floor_kib ? " bad" : ""),
+        title: "Free space on the build volume; red under its " + wholeSize(volume.floor_kib) + " floor, where builds warn; they stop under " + wholeSize(volume.hard_floor_kib)},
+        wholeSize(volume.free_kib), h("small", {}, "free"))
+    : host && host.free_kib !== null
+      ? h("span", {class: "v", title: "Free space on the disk of " + name + ", as its last probe read it"}, wholeSize(host.free_kib), h("small", {}, "free"))
+      : null;
+  const cache = h("span", {class: "pair", title: "Share of Rust compiles the sccache server answered from its cache over the last hour, on " + name},
+    h("span", {class: "h"}, "cache"), hourShare(rates));
+  let averages;
   if (host && host.load === null) {
-    return figure("bad line", title, h("div", {class: "row"}, ...name, h("span", {class: "v", title: host.unreachable}, "not answering")));
+    averages = [h("span", {class: "v bad", title: host.unreachable}, "not answering")];
+  } else if (!load) {
+    averages = [h("span", {class: "h"}, "reading the load")];
+  } else {
+    const width = 120, height = 28;
+    const points = load.history;
+    const top = Math.max(load.cores * 1.25, ...points.map(p => p[1]), 1);
+    const line = svg("svg", {width: String(width), height: String(height), viewBox: "0 0 " + width + " " + height, role: "img",
+      "aria-label": "load over the last ten minutes"});
+    const y = v => (height - 1 - (height - 2) * v / top).toFixed(1);
+    line.append(svg("line", {class: "cores", x1: "0", x2: String(width), y1: y(load.cores), y2: y(load.cores)}));
+    if (points.length > 1) {
+      const t0 = points[0][0], span = Math.max(1, points[points.length - 1][0] - t0);
+      line.append(svg("polyline", {class: "spark", points: points.map(p => ((p[0] - t0) / span * width).toFixed(1) + "," + y(p[1])).join(" ")}));
+    }
+    averages = [h("span", {class: "v", title: "1, 5 and 15-minute load averages on " + load.cores + " cores"}, load.now.map(n => n.toFixed(1)).join(" ")), line];
   }
-  if (!load) return figure("line", title + ", read while the daemon runs", ...name, h("span", {class: "h"}, "reading the load"));
-  const width = 120, height = 28;
-  const points = load.history;
-  const top = Math.max(load.cores * 1.25, ...points.map(p => p[1]), 1);
-  const line = svg("svg", {width: String(width), height: String(height), viewBox: "0 0 " + width + " " + height, role: "img",
-    "aria-label": "load over the last ten minutes"});
-  const y = v => (height - 1 - (height - 2) * v / top).toFixed(1);
-  line.append(svg("line", {class: "cores", x1: "0", x2: String(width), y1: y(load.cores), y2: y(load.cores)}));
-  if (points.length > 1) {
-    const t0 = points[0][0], span = Math.max(1, points[points.length - 1][0] - t0);
-    line.append(svg("polyline", {class: "spark", points: points.map(p => ((p[0] - t0) / span * width).toFixed(1) + "," + y(p[1])).join(" ")}));
-  }
-  const cores = host && host.refuses
-    ? h("span", {class: "h bad", title: "git fails there: " + host.refuses}, "refuses jobs")
-    : h("span", {class: "h"}, load.cores + " cores");
-  return figure("line", title,
-    h("div", {class: "row"},
-      ...name,
-      h("span", {class: "v", title: "1, 5 and 15-minute load averages on " + load.cores + " cores"}, load.now.map(n => n.toFixed(1)).join(" ")),
-      line,
-      cores));
+  return figure("line roomy", "Load, compile cache hit rate and free space on " + name,
+    h("div", {class: "row"}, label, ...averages, cache, free));
 }
-// Another host's load card from its row in the state.
-function hostLoadFigure(host) {
-  const load = host.load && {now: host.load, cores: host.cores, history: host.history};
-  return loadFigure(load, host.name, host);
-}
-// A host's hit rate of Rust compiles through sccache over the last hour, day
-// and week (<rates> is its row of the state's compile_cache): three shares,
-// each with its count of compiles as the title, and a "~" where the history
-// starts after the window's start. A host with no rate yet says so.
-function cacheFigure(rates, many) {
-  const title = "Share of Rust compiles the sccache server answered from its cache over the last hour, day and week, on " + rates.host;
-  const label = many ? [h("span", {class: "h"}, rates.host)] : [];
-  const shares = rates.windows.map(([name, rate]) => {
-    if (!rate) return h("span", {class: "v", title: name + ": no history yet"}, "–");
-    const all = rate.hits + rate.misses;
-    const partial = rate.since > state.generated_at - {hour: 3600, day: 86400, week: 604800}[name];
-    const text = all === 0 ? "–" : Math.round(rate.hits * 100 / all) + "%";
-    return h("span", {class: "v", title: name + ": " + rate.hits + " of " + all + " Rust compiles answered by the cache" + (partial ? ", counted since " + new Date(rate.since * 1000).toLocaleString() : "")},
-      (partial ? "~" : "") + text, h("small", {}, name));
-  });
-  return figure("line", title, h("div", {class: "row"}, h("span", {class: "h"}, "cache"), ...label, ...shares));
-}
-// Disk: the free space alone, red under the floor where builds warn.
-function diskFigure(v) {
-  const under = v.free_kib < v.floor_kib;
-  return figure((under ? "bad " : "") + "line",
-    "Free space on the build volume; red under its " + wholeSize(v.floor_kib) + " floor, where builds warn; they stop under " + wholeSize(v.hard_floor_kib),
-    h("span", {class: "v"}, wholeSize(v.free_kib), h("small", {}, "free")));
-}
-
-// ---- The commit hook figures, one at the right of each repo's heading
-const BAR_HEIGHT = 36, BAR_SECONDS = 90;   // a bar is full height at 90 s
-function hookOf(name) {
-  if (!hooks || hooks.error) return null;
-  for (const p of hooks.projects) for (const r of p.repos || []) if (r.repo === name) return r;
-  return null;
-}
-// A repo's name as the page shows it anywhere: agent-instructions is where
-// builds lives, so the page says builds.
-function repoDisplayName(name) { return name === "agent-instructions" ? "builds" : name; }
-// The figure's label: a commit glyph (a line through a ring). The section
-// heading beside the figure names the repo.
-function hasHookRuns(name) { const r = hookOf(name); return !!(r && r.runs && !r.error); }
-function hookLabel(name) {
-  const glyph = svg("svg", {class: "glyph", viewBox: "0 0 16 16", width: "12", height: "12", fill: "none", stroke: "currentColor", "stroke-width": "1.5", "aria-hidden": "true"});
-  glyph.append(svg("circle", {cx: "8", cy: "8", r: "3"}), svg("path", {d: "M1 8h4M11 8h4"}));
-  return h("span", {class: "h", title: "Commit hook runs in " + name}, glyph);
-}
-function hookFigure(name) {
-  const r = hookOf(name);
-  const title = hookLabel(name);
-  const limit = r && r.limit_ms ? r.limit_ms : 45000;
-  const chart = svg("svg", {width: "158", height: String(BAR_HEIGHT), viewBox: "0 0 158 " + BAR_HEIGHT, preserveAspectRatio: "none", "aria-hidden": "true"});
-  const y = BAR_HEIGHT - BAR_HEIGHT * Math.min(1, limit / 1000 / BAR_SECONDS);
-  chart.append(svg("line", {class: "limit", x1: "0", x2: "158", y1: String(y), y2: String(y)}));
-  if (!r || !r.runs || r.error) {
-    return h("div", {class: "fig hook line empty", title: "Commit hook runs in " + name + ": no passing run in the last 12 hours, so there is nothing to draw."},
-      h("div", {class: "row"}, title, h("span", {class: "v"}, "–"), chart));
-  }
-  const runs = r.recent.slice().reverse();
-  runs.forEach((run, i) => {
-    const hgt = Math.min(BAR_HEIGHT, Math.max(2, run.total_ms / 1000 / BAR_SECONDS * BAR_HEIGHT));
-    const bar = svg("rect", {class: run.total_ms > limit ? "b-over" : "b-ok",
-      x: String(i * 8), y: (BAR_HEIGHT - hgt).toFixed(1), width: "6", height: hgt.toFixed(1), rx: "1.5"});
-    const tip = svg("title", {});
-    tip.textContent = secs(run.total_ms);
-    bar.append(tip);
-    chart.append(bar);
-  });
-  const open = openHook === name;
-  return h("div", {class: "fig hook line" + (open ? " on" : ""), tabindex: "0", role: "button", "aria-expanded": String(open),
-      title: "Median time, then one bar per run. Commit hook runs in " + name + ", oldest to newest. The dashed line is the " + limitText(limit) + " limit. Click for each run.",
-      onclick: () => { openHook = open ? null : name; openWait = null; render(); },
-      onkeydown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openHook = open ? null : name; openWait = null; render(); } }},
-    h("div", {class: "row"}, title, h("span", {class: "v"}, secs(r.median_ms)), chart));
-}
-
-// A repo's hook details, under the figures: each check, then the runs over the limit.
-const CHECKS_SHOWN = 8, OVER_SHOWN = 5;
-function moreToggle(key, label) {
-  return h("button", {type: "button", class: "ho-more", onclick: () => { if (!moreOf.delete(key)) moreOf.add(key); render(); }}, label);
-}
-function checkRow(c) {
-  let last = h("td", {class: "n"}, "");
-  if (c.trend != null) {
-    const cls = c.trend.recent_ms < c.trend.earlier_ms ? "ok" : c.trend.recent_ms > c.trend.earlier_ms ? "warn" : "";
-    last = h("td", {class: "n"}, h("span", {class: cls}, secs(c.trend.recent_ms)));
-  }
-  return h("tr", {}, h("td", {}, c.name), h("td", {class: "n"}, secs(c.median_ms)), last, h("td", {class: "n"}, secs(c.slowest_ms)));
-}
-function overRun(run, limit) {
-  const key = run.at + " " + run.worktree;
-  const ran = run.checks.filter(c => c.ms != null).sort((a, b) => b.ms - a.ms);
-  const el = h("details", {class: "orun"},
-    h("summary", {}, h("span", {class: "t"}, secs(run.total_ms)), h("span", {}, run.worktree.split("/").pop()),
-      h("span", {class: "mono"}, run.branch || "detached"), h("span", {class: "when"}, when(new Date(run.at * 1000))),
-      h("span", {class: "slow"}, ran.slice(0, 2).map(c => c.name + " " + secs(c.ms)).join(", "))),
-    h("div", {class: "checks"}, run.checks.map(c => h("span", {}, c.name + " " + (c.ms == null ? "skipped" : secs(c.ms)) + (c.place ? " " + c.place : "")))));
-  el.open = openRuns.has(key);
-  el.addEventListener("toggle", () => { if (el.open) openRuns.add(key); else openRuns.delete(key); });
-  return el;
-}
-function hookDetails() {
-  const box = document.getElementById("hook-open");
-  const r = openHook ? hookOf(openHook) : null;
-  if (!r || !r.runs) { box.hidden = true; box.replaceChildren(); return; }
-  const limit = r.limit_ms;
-  const ranChecks = r.checks.filter(c => c.ran > 0);
-  const allChecks = moreOf.has("checks");
-  const checks = allChecks ? ranChecks : ranChecks.slice(0, CHECKS_SHOWN);
-  const hiddenChecks = ranChecks.length - CHECKS_SHOWN;
-  const allOver = moreOf.has("over");
-  const over = allOver ? r.over : r.over.slice(0, OVER_SHOWN);
-  const hiddenOver = r.over_count - OVER_SHOWN;
-  box.hidden = false;
-  box.replaceChildren(
-    h("div", {class: "ho-head"}, h("b", {}, repoDisplayName(openHook) + " commits"),
-      h("span", {}, plural(r.runs, "passing run", "passing runs") + " in the last 12 hours · ",
-        h("span", {class: r.over_count ? "warn" : ""}, r.over_count + " over " + limitText(limit))),
-      h("button", {type: "button", class: "ho-close", title: "Close", "aria-label": "Close", onclick: () => { openHook = null; render(); }}, "×")),
-    h("div", {class: "ho-cols"},
-      h("div", {}, h("h3", {}, "Checks"),
-        h("table", {}, h("tr", {}, h("th", {}, "Check"), h("th", {class: "n"}, "Median"),
-          h("th", {class: "n", title: "Median of the last " + r.trend_runs + " runs; green when faster than before, amber when slower"}, "Last " + r.trend_runs),
-          h("th", {class: "n"}, "Slowest")), checks.map(checkRow)),
-        hiddenChecks > 0 ? moreToggle("checks", allChecks ? "Fewer checks" : hiddenChecks + " more " + (hiddenChecks === 1 ? "check" : "checks")) : null),
-      h("div", {}, h("h3", {}, "Over " + limitText(limit)),
-        over.length ? h("div", {class: "oruns"}, over.map(run => overRun(run, limit))) : h("div", {class: "l-empty"}, "No run went over."),
-        hiddenOver > 0 ? moreToggle("over", allOver ? "Fewer" : hiddenOver + " more") : null)));
+// The hit rate of Rust compiles through sccache over the last hour (<rates> is
+// a host's row of the state's compile_cache), with its count of compiles as the
+// title and a "~" where the history starts after the hour's start. A host with
+// no rate yet says so.
+function hourShare(rates) {
+  const rate = rates && rates.windows.find(([name]) => name === "hour")[1];
+  if (!rate) return h("span", {class: "v", title: "hour: no history yet"}, "–", h("small", {}, "hour"));
+  const all = rate.hits + rate.misses;
+  const partial = rate.since > state.generated_at - 3600;
+  const text = all === 0 ? "–" : Math.round(rate.hits * 100 / all) + "%";
+  return h("span", {class: "v", title: "hour: " + rate.hits + " of " + all + " Rust compiles answered by the cache" + (partial ? ", counted since " + new Date(rate.since * 1000).toLocaleString() : "")},
+    (partial ? "~" : "") + text, h("small", {}, "hour"));
 }
 
 // ---- The app build wait figures: per lane, the median queue wait and a bar
@@ -1249,7 +1133,7 @@ function waitFigure(w, all) {
     chart.append(bar);
   });
   const open = openWait === w.key;
-  const toggle = () => { openWait = open ? null : w.key; openHook = null; render(); };
+  const toggle = () => { openWait = open ? null : w.key; render(); };
   return h("div", {class: "fig hook line wait" + (open ? " on" : ""), tabindex: "0", role: "button", "aria-expanded": String(open),
       title: "Median wait in the " + capital(w.lane) + " lane's queue over the last 12 hours, then one bar per build, oldest to newest. Click for the lane's times.",
       onclick: toggle,
@@ -1296,47 +1180,6 @@ function waitDetails() {
     h("div", {class: "ho-head"}, h("b", {}, capital(w.lane) + " app builds"), h("span", {}, statsSummary(w)),
       h("button", {type: "button", class: "ho-close", title: "Close", "aria-label": "Close", onclick: () => { openWait = null; render(); }}, "×")),
     statsBody(w));
-}
-
-// ---- The time agents waited on each kind of work (waits.rs, in each
-// project's `waits` of the hooks JSON): a figure in the top row with today's
-// total, and a table per project for today and yesterday, per kind, day and
-// band of load per core.
-function waitProjects() {
-  if (!hooks || hooks.error) return [];
-  return hooks.projects.filter(p => p.waits && (p.waits.error || p.waits.rows.length));
-}
-function waitsFigure() {
-  const today = localDay(new Date());
-  const total = waitProjects().flatMap(p => p.waits.rows || [])
-    .filter(r => r.day === today && r.band === "all loads").reduce((sum, r) => sum + r.total_ms, 0);
-  const toggle = () => { openWaits = !openWaits; render(); };
-  return h("div", {class: "fig hook line" + (openWaits ? " on" : ""), tabindex: "0", role: "button", "aria-expanded": String(openWaits),
-      title: "The time agents waited today on commit hooks, test runs, app build queues and app build steps, added up. Click for each kind per day and per load per core.",
-      onclick: toggle,
-      onkeydown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } }},
-    h("div", {class: "row"}, h("span", {class: "h"}, "waited today"), h("span", {class: "v"}, span(total))));
-}
-function waitsRow(r) {
-  const all = r.band === "all loads";
-  return h("tr", {class: all ? "" : "wt-band"}, h("td", {}, all ? r.kind : ""), h("td", {}, all ? r.day : ""), h("td", {}, r.band),
-    h("td", {class: "n"}, String(r.count)), h("td", {class: "n"}, span(r.median_ms)), h("td", {class: "n"}, span(r.total_ms)));
-}
-function waitsDetails() {
-  const box = document.getElementById("waits-open");
-  if (!openWaits) { box.hidden = true; box.replaceChildren(); return; }
-  const projects = waitProjects();
-  box.hidden = false;
-  box.replaceChildren(
-    h("div", {class: "ho-head"}, h("b", {}, "Where agents waited"),
-      h("span", {}, "today and yesterday, per kind of work and per load per core when the work started"),
-      h("button", {type: "button", class: "ho-close", title: "Close", "aria-label": "Close", onclick: () => { openWaits = false; render(); }}, "×")),
-    projects.length ? null : h("div", {class: "l-empty"}, "builds recorded no wait today or yesterday."),
-    ...projects.map(p => h("div", {}, h("h3", {}, p.project),
-      p.waits.error ? h("div", {class: "bad"}, p.waits.error)
-        : h("table", {}, h("tr", {}, h("th", {}, "Kind"), h("th", {}, "Day"), h("th", {}, "Load per core"),
-            h("th", {class: "n"}, "Count"), h("th", {class: "n"}, "Median"), h("th", {class: "n"}, "Total")),
-          p.waits.rows.map(waitsRow)))));
 }
 
 // The Needs attention box draws the Dashboard board's two lists. Leftover
@@ -1391,13 +1234,15 @@ function render() {
   const timingErrors = [...new Set(waitLanes().map(w => w.error).filter(Boolean))];
   document.getElementById("errors").append(...timingErrors.map(e => h("div", {class: "error"}, "The app build times: " + e)));
   const lanes = waitLanes();
-  document.getElementById("top").replaceChildren(loadFigure(state.load, state.hosts.length ? "local" : null), ...state.hosts.map(hostLoadFigure), ...state.warm_stop_errors.map(([host, why]) => figure("bad line", why, h("div", {class: "row"}, h("span", {class: "h"}, host), h("span", {class: "v"}, "cannot stop unused devices or daemons")))), ...(state.compile_cache_error ? [figure("bad line", state.compile_cache_error, h("div", {class: "row"}, h("span", {class: "h"}, "cache"), h("span", {class: "v"}, "history not readable")))] : []),
-    ...state.compile_cache.map(r => cacheFigure(r, state.compile_cache.length > 1)), diskFigure(state.volume),
-    ...lanes.map(w => waitFigure(w, lanes)), waitsFigure());
+  const rateOf = name => state.compile_cache.find(r => r.host === name);
+  const hostRows = [hostFigure("local", state.load, null, rateOf("local"), state.volume),
+    ...state.hosts.map(host => hostFigure(host.name, host.load && {now: host.load, cores: host.cores, history: host.history}, host, rateOf(host.name), null))];
+  document.getElementById("top").replaceChildren(h("div", {class: "hosts"}, ...hostRows),
+    ...state.warm_stop_errors.map(([host, why]) => figure("bad line", why, h("div", {class: "row"}, h("span", {class: "h"}, host), h("span", {class: "v"}, "cannot stop unused devices or daemons")))),
+    ...(state.compile_cache_error ? [figure("bad line", state.compile_cache_error, h("div", {class: "row"}, h("span", {class: "h"}, "cache"), h("span", {class: "v"}, "history not readable")))] : []),
+    ...lanes.map(w => waitFigure(w, lanes)));
   coresView();
-  hookDetails();
   waitDetails();
-  waitsDetails();
   laneModalView();
   findingsView();
   const root = document.getElementById("view");
@@ -1843,7 +1688,6 @@ function workRow(w) {
 }
 // "design-session" reads "design session"; the person reads "you".
 function openerWord(by) { return by === "person" ? "you" : by.replace(/-/g, " "); }
-function localDay(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
 function rows(its) { return h("div", {class: "l-works"}, its.map(it => itemRow(it))); }
 // A running work whose worktree has commits waiting to land is Ready to land
 // once builds land would take them, and In review while their rules review is
@@ -2096,12 +1940,11 @@ document.getElementById("l-body").addEventListener("click", e => {
 });
 events.addEventListener("lists", e => setLists(JSON.parse(e.data)));
 
-// ---- The commit hook figures read what the hook ran for each project, from
-// the `hooks` event (hook_stats.rs). ----
+// ---- The lane wait figures read the app builds of each project, from the
+// `hooks` event (hook_stats.rs). ----
 function setHooks(next) {
   hooks = next;
-  const errors = hooks.error ? [hooks.error] : hooks.projects.filter(p => p.error).map(p => p.project + ": " + p.error);
-  hooksError = errors.length ? "The hook runs: " + errors.join("; ") : "";
+  hooksError = hooks.error ? "The app build times: " + hooks.error : "";
   render();
 }
 events.addEventListener("hooks", e => setHooks(JSON.parse(e.data)));

@@ -1263,7 +1263,7 @@ impl Model {
         self.lists.current().0
     }
 
-    /// The hook runs' JSON the page reads; the same `Arc` comes back until
+    /// The app build figures' JSON the page reads; the same `Arc` comes back until
     /// the runs change.
     pub fn hooks_json(&self) -> Arc<String> {
         self.lists.hooks()

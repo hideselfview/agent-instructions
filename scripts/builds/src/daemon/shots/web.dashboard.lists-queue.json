@@ -1260,7 +1260,37 @@
    },
    "health_error": null,
    "hosts": [],
-   "compile_cache": [],
+   "compile_cache": [
+    {
+     "host": "local",
+     "windows": [
+      [
+       "hour",
+       {
+        "since": null,
+        "hits": 73,
+        "misses": 27
+       }
+      ],
+      [
+       "day",
+       {
+        "since": null,
+        "hits": 82,
+        "misses": 18
+       }
+      ],
+      [
+       "week",
+       {
+        "since": null,
+        "hits": 83,
+        "misses": 17
+       }
+      ]
+     ]
+    }
+   ],
    "compile_cache_error": null,
    "warm_stop_errors": [],
    "coordinator_report_error": null,

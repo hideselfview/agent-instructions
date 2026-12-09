@@ -32,7 +32,7 @@
 //!                   person's; only from this Mac (effect.rs)
 //!     /api/lists    the lists JSON (lists/view.rs, plus each running item's
 //!                   claim facts), as the `lists` event carries it
-//!     /api/hooks    the hook runs' figures and latest runs (hook_stats.rs),
+//!     /api/hooks    the app build figures (hook_stats.rs),
 //!                   as the `hooks` event carries them
 //!     /fonts/sf-mono/<file>
 //!                   a file of the SF Mono family from Terminal.app, which the

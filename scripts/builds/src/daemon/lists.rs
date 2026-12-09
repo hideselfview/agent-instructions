@@ -9,7 +9,7 @@
 //! connection changes those files. When a database changed, the feed asks
 //! each store for its last write's version: a store that has not moved is not
 //! read again (a hook run's write reads no lists), and the reads that found a
-//! store changed are counted. The hook runs' figures are read again whenever
+//! store changed are counted. The app build figures are read again whenever
 //! a database changed, and each minute, since they count the runs of a window
 //! that ends now. A store whose database changed gets SQLite's integrity
 //! checks again (`Store::integrity`), at most once every
@@ -81,12 +81,12 @@ pub struct Feed {
     /// The version counts reads that changed what is served; the snapshot is
     /// what the last of them read.
     current: Mutex<Readings>,
-    /// The hook runs' JSON (hook_stats.rs) as the last read built it.
+    /// The app build figures' JSON (hook_stats.rs) as the last read built it.
     hooks: Mutex<Arc<String>>,
-    /// The minute (seconds since 1970 over 60) the hook runs' JSON was built
+    /// The minute (seconds since 1970 over 60) the app build figures' JSON was built
     /// in.
     hooks_minute: AtomicI64,
-    /// What the records of the hook runs' JSON were when it was built.
+    /// What the records of the app build figures' JSON were when it was built.
     hooks_mark: Mutex<crate::hook_stats::DashboardMark>,
     /// The time now, in seconds since 1970, at which the hook runs' 12-hour
     /// window ends and from which the integrity checks are paced; the wall
@@ -199,7 +199,7 @@ impl Feed {
         (current.snapshot.clone(), current.progress.clone())
     }
 
-    /// The hook runs' JSON as the last read built it. The same `Arc` comes
+    /// The app build figures' JSON as the last read built it. The same `Arc` comes
     /// back until a read finds the runs changed.
     pub fn hooks(&self) -> Arc<String> {
         self.hooks.lock().expect("no panic holding it").clone()

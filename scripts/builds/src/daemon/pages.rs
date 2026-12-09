@@ -37,7 +37,7 @@ pub trait Pages: Send + Sync {
     fn state(&self) -> Result<Page>;
     /// The lists JSON. The same `Arc` comes back until the lists change.
     fn lists(&self) -> Result<Arc<String>>;
-    /// The hook runs' JSON. The same `Arc` comes back until the runs change.
+    /// The app build figures' JSON. The same `Arc` comes back until the runs change.
     fn hooks(&self) -> Arc<String>;
     /// The page or frame that a `/designs/...` route names, drawn now, for an
     /// asker that is <here> on this Mac or not; None when it names nothing.
