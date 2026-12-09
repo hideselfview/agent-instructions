@@ -1312,7 +1312,10 @@
      "booted": 1,
      "waiting": 3
     }
-   ]
+   ],
+   "host_cpu": {
+    "local": 80
+   }
   },
   "lists": {
    "projects": [

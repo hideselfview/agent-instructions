@@ -2826,7 +2826,8 @@
         "job": "mac bridge step",
         "tokens": 5,
         "waiting": false,
-        "waited_ms": 4000
+        "waited_ms": 4000,
+        "placing": false
        },
        {
         "host": "local",
@@ -2834,7 +2835,8 @@
         "job": "builds cargo nextest run",
         "tokens": 3,
         "waiting": false,
-        "waited_ms": 12000
+        "waited_ms": 12000,
+        "placing": false
        },
        {
         "host": "m1",
@@ -2842,7 +2844,8 @@
         "job": "builds cargo build",
         "tokens": 7,
         "waiting": false,
-        "waited_ms": 0
+        "waited_ms": 0,
+        "placing": false
        },
        {
         "host": "local",
@@ -2850,7 +2853,8 @@
         "job": "builds cargo clippy",
         "tokens": 0,
         "waiting": true,
-        "waited_ms": 100000
+        "waited_ms": 100000,
+        "placing": false
        },
        {
         "host": "local",
@@ -2858,7 +2862,26 @@
         "job": "android tests step",
         "tokens": 0,
         "waiting": true,
-        "waited_ms": 52000
+        "waited_ms": 52000,
+        "placing": false
+       },
+       {
+        "host": "m1",
+        "agent": "side-16",
+        "job": "xcodebuild test",
+        "tokens": 1,
+        "waiting": false,
+        "waited_ms": 0,
+        "placing": true
+       },
+       {
+        "host": "local or m1",
+        "agent": "side-22",
+        "job": "builds cargo clippy",
+        "tokens": 0,
+        "waiting": true,
+        "waited_ms": 52000,
+        "placing": true
        }
       ]
      },
@@ -2871,15 +2894,26 @@
         "job": "builds cargo check",
         "tokens": 6,
         "waiting": false,
-        "waited_ms": 0
+        "waited_ms": 0,
+        "placing": false
        },
        {
         "host": "m1",
         "agent": "side-10",
-        "job": "builds cargo nextest run",
-        "tokens": 3,
+        "job": "builds run harness-test: swift test --package-path scripts/shots --filter ShotsHarnessTests/testOne|ShotsHarnessTests/testTwo|ShotsHarnessTests/testThree|ShotsHarnessTests/testFour|ShotsHarnessTests/testFive",
+        "tokens": 2,
         "waiting": false,
-        "waited_ms": 2000
+        "waited_ms": 2000,
+        "placing": false
+       },
+       {
+        "host": "local or m1",
+        "agent": "side-12",
+        "job": "builds run harness-test: swift test --package-path scripts/shots --filter ShotsHarnessTests/testOne|ShotsHarnessTests/testTwo|ShotsHarnessTests/testThree|ShotsHarnessTests/testFour|ShotsHarnessTests/testFive",
+        "tokens": 0,
+        "waiting": true,
+        "waited_ms": 8000,
+        "placing": true
        }
       ]
      }
@@ -2894,9 +2928,16 @@
     "compressed_bytes": 9800000000,
     "swapping_per_second": 0.0
    },
-   "simulator": {
-    "booted": 1,
-    "waiting": 3
+   "simulator": [
+    {
+     "host": "local",
+     "booted": 1,
+     "waiting": 3
+    }
+   ],
+   "host_cpu": {
+    "local": 80,
+    "m1": 70
    }
   },
   "lists": {
