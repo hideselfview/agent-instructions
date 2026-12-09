@@ -14,6 +14,91 @@
  },
  "stage": {
   "from": "web.dashboard.lane-stats",
+  "state": {
+   "jobs": {
+    "pools": [
+     {
+      "host": "local",
+      "held": 14,
+      "total": 14
+     },
+     {
+      "host": "m1",
+      "held": 10,
+      "total": 10
+     }
+    ],
+    "projects": [
+     {
+      "project": "bae",
+      "jobs": [
+       {
+        "host": "local",
+        "agent": "builds-mac-1",
+        "job": "mac bridge step",
+        "tokens": 5,
+        "waiting": false,
+        "waited_ms": 4000
+       },
+       {
+        "host": "local",
+        "agent": "side-30",
+        "job": "builds cargo nextest run",
+        "tokens": 3,
+        "waiting": false,
+        "waited_ms": 12000
+       },
+       {
+        "host": "m1",
+        "agent": "side-14",
+        "job": "builds cargo build",
+        "tokens": 7,
+        "waiting": false,
+        "waited_ms": 0
+       },
+       {
+        "host": "local",
+        "agent": "side-20",
+        "job": "builds cargo clippy",
+        "tokens": 0,
+        "waiting": true,
+        "waited_ms": 100000
+       },
+       {
+        "host": "local",
+        "agent": "builds-android-1",
+        "job": "android tests step",
+        "tokens": 0,
+        "waiting": true,
+        "waited_ms": 52000
+       }
+      ]
+     },
+     {
+      "project": "builds",
+      "jobs": [
+       {
+        "host": "local",
+        "agent": "side-11",
+        "job": "builds cargo check",
+        "tokens": 6,
+        "waiting": false,
+        "waited_ms": 0
+       },
+       {
+        "host": "m1",
+        "agent": "side-10",
+        "job": "builds cargo nextest run",
+        "tokens": 3,
+        "waiting": false,
+        "waited_ms": 2000
+       }
+      ]
+     }
+    ],
+    "errors": []
+   }
+  },
   "hooks": {
    "projects": [
     {

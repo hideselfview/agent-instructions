@@ -229,6 +229,9 @@ struct PageRead {
     health: Option<HealthReading>,
     /// The other hosts' load cards, empty before the first reading.
     hosts: Vec<super::hosts::HostPage>,
+    /// What each host's token pool said, this Mac's first; empty before the
+    /// first reading.
+    pools: Vec<super::pool_jobs::HostPool>,
     /// This Mac's memory, None before the first reading or while it fails.
     local_memory: Option<super::hosts::MemoryPage>,
     /// Each host's Rust compile cache hit rates over the last hour, day and week.
@@ -867,6 +870,18 @@ impl Model {
                 if state.page.warm_stop_errors != warm_stop_errors {
                     state.page.warm_stop_errors = warm_stop_errors;
                     self.changes.advance();
+                }
+            }
+            match super::pool_jobs::read(&self.places, &ssh) {
+                Ok(pools) => {
+                    let mut state = self.state.lock().expect("no panic holding it");
+                    if state.page.pools != pools {
+                        state.page.pools = pools;
+                        self.changes.advance();
+                    }
+                }
+                Err(error) => {
+                    crate::output::note(format!("reading the hosts' token pools: {}", error.text()))
                 }
             }
             match super::hosts::read(&self.places, &ssh) {
@@ -1734,6 +1749,28 @@ impl Model {
         for repo in &mut repos {
             repo.app_builds = super::app_builds::build(repo, &cores)?;
         }
+        let repo_of_path = repos
+            .iter()
+            .flat_map(|repo| {
+                repo.checkouts
+                    .iter()
+                    .map(|checkout| (checkout.path.clone(), repo.name.clone()))
+            })
+            .collect();
+        let mut project_of_repo = std::collections::HashMap::new();
+        for store in crate::lists::store::stores(&self.places)? {
+            for repo in store.repos()? {
+                project_of_repo
+                    .entry(repo)
+                    .or_insert_with(|| store.project.clone());
+            }
+        }
+        let jobs = super::pool_jobs::page(
+            &state.pools,
+            &ledger.waiting,
+            &repo_of_path,
+            &project_of_repo,
+        );
         let mut health = last_health.map(|health| health.as_ref().clone());
         if let Some(health) = &mut health {
             crate::health_stillness::append(
@@ -1771,7 +1808,7 @@ impl Model {
             compile_cache_error: state.compile_cache_error,
             warm_stop_errors: state.warm_stop_errors,
             coordinator_report_error: state.coordinator_report_error,
-            core_jobs,
+            jobs,
             repos,
         })
     }
@@ -2308,9 +2345,9 @@ pub struct Page {
     pub coordinator_report_error: Option<String>,
     /// This Mac's memory, for its row of the host strip.
     pub local_memory: Option<super::hosts::MemoryPage>,
-    /// Every job of the core ledger: those that wait for cores first, in line
-    /// order, then those that run.
-    pub core_jobs: Vec<super::core_jobs::CoreJob>,
+    /// The jobs table: every job joined to a host's token pool, and the jobs
+    /// that wait in the core ledger for a host, by project.
+    pub jobs: super::pool_jobs::JobsPage,
     pub repos: Vec<RepoPage>,
 }
 

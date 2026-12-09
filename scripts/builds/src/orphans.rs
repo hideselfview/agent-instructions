@@ -262,7 +262,7 @@ impl crate::command::Command {
         use crate::command::*;
         match self {
             TokenPool(pool::Serve) => Orphaned::Service,
-            TokenPool(pool::Join) => Orphaned::OnlyPrints,
+            TokenPool(pool::Join | pool::Jobs) => Orphaned::OnlyPrints,
             Cargo
             | Run
             | Remote(remote::Run | remote::Step)

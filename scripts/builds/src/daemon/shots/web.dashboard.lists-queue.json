@@ -1295,6 +1295,11 @@
    "warm_stop_errors": [],
    "coordinator_report_error": null,
    "repos": [],
+   "jobs": {
+    "pools": [],
+    "projects": [],
+    "errors": []
+   },
    "local_memory": {
     "pressure": "normal",
     "total_bytes": 51539607552,
@@ -1302,8 +1307,7 @@
     "compressor_bytes": 4400000000,
     "compressed_bytes": 9800000000,
     "swapping_per_second": 0.0
-   },
-   "core_jobs": []
+   }
   },
   "lists": {
    "projects": [

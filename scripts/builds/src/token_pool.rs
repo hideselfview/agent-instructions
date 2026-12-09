@@ -128,6 +128,31 @@ const fn fnv(bytes: &[u8], mut hash: u64) -> u64 {
     hash
 }
 
+/// One joined job as the dashboard shows it (`Pool::now`).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct JobNow {
+    /// The words that name the job, as it joined.
+    pub what: String,
+    /// When it started, in milliseconds since 1970.
+    pub started_ms: i64,
+    /// The tokens its processes hold now.
+    pub tokens: u32,
+    /// Whether it holds no token and wants one.
+    pub waiting: bool,
+    /// How long it has waited for a token, while it waits; else how long it
+    /// waited for its first.
+    pub waited_ms: u64,
+}
+
+/// A pool's tokens and joined jobs, the oldest job first, which a pool says
+/// to `jobs` (token_pool_serve.rs).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PoolNow {
+    /// The pool's tokens.
+    pub total: u32,
+    pub jobs: Vec<JobNow>,
+}
+
 /// The socket the pool whose folder is <dir> (`Places::token_pool`) listens
 /// on.
 pub fn socket(dir: &Path) -> PathBuf {
@@ -302,6 +327,9 @@ struct Job<P> {
     unread: bool,
     demand: Demand,
     joined_at: Instant,
+    /// When the pool first saw its processes hold a token: None while it has
+    /// waited for its first.
+    first_held_at: Option<Instant>,
     /// The most tokens its processes held at once at the pool's looks
     /// (`step`), which miss a token taken and given back between two.
     peak: u32,
@@ -452,6 +480,7 @@ impl<P: Pipe> Pool<P> {
                 unread: false,
                 demand: Demand::Hungry,
                 joined_at: now,
+                first_held_at: None,
                 peak: 0,
                 held_seconds: 0.0,
                 behind_seconds: 0.0,
@@ -526,6 +555,36 @@ impl<P: Pipe> Pool<P> {
     /// The requests granted since the last call.
     pub fn granted(&mut self) -> Vec<Request> {
         std::mem::take(&mut self.newly_granted)
+    }
+
+    /// The pool's tokens and its joined jobs, the oldest first, as of <now>.
+    pub fn now(&self, now: Instant) -> PoolNow {
+        PoolNow {
+            total: self.total,
+            jobs: self
+                .jobs
+                .iter()
+                .map(|(age, job)| {
+                    let held = job.held();
+                    let wants = (matches!(job.demand, Demand::Hungry) && job.put == 0)
+                        || !job.waiting.is_empty();
+                    let waiting = held == 0 && wants;
+                    let until = if waiting {
+                        now
+                    } else {
+                        job.first_held_at.unwrap_or(job.joined_at)
+                    };
+                    JobNow {
+                        what: job.what.clone(),
+                        started_ms: age.started_ms,
+                        tokens: held,
+                        waiting,
+                        waited_ms: until.saturating_duration_since(job.joined_at).as_millis()
+                            as u64,
+                    }
+                })
+                .collect(),
+        }
     }
 
     /// The tokens no job holds.
@@ -619,6 +678,9 @@ impl<P: Pipe> Pool<P> {
         let mut held = 0;
         for (at, job) in self.jobs.values_mut().enumerate() {
             let holds = job.held();
+            if holds > 0 && job.first_held_at.is_none() {
+                job.first_held_at = Some(now);
+            }
             job.held_seconds += f64::from(holds) * seconds;
             job.minute_held += f64::from(holds) * seconds;
             job.minute_requests_waited += job.waiting.len() as f64 * seconds;

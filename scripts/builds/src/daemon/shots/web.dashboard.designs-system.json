@@ -1265,7 +1265,11 @@
    "warm_stop_errors": [],
    "coordinator_report_error": null,
    "repos": [],
-   "core_jobs": []
+   "jobs": {
+    "pools": [],
+    "projects": [],
+    "errors": []
+   }
   },
   "lists": {
    "projects": [

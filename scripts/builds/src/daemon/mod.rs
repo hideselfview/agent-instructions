@@ -29,6 +29,7 @@ pub mod lists;
 pub mod live;
 pub mod model;
 pub mod pages;
+pub mod pool_jobs;
 #[cfg(target_os = "macos")]
 pub mod restart;
 pub mod review_cards;

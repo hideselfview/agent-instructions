@@ -674,6 +674,11 @@ on average.
       (milliseconds since 1970), runs the command with the job's pipe, and
       exits with the command's status. builds runs it on a host for a job
       whose commands run there.
+  {token-pool jobs}
+      Prints this host's pool's tokens and joined jobs, the oldest first, as
+      one line of JSON: for each job its words, its start, the tokens its
+      processes hold, whether it waits and how long it waited. The dashboard
+      runs it on the other hosts.
 
 
 TAKING A CORE TOKEN FOR A COMMAND

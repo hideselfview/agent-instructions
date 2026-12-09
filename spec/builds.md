@@ -489,6 +489,11 @@ The spec uses these words:
   ends, however it ends, the pool counts every token it handed the job as free
   again. A job on another host joins there through `builds token-pool join`,
   which runs the job's command with the pipe and exits with its status.
+  - The pool answers `jobs` over its socket with its tokens and each joined job,
+    the oldest first: the tokens its processes hold, whether it holds none and
+    wants one (it waits), and how long it waited (until now while it waits, else
+    until its first token). `builds token-pool jobs` prints that answer for this
+    host's pool, which the dashboard runs on the other hosts over ssh.
   - The pool cannot see a process that waits for a token, and a job's processes
     give tokens back into the job's own pipe. So 50 times a second, and as soon
     as a process gives a token back into a pipe the pool left empty, the pool
@@ -1162,7 +1167,14 @@ The spec uses these words:
   pressure level (normal, warn or critical), the memory its compressor takes of
   its total, the pages it swapped per second over the last minute and the free
   space of its build volume (a Linux host shows no compressor or swapping); each
-  repo's lanes and worktrees; and the lists. A lane card names the title of the
+  repo's lanes and worktrees; the jobs table; and the lists. The jobs table has
+  a heading for each project and, under it, a row for each job joined to a
+  host's token pool and each job that waits in the ledger for a host, oldest
+  first: the host, the agent (the worktree or app checkout), the job (the
+  command or step, with no path), the tokens its processes hold, its status
+  (running, or waiting when it holds no token and wants one) and how long it
+  waited (so far while it waits, else before its first token); a line above it
+  gives each host's tokens held of its total. A lane card names the title of the
   item, worktree and branch of the build that holds a checkout and says whether
   its step runs or waits, and a list names every job of the ledger, those that
   wait first, with the same fields, the host it runs on, and for a waiting job

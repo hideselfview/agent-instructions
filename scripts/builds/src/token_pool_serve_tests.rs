@@ -153,3 +153,22 @@ fn a_closed_request_gives_its_token_to_the_oldest_jobs_waiting_request() {
         assert_eq!(order.recv().unwrap(), "young");
     });
 }
+
+/// `jobs` asks the pool for its tokens and joined jobs, the oldest first.
+#[test]
+fn the_pool_answers_jobs_with_its_tokens_and_joined_jobs() {
+    let pool = running("tp-jobs", 2);
+    let first = Joined::join(&pool.dir, 1_000, "first").unwrap();
+    let _held = take(&first).unwrap();
+    let _second = Joined::join(&pool.dir, 2_000, "second").unwrap();
+    let socket = crate::token_pool::socket(&pool.dir);
+    let now = jobs(&socket).unwrap().expect("a pool listens");
+    assert_eq!(now.total, 2);
+    let seen: Vec<(&str, u32)> = now
+        .jobs
+        .iter()
+        .map(|job| (job.what.as_str(), job.tokens))
+        .collect();
+    assert_eq!(seen, vec![("first", 1), ("second", 0)], "{now:?}");
+    assert_eq!(jobs(&pool.dir.join("none.sock")).unwrap(), None);
+}

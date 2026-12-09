@@ -13,7 +13,9 @@
 //! connection open while it uses the token. The token is free again once the
 //! connection closes.
 //! `hello` asks the pool who it is (`Hello`), which `builds install` asks
-//! before it decides whether to start the pool again.
+//! before it decides whether to start the pool again. `jobs` asks for its
+//! tokens and joined jobs (`PoolNow`), which the pool answers as one line of
+//! JSON, and which the dashboard asks (`jobs`).
 
 use std::io::{BufRead, Write};
 use std::os::fd::AsRawFd;
@@ -48,7 +50,7 @@ pub fn take_line(fifo: &Path) -> String {
 pub fn parse_take(line: &str) -> Result<PathBuf> {
     let line = line.trim_end_matches('\n');
     let Some(rest) = line.strip_prefix("take ") else {
-        fail!("the pool takes `join`, `take` or `hello`, not {line:?}");
+        fail!("the pool takes `join`, `take`, `jobs` or `hello`, not {line:?}");
     };
     let Some((protocol, fifo)) = rest.split_once(' ') else {
         fail!("a take is `take <protocol> <fifo>`: {line:?}");
@@ -72,7 +74,7 @@ pub struct JoinAsk {
 pub fn parse_join(line: &str) -> Result<JoinAsk> {
     let line = line.trim_end_matches('\n');
     let Some(rest) = line.strip_prefix("join ") else {
-        fail!("the pool takes `join`, `take` or `hello`, not {line:?}");
+        fail!("the pool takes `join`, `take`, `jobs` or `hello`, not {line:?}");
     };
     let Some((head, what)) = rest.split_once('\t') else {
         fail!("a join names its job after a tab: {line:?}");
@@ -159,6 +161,51 @@ pub fn hello(socket: &Path) -> Result<Option<Hello>> {
         .read_line(&mut line)
         .context(what)?;
     Hello::parse(&line).map(Some)
+}
+
+/// Asks the pool at <socket> for its tokens and joined jobs; None when no
+/// pool listens there.
+pub fn jobs(socket: &Path) -> Result<Option<crate::token_pool::PoolNow>> {
+    let mut stream = match UnixStream::connect(socket) {
+        Ok(stream) => stream,
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+            ) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => fail!("connecting to {}: {error}", socket.display()),
+    };
+    let what = || format!("asking the token pool at {} for its jobs", socket.display());
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .context(what)?;
+    stream.write_all(b"jobs\n").context(what)?;
+    let mut line = String::new();
+    std::io::BufReader::new(&stream)
+        .read_line(&mut line)
+        .context(what)?;
+    match serde_json::from_str(&line) {
+        Ok(now) => Ok(Some(now)),
+        Err(error) => fail!("the token pool answered {:?} to jobs: {error}", line.trim()),
+    }
+}
+
+/// `builds token-pool jobs`: prints this host's pool's tokens and joined jobs
+/// as one line of JSON (`PoolNow`), which the dashboard reads over ssh.
+pub fn cmd_jobs(places: &crate::places::Places) -> Result<()> {
+    let socket = crate::token_pool::socket(&places.token_pool);
+    match jobs(&socket)? {
+        Some(now) => {
+            crate::output::answer_line(
+                serde_json::to_string(&now).expect("a pool state serializes"),
+            );
+            Ok(())
+        }
+        None => fail!("no token pool listens on {}", socket.display()),
+    }
 }
 
 /// A joined job's connection, and its place in the pool's line.
@@ -397,6 +444,13 @@ fn welcome(
         };
         if let Err(error) = stream.write_all(hello.line().as_bytes()) {
             log(&format!("answering a hello failed: {error}"))?;
+        }
+        return Ok(Welcomed::Neither);
+    }
+    if line.trim() == "jobs" {
+        let said = serde_json::to_string(&pool.now(now)).expect("a pool state serializes");
+        if let Err(error) = stream.write_all(format!("{said}\n").as_bytes()) {
+            log(&format!("answering a jobs failed: {error}"))?;
         }
         return Ok(Welcomed::Neither);
     }

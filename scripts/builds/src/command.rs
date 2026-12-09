@@ -283,6 +283,7 @@ declare! {
             Join => [["token-pool", "join"]], [
                 "builds token-pool join --started <ms> --what <text> -- <command> [<args>...]",
             ];
+            Jobs => [["token-pool", "jobs"]], ["builds token-pool jobs"];
         }
         Remote(remote::Remote) {
             Run => [["remote", "run"]], [

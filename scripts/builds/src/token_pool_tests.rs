@@ -458,3 +458,32 @@ fn no_request_is_granted_while_the_pressure_is_not_normal() {
     pool.step(after(start, 20), Pressure::Normal);
     assert_eq!(pool.granted(), [asked]);
 }
+
+/// The pool says, for each job oldest first, the tokens it holds, whether it
+/// waits, and how long it waited: until now while it waits, until its first
+/// token once it has run.
+#[test]
+fn the_pool_says_each_jobs_tokens_and_how_long_it_waited() {
+    let start = Instant::now();
+    let mut pool: Pool<Fake> = Pool::new(1);
+    let (young, old) = (Fake::default(), Fake::default());
+    pool.join(2_000, "young", young.clone(), start);
+    pool.join(1_000, "old", old.clone(), start);
+    pool.step(after(start, 500), Pressure::Normal);
+    // The old job's process takes its token at once; the young job waits.
+    assert!(old.read());
+    pool.step(after(start, 520), Pressure::Normal);
+    let now = pool.now(after(start, 3_000));
+    assert_eq!(now.total, 1);
+    let seen: Vec<(&str, u32, bool, u64)> = now
+        .jobs
+        .iter()
+        .map(|job| (job.what.as_str(), job.tokens, job.waiting, job.waited_ms))
+        .collect();
+    assert_eq!(
+        seen,
+        vec![("old", 1, false, 520), ("young", 0, true, 3_000)],
+        "{now:?}"
+    );
+    assert_eq!(now.jobs[0].started_ms, 1_000);
+}
