@@ -1130,6 +1130,9 @@ The spec uses these words:
   When builds keeps no picture of the base's shot, the run says so and judges
   the scene against what the base found on the old board, where an area passes
   only inside one of the base's areas that differs at least as much.
+- The checker compares no text whose frame has no width or no height, in a board
+  or a shot, since nobody can see it. A list item that has scrolled out can
+  leave such texts in a shot's element list, and they add no finding.
 - The checker also compares each shot's picture with its board's and warns for
   each area where they differ, including what a button, field or other control
   shows inside its box, such as a placeholder or an icon. The picture comparison
