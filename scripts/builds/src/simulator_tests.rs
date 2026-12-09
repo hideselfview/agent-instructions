@@ -755,28 +755,105 @@ fn a_create_that_prints_no_device_id_fails_naming_what_simctl_printed_and_moves_
     }
 }
 
-/// A step's end ends each app that runs in its device: the script lists the
-/// device's running apps and terminates each by its bundle id.
-#[test]
-fn a_steps_end_terminates_the_apps_that_run_in_its_device() {
-    let mut ran = Vec::new();
-    terminate_apps(
-        &mut |script, what| {
-            ran.push((script.to_string(), what.to_string()));
-            Ok(String::new())
-        },
-        "builds-2",
-        "UDID-2",
-    )
-    .unwrap();
-    let [(script, what)] = &ran[..] else {
-        panic!("one command: {ran:?}")
+/// A host in <scratch> whose `xcrun` stands in for `simctl spawn ... launchctl
+/// list` (two running apps and a system service), `listapps` (two Apple apps,
+/// one of them with a data container, and two apps a step installed, one
+/// with a bundle id that has no dot) and `terminate` and `uninstall`, which
+/// log their bundle id to `terminated` and `uninstalled` in the home folder,
+/// and fail for a bundle id in `fails`. Returns a run that runs every script
+/// in sh on the host.
+fn fake_apps_host(
+    scratch: &crate::testing::Scratch,
+) -> impl FnMut(&str, &str) -> Result<String> + use<> {
+    let places = scratch.places();
+    let bin = scratch.dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&places.home).unwrap();
+    crate::testing::executable(
+        &bin.join("xcrun"),
+        r#"#!/bin/sh
+case "$2" in
+spawn) printf '%s\n' 'PID	Status	Label' '-	0	com.apple.backboardd' '311	0	UIKitApplication:fm.test.App[0x1]' '312	0	UIKitApplication:fm.test.Runner[0x2]' ;;
+listapps) cat <<'APPS'
+{
+    "com.apple.Preferences" =     {
+        ApplicationType = System;
+        CFBundleIdentifier = "com.apple.Preferences";
     };
-    assert!(
-        script.contains("simctl spawn 'UDID-2' launchctl list) || exit 1")
-            && script.contains("UIKitApplication:")
-            && script.contains("simctl terminate 'UDID-2' \"$bundle\" || failed=1"),
-        "{script}"
+    "com.apple.mobilesafari" =     {
+        ApplicationType = User;
+        DataContainer = "file:///data/Containers/Data/Application/X/";
+    };
+    "fm.test.App" =     {
+        ApplicationType = User;
+        GroupContainers =         {
+            "group.fm.test" = "file:///data/Containers/Shared/AppGroup/Y/";
+        };
+    };
+    Runner =     {
+        ApplicationType = User;
+    };
+}
+APPS
+;;
+terminate) echo "$4" >> "$HOME/terminated" ;;
+uninstall) echo "$4" >> "$HOME/uninstalled"; [ "$4" != "$(cat "$HOME/fails" 2>/dev/null)" ] ;;
+*) exit 1 ;;
+esac
+"#,
     );
-    assert!(what.contains("builds-2"), "{what}");
+    let home = places.home.clone();
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    move |script: &str, what: &str| -> Result<String> {
+        let mut command = std::process::Command::new("sh");
+        command
+            .args(["-c", script])
+            .env("HOME", &home)
+            .env("PATH", &path);
+        crate::host::output_of(command, what).map_err(crate::fail::Fail::Message)
+    }
+}
+
+/// A step's end terminates each app that runs in its device and uninstalls
+/// each app of `listapps` that is not Apple's, and nothing else.
+#[test]
+fn a_steps_end_terminates_and_uninstalls_the_apps_of_its_device() {
+    let scratch = crate::testing::Scratch::new("simulator-end-apps");
+    let mut run = fake_apps_host(&scratch);
+    end_apps(&mut run, "builds-2", "UDID-2").unwrap();
+    let home = scratch.places().home;
+    let said = |file: &str| std::fs::read_to_string(home.join(file)).unwrap();
+    assert_eq!(said("terminated"), "fm.test.App\nfm.test.Runner\n");
+    assert_eq!(said("uninstalled"), "fm.test.App\nRunner\n");
+}
+
+/// A failed uninstall fails the end after the other apps went, naming the
+/// device.
+#[test]
+fn a_failed_uninstall_fails_the_end_after_the_other_apps_went() {
+    let scratch = crate::testing::Scratch::new("simulator-end-apps-fails");
+    let mut run = fake_apps_host(&scratch);
+    std::fs::write(scratch.places().home.join("fails"), "fm.test.App\n").unwrap();
+    let error = end_apps(&mut run, "builds-2", "UDID-2").unwrap_err().text();
+    assert!(error.contains("builds-2"), "{error}");
+    let uninstalled = std::fs::read_to_string(scratch.places().home.join("uninstalled")).unwrap();
+    assert_eq!(uninstalled, "fm.test.App\nRunner\n");
+}
+
+/// A failed read of the installed apps fails the end before anything ends.
+#[test]
+fn a_failed_listing_ends_nothing_and_fails() {
+    let scratch = crate::testing::Scratch::new("simulator-end-apps-list");
+    let mut run = fake_apps_host(&scratch);
+    let bin = scratch.dir.join("bin");
+    crate::testing::executable(
+        &bin.join("xcrun"),
+        "#!/bin/sh\n[ \"$2\" = spawn ] && echo '-\t0\tcom.apple.x' && exit 0\nexit 1\n",
+    );
+    assert!(end_apps(&mut run, "builds-2", "UDID-2").is_err());
+    assert!(!scratch.places().home.join("uninstalled").exists());
 }

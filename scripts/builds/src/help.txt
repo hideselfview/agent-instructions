@@ -1310,8 +1310,9 @@ rule sets to 2048, whatever the `mem-` share; `idle-measured` books what its pro
 peak: builds counts that memory in its own and takes the rest of the memory in
 use from what it can book, so the device takes from that only what macOS
 counts it using, its compressed memory at its compressed size). When a step
-that ran in a device ends, builds ends the apps that still run in it, so an
-idle device holds only the simulator's own processes. The memory builds can book on
+that ran in a device ends, builds ends the apps that still run in it and uninstalls each app
+that is not Apple's, so an idle device holds only the simulator's own
+processes and apps. The memory builds can book on
 a host is its memory less what macOS and the person's own apps use now,
 which builds reads on the host each time a job looks for room, with each
 device's memory and the host's memory pressure (`builds host memory-here`).

@@ -692,30 +692,40 @@ pub fn boot(
     })
 }
 
-/// Ends every app that runs in the device <name>, whose id is <udid>, with
-/// <run> as for `ready`, when the step that ran in it ends: an app a step
-/// leaves running keeps the memory it used in the booted device, which stays
-/// booted for the next step. Each app of the device's `launchctl list` that
-/// runs (the labels `UIKitApplication:<bundle id>[...]`) goes to `simctl
-/// terminate`, so the device keeps only the simulator's own processes.
-pub fn terminate_apps(
+/// Ends every app of the device <name>, whose id is <udid>, with <run> as for
+/// `ready`, when the step that ran in it ends: an app a step leaves running
+/// keeps the memory it used in the booted device, which stays booted for the
+/// next step, and an app a step leaves installed keeps its data container in
+/// the device's data (157 of them held 3 GB). Each app of the device's
+/// `launchctl list` that runs (the labels `UIKitApplication:<bundle id>[...]`)
+/// goes to `simctl terminate`, and then each app of `simctl listapps` that is
+/// not one of Apple's (a bundle id outside `com.apple.`) goes to `simctl
+/// uninstall`, so the device keeps only the simulator's own processes and
+/// apps.
+pub fn end_apps(
     run: &mut dyn FnMut(&str, &str) -> Result<String>,
     name: &str,
     udid: &str,
 ) -> Result<()> {
     let udid = sh_quote(udid);
-    // The list is read first, so a failed read fails the script, and each
-    // failed `terminate` makes the script fail after the others ran.
+    // Each list is read first, so a failed read fails the script, and each
+    // failed `terminate` or `uninstall` makes the script fail after the
+    // others ran. `listapps` prints each app as `    "<bundle id>" = {` with
+    // its keys, `ApplicationType = User;` among them, one level deeper.
     run(
         &format!(
             r#"apps=$(xcrun simctl spawn {udid} launchctl list) || exit 1
+installed=$(xcrun simctl listapps {udid}) || exit 1
 failed=0
 for bundle in $(printf '%s\n' "$apps" | awk '$1 != "-" && $3 ~ /^UIKitApplication:/ {{print $3}}' | sed -E 's/^UIKitApplication:([^[]*).*/\1/'); do
   xcrun simctl terminate {udid} "$bundle" || failed=1
 done
+for bundle in $(printf '%s\n' "$installed" | awk '/^    [^ ].* = *\{{$/ {{id = $1; gsub(/"/, "", id)}} /^        ApplicationType = User;/ && id !~ /^com\.apple\./ {{print id}}'); do
+  xcrun simctl uninstall {udid} "$bundle" || failed=1
+done
 exit $failed"#
         ),
-        &format!("ending the apps that run in the simulator device {name}"),
+        &format!("ending the apps of the simulator device {name}"),
     )
     .map(|_| ())
 }

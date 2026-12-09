@@ -546,10 +546,14 @@ The spec uses these words:
   booted device that no job runs in books what the rule says: 2 GB under the
   live rule, whatever its `mem-` share, or what its processes use now under
   `idle-measured`. When a step that ran in a device ends, builds ends the apps
-  that run in the device (`simctl terminate` of each), so an idle device holds
-  only the simulator's own processes. A host's memory pressure that is not
-  normal keeps every job but the person's and one that takes back its own cores
-  off the host until it is normal.
+  that run in the device (`simctl terminate` of each) and uninstalls each app
+  that is not Apple's (`simctl uninstall` of each bundle id of `simctl listapps`
+  that is not `com.apple.*` and has `ApplicationType = User`), so an idle device
+  holds only the simulator's own processes and apps, and no data container of a
+  test app. A step that ran to its end fails, naming the device, when either
+  fails. A host's memory pressure that is not normal keeps every job but the
+  person's and one that takes back its own cores off the host until it is
+  normal.
 - A host's record says whether it keeps simulator devices
   (`builds host simulators <name> keep|none`); this Mac always keeps them. A
   step in the simulator of an app checkout on a host that keeps none runs on

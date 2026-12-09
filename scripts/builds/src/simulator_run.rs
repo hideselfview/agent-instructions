@@ -95,16 +95,16 @@ pub fn cmd_simulator(
     let mut start = Command::new(command);
     start.args(rest).env(crate::simulator::VARIABLE, &udid);
     let ran = run_in_group(start, command);
-    let ended = crate::simulator::terminate_apps(&mut run, &device, &udid);
+    let ended = crate::simulator::end_apps(&mut run, &device, &udid);
     if let Err(error) = &ended {
         note(format!(
-            "could not end the apps in the simulator device {device}: {error}"
+            "could not end and uninstall the apps in the simulator device {device}: {error}"
         ));
     }
     refuse_when_stopped(&format!("ran {command}"))?;
     match ran? {
         Ran::Finished => ended.context(|| {
-            format!("{command} finished, and builds could not end the apps in the simulator device {device}")
+            format!("{command} finished, and builds could not end and uninstall the apps in the simulator device {device}")
         }),
         Ran::Stopped => fail!("{command} was stopped for a takeover"),
     }

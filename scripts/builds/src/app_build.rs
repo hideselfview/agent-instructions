@@ -1031,8 +1031,8 @@ trait StepRunner {
     ) -> Result<std::result::Result<String, crate::simulator::Unusable>>;
 
     /// Ends the apps that run in the simulator device <device>, whose id is
-    /// <udid>, on <host>'s record (as `ready_simulator`), once the step that
-    /// ran in it ends.
+    /// <udid>, and uninstalls its apps that are not Apple's, on <host>'s
+    /// record (as `ready_simulator`), once the step that ran in it ends.
     fn end_simulator_apps(&mut self, host: &str, device: &str, udid: &str) -> Result<()>;
 
     /// Runs <step> (of <kind>) for at most <limit>, in the simulator devices
@@ -1195,7 +1195,7 @@ impl StepRunner for LocalSteps<'_> {
 
     fn end_simulator_apps(&mut self, _host: &str, device: &str, udid: &str) -> Result<()> {
         let system = self.system;
-        crate::simulator::terminate_apps(
+        crate::simulator::end_apps(
             &mut |script, what| crate::host::output_here(system, script, what),
             device,
             udid,
@@ -1346,13 +1346,13 @@ impl StepRunner for RemoteSteps<'_, '_> {
         let remote = &mut *self.remote;
         if host != remote.host.name {
             let system = remote.ssh().system().clone();
-            return crate::simulator::terminate_apps(
+            return crate::simulator::end_apps(
                 &mut |script, what| crate::host::output_here(&system, script, what),
                 device,
                 udid,
             );
         }
-        crate::simulator::terminate_apps(
+        crate::simulator::end_apps(
             &mut |script, what| remote.on_host(script, what),
             device,
             udid,
@@ -1557,15 +1557,17 @@ fn run_steps_with(
             &overrun,
         );
         // The device stays booted for the next step, so the step's apps end
-        // with it, and the device keeps only the simulator's own processes.
-        // A failure to end them leaves memory in a device that books a fixed
-        // share, so a step that ran to its end fails with it, naming the device.
+        // with it and are uninstalled, and the device keeps only the
+        // simulator's own processes and apps. A failure to end them leaves
+        // memory in a device that books a fixed share, and their data in its
+        // folder, so a step that ran to its end fails with it, naming the
+        // device.
         let mut end_failure = None;
         if let Some((device, udid)) = &simulator
             && let Err(error) = runner.end_simulator_apps(&reservation.host, device, udid)
         {
             let said = format!(
-                "step {} could not end the apps in the simulator device {device}: {}",
+                "step {} could not end and uninstall the apps in the simulator device {device}: {}",
                 step.name,
                 error.text()
             );
