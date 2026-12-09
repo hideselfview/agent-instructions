@@ -1178,8 +1178,7 @@ function statsBody(w) {
 // The Needs attention box draws the Dashboard board's two lists. Leftover
 // work is each piece of work with commits waiting to land and no claim
 // (health.leftover). Parked is each worktree held on purpose or kept by an
-// item that waits on something, with what it waits on. Other health findings
-// stay in the text of `builds health`.
+// item that waits on something, with what it waits on.
 function ageWords(epoch) {
   const s = Math.max(0, Date.now() / 1000 - epoch);
   if (s < 3600) return plural(Math.max(1, Math.round(s / 60)), "minute", "minutes");
@@ -1221,7 +1220,7 @@ function tick() {
 function render() {
   document.getElementById("conn").hidden = !connectionDown;
   // While builds is paused, its line comes first.
-  const errors = [state?.health?.paused, streamError, hooksError, state?.health_error, state?.coordinator_report_error].filter(Boolean);
+  const errors = [state?.health?.paused, streamError, hooksError, state?.health_error, state?.fix_error].filter(Boolean);
   document.getElementById("errors").replaceChildren(...errors.map(e => h("div", {class: "error"}, e)));
   if (!state) return;
   const rateOf = name => state.compile_cache.find(r => r.host === name);
@@ -1560,7 +1559,7 @@ function stackShown() {
 // no coordinator session listens for it.
 function noCoordinator() {
   return h("div", {class: "l-plain"}, "No coordinator session listens for project " + lists.project +
-    ", so nobody acts on its health report or on an agent that ends without landing. Start a session that coordinates the project and have it run ",
+    ", so nobody acts on an agent that ends without landing. Start a session that coordinates the project and have it run ",
     mono("builds coordinator listen --project " + lists.project), ".");
 }
 // The questions in the chosen sort: the order the stack asks them, what they

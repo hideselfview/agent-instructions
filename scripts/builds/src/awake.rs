@@ -306,7 +306,7 @@ impl crate::command::Command {
         use crate::command::*;
         match self {
             Land
-            | Health
+            | Fix
             | Setup
             | New
             | AppClone
@@ -359,7 +359,6 @@ impl crate::command::Command {
             | Programs
             | Queue
             | Takeover
-            | SccacheTmpdir
             | Du
             | Status
             | InstallHook

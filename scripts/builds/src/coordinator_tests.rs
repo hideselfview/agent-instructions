@@ -1,5 +1,6 @@
 use super::*;
 use crate::lists::fixtures::{NOON, make_store};
+use crate::lists::store::Store;
 use crate::testing::{FakeInbox, Scratch, running_session};
 
 const TOKEN: &str = "coordinator-token-4e2a";
@@ -179,53 +180,4 @@ fn a_message_reaches_the_coordinator_that_listens_and_nobody_otherwise() {
         lines[1].contains("You coordinate project demo: agent ended"),
         "{lines:?}"
     );
-}
-
-/// One Codex thread that coordinates two projects gets one report naming
-/// both, and builds starts the Codex program once to check the thread.
-#[test]
-fn a_thread_that_coordinates_two_projects_is_checked_once() {
-    const THREAD: &str = "00000000-0000-4000-8000-000000000007";
-    let h = held("coordinator-two");
-    let other = crate::lists::fixtures::make_store_named(&h.tool.places, "other", &["bae"]);
-    let inbox = Messaging::restore("codex", THREAD, None).unwrap();
-    let stamp = crate::lists::Stamp {
-        at: NOON,
-        by: "coordinator".to_string(),
-    };
-    for store in [&h.store, &other] {
-        store
-            .write(&stamp, "coordinator listen", |db| {
-                crate::listener::listen(
-                    db,
-                    crate::listener::Role::Coordinator,
-                    &inbox,
-                    &caller(THREAD, THREAD),
-                    &stamp,
-                )
-            })
-            .unwrap();
-    }
-    let checks = h.scratch.dir.join("checks");
-    h.scratch.stand_in(
-        "codex",
-        &format!(
-            r#"echo check >> {checks}
-read request
-printf '%s\n' '{{"id":1,"result":{{}}}}'
-read request
-printf '%s\n' '{{"id":2,"result":{{"thread":{{"id":"{THREAD}","status":{{"type":"notLoaded"}}}}}}}}'
-"#,
-            checks = checks.display()
-        ),
-    );
-    let found = every_listening(&[h.store.clone(), other], &h.scratch.sessions(), &[]).unwrap();
-    assert_eq!(
-        found
-            .iter()
-            .map(|one| (one.coordinator.session.as_str(), one.projects.clone()))
-            .collect::<Vec<_>>(),
-        [(THREAD, vec!["demo".to_string(), "other".to_string()])]
-    );
-    assert_eq!(std::fs::read_to_string(&checks).unwrap(), "check\n");
 }

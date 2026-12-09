@@ -1,19 +1,9 @@
-//! `builds health`: what on this machine is stuck or needs acting on, for a
-//! coordinator that checks every few minutes. It reads; the one thing it
-//! keeps is its own record of sccache's finished compiles, to tell next time
-//! whether the server finished any since. Before it reads, it fixes what a
-//! command fixes (`health_fix`): it releases idle claims, sends the judge
-//! again the findings that waited for a settle and reached it in no message,
-//! and forgets a judge whose session ended.
-//!
-//! A text run marks each needs-action line that the same caller's last report
-//! did not print (`health_new`). `--to-coordinators`, which the dashboard's
-//! daemon runs every 5 minutes, sends each project's coordinator
-//! (coordinator.rs), in place of printing the report, the far and
-//! needs-action lines that its last report did not have, and nothing when
-//! there are none.
-//!
-//! Health exits 1 when work has stopped moving or another finding needs action.
+//! The machine's health: what its worktrees, locks, build queues and
+//! processes are doing now, which the dashboard draws and `builds fix` reads
+//! to decide which claims to release. The dashboard's daemon judges it from
+//! its readings and `builds fix` asks the daemon, or reads it itself when no
+//! daemon answers. It reads; the one thing it keeps is its own record of
+//! sccache's finished compiles.
 
 use std::path::{Path, PathBuf};
 
@@ -24,173 +14,27 @@ use crate::checkout::{Root, parallel_map};
 use crate::claim::Claim;
 use crate::design_run::{DesignCommand, DesignRun};
 use crate::fail;
-use crate::fail::{Context, Fail, Result};
-use crate::health_actions::Cause;
+use crate::fail::{Context, Result};
 use crate::holder_run::{HolderRun, RunTimes};
 use crate::host::Host;
 use crate::lane::Lane;
-use crate::lists::store::{Loaded, Store, load_stores, stores};
-use crate::places::DiskSpace;
+#[cfg(test)]
+use crate::lists::store::stores;
+use crate::lists::store::{Loaded, Store, load_stores};
 use crate::procs::{
     BUILD_NAMES, BuildProcess, Place, Process, Processes, args, build_processes, cores, live_args,
-    live_place_of_process, load_average, locked_files, place_of_process, usage,
+    live_place_of_process, load_average, locked_files, place_of_process,
 };
-use crate::review::verdicts::Judging;
 use crate::shells::Shells;
 use crate::side_git::SideRead;
-use crate::text::{human, local_minute, minutes_since};
+use crate::text::minutes_since;
 use crate::tool::Tool;
-
-/// An sccache client waiting this long is worth a look.
-const CLIENT_MINUTES: i64 = 10;
 
 /// What git said of a side worktree, or what it said when the read failed.
 pub type GitRead = std::result::Result<SideRead, String>;
 
-/// What a finding is about, so the dashboard shows the ones nothing else on
-/// its page shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum FindingKind {
-    Disk,
-    Sccache,
-    Shells,
-    /// A worktree with commits waiting to land and no claim.
-    Unclaimed,
-    /// A local branch with commits waiting to land that no worktree checks
-    /// out and no open item names. A text run leaves it out, and the
-    /// dashboard's Leftover work list shows it.
-    Branch,
-    /// The branches of a repo could not be read.
-    BranchUnread,
-    /// Work that has made no progress for the configured interval.
-    Still,
-    /// A project's findings wait for a settle and builds reaches no judge.
-    Judge,
-    Lists,
-    /// A worktree whose claim file cannot be read.
-    Claim,
-    /// A process with a lot of CPU time that looks stuck.
-    Busy,
-    /// A host refused a session on a shared ssh connection
-    /// (ssh_sessions.rs).
-    Ssh,
-    /// A build host that refuses work, lacks something builds sets up
-    /// there, or shows a system alert in front of every app.
-    Host,
-    /// No dashboard runs.
-    Dashboard,
-    /// A process whose arguments builds could not read.
-    Processes,
-    /// A project's main checkout whose main lacks commits that origin/main
-    /// has (main_checkout.rs).
-    MainCheckout,
-    /// A host near its limit of processes per user (proc_limit.rs).
-    ProcessLimit,
-    /// No cleanup finished lately (cleanup.rs).
-    Prune,
-    /// A process whose caller is gone (orphans.rs).
-    Orphan,
-    /// An implementing agent that runs another model than the implementation
-    /// tier's (model_tier.rs).
-    Model,
-    /// The record of the lines the caller's last run printed cannot be read
-    /// (health_new.rs).
-    LastRun,
-    /// A build that holds the lock of a checkout its lane no longer has.
-    Lock,
-    /// A lane whose app origin/main failed to build (main_broken.rs).
-    MainBuild,
-    /// An outcome measure far from its usual value (health_outcomes.rs). A
-    /// text run prints it in the report's far lines, not under "needs action".
-    Far,
-    /// How work moves could not be read (health_outcomes_read.rs).
-    Outcome,
-}
-
-/// What a finding says, and the command it suggests running, if any. The
-/// text names no command: a text that suggests one ends with the words that
-/// lead into it ("stop it with"), and `line` puts the command after them.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Advice {
-    pub text: String,
-    pub command: Option<String>,
-}
-
-impl Advice {
-    /// A finding that suggests no command.
-    pub fn said(text: String) -> Advice {
-        Advice {
-            text,
-            command: None,
-        }
-    }
-
-    /// A finding that suggests <command>.
-    pub fn run(text: String, command: String) -> Advice {
-        Advice {
-            text,
-            command: Some(command),
-        }
-    }
-
-    /// The text followed by its command, as `builds health` prints it.
-    pub fn line(&self) -> String {
-        match &self.command {
-            Some(command) => format!("{} `{command}`", self.text),
-            None => self.text.clone(),
-        }
-    }
-}
-
-/// One line of what needs acting on: what it is about, and what it says.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Finding {
-    pub kind: FindingKind,
-    #[serde(flatten)]
-    pub advice: Advice,
-    /// What the finding asks of the coordinator, when other findings ask the
-    /// same: a text run prints one line for each kind of cause. A finding
-    /// with the cause `Identified` prints its own line.
-    #[serde(default, flatten, skip_serializing_if = "Option::is_none")]
-    pub cause: Option<Cause>,
-}
-
-impl Finding {
-    pub fn new(kind: FindingKind, advice: Advice) -> Finding {
-        Finding {
-            kind,
-            advice,
-            cause: None,
-        }
-    }
-
-    /// A finding that stays one finding, whatever its text says, while
-    /// <identity> stays: it prints its own line, and `new:` compares the
-    /// identity, not the text.
-    pub fn identified(kind: FindingKind, advice: Advice, identity: String) -> Finding {
-        Finding::because(kind, advice, Cause::Identified { identity })
-    }
-
-    /// A finding that asks <cause> of the coordinator.
-    pub fn because(kind: FindingKind, advice: Advice, cause: Cause) -> Finding {
-        Finding {
-            kind,
-            advice,
-            cause: Some(cause),
-        }
-    }
-}
-
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Health {
-    pub generated_at: i64,
-    pub load: [f64; 3],
-    pub cores: usize,
-    #[serde(flatten)]
-    pub disk: DiskSpace,
-    pub sccache: SccacheHealth,
-    pub shells: Shells,
     pub worktrees: Vec<WorktreeHealth>,
     pub locks: Vec<LockHealth>,
     /// Each lane's one queue.
@@ -198,18 +42,9 @@ pub struct Health {
     /// The line that says who paused builds, when and why (pause.rs); None
     /// while builds runs.
     pub paused: Option<String>,
-    /// What needs acting on, one line each; empty when nothing does.
-    pub findings: Vec<Finding>,
     /// The work with commits waiting to land and no claim, one entry for
-    /// each: the dashboard's Leftover work list. The `Unclaimed` and
-    /// `Branch` findings say the same in words.
+    /// each: the dashboard's Leftover work list.
     pub leftover: Vec<Leftover>,
-    /// The views of how work moves (`health_outcomes_read`); None until
-    /// `attach_outcomes` reads them.
-    pub outcomes: Option<crate::health_outcomes_read::Outcomes>,
-    /// One line for each build Mac about what it does now
-    /// (`health_hosts`); empty until `builds health` reads the hosts.
-    pub hosts: Vec<String>,
 }
 
 impl Health {
@@ -239,37 +74,6 @@ pub enum Leftover {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-pub struct SccacheHealth {
-    pub server: SccacheServer,
-    /// Clients waiting CLIENT_MINUTES or more.
-    pub waiting: Vec<Client>,
-}
-
-/// What health read of the sccache server on this Mac.
-#[derive(Clone, Serialize, Deserialize)]
-pub enum SccacheServer {
-    /// No process listens on sccache's port.
-    Silent,
-    /// A server listens, and reading its stats failed with this error.
-    Unread(String),
-    /// The server's count of executed compiles now ("Compile requests
-    /// executed"), and the reading compared against: the newest one at least
-    /// `sccache_readings::READING_MINUTES` old.
-    Read {
-        executed: u64,
-        compared: Option<crate::sccache_readings::Reading>,
-    },
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-pub struct Client {
-    pub pid: i32,
-    pub minutes: i64,
-    pub cpu_seconds: f64,
-    pub checkout: Option<String>,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
 pub struct WorktreeHealth {
     pub checkout: String,
     pub path: String,
@@ -280,7 +84,6 @@ pub struct WorktreeHealth {
     pub moved_at: i64,
     /// Whether automatic release may consider this claim after its idle limit.
     pub idle_for_release: bool,
-    pub landing: Option<Advice>,
     pub building: Vec<BuildProcess>,
     /// Its `builds cargo` runs whose cargo runs on another host.
     pub remote_runs: Vec<RemoteRun>,
@@ -539,63 +342,25 @@ pub struct Machine {
     pub unread: Vec<String>,
     /// The `git commit`s that run, which keep their worktree from being free.
     pub commits: crate::procs::GitCommits,
-    pub sccache: SccacheHealth,
-    pub shells: Shells,
-    /// The agent processes that work in a place (model_tier.rs).
-    pub agents: Vec<crate::model_tier::Agent>,
     /// The Claude Code sessions that run (claude_sessions.rs).
     pub claude_sessions: Vec<crate::claude_sessions::Running>,
+    pub shells: Shells,
     pub locks: Vec<LockHealth>,
     pub queues: Vec<LaneQueue>,
     /// The line that says builds is paused (pause.rs); None while it runs.
     pub paused: Option<String>,
 }
 
-/// What the sccache server on this Mac says now: its count of executed
-/// compiles and the newest reading of that server at least
-/// `sccache_readings::READING_MINUTES` old; this reading joins the record
-/// when the newest of this Mac in it is a minute old or more
-/// (sccache_readings.rs).
-pub fn sccache_reading(
-    system: &crate::system::System,
-    home: &Path,
-    now: i64,
-) -> Result<SccacheServer> {
-    use crate::sccache_readings::{Reading, compared, read, record, write};
-    let Some(server) = crate::sccache::listener(system)? else {
-        return Ok(SccacheServer::Silent);
-    };
-    let stats = match crate::sccache::running_stats() {
-        Ok(stats) => stats,
-        Err(error) => return Ok(SccacheServer::Unread(error.text())),
-    };
-    let server = server as i32;
-    let mut readings = read(home)?;
-    let before = compared(&readings, crate::host::LOCAL, server, now).cloned();
-    if record(
-        &mut readings,
-        Reading::of(crate::host::LOCAL, server, now, &stats),
-    ) {
-        write(home, &readings)?;
-    }
-    Ok(SccacheServer::Read {
-        executed: stats.executed,
-        compared: before,
-    })
-}
-
 /// Reads the processes now: build processes placed in <places>, the
 /// `builds cargo` runs there that use one of <hosts>, the `builds app-build`
-/// requests, sccache's waiting clients, agent shells, and the holders of
+/// requests, agent shells, and the holders of
 /// <locks> (each repo's app.lock).
-/// <sccache> is a `sccache_reading`.
 pub fn sample(
     places: &[Place],
     hosts: &[Host],
     locks: &[AppLock],
     machine: &crate::places::Places,
     now: i64,
-    sccache: SccacheServer,
 ) -> Result<Machine> {
     let processes = Processes::read()?;
     let builds = build_processes(&processes, places, &BUILD_NAMES);
@@ -680,27 +445,6 @@ pub fn sample(
             }
         }
     }
-    let mut waiting = Vec::new();
-    for process in &processes.list {
-        if process.name != "sccache" || minutes_since(now, process.started) < CLIENT_MINUTES {
-            continue;
-        }
-        // The server runs with no arguments; a client names its compiler.
-        if args(process.pid).is_none_or(|argv| argv.len() < 2) {
-            continue;
-        }
-        let checkout = builds
-            .iter()
-            .find(|b| b.pid == process.pid)
-            .map(|b| places[b.place].label.clone());
-        waiting.push(Client {
-            pid: process.pid,
-            minutes: minutes_since(now, process.started),
-            cpu_seconds: usage(process.pid).map(|(cpu, _)| cpu).unwrap_or(0.0),
-            checkout,
-        });
-    }
-    waiting.sort_by_key(|c| std::cmp::Reverse(c.minutes));
     let mut held = Vec::new();
     for AppLock {
         repo,
@@ -894,8 +638,6 @@ pub fn sample(
         &sessions,
     );
     shells.drop_idle();
-    let (agents, unread_agents) = crate::model_tier::read(&processes, &sessions, places);
-    unread.extend(unread_agents);
     let paused = match crate::pause::read(machine) {
         Ok(pause) => pause.map(|pause| pause.line()),
         Err(error) => {
@@ -917,12 +659,7 @@ pub fn sample(
         design_runs,
         unread,
         commits: crate::procs::git_commits(&processes),
-        sccache: SccacheHealth {
-            server: sccache,
-            waiting,
-        },
         shells,
-        agents,
         claude_sessions,
         locks: held,
         queues,
@@ -972,9 +709,6 @@ pub struct Claimed {
     pub branch: Option<String>,
     pub git: GitRead,
     pub noted_at: i64,
-    /// What blocks its branch from landing, from the review records; None
-    /// when health did not read them (nothing waits to land there).
-    pub landing: Option<Advice>,
 }
 
 /// A side worktree with no claim that holds commits missing from origin/main:
@@ -985,9 +719,6 @@ pub struct Claimed {
 pub struct Unclaimed {
     pub place: usize,
     pub git: GitRead,
-    /// Why builds cannot tell whether an item is kept there: a store that
-    /// does not load. None when builds read every store.
-    pub kept_unknown: Option<String>,
 }
 
 /// Work an agent left where no claim shows it: side worktrees with no claim
@@ -1000,17 +731,14 @@ pub struct LeftBehind {
     pub branches: Vec<crate::unlanded::LooseBranch>,
 }
 
-/// Judges what needs acting on.
+/// Judges the machine's worktrees, locks and queues, and the work left behind.
 pub fn assess(
     now: i64,
-    disk: DiskSpace,
     machine: Machine,
     places: &[Place],
     claimed: Vec<Claimed>,
     left: LeftBehind,
-    lists: Vec<Advice>,
 ) -> Health {
-    let mut findings = Vec::new();
     let mut left = left;
     // While a landing runs, its worktree has other commits checked out.
     left.branches.retain(|branch| {
@@ -1019,90 +747,14 @@ pub fn assess(
                 && landing.branch.as_ref() == Some(&branch.branch)
         })
     });
-    if disk.free_kib < disk.floor_kib {
-        findings.push(Finding::new(
-            FindingKind::Disk,
-            Advice::said(format!(
-                "disk: {} free, under the {} floor",
-                human(disk.free_kib),
-                human(disk.floor_kib)
-            )),
-        ));
-    }
-    let s = &machine.sccache;
-    if let Some(oldest) = s.waiting.first().map(|c| c.minutes) {
-        match &s.server {
-            SccacheServer::Silent => findings.push(Finding::new(
-                FindingKind::Sccache,
-                Advice::said(format!(
-                    "sccache: no server is listening and {} clients have waited {CLIENT_MINUTES}+ min (oldest {oldest}m)",
-                    s.waiting.len()
-                )),
-            )),
-            SccacheServer::Unread(error) => findings.push(Finding::new(
-                FindingKind::Sccache,
-                Advice::said(format!(
-                    "sccache: {} clients have waited {CLIENT_MINUTES}+ min (oldest {oldest}m), and health cannot tell whether the server finishes compiles, because reading its stats failed: {error}",
-                    s.waiting.len()
-                )),
-            )),
-            SccacheServer::Read {
-                executed,
-                compared: Some(before),
-            } if *executed == before.executed => findings.push(Finding::new(
-                FindingKind::Sccache,
-                Advice::said(format!(
-                    "sccache: {} clients have waited {CLIENT_MINUTES}+ min (oldest {oldest}m) and the server finished no compile since {} ({}m ago)",
-                    s.waiting.len(),
-                    local_minute(before.at),
-                    minutes_since(now, before.at)
-                )),
-            )),
-            _ => {}
-        }
-    }
-    findings.extend(machine.unread.iter().map(|line| {
-        Finding::new(
-            FindingKind::Processes,
-            Advice::said(format!("processes: {line}")),
-        )
-    }));
-    findings.extend(
-        crate::host_display::held_findings(&machine.locks)
-            .into_iter()
-            .map(|advice| Finding::new(FindingKind::Host, advice)),
-    );
-    findings.extend(machine.locks.iter().filter(|lock| !lock.in_set).filter_map(|lock| {
-        let holder = lock.holder.as_ref()?;
-        Some(Finding::new(
-            FindingKind::Lock,
-            Advice::run(
-                format!(
-                    "app lock: process {} ({}) holds the lock of {}, which the {} lane of {} no longer has as an app checkout; stop it with",
-                    holder.pid,
-                    holder.command,
-                    lock.checkout,
-                    lock.lane.word(),
-                    lock.repo
-                ),
-                format!("kill {}", holder.pid),
-            ),
-        ))
-    }));
     let mut leftover = Vec::new();
-    for Unclaimed {
-        place,
-        git,
-        kept_unknown,
-    } in left.worktrees
-    {
-        let ahead = git.as_ref().map_or(0, |git| git.ahead.len());
+    for Unclaimed { place, git } in left.worktrees {
         match &git {
             Ok(read) => {
                 if let Some(oldest) = read.ahead.last() {
                     leftover.push(Leftover::Waiting {
                         name: places[place].label.clone(),
-                        commits: ahead,
+                        commits: read.ahead.len(),
                         since: oldest.time,
                     });
                 }
@@ -1112,25 +764,8 @@ pub fn assess(
                 error: error.clone(),
             }),
         }
-        if ahead > 0 {
-            let unknown = match kept_unknown {
-                Some(fault) => {
-                    format!("; builds cannot tell whether an item is kept there, since {fault}")
-                }
-                None => String::new(),
-            };
-            findings.push(Finding::new(
-                FindingKind::Unclaimed,
-                Advice::said(format!(
-                    "worktree: {} has no claim and {} waiting to land, so it is not retired{unknown}",
-                    places[place].label,
-                    crate::text::counted(ahead, "commit", "commits")
-                )),
-            ));
-        }
     }
     for branch in &left.branches {
-        findings.push(Finding::new(FindingKind::Branch, loose_advice(branch)));
         if let Some(oldest) = branch.commits.last() {
             leftover.push(Leftover::Waiting {
                 name: format!("{} {}", branch.repo, branch.branch),
@@ -1146,7 +781,6 @@ pub fn assess(
         branch,
         git,
         noted_at,
-        landing,
     } in claimed
     {
         let building: Vec<BuildProcess> = machine
@@ -1232,7 +866,6 @@ pub fn assess(
             git,
             moved_at,
             idle_for_release,
-            landing,
             building,
             remote_runs,
             app_builds,
@@ -1242,52 +875,13 @@ pub fn assess(
             in_line,
         });
     }
-    findings.extend(
-        lists
-            .into_iter()
-            .map(|advice| Finding::new(FindingKind::Lists, advice)),
-    );
     Health {
-        generated_at: now,
-        load: machine.load,
-        cores: machine.cores,
-        disk,
-        sccache: machine.sccache,
-        shells: machine.shells,
         worktrees,
         locks: machine.locks,
         queues: machine.queues,
         paused: machine.paused,
-        findings,
         leftover,
-        outcomes: None,
-        hosts: Vec::new(),
     }
-}
-
-/// What health says of <branch>: the commits that no worktree or item holds.
-fn loose_advice(branch: &crate::unlanded::LooseBranch) -> Advice {
-    Advice::said(format!(
-        "branch: {} {} holds {} origin/main lacks ({}), and no worktree checks it out or open item names it; check it out to land it (`builds new <repo> --resume {}`) or throw it away (`builds discard <repo> --branch {} --why WHY`)",
-        branch.repo,
-        branch.branch,
-        crate::text::counted(branch.commits.len(), "commit", "commits"),
-        crate::unlanded::commit_words(&branch.commits),
-        branch.branch,
-        branch.branch
-    ))
-}
-
-/// The finding when health could not read the branches of the repo whose
-/// main checkout is <main>.
-pub fn branches_unread(main: &Path, error: &str) -> Finding {
-    Finding::new(
-        FindingKind::BranchUnread,
-        Advice::said(format!(
-            "branch: health could not read the branches of {}: {error}",
-            main.display()
-        )),
-    )
 }
 
 /// The main checkout of each repo among <roots> that has a live one.
@@ -1389,57 +983,10 @@ fn lock_files_outside(
     Ok(names)
 }
 
-/// What the lists in <loaded> say, one line each: each fault <integrity>
-/// holds, which SQLite's integrity checks found in a store's database, the
-/// running-item and held-work findings about the claimed worktrees
-/// (lists/running.rs, lists/held.rs),
-/// each kept item whose worktree is gone (lists/kept_work.rs), and each repo with a design folder and no design globs
-/// (lists/project.rs). It also reads what blocks each claimed worktree's
-/// branch from landing, through <reviews>.
-///
-/// The caller reads <loaded> after the claims in <worktrees>, so an item
-/// started since a claim is seen: lists kept from earlier can lag a write,
-/// while each claim is read from its file when health asks. A store that
-/// does not load is each check's to name.
-pub fn lists_findings(
-    places_in: &crate::places::Places,
-    loaded: &std::result::Result<Vec<crate::lists::store::Loaded>, String>,
-    integrity: Vec<String>,
-    places: &[Place],
-    claimed: &mut [Claimed],
-    worktrees: &[crate::lists::held::Worktree],
-    reviews: crate::review::verdicts::Judging<'_>,
-) -> Result<Vec<Advice>> {
-    let held = crate::lists::held::inspect(loaded, worktrees);
-    for one in claimed.iter_mut() {
-        let landing = worktrees
-            .iter()
-            .find(|worktree| worktree.label == places[one.place].label)
-            .and_then(|worktree| worktree.landing(places_in, loaded, reviews));
-        one.landing = landing.map(|landing| match landing {
-            Ok(landing) => landing.advice(),
-            Err(fault) => Advice::said(format!(
-                "builds cannot tell what blocks its branch from landing: {fault}"
-            )),
-        });
-    }
-    let mut lists = crate::lists::running::findings(integrity, loaded, |project| {
-        crate::lists::store::Store::named(places_in, project)?.load()
-    })?;
-    lists.extend(crate::lists::kept_work::findings(loaded)?);
-    lists.extend(held.findings);
-    lists.extend(crate::lists::rust_check::findings(places_in));
-    lists.extend(crate::lists::project::missing_globs_findings(
-        &places_in.home,
-        loaded,
-    ));
-    Ok(lists)
-}
-
 /// The agent shells that run now, read from the process list, with the junk
-/// among them that `builds health` reports (`sample` leaves out idle ones). The report and `--stop-junk` both
-/// take their shells from here.
-fn current_shells(tool: &Tool) -> Result<Shells> {
+/// among them that `builds fix --stop-junk` stops (`sample` leaves out idle
+/// ones).
+pub(crate) fn current_shells(tool: &Tool) -> Result<Shells> {
     let roots = tool.roots()?;
     let machine = sample(
         &places_of(&roots),
@@ -1447,48 +994,25 @@ fn current_shells(tool: &Tool) -> Result<Shells> {
         &locks_of(&tool.places, &roots)?,
         &tool.places,
         tool.now,
-        sccache_reading(&tool.system, &tool.places.home, tool.now)?,
     )?;
     Ok(machine.shells)
 }
 
-/// Gathers the machine's health now, reading everything itself.
-#[cfg(test)]
-pub fn health(tool: &Tool) -> Result<Health> {
-    let projects = stores(&tool.places);
-    let mut timing = crate::health_timing::Timing::start("the health reading");
-    let reads = crate::review::verdicts::Reads::with_root(crate::review::rules::installed_root(
-        &tool.places.home,
-    ));
-    let health = read_health(
-        tool,
-        &project_lists(&projects),
-        &projects,
-        Judging::Now(&reads),
-        &mut timing,
-    );
-    if let Some(line) = timing.slow_line() {
-        crate::output::note(line);
-    }
-    health
-}
-
-fn project_lists(projects: &Result<Vec<Store>>) -> std::result::Result<Vec<Loaded>, String> {
+pub(crate) fn project_lists(
+    projects: &Result<Vec<Store>>,
+) -> std::result::Result<Vec<Loaded>, String> {
     projects
         .as_deref()
         .map(load_stores)
         .map_err(ToString::to_string)
 }
 
-/// The reading that `builds health` reports: the daemon's, when it answers,
-/// else one read here that leaves out the review records of each branch
-/// (`Judging::Skipped`), so that the report comes within the minute whether or
-/// not the daemon has finished reading.
-fn report_health(
+/// The reading the fixes judge claims by: the daemon's, when it answers,
+/// else one read here.
+pub(crate) fn report_health(
     tool: &Tool,
     loaded: &std::result::Result<Vec<Loaded>, String>,
-    projects: &Result<Vec<Store>>,
-    timing: &mut crate::health_timing::Timing,
+    timing: &mut crate::fix_timing::Timing,
 ) -> Result<Health> {
     let cached = loaded
         .as_ref()
@@ -1497,45 +1021,31 @@ fn report_health(
         .flatten();
     timing.done("ask the daemon");
     match cached {
-        // The daemon's reading is minutes old, and a shell in it may have
-        // ended. The report names the shells that run now, as `--stop-junk`
-        // stops them.
-        Some(mut health) => {
-            health.shells = current_shells(tool)?;
-            Ok(health)
-        }
-        None => read_health(tool, loaded, projects, Judging::Skipped, timing),
+        Some(health) => Ok(health),
+        None => read_health(tool, loaded, timing),
     }
 }
 
 fn read_health(
     tool: &Tool,
     loaded: &std::result::Result<Vec<Loaded>, String>,
-    projects: &Result<Vec<Store>>,
-    reviews: Judging,
-    timing: &mut crate::health_timing::Timing,
+    timing: &mut crate::fix_timing::Timing,
 ) -> Result<Health> {
     let now = tool.now;
     let roots = tool.roots()?;
     let live: Vec<&Root> = roots.iter().filter(|root| root.live.is_some()).collect();
     let places = places_of(&roots);
     timing.done("read: roots");
-    let sccache = sccache_reading(&tool.system, &tool.places.home, now)?;
-    timing.done("read: sccache");
     let machine = sample(
         &places,
         &crate::host::all(&tool.places)?,
         &locks_of(&tool.places, &roots)?,
         &tool.places,
         now,
-        sccache,
     )?;
     timing.done("read: sample hosts");
     let mut claimed = Vec::new();
     let mut unclaimed = Vec::new();
-    let mut unreadable = Vec::new();
-    // While a store does not load, health names each unclaimed worktree
-    // with commits and says it cannot tell whether an item is kept there.
     let kept = crate::lists::kept_work::kept_worktrees(loaded);
     for (at, root) in live.iter().enumerate() {
         let checkout = root.live.as_ref().expect("live");
@@ -1550,7 +1060,7 @@ fn read_health(
                     .is_ok_and(|kept| kept.contains(&checkout.top.display().to_string())) => {}
             Ok(None) => unclaimed.push((at, checkout)),
             // A worktree left out would read as one with no claim, and each
-            // finding built on the claims would be wrong.
+            // judgment built on the claims would be wrong.
             Err(damaged) => fail!("health could not read the claims: {}", damaged.text()),
         }
     }
@@ -1560,63 +1070,37 @@ fn read_health(
     let unclaimed: Vec<Unclaimed> = unclaimed
         .into_iter()
         .zip(unclaimed_gits)
-        .map(|((place, _), git)| Unclaimed {
-            place,
-            git,
-            kept_unknown: kept.as_ref().err().cloned(),
-        })
+        .map(|((place, _), git)| Unclaimed { place, git })
         .collect();
     let gits = parallel_map(&claimed, |(_, checkout, _, _)| {
         crate::side_git::read(&checkout.top)
     });
     let mut judged = Vec::new();
-    let mut held_worktrees = Vec::new();
     for ((place, checkout, claim, noted_at), git) in claimed.into_iter().zip(gits) {
         let branch = checkout.branch()?;
-        held_worktrees.push(crate::lists::held::Worktree::read(
-            places[place].label.clone(),
-            checkout,
-            &claim,
-            branch.clone(),
-            &git,
-            &machine.commits,
-        )?);
         judged.push(Claimed {
             place,
             claim,
             branch,
             git,
             noted_at,
-            landing: None,
         });
     }
     timing.done("read: claims and git");
-    let lists = lists_findings(
-        &tool.places,
-        &crate::lists::store::load_all(&tool.places),
-        projects
-            .iter()
-            .flatten()
-            .flat_map(Store::integrity)
-            .collect(),
-        &places,
-        &mut judged,
-        &held_worktrees,
-        reviews,
-    )?;
-    timing.done("read: lists findings");
     let mut loose = Vec::new();
     for main in mains_of(&roots) {
         match crate::unlanded::loose_branches(&main, &mut crate::unlanded::Judged::default()) {
             Ok(found) => loose.extend(found),
-            Err(error) => unreadable.push(branches_unread(&main, &error.text())),
+            Err(error) => crate::output::note(format!(
+                "health could not read the branches of {}: {}",
+                main.display(),
+                error.text()
+            )),
         }
     }
     timing.done("read: loose branches");
-    let models = model_findings(&machine.agents, &places, loaded);
-    let mut health = assess(
+    Ok(assess(
         now,
-        tool.disk_space()?,
         machine,
         &places,
         judged,
@@ -1624,33 +1108,7 @@ fn read_health(
             worktrees: unclaimed,
             branches: crate::unlanded::unheld(loose, loaded),
         },
-        lists,
-    );
-    health.findings.extend(unreadable);
-    health.findings.extend(models);
-    health
-        .findings
-        .extend(crate::main_checkout::findings(&tool.places.home, loaded));
-    Ok(health)
-}
-
-/// The findings of agents that run another model than their role takes, from
-/// the open items of <loaded> that run where each works. A store that does
-/// not load names no item: `lists_findings` says so.
-pub fn model_findings(
-    agents: &[crate::model_tier::Agent],
-    places: &[Place],
-    loaded: &std::result::Result<Vec<Loaded>, String>,
-) -> Vec<Finding> {
-    let lists: Vec<&crate::lists::Lists> = loaded
-        .iter()
-        .flatten()
-        .filter_map(|project| project.lists.as_ref().ok())
-        .collect();
-    crate::model_tier::findings(agents, places, &lists)
-        .into_iter()
-        .map(|advice| Finding::new(FindingKind::Model, advice))
-        .collect()
+    ))
 }
 
 fn root_repo(root: &Root) -> String {
@@ -1660,980 +1118,50 @@ fn root_repo(root: &Root) -> String {
         .unwrap_or_default()
 }
 
-/// The findings a text run lists under "needs action": every finding but the
-/// far measures, which the report's far lines print, and the branches no
-/// worktree or item holds, which the dashboard lists as leftover work.
-pub fn listed(findings: &[Finding]) -> Vec<Finding> {
-    findings
-        .iter()
-        .filter(|finding| !matches!(finding.kind, FindingKind::Far | FindingKind::Branch))
-        .cloned()
-        .collect()
-}
-
-/// The lines `builds health` prints after the report of how work moves: the
-/// shells when some are junk, and "needs action" with one line for each kind
-/// of finding. A status that is as usual prints nothing.
-pub fn lines(health: &Health) -> Vec<String> {
-    let mut out = Vec::new();
-    if let Some(paused) = &health.paused {
-        out.push(paused.clone());
-    }
-    if !health.shells.junk.is_empty() {
-        out.extend(crate::shells::lines(&health.shells));
-    }
-    let findings = listed(&health.findings);
-    if findings.is_empty() {
-        out.push("needs action: nothing".to_string());
-    } else {
-        out.push("needs action:".to_string());
-        for line in crate::health_actions::lines(&findings) {
-            out.push(format!("    {line}"));
-        }
-    }
-    out
-}
-
-/// What health read of the hosts as a whole for `host_findings`.
+/// What the daemon and `builds fix` read of the hosts as a whole.
 pub struct Scanned {
     /// Each host's scan (host_scan.rs), this Mac's among them.
     pub scans: Vec<(Host, std::result::Result<crate::host_scan::Scan, String>)>,
-    /// What a running install waits for (install_gate.rs).
-    pub install: std::result::Result<crate::install_gate::InstallRead, String>,
     pub holders: crate::job_claim::Holders,
-    /// The processes whose caller is gone (orphans.rs) that health has not
-    /// stopped.
-    pub orphans: Vec<crate::orphans::Orphan>,
-    /// Each host's sccache server (sccache_history.rs), or why health could
-    /// not judge them.
-    /// Why health could not add this run's readings to the sccache history.
-    pub sccache_record: std::result::Result<(), String>,
     /// The coordinator's clock when it asked the hosts.
     pub at: i64,
 }
 
 impl Scanned {
     /// Judges each host's <scans>, given this Mac's processes as <holders>
-    /// read them before the scans, at <now>: what a running install waits
-    /// for, the processes whose caller is gone, and each host's compile
-    /// cache, whose reading joins the record under <places>' home.
+    /// read them before the scans, at <now>: each host's compile cache, whose
+    /// reading joins the record under <places>' home.
     pub fn judge(
         places: &crate::places::Places,
         scans: Vec<(Host, std::result::Result<crate::host_scan::Scan, String>)>,
         holders: &crate::job_claim::Holders,
         now: i64,
     ) -> Scanned {
+        if let Err(fault) = crate::sccache_history::record_scans(&places.home, &scans, now) {
+            crate::output::note(format!(
+                "could not record the hosts' compile cache readings: {}",
+                fault.text()
+            ));
+        }
         Scanned {
-            install: crate::install_gate::waiting(places).map_err(|fault| fault.text()),
             holders: holders.clone(),
-            orphans: crate::orphans::find(&scans, holders),
-            sccache_record: crate::sccache_history::record_scans(&places.home, &scans, now)
-                .map_err(|fault| fault.text()),
             scans,
             at: now,
         }
     }
-
-    fn forget_stopped(&mut self, stopped: &[crate::orphans::Orphan]) {
-        use crate::orphans::Kind;
-        for orphan in stopped {
-            let Some((_, Ok(scan))) = self
-                .scans
-                .iter_mut()
-                .find(|(host, _)| host.name == orphan.host.name)
-            else {
-                continue;
-            };
-            let gone: std::collections::BTreeSet<_> = match &orphan.kind {
-                Kind::Process { tree, .. } => tree.iter().copied().collect(),
-                Kind::Job { job, .. } => crate::host_scan::tree(&scan.rows, job.leader)
-                    .into_iter()
-                    .map(|row| row.pid)
-                    .chain([job.leader])
-                    .collect(),
-            };
-            scan.rows.retain(|row| !gone.contains(&row.pid));
-            scan.jobs.retain(|job| !gone.contains(&job.leader));
-        }
-    }
 }
 
-/// The findings that come from the hosts: from <scanned>, each process whose caller
-/// is gone that health left running (orphans.rs), and each host with more
-/// compile work than its sccache server runs (sccache_history.rs); and each
-/// process that looks stuck on
-/// one (stuck.rs), each host that refuses jobs or whose Xcode cannot start,
-/// what `host_installed::installed_findings` reports: each host whose installed
-/// `builds` differs from this Mac's or that builds could not ask, and each
-/// Mac whose sccache server launchd does not run (host_installed.rs), and
-/// each Mac that lacks a setting that UI tests need or whose UI tests timed out
-/// (ui_test_settings.rs), and each reason a Mac's display reading gives that
-/// no held step of <locks> names (host_display.rs). `assess` judges
-/// only what this Mac's process reading finds, which runs no ssh, so `builds
-/// health` and the dashboard each add these findings to the ones `assess`
-/// returns.
-pub fn host_findings(
-    home: &Path,
-    scanned: &Scanned,
-    busy: &[crate::stuck::HostBusy],
-    refusals: &[crate::host::Refusal],
-    installed: &[crate::host_installed::HostInstalled],
-    locks: &[LockHealth],
-) -> Vec<Finding> {
-    let recorded = scanned.sccache_record.as_ref().err().map(|error| {
-        Finding::new(
-            FindingKind::Sccache,
-            Advice::said(format!(
-                "sccache: health could not record the hosts' compile cache readings: {error}"
-            )),
-        )
-    });
-    scanned
-        .orphans
-        .iter()
-        .map(|orphan| Finding::new(FindingKind::Orphan, orphan.finding()))
-        .chain(recorded)
-        .chain(crate::stuck::findings(busy))
-        .chain(
-            refusals
-                .iter()
-                // ui_test_settings::findings writes these with the host's
-                // settings.
-                .filter(|refusal| {
-                    refusal.refused
-                        != crate::host::Refused::AppBuilds(crate::host::AppFault::UiAutomation)
-                })
-                .map(crate::host::refusal_finding)
-                .chain(crate::host_installed::installed_findings(home, installed))
-                .chain(crate::ui_test_settings::findings(refusals, installed))
-                .chain(crate::host_display::findings(&scanned.scans, locks))
-                .map(|advice| Finding::new(FindingKind::Host, advice)),
-        )
-        .collect()
-}
-
-/// The finding when no dashboard runs (<dashboard> is its pid): the person
-/// reads the worktrees and the lists there.
-fn dashboard_finding(dashboard: Option<i32>) -> Option<Finding> {
-    dashboard.is_none().then(|| {
-        Finding::new(
-            FindingKind::Dashboard,
-            Advice::run(
-                "dashboard: not running, so its page does not load; start it with".to_string(),
-                "builds dashboard".to_string(),
-            ),
-        )
-    })
-}
-
-/// The process listing and its separate working-folder lookup on one host.
-pub struct HostProcesses {
-    pub scan: std::result::Result<crate::host_scan::Scan, String>,
-    pub busy: crate::stuck::HostBusy,
-}
-
-impl HostProcesses {
-    pub fn read(
-        ssh: &crate::host::Ssh,
-        host: &Host,
-        places: &crate::places::Places,
-        dashboard: Option<i32>,
-    ) -> Self {
-        let scan = crate::host_scan::read(ssh, host, places);
-        let busy = crate::stuck::read(ssh, host, &scan, dashboard);
-        Self { scan, busy }
-    }
-
-    fn limit_finding(&self, host: &Host, used: crate::proc_limit::ProcessUse) -> Option<Finding> {
-        let rows = self
-            .scan
-            .as_ref()
-            .map(|scan| scan.rows.as_slice())
-            .map_err(String::as_str);
-        crate::proc_limit::finding(host, used, rows)
-            .map(|advice| Finding::new(FindingKind::ProcessLimit, advice))
-    }
+/// Gathers the machine's health now, reading everything itself.
+#[cfg(test)]
+pub fn health(tool: &Tool) -> Result<Health> {
+    let projects = stores(&tool.places);
+    let mut timing = crate::fix_timing::Timing::start("the health reading");
+    read_health(tool, &project_lists(&projects), &mut timing)
 }
 
 /// The Claude Code sessions that run, read once for a health command, or why
 /// they could not be read.
 pub(crate) type ClaudeSessions = std::result::Result<Vec<crate::claude_sessions::Running>, String>;
-
-/// What health says of each project whose findings wait while builds reaches
-/// no judge that can work, and has not started one.
-fn judge_findings(tool: &Tool, stores: &[Store], running: &ClaudeSessions) -> Vec<Finding> {
-    let sessions = tool.sessions();
-    let running = match running {
-        Ok(running) => running,
-        Err(error) => {
-            return vec![Finding::new(
-                FindingKind::Judge,
-                Advice::said(format!(
-                    "Builds could not check whether any project needs a judge, because it could not tell which Claude Code sessions run. {error}"
-                )),
-            )];
-        }
-    };
-    let mut findings = Vec::new();
-    for store in stores {
-        let project = &store.project;
-        let oldest = crate::review::judge_told::oldest_waiting_without_judge(
-            store, &sessions, running, tool.now,
-        );
-        let (stall, waits) = match oldest {
-            Ok(oldest) => (
-                oldest.stall,
-                [
-                    (oldest.settle, "finding", "a settle"),
-                    (oldest.answer, "dispute", "an answer"),
-                ]
-                .into_iter()
-                .filter_map(|(at, what, matter)| at.map(|at| (at, what, matter)))
-                .collect::<Vec<_>>(),
-            ),
-            Err(error) => {
-                findings.push(Finding::new(
-                    FindingKind::Judge,
-                    Advice::said(format!(
-                        "Builds could not check whether project {project} needs a judge. {}",
-                        error.text()
-                    )),
-                ));
-                continue;
-            }
-        };
-        for (at, what, matter) in waits {
-            let age = crate::health_stillness::elapsed(tool.now, at);
-            let none = match &stall {
-                Some(stall) => format!(
-                    "The judge {} of project {project} cannot work: {}.",
-                    stall.by,
-                    stall.cause()
-                ),
-                None => format!("No judge answers for project {project}."),
-            };
-            findings.push(Finding::new(
-                FindingKind::Judge,
-                Advice::said(format!(
-                    "{none} The oldest {what} has waited {age} for {matter}. builds health starts a judge session for the project (`builds agent run --role judge`), which settles it: when this line stays, read the judge's log with `builds agent list --project {project}`"
-                )),
-            ));
-        }
-    }
-    findings
-}
-
-fn judge_discovery_failure(error: &Fail) -> Finding {
-    Finding::new(
-        FindingKind::Judge,
-        Advice::said(format!(
-            "Builds could not check which projects need a judge. {error}"
-        )),
-    )
-}
-
-/// What `finish_health` reads from the lists alone, so that `report` reads
-/// it while it scans the hosts.
-pub struct Prepared {
-    progress: std::result::Result<crate::health_stillness::Progress, String>,
-    judges: Vec<Finding>,
-}
-
-impl Prepared {
-    /// Reads the recorded progress of <loaded>'s projects and checks which of
-    /// <projects> need a judge.
-    pub(crate) fn read(
-        tool: &Tool,
-        loaded: &std::result::Result<Vec<Loaded>, String>,
-        projects: &Result<Vec<Store>>,
-        running: &ClaudeSessions,
-    ) -> Prepared {
-        let (progress, judges) = std::thread::scope(|scope| {
-            let progress =
-                scope.spawn(|| crate::health_stillness::Progress::read(&tool.places, loaded));
-            let judges = match projects {
-                Ok(stores) => judge_findings(tool, stores, running),
-                Err(error) => vec![judge_discovery_failure(error)],
-            };
-            (
-                progress
-                    .join()
-                    .expect("reading the progress does not panic"),
-                judges,
-            )
-        });
-        Prepared { progress, judges }
-    }
-}
-
-/// Decides which idle claims to release from the progress in <prepared>, then
-/// adds the findings of the projects that need a judge.
-pub(crate) fn finish_health(
-    tool: &Tool,
-    ssh: &crate::host::Ssh,
-    mut health: Health,
-    loaded: &mut std::result::Result<Vec<Loaded>, String>,
-    scanned: &Scanned,
-    projects: &Result<Vec<Store>>,
-    prepared: Prepared,
-) -> Result<(Health, Vec<String>)> {
-    let Prepared { progress, judges } = prepared;
-    let assess =
-        |health: &mut Health,
-         loaded: &_,
-         progress: &std::result::Result<crate::health_stillness::Progress, String>| {
-            crate::health_stillness::append(
-                health,
-                loaded,
-                progress,
-                Some(scanned),
-                &tool.places,
-                tool.now,
-                tool.rules.still_minutes,
-            );
-        };
-    let mut timing = crate::health_timing::Timing::start("health's finish");
-    assess(&mut health, loaded, &progress);
-    timing.done("stillness");
-    let lines = match crate::health_fix::release_stalled_claims(tool, ssh, &health) {
-        Ok(lines) => {
-            timing.done("release stalled claims");
-            if !lines.is_empty() {
-                *loaded = project_lists(projects);
-                health = report_health(tool, loaded, projects, &mut timing)?;
-                timing.done("read health again");
-                let progress = crate::health_stillness::Progress::read(&tool.places, loaded);
-                timing.done("read progress again");
-                assess(&mut health, loaded, &progress);
-                timing.done("stillness again");
-            }
-            lines
-        }
-        Err(error) => vec![format!(
-            "could not check which idle claims hold nothing: {}",
-            error.text()
-        )],
-    };
-    if let Some(line) = timing.slow_line() {
-        crate::output::note(line);
-    }
-    health.findings.extend(judges);
-    Ok((health, lines))
-}
-
-/// Reads the views of how work moves into <health> and adds a finding for
-/// each measure far from usual, or one that says why they could not be read.
-/// <since_from> is when the caller's last run was.
-pub fn attach_outcomes(
-    places: &crate::places::Places,
-    loaded: &std::result::Result<Vec<Loaded>, String>,
-    stores: &[Store],
-    health: &mut Health,
-    since_from: Option<i64>,
-    now: i64,
-) {
-    match crate::health_outcomes_read::read(places, loaded, stores, health, since_from, now) {
-        Ok(outcomes) => {
-            health.findings.extend(
-                outcomes
-                    .far
-                    .iter()
-                    .map(|far| Finding::new(FindingKind::Far, Advice::said(far.text.clone()))),
-            );
-            health.outcomes = Some(outcomes);
-        }
-        Err(error) => health.findings.push(Finding::new(
-            FindingKind::Outcome,
-            Advice::said(format!(
-                "outcomes: builds cannot read how work moves: {}",
-                error.text()
-            )),
-        )),
-    }
-}
-
-/// What `builds health` does with its reading.
-enum Output {
-    /// Prints the report, marking each needs-action line that the caller's
-    /// last report did not print.
-    Text,
-    /// Prints every finding whole as JSON.
-    Json,
-    /// Stops the junk shells, and reads nothing else.
-    StopJunk,
-    /// Sends each of these coordinators the far and needs-action lines that
-    /// its last report did not have, when there are any.
-    Coordinators(Vec<crate::coordinator::Listening>),
-}
-
-/// `builds health [--json | --stop-junk | --to-coordinators]`: exits 1 when
-/// a printed report has something to act on.
-pub fn cmd_health(tool: &Tool, args: &crate::args::Args) -> Result<()> {
-    let output = match (
-        args.switch("json"),
-        args.switch("stop-junk"),
-        args.switch("to-coordinators"),
-    ) {
-        (false, false, false) => Output::Text,
-        (true, false, false) => Output::Json,
-        (false, true, false) => Output::StopJunk,
-        (false, false, true) => {
-            let listening = crate::coordinator::every_listening(
-                &stores(&tool.places)?,
-                &tool.sessions(),
-                &crate::claude_sessions::running_sessions(&tool.places)?,
-            )?;
-            if listening.is_empty() {
-                crate::output::say("no coordinator listens, so health read nothing");
-                return Ok(());
-            }
-            Output::Coordinators(listening)
-        }
-        _ => crate::fail!("{}", crate::command::Command::Health.usage_text()),
-    };
-    let stop_junk = matches!(output, Output::StopJunk);
-    tool.places.require_volume()?;
-    let mut timing = crate::health_timing::Timing::start("health");
-    let mut release_failures = Vec::new();
-    if !stop_junk {
-        // Before health reads the claims, so the reading shows what is left.
-        match crate::health_fix::release_idle_claims(tool) {
-            Ok((released, failed)) => {
-                for line in &released {
-                    crate::health_log::routine(&tool.places.home, tool.now, line);
-                }
-                release_failures = failed;
-            }
-            Err(error) => release_failures.push(Advice::run(
-                format!(
-                    "Builds could not check which claims it can release. {} Check again with",
-                    error.text()
-                ),
-                "builds health".to_string(),
-            )),
-        }
-    }
-    timing.done("release idle claims");
-    let result = report(tool, output, release_failures.clone(), &mut timing);
-    if let Some(line) = timing.slow_line() {
-        crate::output::note(line);
-    }
-    // A later error replaces the report, which would hold the failures, so
-    // the failures go to the person here. An exit code 1 follows a printed
-    // report.
-    failures_to_print(&result, &release_failures)
-        .iter()
-        .for_each(|advice| crate::output::note(advice.line()));
-    result
-}
-
-/// The release failures that go to the person directly: all of them when
-/// <result> is an error that is no exit code, and none otherwise.
-fn failures_to_print<'a>(result: &Result<()>, failures: &'a [Advice]) -> &'a [Advice] {
-    match result {
-        Err(error) if !matches!(error, Fail::Exit(_)) => failures,
-        _ => &[],
-    }
-}
-
-/// What `builds health --json` prints: <health> and each host's busy
-/// processes.
-fn health_json(health: &Health, busy: &[crate::stuck::HostBusy]) -> serde_json::Value {
-    let mut value = serde_json::to_value(health).expect("health serializes");
-    value["busy"] = serde_json::json!(
-        busy.iter()
-            .map(|host| {
-                let (busy, error) = host.report();
-                serde_json::json!({
-                    "host": host.host,
-                    "busy": busy,
-                    "error": error,
-                })
-            })
-            .collect::<Vec<_>>()
-    );
-    value
-}
-
-/// The findings for the claims health could not check or release, which the
-/// text report and `--json` both print.
-fn claim_findings(failures: Vec<Advice>) -> Vec<Finding> {
-    failures
-        .into_iter()
-        .map(|advice| Finding::new(FindingKind::Claim, advice))
-        .collect()
-}
-
-/// What `builds health` prints once the claims it may release are released:
-/// <release_failures> are the claims it could not check, which the report
-/// lists as findings.
-fn report(
-    tool: &Tool,
-    output: Output,
-    release_failures: Vec<Advice>,
-    timing: &mut crate::health_timing::Timing,
-) -> Result<()> {
-    let stop_junk = matches!(output, Output::StopJunk);
-    if !stop_junk {
-        // Before health reads the main checkouts, so the reading lists only
-        // the ones builds could not move.
-        match crate::health_fix::forward_main_checkouts(tool) {
-            Ok(lines) => {
-                for line in &lines {
-                    crate::health_log::routine(&tool.places.home, tool.now, line);
-                }
-            }
-            Err(error) => crate::output::note(format!(
-                "could not bring the main checkouts forward: {}",
-                error.text()
-            )),
-        }
-        // Before health reads the reviews, so the reading lists only the
-        // ones that still hold work.
-        match crate::health_fix::close_dead_reviews(tool) {
-            Ok(lines) => {
-                for line in &lines {
-                    crate::health_log::routine(&tool.places.home, tool.now, line);
-                }
-            }
-            Err(error) => crate::output::note(format!(
-                "could not check which reviews have nothing left to land: {}",
-                error.text()
-            )),
-        }
-    }
-    timing.done("forward mains, close reviews");
-    if stop_junk {
-        // Judge the shells now, never from the daemon's last reading.
-        let (mut lines, mut failed) = crate::shells::stop(&current_shells(tool)?, &tool.places)?;
-        if lines.is_empty() {
-            crate::output::say("no junk shells");
-        }
-        let (zombie_lines, zombie_failed) = crate::proc_limit::stop(&tool.ssh(), tool.places.uid)?;
-        lines.extend(zombie_lines);
-        failed += zombie_failed;
-        for line in lines {
-            crate::output::say(line);
-        }
-        return if failed == 0 {
-            Ok(())
-        } else {
-            Err(Fail::Exit(1))
-        };
-    }
-    let projects = stores(&tool.places);
-    let running = crate::claude_sessions::running_now(&tool.places.claude_sessions());
-    match &projects {
-        Ok(stores) => {
-            for line in &crate::health_fix::tell_judges(tool, stores, &running) {
-                crate::health_log::routine(&tool.places.home, tool.now, line);
-            }
-        }
-        Err(error) => crate::output::note(judge_discovery_failure(error).advice.line()),
-    }
-    timing.done("tell judges");
-    let mut loaded = project_lists(&projects);
-    let health = report_health(tool, &loaded, &projects, timing)?;
-    // builds health reads the busy processes itself: the daemon's health
-    // holds none, and builds health prints every busy process, not only the
-    // ones stuck.rs judges stuck.
-    let ssh = tool.ssh();
-    let hosts = crate::host::all(&tool.places)?;
-    let lock = tool.places.daemon_lock();
-    let dashboard = crate::daemon::live::DashboardLock::new(&lock)
-        .pid()
-        .context(|| format!("reading the dashboard's pid from {}", lock.display()))?;
-    // Each host's probe for its load, read with its scan and busy processes:
-    // each waits on an ssh round trip.
-    // Read before the scans, so a job that a process here started after
-    // this reading counts as running (job_claim.rs).
-    let holders = crate::job_claim::Holders::read()?;
-    // The reads that need only the lists go on while the hosts answer.
-    let (prepared, (processes, probes)): (Prepared, (Vec<_>, Vec<_>)) =
-        std::thread::scope(|scope| {
-            let prepared = scope.spawn(|| Prepared::read(tool, &loaded, &projects, &running));
-            let scans = parallel_map(&hosts, |host| {
-                let processes = HostProcesses::read(
-                    &ssh,
-                    host,
-                    &tool.places,
-                    host.target.is_none().then_some(dashboard).flatten(),
-                );
-                (processes, crate::host::probe(&tool.places, &ssh, host))
-            })
-            .into_iter()
-            .unzip();
-            (
-                prepared
-                    .join()
-                    .expect("reading the lists' facts does not panic"),
-                scans,
-            )
-        });
-    timing.done("scan and probe hosts");
-    let fixed = crate::health_fix::fix_hosts(
-        &hosts,
-        &probes,
-        tool.rules.floor_kib,
-        &crate::health_fix::Fixes {
-            prune: &|| match crate::cleanup::ask(tool, crate::cleanup::Request::default()) {
-                Ok(crate::cleanup::Asked::Started) => Ok(()),
-                Ok(crate::cleanup::Asked::AlreadyRunning) => Err(crate::cleanup::BUSY.to_string()),
-                Err(fault) => Err(fault.text()),
-            },
-        },
-    );
-    for line in &fixed {
-        crate::health_log::routine(&tool.places.home, tool.now, line);
-    }
-    timing.done("fix hosts");
-    let mut scans = Vec::new();
-    let mut busy = Vec::new();
-    let mut process_limits = Vec::new();
-    for ((host, probe), processes) in hosts.iter().zip(&probes).zip(processes) {
-        if let Ok(probe) = probe {
-            process_limits.extend(processes.limit_finding(host, probe.processes));
-            let place = crate::host::place(&host.name);
-            match crate::run_tmp::sweep(&tool.places, &ssh, host, &holders) {
-                Ok(swept) => {
-                    for folder in swept.deleted {
-                        crate::health_log::routine(
-                            &tool.places.home,
-                            tool.now,
-                            format!(
-                                "deleted the temporary folder {folder} on {place}: the run that made it ended"
-                            ),
-                        );
-                    }
-                    for error in swept.undeleted {
-                        crate::health_log::routine(&tool.places.home, tool.now, error);
-                    }
-                    for entry in swept.unexpected {
-                        crate::health_log::routine(
-                            &tool.places.home,
-                            tool.now,
-                            format!(
-                                "{place} has an entry in its run folders that no run of builds made: {entry}"
-                            ),
-                        );
-                    }
-                }
-                Err(fault) => crate::output::note(fault.text()),
-            }
-        }
-        scans.push((host.clone(), processes.scan));
-        busy.push(processes.busy);
-    }
-    timing.done("sweep run folders");
-    let mut scanned = Scanned::judge(&tool.places, scans, &holders, tool.now);
-    let recent = match &projects {
-        Ok(stores) => crate::host_usage::recent(stores, tool.now)
-            .unwrap_or_else(|error| crate::host_usage::Recent::unread(error.text())),
-        Err(error) => crate::host_usage::Recent::unread(error.to_string()),
-    };
-    let readings =
-        crate::health_hosts::readings(&tool.places, &hosts, &probes, &scanned.scans, &recent);
-    let stops =
-        crate::health_fix::stop_orphans(std::mem::take(&mut scanned.orphans), &|host, script| {
-            crate::host::output_at(
-                &ssh,
-                host,
-                script,
-                &format!("the stop script on {}", crate::host::place(&host.name)),
-            )
-        });
-    for line in &stops.lines {
-        crate::health_log::routine(&tool.places.home, tool.now, line);
-    }
-    scanned.orphans = stops.remaining;
-    scanned.forget_stopped(&stops.stopped);
-    timing.done("judge scans, stop orphans");
-    let (mut health, releases) = finish_health(
-        tool,
-        &ssh,
-        health,
-        &mut loaded,
-        &scanned,
-        &projects,
-        prepared,
-    )?;
-    for line in &releases {
-        crate::health_log::routine(&tool.places.home, tool.now, line);
-    }
-    timing.done("finish health");
-    match readings {
-        Ok(readings) => {
-            let work = crate::health_room::Work::read(&loaded, &health);
-            health.hosts = readings.iter().map(crate::health_hosts::line).collect();
-            health
-                .hosts
-                .push(crate::health_room::verdict(&readings, &work));
-            health
-                .findings
-                .extend(crate::health_room::findings(&readings, &work));
-        }
-        Err(error) => health.findings.push(Finding::new(
-            FindingKind::Host,
-            Advice::said(format!(
-                "hosts: builds cannot read what the Macs do now: {}",
-                error.text()
-            )),
-        )),
-    }
-    health.findings.extend(claim_findings(release_failures));
-    health.findings.extend(dashboard_finding(dashboard));
-    health.findings.extend(
-        crate::cleanup::health(&tool.places, tool.now)
-            .map(|advice| Finding::new(FindingKind::Prune, advice)),
-    );
-    match crate::main_broken::findings(&tool.places, tool.now) {
-        Ok(broken) => health.findings.extend(
-            broken
-                .into_iter()
-                .map(|advice| Finding::new(FindingKind::MainBuild, advice)),
-        ),
-        Err(error) => health.findings.push(Finding::new(
-            FindingKind::MainBuild,
-            Advice::said(format!(
-                "main: builds cannot tell whether origin/main builds in each app lane: {}",
-                error.text()
-            )),
-        )),
-    }
-    timing.done("main broken findings");
-    health.findings.extend(process_limits);
-    // Read now: a probe in another command, or this one, may have just
-    // written or removed one.
-    let refusals = crate::host::refusals(&tool.places)?;
-    let installed = crate::host_installed::read_all_installed(&tool.places, &ssh, &hosts);
-    // The stack gets a question for each setting this reading finds off, from
-    // the reading that prints health's line for it.
-    if let Err(error) = crate::host_setting_stack::reconcile(&tool.places, &installed, tool.now) {
-        health.findings.push(Finding::new(
-            FindingKind::Host,
-            Advice::said(format!(
-                "builds could not put a missing UI test setting on the stack, or close its question: {}",
-                error.text()
-            )),
-        ));
-    }
-    health.findings.extend(host_findings(
-        &tool.places.home,
-        &scanned,
-        &busy,
-        &refusals,
-        &installed,
-        &health.locks,
-    ));
-    timing.done("read installed builds");
-    match crate::shared_cache::down_finding_now(&tool.places) {
-        Ok(down) => health
-            .findings
-            .extend(down.map(|advice| Finding::new(FindingKind::Host, advice))),
-        Err(error) => health.findings.push(Finding::new(
-            FindingKind::Host,
-            Advice::said(format!(
-                "builds could not check whether the shared compile cache's server answers: {}",
-                error.text()
-            )),
-        )),
-    }
-    match output {
-        Output::Text => {
-            let caller = crate::health_new::caller_name(&tool.session)?;
-            let (health, report) = for_caller(tool, health, &loaded, &projects, &caller)?;
-            for line in &report.lines {
-                crate::output::answer_line(line);
-            }
-            report.record(tool, &caller)?;
-            exit_status(&health)
-        }
-        Output::Json => {
-            let caller = crate::health_new::caller_name(&tool.session)?;
-            let (health, _) = for_caller(tool, health, &loaded, &projects, &caller)?;
-            crate::output::answer_line(health_json(&health, &busy));
-            exit_status(&health)
-        }
-        Output::Coordinators(listening) => {
-            send_reports(tool, &health, &loaded, &projects, &listening)
-        }
-        Output::StopJunk => unreachable!("a run that stops junk shells returned above"),
-    }
-}
-
-/// Exit 1 when <health> has a finding.
-fn exit_status(health: &Health) -> Result<()> {
-    if health.findings.is_empty() {
-        Ok(())
-    } else {
-        Err(Fail::Exit(1))
-    }
-}
-
-/// The text report of a reading for one caller, and the lines of it that the
-/// caller's later reports compare against.
-struct CallerReport {
-    /// The views of how work moves first, the findings last.
-    lines: Vec<String>,
-    /// The far lines.
-    far: Vec<crate::health_actions::Line>,
-    /// The needs-action lines, unmarked.
-    needs_action: Vec<crate::health_actions::Line>,
-    /// The keys of the far and needs-action lines of the caller's last report.
-    earlier: Vec<String>,
-}
-
-impl CallerReport {
-    /// The far and needs-action lines.
-    fn compared(&self) -> impl Iterator<Item = &crate::health_actions::Line> {
-        self.far.iter().chain(&self.needs_action)
-    }
-
-    /// The far and needs-action lines that the caller's last report did not
-    /// have.
-    fn new_lines(&self) -> Vec<&crate::health_actions::Line> {
-        self.compared()
-            .filter(|line| crate::health_new::is_new(line, &self.earlier))
-            .collect()
-    }
-
-    /// Records the far and needs-action lines as those a later report counts
-    /// new lines against.
-    fn record_lines(&self, tool: &Tool, caller: &str) -> Result<()> {
-        crate::health_new::write(&tool.places.home, caller, self.compared())
-    }
-
-    /// Records this report as <caller>'s last: its lines, and the time its
-    /// "since the last check" starts from.
-    fn record(&self, tool: &Tool, caller: &str) -> Result<()> {
-        self.record_lines(tool, caller)?;
-        crate::health_new::write_run_at(&tool.places.home, caller, tool.now)
-    }
-}
-
-/// <health> as <caller> reads it, with the views of how work moves since
-/// the caller's last report, and the text of its report, each needs-action
-/// line that the caller's last report did not print marked new.
-fn for_caller(
-    tool: &Tool,
-    mut health: Health,
-    loaded: &std::result::Result<Vec<Loaded>, String>,
-    projects: &Result<Vec<Store>>,
-    caller: &str,
-) -> Result<(Health, CallerReport)> {
-    // Read before this run writes its own. A record that cannot be read is a
-    // finding, and every line counts as new, since none can be compared.
-    let earlier = crate::health_new::read(&tool.places.home, caller).unwrap_or_else(|error| {
-        health.findings.push(Finding::new(
-            FindingKind::LastRun,
-            Advice::said(format!(
-                "health: builds cannot read what your last run printed, so it marks every line new: {}",
-                error.text()
-            )),
-        ));
-        Vec::new()
-    });
-    let since_from = crate::health_new::read_run_at(&tool.places.home, caller)?;
-    if let Ok(stores) = projects {
-        attach_outcomes(
-            &tool.places,
-            loaded,
-            stores,
-            &mut health,
-            since_from,
-            tool.now,
-        );
-    }
-    let mut out = health.hosts.clone();
-    out.extend(
-        health
-            .outcomes
-            .as_ref()
-            .map(|outcomes| outcomes.lines())
-            .unwrap_or_default(),
-    );
-    let mut rest = lines(&health);
-    let needs_action = crate::health_actions::printed(&listed(&health.findings));
-    crate::health_new::mark(&mut rest, &needs_action, &earlier);
-    out.extend(rest);
-    let far = health
-        .outcomes
-        .iter()
-        .flat_map(|outcomes| &outcomes.far)
-        .map(|far| crate::health_actions::Line {
-            text: far.line(),
-            identity: Some(format!("far {}", far.identity)),
-        })
-        .collect();
-    Ok((
-        health,
-        CallerReport {
-            lines: out,
-            far,
-            needs_action,
-            earlier,
-        },
-    ))
-}
-
-/// The message that tells a coordinator of <new>, the lines of its report at
-/// <now> that its last report did not have: each on one line, after a line
-/// that dates them, then one that says where the rest is and one that says
-/// what the coordinator does with each line (workflow-help.txt, HEALTH CHECK).
-fn message(new: &[&crate::health_actions::Line], now: i64) -> String {
-    let lines: Vec<String> = new
-        .iter()
-        .map(|line| line.text.lines().collect::<Vec<_>>().join(" "))
-        .collect();
-    format!(
-        "`builds health` at {}\n{}\nRun `builds health` to read the full report.\n\
-         Keep work moving; propose an improvement only for repeated waste whose cost and cause \
-         the records show.",
-        crate::text::local_clock(now),
-        lines.join("\n")
-    )
-}
-
-/// Sends each of <listening>, the coordinators that listen, the far and
-/// needs-action lines of <health> that its last report did not have, and
-/// records the report as that coordinator's last. A coordinator with no new
-/// line gets nothing; builds still records the lines it has now, so one that
-/// goes away and comes back is new again.
-fn send_reports(
-    tool: &Tool,
-    health: &Health,
-    loaded: &std::result::Result<Vec<Loaded>, String>,
-    projects: &Result<Vec<Store>>,
-    listening: &[crate::coordinator::Listening],
-) -> Result<()> {
-    let sessions = tool.sessions();
-    for coordinator in listening {
-        let caller = &coordinator.coordinator.session;
-        let projects_named = coordinator.projects.join(", ");
-        let (_, report) = for_caller(tool, health.clone(), loaded, projects, caller)?;
-        let new = report.new_lines();
-        if new.is_empty() {
-            report.record_lines(tool, caller)?;
-            crate::output::say(format!(
-                "no line is new, so builds sent the coordinator of {projects_named} nothing"
-            ));
-            continue;
-        }
-        match crate::coordinator::send(&sessions, coordinator, &message(&new, tool.now))? {
-            crate::inbox::Sent::Delivered | crate::inbox::Sent::Queued => {
-                report.record(tool, caller)?;
-                crate::health_new::write_sent_at(&tool.places.home, tool.now)?;
-                crate::output::say(format!(
-                    "sent the coordinator of {projects_named} the new lines"
-                ));
-            }
-            crate::inbox::Sent::Gone => crate::output::say(format!(
-                "the coordinator of {projects_named} closed its inbox, so builds sent the lines to nobody"
-            )),
-        }
-    }
-    Ok(())
-}
 
 #[cfg(test)]
 mod tests {
@@ -2721,7 +1249,6 @@ mod tests {
             ],
             &places,
             1_800_000_000,
-            SccacheServer::Silent,
         )
         .unwrap();
         let holder = |checkout: &str| {
@@ -2740,505 +1267,6 @@ mod tests {
         assert_eq!(holder("m1:mine"), Some(me));
         assert_eq!(holder("m1:theirs"), Some(theirs));
         assert_eq!(holder("m1:gone"), None);
-    }
-
-    /// A coordinator whose inbox is the socket at <socket>.
-    fn coordinator_at(socket: &Path) -> crate::coordinator::Listening {
-        crate::coordinator::Listening {
-            coordinator: crate::coordinator::Coordinator {
-                session: "coordinator-session".to_string(),
-                by: "coordinator".to_string(),
-                inbox: crate::inbox::Messaging::new(socket.to_str().unwrap(), None).unwrap(),
-            },
-            projects: vec!["demo".to_string()],
-        }
-    }
-
-    /// A needs-action finding that says <text>.
-    fn disk(text: &str) -> Finding {
-        Finding::new(FindingKind::Disk, Advice::said(text.to_string()))
-    }
-
-    /// The message that a report of <health> sends the coordinator, without
-    /// the opening that names its projects; None when it sends none.
-    fn sent(scratch: &crate::testing::Scratch, tool: &Tool, health: &Health) -> Option<String> {
-        use std::io::BufRead;
-        let socket = scratch.dir.join("c.sock");
-        // The send ends before this reads, so a send is already waiting to be
-        // accepted, and no send leaves nothing to wait for.
-        let inbox = std::os::unix::net::UnixListener::bind(&socket).unwrap();
-        inbox.set_nonblocking(true).unwrap();
-        send_reports(
-            tool,
-            health,
-            &Ok(Vec::new()),
-            &Ok(Vec::new()),
-            &[coordinator_at(&socket)],
-        )
-        .unwrap();
-        let accepted = inbox.accept();
-        std::fs::remove_file(&socket).unwrap();
-        let stream = match accepted {
-            Ok((stream, _)) => stream,
-            Err(error) => {
-                assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
-                return None;
-            }
-        };
-        stream.set_nonblocking(false).unwrap();
-        let lines: Vec<String> = std::io::BufReader::new(stream)
-            .lines()
-            .map(|line| line.unwrap())
-            .collect();
-        assert_eq!(lines.len(), 1, "{lines:?}");
-        let line: serde_json::Value = serde_json::from_str(&lines[0]).unwrap();
-        let text = line["message"]["content"].as_str().unwrap();
-        Some(
-            text.strip_prefix("You coordinate project demo: ")
-                .unwrap()
-                .to_string(),
-        )
-    }
-
-    #[test]
-    fn a_report_sends_only_its_new_lines_and_nothing_when_none_is_new() {
-        let scratch = crate::testing::Scratch::new("health-to-coordinator");
-        let tool = scratch.tool(0);
-        let mut health = health(&tool).unwrap();
-        let at = crate::text::local_clock(tool.now);
-        let message = |line: &str| {
-            format!(
-                "`builds health` at {at}\n{line}\nRun `builds health` to read the full report.\n\
-                 Keep work moving; propose an improvement only for repeated waste whose cost \
-                 and cause the records show."
-            )
-        };
-        health.findings = vec![disk("disk: the volume is under its floor")];
-        assert_eq!(
-            sent(&scratch, &tool, &health),
-            Some(message("disk: the volume is under its floor"))
-        );
-        assert_eq!(
-            crate::health_new::read_run_at(&tool.places.home, "coordinator-session").unwrap(),
-            Some(tool.now),
-            "the report is the coordinator's last"
-        );
-        assert_eq!(sent(&scratch, &tool, &health), None, "only repeated lines");
-        health.findings.push(disk("disk: another volume\nis full"));
-        assert_eq!(
-            sent(&scratch, &tool, &health),
-            Some(message("disk: another volume is full"))
-        );
-        health.findings.clear();
-        assert_eq!(sent(&scratch, &tool, &health), None);
-        health.findings = vec![disk("disk: the volume is under its floor")];
-        assert_eq!(
-            sent(&scratch, &tool, &health),
-            Some(message("disk: the volume is under its floor")),
-            "a line that comes back is new"
-        );
-    }
-
-    #[test]
-    fn a_report_that_needs_nothing_goes_to_nobody() {
-        let scratch = crate::testing::Scratch::new("health-to-no-coordinator");
-        let tool = scratch.tool(0);
-        let mut health = health(&tool).unwrap();
-        health.findings = vec![Finding::new(
-            FindingKind::Branch,
-            Advice::said("a branch no worktree holds".to_string()),
-        )];
-        assert_eq!(sent(&scratch, &tool, &health), None);
-        assert_eq!(
-            crate::health_new::read_run_at(&tool.places.home, "coordinator-session").unwrap(),
-            None
-        );
-    }
-
-    #[test]
-    fn health_json_reports_when_judge_store_discovery_fails() {
-        let scratch = crate::testing::Scratch::new("health-judge-store-discovery");
-        let tool = scratch.tool(0);
-        let health = health(&tool).unwrap();
-        let scanned = Scanned::judge(
-            &tool.places,
-            Vec::new(),
-            &crate::job_claim::Holders::read().unwrap(),
-            tool.now,
-        );
-        let projects = Err(Fail::Message("The lists folder is unreadable.".into()));
-        let (health, _) = finish_health(
-            &tool,
-            &crate::testing::no_ssh(),
-            health,
-            &mut project_lists(&projects),
-            &scanned,
-            &projects,
-            Prepared::read(&tool, &project_lists(&projects), &projects, &Ok(Vec::new())),
-        )
-        .unwrap();
-        let json = health_json(&health, &[]);
-        assert!(
-            json["findings"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|finding| finding["kind"] == "judge"
-                    && finding["text"]
-                        == "Builds could not check which projects need a judge. The lists folder is unreadable."),
-            "{json}"
-        );
-    }
-
-    /// A later error replaces the report, so the release failures print
-    /// beside it; a printed report and an exit code 1 already hold them.
-    #[test]
-    fn release_failures_print_only_when_a_later_error_replaces_the_report() {
-        let failures = [Advice::said("could not release".to_string())];
-        let error: Result<()> = Err(Fail::Message("later read failed".into()));
-        assert_eq!(failures_to_print(&error, &failures).len(), 1);
-        assert!(failures_to_print(&Err(Fail::Exit(1)), &failures).is_empty());
-        assert!(failures_to_print(&Ok(()), &failures).is_empty());
-    }
-
-    /// A claim that health cannot read is not released, and `builds health
-    /// --json` lists the failure as a claim finding with the command that
-    /// checks it again.
-    #[test]
-    fn a_claim_health_cannot_release_is_a_claim_finding_in_the_json_report() {
-        let scratch = crate::testing::Scratch::new("health-unreadable-claim");
-        let (tool, top) = crate::testing::demo_with_a_side(&scratch);
-        let checkout = crate::checkout::Checkout::find(&top.display().to_string()).unwrap();
-        std::fs::write(checkout.claim_file(), "agent\tnot-a-date\n").unwrap();
-
-        let (released, failed) = crate::health_fix::release_idle_claims(&tool).unwrap();
-        assert!(released.is_empty(), "{released:?}");
-        let now = 1_800_000_000;
-        let mut health = assess(
-            now,
-            DiskSpace {
-                free_kib: 100 << 20,
-                floor_kib: 30 << 20,
-                hard_floor_kib: 10 << 20,
-            },
-            Machine {
-                at: now,
-                load: [1.0; 3],
-                cores: 8,
-                builds: Vec::new(),
-                remote_runs: Vec::new(),
-                app_builds: Vec::new(),
-                landings: Vec::new(),
-                design_runs: Vec::new(),
-                unread: Vec::new(),
-                commits: Default::default(),
-                sccache: SccacheHealth {
-                    server: SccacheServer::Read {
-                        executed: 1,
-                        compared: None,
-                    },
-                    waiting: Vec::new(),
-                },
-                shells: Shells::default(),
-                agents: Vec::new(),
-                claude_sessions: Vec::new(),
-                paused: None,
-                locks: Vec::new(),
-                queues: Vec::new(),
-            },
-            &[],
-            Vec::new(),
-            LeftBehind::default(),
-            Vec::new(),
-        );
-        health.findings.extend(claim_findings(failed));
-
-        let json = health_json(&health, &[]);
-        let claims: Vec<&serde_json::Value> = json["findings"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|finding| finding["kind"] == "claim")
-            .collect();
-        assert_eq!(claims.len(), 1, "{json}");
-        assert_eq!(
-            claims[0]["command"],
-            format!("builds release {}", top.display())
-        );
-    }
-
-    /// A claim health cannot read fails the reading with one line, since a
-    /// worktree it left out would read as unclaimed.
-    #[test]
-    fn a_claim_health_cannot_read_fails_the_reading() {
-        let scratch = crate::testing::Scratch::new("health-claims-whole");
-        let (tool, top) = crate::testing::demo_with_a_side(&scratch);
-        let checkout = crate::checkout::Checkout::find(&top.display().to_string()).unwrap();
-        std::fs::write(checkout.claim_file(), "agent\tnot-a-date\n").unwrap();
-        let Err(error) = read_health(
-            &tool,
-            &Ok(Vec::new()),
-            &Ok(Vec::new()),
-            Judging::Skipped,
-            &mut crate::health_timing::Timing::start("a test"),
-        ) else {
-            panic!("health read an unreadable claim");
-        };
-        let said = error.text();
-        assert!(
-            said.starts_with("health could not read the claims: "),
-            "{said}"
-        );
-    }
-
-    /// The dashboard's health, which `assess` alone judges, names each step
-    /// that a host holds, from the record beside the build's lock.
-    #[test]
-    fn assess_names_each_step_a_host_holds() {
-        let now = 1_800_000_000;
-        let held = LockHealth {
-            repo: "bae".to_string(),
-            lane: crate::lane::Lane::MAC,
-            checkout: "m1:mac-1".to_string(),
-            path: String::new(),
-            in_set: true,
-            holder: Some(Holder {
-                pid: 4,
-                minutes: 12,
-                command: "builds app-build".to_string(),
-                running: Vec::new(),
-                started_from: None,
-                app_head: None,
-                driver_running: true,
-                run: Some(crate::holder_run::RunTimes {
-                    moved_at: 0,
-                    waited_minutes: 0,
-                    building_minutes: 12,
-                    step: Some(crate::holder_run::StepTime {
-                        name: "shots".to_string(),
-                        minutes: 5,
-                        waits: Some(crate::host_display::Wait {
-                            host: "m1".to_string(),
-                            reasons: vec![crate::host_display::WaitReason::LidClosed],
-                        }),
-                    }),
-                }),
-            }),
-        };
-        let health = assess(
-            now,
-            DiskSpace {
-                free_kib: 100 << 20,
-                floor_kib: 30 << 20,
-                hard_floor_kib: 10 << 20,
-            },
-            Machine {
-                at: now,
-                load: [1.0; 3],
-                cores: 8,
-                builds: Vec::new(),
-                remote_runs: Vec::new(),
-                app_builds: Vec::new(),
-                landings: Vec::new(),
-                design_runs: Vec::new(),
-                unread: Vec::new(),
-                commits: Default::default(),
-                sccache: SccacheHealth {
-                    server: SccacheServer::Read {
-                        executed: 1,
-                        compared: None,
-                    },
-                    waiting: Vec::new(),
-                },
-                shells: Shells::default(),
-                agents: Vec::new(),
-                claude_sessions: Vec::new(),
-                paused: None,
-                locks: vec![held],
-                queues: Vec::new(),
-            },
-            &[],
-            Vec::new(),
-            LeftBehind::default(),
-            Vec::new(),
-        );
-        let hosts: Vec<String> = health
-            .findings
-            .iter()
-            .filter(|finding| finding.kind == FindingKind::Host)
-            .map(|finding| finding.advice.line())
-            .collect();
-        assert_eq!(
-            hosts,
-            [
-                "host m1 cannot run steps that open windows: its lid is closed and it lists no other display; the mac app build of bae has waited 5 minutes on checkout m1:mac-1 to run step shots. builds holds each step that needs windows on host m1 until it ends, unless another host that can show windows has room for it. Open the lid of host m1, or attach a display to it."
-            ]
-        );
-    }
-
-    /// The report lists the junk shells of its reading with their pid, age and
-    /// command, and one finding that counts them.
-    #[test]
-    fn the_report_counts_and_lists_its_junk_shells_once() {
-        use crate::shells::{Junk, Reason};
-        let now = 1_800_000_000;
-        let junk = |pid: i32, minutes: i64, reason: Reason, command: &str| Junk {
-            pid,
-            parent: 83123,
-            agent: None,
-            minutes,
-            worktree: "bae/side-2".to_string(),
-            reason,
-            command: command.to_string(),
-        };
-        let waits = || Reason::Waits("an until loop".to_string());
-        let mut health = assess(
-            now,
-            DiskSpace {
-                free_kib: 100 << 20,
-                floor_kib: 30 << 20,
-                hard_floor_kib: 10 << 20,
-            },
-            Machine {
-                at: now,
-                load: [1.0; 3],
-                cores: 8,
-                builds: Vec::new(),
-                remote_runs: Vec::new(),
-                app_builds: Vec::new(),
-                landings: Vec::new(),
-                design_runs: Vec::new(),
-                unread: Vec::new(),
-                commits: Default::default(),
-                sccache: SccacheHealth {
-                    server: SccacheServer::Read {
-                        executed: 1,
-                        compared: None,
-                    },
-                    waiting: Vec::new(),
-                },
-                shells: Shells {
-                    running: 1,
-                    junk: vec![junk(83928, 1, waits(), "until gh run view --job 1")],
-                    active: Vec::new(),
-                },
-                agents: Vec::new(),
-                claude_sessions: Vec::new(),
-                paused: None,
-                locks: Vec::new(),
-                queues: Vec::new(),
-            },
-            &[],
-            Vec::new(),
-            LeftBehind::default(),
-            Vec::new(),
-        );
-        health.shells = Shells {
-            running: 3,
-            junk: vec![
-                junk(75292, 40, waits(), "until gh run view 3"),
-                junk(75291, 12, waits(), "until gh run view 2"),
-            ],
-            active: Vec::new(),
-        };
-        crate::health_stillness::append(
-            &mut health,
-            &Ok(Vec::new()),
-            &Err("no progress read".to_string()),
-            None,
-            &crate::testing::Scratch::new("health-shells").places(),
-            now,
-            60,
-        );
-        let printed = crate::shells::lines(&health.shells);
-        assert!(printed[0].contains("3 running, 2 junk"), "{printed:?}");
-        assert!(printed[1].contains("pid 75292") && printed[1].contains("40m"));
-        assert!(printed[2].contains("pid 75291") && printed[2].contains("12m"));
-        assert!(printed[2].contains("until gh run view 2"));
-        assert!(!printed.iter().any(|line| line.contains("83928")));
-        let findings: Vec<String> = health
-            .findings
-            .iter()
-            .filter(|finding| finding.kind == FindingKind::Shells)
-            .map(|finding| finding.advice.line())
-            .collect();
-        assert_eq!(findings.len(), 1, "{findings:?}");
-        assert!(findings[0].contains("2 junk shells run"), "{findings:?}");
-    }
-
-    /// While builds is paused, health prints the pause first and no line for
-    /// the items that wait for an agent.
-    #[test]
-    fn health_prints_the_pause_first_and_no_ready_with_no_agent_line_while_paused() {
-        let now = 1_800_000_000;
-        let machine = Machine {
-            at: now,
-            load: [1.0; 3],
-            cores: 8,
-            builds: Vec::new(),
-            remote_runs: Vec::new(),
-            app_builds: Vec::new(),
-            landings: Vec::new(),
-            design_runs: Vec::new(),
-            unread: Vec::new(),
-            commits: Default::default(),
-            sccache: SccacheHealth {
-                server: SccacheServer::Read {
-                    executed: 1,
-                    compared: None,
-                },
-                waiting: Vec::new(),
-            },
-            shells: Shells::default(),
-            agents: Vec::new(),
-            claude_sessions: Vec::new(),
-            paused: Some("builds is paused by me since then: why".to_string()),
-            locks: Vec::new(),
-            queues: Vec::new(),
-        };
-        let mut health = assess(
-            now,
-            DiskSpace {
-                free_kib: 100 << 20,
-                floor_kib: 30 << 20,
-                hard_floor_kib: 10 << 20,
-            },
-            machine,
-            &[],
-            Vec::new(),
-            LeftBehind {
-                worktrees: Vec::new(),
-                branches: Vec::new(),
-            },
-            Vec::new(),
-        );
-        health.findings.push(Finding::because(
-            FindingKind::Still,
-            Advice::said("row".to_string()),
-            crate::health_actions::Cause::Unstarted {
-                project: "bae".to_string(),
-                item: "#10".to_string(),
-                rank: 0,
-                blocks: 0,
-            },
-        ));
-        crate::health_stillness::append(
-            &mut health,
-            &Ok(Vec::new()),
-            &Err("no progress read".to_string()),
-            None,
-            &crate::testing::Scratch::new("health-paused").places(),
-            now,
-            60,
-        );
-        let printed = lines(&health);
-        assert_eq!(printed[0], "builds is paused by me since then: why");
-        assert!(
-            !printed
-                .iter()
-                .any(|line| line.contains("ready with no agent")),
-            "{printed:?}"
-        );
     }
 
     /// A claimed worktree with no change for hours whose `builds cargo` runs
@@ -3263,15 +1291,7 @@ mod tests {
             design_runs: Vec::new(),
             unread: Vec::new(),
             commits: Default::default(),
-            sccache: SccacheHealth {
-                server: SccacheServer::Read {
-                    executed: 1,
-                    compared: None,
-                },
-                waiting: Vec::new(),
-            },
             shells: Shells::default(),
-            agents: Vec::new(),
             claude_sessions: Vec::new(),
             paused: None,
             locks: Vec::new(),
@@ -3299,22 +1319,9 @@ mod tests {
                 last_write: Some(now - 2 * 3600),
             }),
             noted_at: 0,
-            landing: None,
         };
-        let health = assess(
-            now,
-            DiskSpace {
-                free_kib: 100 << 20,
-                floor_kib: 30 << 20,
-                hard_floor_kib: 10 << 20,
-            },
-            machine,
-            &[place],
-            vec![claimed],
-            LeftBehind::default(),
-            Vec::new(),
-        );
-        assert!(health.findings.is_empty(), "{:?}", health.findings);
+        let health = assess(now, machine, &[place], vec![claimed], LeftBehind::default());
+        assert!(!health.worktrees[0].idle_for_release);
     }
 
     /// A claimed worktree with no change for hours is building while a
@@ -3342,15 +1349,7 @@ mod tests {
                 design_runs: Vec::new(),
                 unread: Vec::new(),
                 commits: Default::default(),
-                sccache: SccacheHealth {
-                    server: SccacheServer::Read {
-                        executed: 1,
-                        compared: None,
-                    },
-                    waiting: Vec::new(),
-                },
                 shells: Shells::default(),
-                agents: Vec::new(),
                 claude_sessions: Vec::new(),
                 paused: None,
                 locks: Vec::new(),
@@ -3378,24 +1377,11 @@ mod tests {
                     last_write: Some(now - 2 * 3600),
                 }),
                 noted_at: 0,
-                landing: None,
             };
-            assess(
-                now,
-                DiskSpace {
-                    free_kib: 100 << 20,
-                    floor_kib: 30 << 20,
-                    hard_floor_kib: 10 << 20,
-                },
-                machine,
-                &[place],
-                vec![claimed],
-                LeftBehind::default(),
-                Vec::new(),
-            )
+            assess(now, machine, &[place], vec![claimed], LeftBehind::default())
         };
         let building = judge(vec![run("work")]);
-        assert!(building.findings.is_empty(), "{:?}", building.findings);
+        assert!(!building.worktrees[0].idle_for_release);
         assert!(judge(vec![run("other")]).worktrees[0].idle_for_release);
     }
 
@@ -3418,15 +1404,7 @@ mod tests {
                 design_runs: Vec::new(),
                 unread: Vec::new(),
                 commits: Default::default(),
-                sccache: SccacheHealth {
-                    server: SccacheServer::Read {
-                        executed: 1,
-                        compared: None,
-                    },
-                    waiting: Vec::new(),
-                },
                 shells: Shells::default(),
-                agents: Vec::new(),
                 claude_sessions: Vec::new(),
                 paused: None,
                 locks: Vec::new(),
@@ -3454,26 +1432,8 @@ mod tests {
                     last_write: Some(now - 2 * 3600),
                 }),
                 noted_at: 0,
-                landing: Some(
-                    crate::review::idle::Landing::ReviewClear(
-                        "builds land /demo-worktrees/side-1 --done 7 abc".to_string(),
-                    )
-                    .advice(),
-                ),
             };
-            assess(
-                now,
-                DiskSpace {
-                    free_kib: 100 << 20,
-                    floor_kib: 30 << 20,
-                    hard_floor_kib: 10 << 20,
-                },
-                machine,
-                &[place],
-                vec![claimed],
-                LeftBehind::default(),
-                Vec::new(),
-            )
+            assess(now, machine, &[place], vec![claimed], LeftBehind::default())
         };
         let waiting = judge(vec![LandingRun {
             pid: 5151,
@@ -3484,7 +1444,7 @@ mod tests {
                 holder: "process 36208 landing --done 1276 abc".into(),
             }),
         }]);
-        assert!(waiting.findings.is_empty(), "{:?}", waiting.findings);
+        assert!(!waiting.worktrees[0].idle_for_release);
         assert!(!waiting.worktrees[0].idle_for_release);
         let running = judge(vec![LandingRun {
             pid: 5151,
@@ -3492,7 +1452,7 @@ mod tests {
             branch: None,
             waits: LandingWait::Nothing,
         }]);
-        assert!(running.findings.is_empty(), "{:?}", running.findings);
+        assert!(!running.worktrees[0].idle_for_release);
         let none = judge(Vec::new());
         assert!(none.worktrees[0].idle_for_release);
     }
@@ -3532,15 +1492,7 @@ mod tests {
                 design_runs: Vec::new(),
                 unread: Vec::new(),
                 commits: Default::default(),
-                sccache: SccacheHealth {
-                    server: SccacheServer::Read {
-                        executed: 1,
-                        compared: None,
-                    },
-                    waiting: Vec::new(),
-                },
                 shells: Shells::default(),
-                agents: Vec::new(),
                 claude_sessions: Vec::new(),
                 paused: None,
                 locks: Vec::new(),
@@ -3572,461 +1524,12 @@ mod tests {
                     last_write: None,
                 }),
                 noted_at: 0,
-                landing: None,
             };
-            assess(
-                now,
-                DiskSpace {
-                    free_kib: 100 << 20,
-                    floor_kib: 30 << 20,
-                    hard_floor_kib: 10 << 20,
-                },
-                machine,
-                &[place],
-                vec![claimed],
-                LeftBehind::default(),
-                Vec::new(),
-            )
+            assess(now, machine, &[place], vec![claimed], LeftBehind::default())
         };
         let other = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
         let waiting = judge(vec![queued(61, other), queued(62, mine)]);
-        assert!(waiting.findings.is_empty(), "{:?}", waiting.findings);
+        assert!(!waiting.worktrees[0].idle_for_release);
         assert!(judge(vec![queued(61, other)]).worktrees[0].idle_for_release);
-    }
-
-    /// A process whose arguments builds could not read is a finding that
-    /// says what health cannot tell without them.
-    #[test]
-    fn a_process_builds_could_not_read_is_a_finding() {
-        let now = 1_800_000_000;
-        let line = "builds cannot read the arguments of process 77, which still runs, so health cannot tell whether it is a `builds app-build` request";
-        let machine = Machine {
-            at: now,
-            load: [1.0; 3],
-            cores: 8,
-            builds: Vec::new(),
-            remote_runs: Vec::new(),
-            app_builds: Vec::new(),
-            landings: Vec::new(),
-            design_runs: Vec::new(),
-            unread: vec![line.to_string()],
-            commits: Default::default(),
-            sccache: SccacheHealth {
-                server: SccacheServer::Read {
-                    executed: 1,
-                    compared: None,
-                },
-                waiting: Vec::new(),
-            },
-            shells: Shells::default(),
-            agents: Vec::new(),
-            claude_sessions: Vec::new(),
-            paused: None,
-            locks: Vec::new(),
-            queues: Vec::new(),
-        };
-        let health = assess(
-            now,
-            DiskSpace {
-                free_kib: 100 << 20,
-                floor_kib: 30 << 20,
-                hard_floor_kib: 10 << 20,
-            },
-            machine,
-            &[],
-            Vec::new(),
-            LeftBehind::default(),
-            Vec::new(),
-        );
-        assert_eq!(
-            health.findings,
-            [Finding::new(
-                FindingKind::Processes,
-                Advice::said(format!("processes: {line}"))
-            )]
-        );
-    }
-
-    /// A server whose stats did not read says why in its line, and, while
-    /// clients wait on it, in a finding.
-    #[test]
-    fn a_server_whose_stats_did_not_read_says_why() {
-        let now = 1_800_000_000;
-        let error = "sccache --show-stats exited 2 and said: no server";
-        let oldest = CLIENT_MINUTES + 3;
-        let machine = Machine {
-            at: now,
-            load: [1.0; 3],
-            cores: 8,
-            builds: Vec::new(),
-            remote_runs: Vec::new(),
-            app_builds: Vec::new(),
-            landings: Vec::new(),
-            design_runs: Vec::new(),
-            unread: Vec::new(),
-            commits: Default::default(),
-            sccache: SccacheHealth {
-                server: SccacheServer::Unread(error.to_string()),
-                waiting: vec![Client {
-                    pid: 41,
-                    minutes: oldest,
-                    cpu_seconds: 0.1,
-                    checkout: None,
-                }],
-            },
-            shells: Shells::default(),
-            agents: Vec::new(),
-            claude_sessions: Vec::new(),
-            paused: None,
-            locks: Vec::new(),
-            queues: Vec::new(),
-        };
-        let health = assess(
-            now,
-            DiskSpace {
-                free_kib: 100 << 20,
-                floor_kib: 30 << 20,
-                hard_floor_kib: 10 << 20,
-            },
-            machine,
-            &[],
-            Vec::new(),
-            LeftBehind::default(),
-            Vec::new(),
-        );
-        assert_eq!(
-            health.findings,
-            [Finding::new(
-                FindingKind::Sccache,
-                Advice::said(format!(
-                    "sccache: 1 clients have waited {CLIENT_MINUTES}+ min (oldest {oldest}m), and health cannot tell whether the server finishes compiles, because reading its stats failed: {error}"
-                ))
-            )]
-        );
-    }
-
-    /// An unclaimed worktree holding commits missing from origin/main is
-    /// work left behind; one holding none is not a finding.
-    #[test]
-    fn an_unclaimed_worktree_with_unlanded_commits_needs_action() {
-        let now = 1_800_000_000;
-        let machine = Machine {
-            at: now,
-            load: [1.0; 3],
-            cores: 8,
-            builds: Vec::new(),
-            remote_runs: Vec::new(),
-            app_builds: Vec::new(),
-            landings: Vec::new(),
-            design_runs: Vec::new(),
-            unread: Vec::new(),
-            commits: Default::default(),
-            sccache: SccacheHealth {
-                server: SccacheServer::Read {
-                    executed: 1,
-                    compared: None,
-                },
-                waiting: Vec::new(),
-            },
-            shells: Shells::default(),
-            agents: Vec::new(),
-            claude_sessions: Vec::new(),
-            paused: None,
-            locks: Vec::new(),
-            queues: Vec::new(),
-        };
-        let place = |n: usize| Place {
-            label: format!("demo/side-{n}"),
-            repo: "demo".to_string(),
-            top: PathBuf::from(format!("/demo-worktrees/side-{n}")),
-            root: PathBuf::from(format!("/volume/demo/side-{n}")),
-        };
-        let commit = Commit {
-            sha: "abc".into(),
-            full: "abc".into(),
-            time: now,
-            authored: now,
-            subject: "Work".into(),
-        };
-        let git = |ahead: Vec<Commit>| {
-            Ok(SideRead {
-                head: None,
-                ahead,
-                main: "0".repeat(40),
-                uncommitted: 0,
-                last_write: None,
-            })
-        };
-        let health = assess(
-            now,
-            DiskSpace {
-                free_kib: 100 << 20,
-                floor_kib: 30 << 20,
-                hard_floor_kib: 10 << 20,
-            },
-            machine,
-            &[place(1), place(2)],
-            Vec::new(),
-            LeftBehind {
-                worktrees: vec![
-                    Unclaimed {
-                        place: 0,
-                        git: git(vec![commit]),
-                        kept_unknown: Some("project demo's lists: broken".to_string()),
-                    },
-                    Unclaimed {
-                        place: 1,
-                        git: git(Vec::new()),
-                        kept_unknown: None,
-                    },
-                ],
-                branches: Vec::new(),
-            },
-            Vec::new(),
-        );
-        assert_eq!(
-            health.leftover,
-            vec![Leftover::Waiting {
-                name: "demo/side-1".to_string(),
-                commits: 1,
-                since: now
-            }]
-        );
-        assert_eq!(health.findings.len(), 1, "{:?}", health.findings);
-        assert!(
-            health.findings[0]
-                .advice
-                .text
-                .starts_with("worktree: demo/side-1 has no claim and 1 commit waiting to land"),
-            "{:?}",
-            health.findings
-        );
-        assert!(
-            health.findings[0].advice.text.ends_with(
-                "builds cannot tell whether an item is kept there, since project demo's lists: broken"
-            ),
-            "{:?}",
-            health.findings
-        );
-    }
-
-    /// A reading of the hosts that found nothing.
-    fn nothing_scanned() -> Scanned {
-        Scanned {
-            scans: Vec::new(),
-            install: Ok(crate::install_gate::InstallRead::Idle),
-            holders: crate::job_claim::Holders::read().unwrap(),
-            orphans: Vec::new(),
-            sccache_record: Ok(()),
-            at: 0,
-        }
-    }
-
-    /// A host finding keeps its command apart from its text, for the
-    /// dashboard to show; a host whose processes builds could not read over
-    /// ssh adds a finding that says why.
-    #[test]
-    fn a_host_that_refuses_jobs_is_a_finding_that_names_its_command() {
-        let refusal = crate::host::Refusal {
-            host: "m1".to_string(),
-            refused: crate::host::Refused::Jobs,
-            at: 1_800_000_000,
-            said: "git failed".to_string(),
-        };
-        let busy = vec![crate::stuck::HostBusy {
-            ssh_refused: None,
-            host: "m1".to_string(),
-            read: crate::stuck::HostRead::ScanFailed("ssh failed".to_string()),
-        }];
-        let found = host_findings(
-            Path::new("/h"),
-            &nothing_scanned(),
-            &busy,
-            &[refusal],
-            &[],
-            &[],
-        );
-        assert_eq!(found.len(), 2, "{found:?}");
-        assert_eq!(found[0].kind, FindingKind::Busy);
-        assert!(found[0].advice.line().contains("ssh failed"));
-        let found = &found[1..];
-        assert_eq!(found[0].kind, FindingKind::Host);
-        assert_eq!(found[0].advice.command.as_deref(), Some("builds host list"));
-        assert!(
-            found[0]
-                .advice
-                .line()
-                .ends_with("to probe every host now, run `builds host list`"),
-            "{}",
-            found[0].advice.line()
-        );
-    }
-
-    #[test]
-    fn a_process_placement_error_is_a_finding_after_a_successful_scan() {
-        let host = Host {
-            name: "m1".into(),
-            target: Some("m1".into()),
-            cores: 8,
-        };
-        let mut scanned = nothing_scanned();
-        scanned.scans.push((
-            host,
-            Ok(crate::host_scan::Scan {
-                uid: 501,
-                detached: Default::default(),
-                active: Default::default(),
-                at: 1_000,
-                rows: Vec::new(),
-                jobs: Vec::new(),
-                sccache: Ok(None),
-                display: Ok(None),
-                here: Default::default(),
-            }),
-        ));
-        let busy = [crate::stuck::HostBusy {
-            ssh_refused: None,
-            host: "m1".into(),
-            read: crate::stuck::HostRead::PlacementFailed(
-                "process lifetimes on m1: Permission denied".into(),
-            ),
-        }];
-
-        let found = host_findings(Path::new("/h"), &scanned, &busy, &[], &[], &[]);
-        assert_eq!(found.len(), 1, "{found:?}");
-        assert_eq!(found[0].kind, FindingKind::Busy);
-        assert!(found[0].advice.line().contains("Permission denied"));
-    }
-
-    #[test]
-    fn process_limit_health_keeps_zombie_parents_when_placement_fails() {
-        let scratch = crate::testing::Scratch::new("health-lost-placement");
-        let ssh = crate::testing::ssh_at(&scratch.script(
-            "ssh",
-            r#"case "${16}" in
-  *'echo "uid=$(id -u)"'*) printf '%s\n' uid=501 now=5000 ps_follows=1 \
-    '41 0 501 0.0 0:01 40:00 S /usr/bin/builds cargo test' \
-    '43 41 501 0.0 11:01 40:00 S /tmp/target/debug/deps/demo-0123456789abcdef' \
-    '46 43 501 0.0 0:01 39:00 Z (zombie)' ;;
-  *"lsof -a -d cwd -Fpn -p 43,41'") exit 1 ;;
-  *"ps -axww -o "*) echo "ps: Permission denied" >&2; exit 1 ;;
-  *) exit 2 ;;
-esac"#,
-        ));
-        let host = Host {
-            name: "m1".into(),
-            target: Some("m1".into()),
-            cores: 8,
-        };
-        let places = scratch.places();
-        let home = places.home.clone();
-        crate::process_readings::write(
-            &home,
-            &host.name,
-            &[crate::process_readings::Reading {
-                at: 4_940,
-                procs: vec![crate::process_readings::Proc {
-                    pid: 43,
-                    start: 2_600,
-                    cpu: 610.0,
-                    active_at: Some(4_940),
-                }],
-            }],
-        )
-        .unwrap();
-        let processes = HostProcesses::read(&ssh, &host, &places, None);
-        assert!(
-            processes
-                .busy
-                .report()
-                .1
-                .unwrap()
-                .contains("ps: Permission denied")
-        );
-        let finding = processes
-            .limit_finding(
-                &host,
-                crate::proc_limit::ProcessUse {
-                    count: 7_300,
-                    limit: 8_000,
-                },
-            )
-            .unwrap();
-        assert_eq!(finding.kind, FindingKind::ProcessLimit);
-        assert!(finding.advice.text.contains("pid 43"));
-    }
-
-    /// A host whose Xcode cannot start is a finding that names the fix
-    /// xcodebuild named and the command that lets mac and ios app builds use the host
-    /// again.
-    #[test]
-    fn a_host_whose_xcode_cannot_start_names_the_fix_and_how_to_use_it_again() {
-        let refusal = crate::host::Refusal {
-            host: "m1".to_string(),
-            refused: crate::host::Refused::AppBuilds(crate::host::AppFault::Xcode),
-            at: 1_800_000_000,
-            said: "A required plugin failed to load. Please ensure system content is up-to-date, try running 'xcodebuild -runFirstLaunch'.".to_string(),
-        };
-        let found = host_findings(
-            Path::new("/h"),
-            &nothing_scanned(),
-            &[],
-            &[refusal],
-            &[],
-            &[],
-        );
-        assert_eq!(found.len(), 1, "{found:?}");
-        assert_eq!(found[0].kind, FindingKind::Host);
-        assert_eq!(
-            found[0].advice.command.as_deref(),
-            Some("builds host clear-xcode m1")
-        );
-        let line = found[0].advice.line();
-        assert!(
-            line.starts_with(
-                "host m1 cannot run steps that open windows: its Xcode cannot start (since "
-            ) && line.contains("Mac and iOS app builds skip its app checkouts")
-                && line.contains("Run sudo xcodebuild -runFirstLaunch on m1"),
-            "{line}"
-        );
-    }
-
-    /// A host whose UI tests timed out gets one line, the one
-    /// ui_test_settings writes, not a second one from its record.
-    #[test]
-    fn a_host_whose_ui_tests_timed_out_is_one_finding() {
-        let refusal = crate::host::Refusal {
-            host: "m1".to_string(),
-            refused: crate::host::Refused::AppBuilds(crate::host::AppFault::UiAutomation),
-            at: 1_800_000_000,
-            said: "Timed out while enabling automation mode.".to_string(),
-        };
-        assert_eq!(
-            crate::host::refusal_finding(&refusal).command.as_deref(),
-            Some("builds host setup m1")
-        );
-        let found = host_findings(
-            Path::new("/h"),
-            &nothing_scanned(),
-            &[],
-            &[refusal],
-            &[],
-            &[],
-        );
-        assert_eq!(found.len(), 1, "{found:?}");
-        assert_eq!(
-            found[0].advice.command.as_deref(),
-            Some("builds host setup m1")
-        );
-    }
-
-    /// A dashboard that runs is no finding; none running is one that says
-    /// how to start it.
-    #[test]
-    fn health_asks_for_a_dashboard_only_when_none_runs() {
-        assert_eq!(dashboard_finding(Some(70525)), None);
-        let found = dashboard_finding(None).expect("a finding");
-        assert_eq!(found.kind, FindingKind::Dashboard);
-        assert_eq!(found.advice.command.as_deref(), Some("builds dashboard"));
     }
 }

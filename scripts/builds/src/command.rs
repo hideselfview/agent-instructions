@@ -151,7 +151,6 @@ declare! {
         ];
         Takeover => [["takeover"]], ["builds takeover <repo> [--lane <app>] [<pid>]"];
         AppClone => [["app-clone"]], ["builds app-clone <app> <source> <new>"];
-        SccacheTmpdir => [["sccache-tmpdir"]], ["builds sccache-tmpdir <pid>"];
         Prune => [["prune"]], ["builds prune [--dry-run] [--idle <minutes> [--include-warm]]"];
         Cleanup => [["cleanup"]], ["builds cleanup [--free <KiB>]"];
         Du => [["du"]], ["builds du <path>..."];
@@ -159,7 +158,7 @@ declare! {
             "builds status",
             "builds status --json [--no-folders]",
         ];
-        Health => [["health"]], ["builds health [--json | --stop-junk | --to-coordinators]"];
+        Fix => [["fix"]], ["builds fix [--stop-junk]"];
         InstallHook => [["install-hook"]], ["builds install-hook <repo>"];
         Waits => [["waits"]], ["builds waits [--project <project>] [--since <YYYY-MM-DD>]"];
         Land => [["land"]], [
@@ -633,20 +632,6 @@ pub fn parse_line(group: &str, words: &[String]) -> Result<(Command, crate::args
         parsed.command,
         crate::args::Args::of(parsed.command, parsed.rest)?,
     ))
-}
-
-/// Fails the test unless the shell line <line>, which health prints for the
-/// coordinator to run, names a command of builds and flags that command
-/// takes, as `main` reads them before the command runs.
-#[cfg(test)]
-pub fn assert_runs_as_written(line: &str) {
-    let mut words = line.split_whitespace();
-    assert_eq!(words.next(), Some("builds"), "{line}");
-    let group = words.next().unwrap_or_else(|| panic!("{line}"));
-    let rest: Vec<String> = words.map(str::to_string).collect();
-    if let Err(fault) = parse_line(group, &rest) {
-        panic!("{line}: {}", fault.text());
-    }
 }
 
 /// `usage:` and each of <lines>, one under the other.

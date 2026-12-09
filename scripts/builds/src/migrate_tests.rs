@@ -476,3 +476,32 @@ fn two_moves_of_one_store_at_once_both_succeed() {
     });
     assert_eq!(db::stamp_at(&path).unwrap(), db::stamp());
 }
+
+/// A store that records the hosts' CPU use, the simulator boots a step waited
+/// for, the Rust release check and the merge base of each app build loses
+/// those tables, rows and all, and equals a fresh schema.
+#[test]
+fn a_store_that_records_what_only_the_health_report_read_loses_those_tables() {
+    let scratch = Scratch::new("move-no-report-records");
+    let places = scratch.places();
+    let path = store_at(
+        &places.lists.join("bae"),
+        &db::schema_before_no_report_records(),
+        BEFORE_NO_REPORT_RECORDS_STAMP,
+    );
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO host_cpu_sample (host) VALUES ('m1');
+             INSERT INTO simulator_boot_wait (host) VALUES ('m1');
+             INSERT INTO rust_check (at) VALUES (1);
+             INSERT INTO app_build_bases (run_id) VALUES (1);",
+        )
+        .unwrap();
+    migrate_stores(&places).unwrap();
+    let conn = db::open(&path, db::Make::Never).unwrap();
+    assert_eq!(
+        db::schema_rows(&conn).unwrap(),
+        db::schema_rows(&db::memory()).unwrap()
+    );
+}

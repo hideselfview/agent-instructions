@@ -26,19 +26,16 @@ use std::time::Duration;
 
 use super::fsevents::Stream;
 use super::model::SETTLE;
-use crate::health_stillness::Progress;
 use crate::lists::design_paths::Globs;
 use crate::lists::store::{Loaded, database_paths, load_paths, reload, stores};
 use crate::lists::view::{ClaimFacts, View};
 use crate::places::Places;
 
 type Snapshot = Result<Vec<Loaded>, String>;
-type ProgressRead = Result<Progress, String>;
 
 struct Readings {
     version: u64,
     snapshot: Arc<Snapshot>,
-    progress: Arc<ProgressRead>,
 }
 
 /// The least time between the end of one read and the start of the next:
@@ -132,7 +129,6 @@ impl Feed {
         let snapshot =
             scan_databases(&places, &mut watches).and_then(|scan| load_paths(&places, &scan.paths));
         report_snapshot_fault(&snapshot);
-        let progress = Progress::read(&places, &snapshot);
         let now = clock();
         // Read before the figures, so a run recorded between the two moves
         // the mark the next read compares with.
@@ -141,7 +137,6 @@ impl Feed {
             current: Mutex::new(Readings {
                 version: 1,
                 snapshot: Arc::new(snapshot),
-                progress: Arc::new(progress),
             }),
             hooks: Mutex::new(Arc::new(crate::hook_stats::dashboard_json_at(&places, now))),
             hooks_minute: AtomicI64::new(now.div_euclid(60)),
@@ -193,28 +188,10 @@ impl Feed {
         (current.version, current.snapshot.clone())
     }
 
-    /// The lists and recorded health progress from the same read cycle.
-    pub fn health_data(&self) -> (Arc<Snapshot>, Arc<ProgressRead>) {
-        let current = self.current.lock().expect("no panic holding it");
-        (current.snapshot.clone(), current.progress.clone())
-    }
-
     /// The app build figures' JSON as the last read built it. The same `Arc` comes
     /// back until a read finds the runs changed.
     pub fn hooks(&self) -> Arc<String> {
         self.hooks.lock().expect("no panic holding it").clone()
-    }
-
-    /// What the integrity checks found in every store's database, in project
-    /// order, as the last check of each found it.
-    pub fn integrity(&self) -> Vec<String> {
-        self.integrity
-            .lock()
-            .expect("no panic holding it")
-            .values()
-            .flat_map(|checked| &checked.found)
-            .cloned()
-            .collect()
     }
 
     /// Checks the integrity of each store that was never checked, and of
@@ -300,7 +277,7 @@ impl Feed {
     }
 
     /// When a database changed, reads the stores whose version moved and the
-    /// recorded progress and hook runs again; in a new minute, reads the hook
+    /// hook runs again; in a new minute, reads the hook
     /// runs again. When any reading differs, it calls the listener, and it moves
     /// the version when the stores differ.
     fn read(&self) {
@@ -311,7 +288,7 @@ impl Feed {
         );
         let new_minute =
             self.hooks_minute.swap(now.div_euclid(60), Ordering::SeqCst) != now.div_euclid(60);
-        let (previous, previous_progress) = self.health_data();
+        let (_, previous) = self.current();
         let moved = matches!(&scan, Ok(scan) if !scan.moved.is_empty());
         let update = match &scan {
             Ok(scan) if moved || previous.is_err() => {
@@ -325,31 +302,13 @@ impl Feed {
             }
         };
         let stores_changed = update.is_some();
-        let progress = (moved
-            || stores_changed
-            || !previous_progress
-                .as_ref()
-                .as_ref()
-                .is_ok_and(Progress::complete))
-        .then(|| {
-            Progress::read_after(
-                &self.places,
-                update.as_ref().unwrap_or(&previous),
-                scan.as_ref().map_or(&[], |scan| scan.moved.as_slice()),
-                previous_progress.as_ref().as_ref().ok(),
-            )
-        })
-        .filter(|read| read != &*previous_progress);
-        let mut changed = stores_changed || progress.is_some();
+        let mut changed = stores_changed;
         if changed {
             let mut current = self.current.lock().expect("no panic holding it");
             if let Some(read) = update {
                 report_snapshot_fault(&read);
                 current.version += 1;
                 current.snapshot = Arc::new(read);
-            }
-            if let Some(read) = progress {
-                current.progress = Arc::new(read);
             }
         }
         // The figures count runs of a window that ends now, from records

@@ -1164,74 +1164,6 @@ fn remove_ended_uses(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Processes on either side of an install's closed gates.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Waiting {
-    pub installer: i32,
-    pub held: Vec<i32>,
-    pub blocked: Vec<i32>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum InstallRead {
-    Idle,
-    Handoff,
-    Active(Waiting),
-    /// The waiter of a pending install (install_pending.rs) waits for the
-    /// app builds of the earlier builds, holding no install lock.
-    Pending(Waiting),
-}
-
-/// Reads the install that holds the lock, or the waiter of a pending install
-/// that waits for the app builds, and the processes that wait on either
-/// side of it, without waiting on a lock.
-pub fn waiting(places: &Places) -> Result<InstallRead> {
-    if !gate_closed(&install_lock(places))? {
-        if waits_for_app_builds(places)?
-            && let Some(waiter) = crate::install_pending::waiter(places)?
-        {
-            return Ok(InstallRead::Pending(Waiting {
-                installer: waiter,
-                held: held_pids(&Kind::Lane.uses(places))?,
-                blocked: held_pids(&Kind::Lane.waiters(places))?,
-            }));
-        }
-        return Ok(InstallRead::Idle);
-    }
-    let owner_records = installers(places);
-    let installer = match held_pids(&owner_records)?.as_slice() {
-        [pid] => *pid,
-        // Install is taking or releasing the lock.
-        [] => return Ok(InstallRead::Handoff),
-        pids => fail!("health found these processes holding the install lock: {pids:?}"),
-    };
-    let lanes_closed = gate_closed(&Kind::Lane.gate(places))?;
-    let commands_closed = gate_closed(&Kind::Command.gate(places))?;
-    let state_closed = gate_closed(&Kind::State.gate(places))?;
-    let connections_closed = gate_closed(&Kind::Connection.gate(places))?;
-    let mut held = Vec::new();
-    let mut blocked = held_pids(&install_waiters(places))?;
-    for (kind, closed) in [
-        (Kind::Lane, lanes_closed),
-        (Kind::Command, commands_closed),
-        (Kind::State, state_closed),
-        (Kind::Connection, connections_closed),
-    ] {
-        if closed {
-            held.extend(held_pids(&kind.uses(places))?);
-            blocked.extend(held_pids(&kind.waiters(places))?);
-        }
-    }
-    if held_pids(&owner_records)? != [installer] {
-        return Ok(InstallRead::Handoff);
-    }
-    Ok(InstallRead::Active(Waiting {
-        installer,
-        held,
-        blocked,
-    }))
-}
-
 /// How a command uses the stores (install_gate.rs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stores {
@@ -1300,7 +1232,6 @@ impl crate::command::Command {
             | Install
             | Programs
             | Simulator
-            | SccacheTmpdir
             | Toolchain
             | Agent(agent::Start)
             | Host(host::SetupHere)
@@ -1341,7 +1272,7 @@ impl crate::command::Command {
             | Cleanup
             | Du
             | Status
-            | Health
+            | Fix
             | InstallHook
             | Waits
             | Land

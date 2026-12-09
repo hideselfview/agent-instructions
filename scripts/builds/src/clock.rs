@@ -18,6 +18,14 @@ const COUNTS_SLEEP: libc::clockid_t = libc::CLOCK_MONOTONIC;
 #[cfg(target_os = "linux")]
 const COUNTS_SLEEP: libc::clockid_t = libc::CLOCK_BOOTTIME;
 
+/// The wall clock's seconds since 1970.
+pub fn now_seconds() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("the clock is after 1970")
+        .as_secs() as i64
+}
+
 /// A moment on the clock that counts through sleep.
 #[derive(Clone, Copy, Debug)]
 pub struct Moment(Duration);

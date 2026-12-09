@@ -866,23 +866,11 @@ mod owners {
         (heard, free)
     }
 
-    /// Waits until <count> builds in the line have recorded what they wait
-    /// for among the checkouts.
+    /// Waits until <count> builds have joined the line.
     #[cfg(target_os = "macos")]
-    fn until_waits_recorded(queue: &Queue, count: usize) {
-        until_queue_folder_says(queue, "no build recorded its wait", || {
-            std::fs::read_dir(queue.dir_for_tests())
-                .unwrap()
-                .filter(|entry| {
-                    entry
-                        .as_ref()
-                        .unwrap()
-                        .file_name()
-                        .to_string_lossy()
-                        .ends_with(".checkouts")
-                })
-                .count()
-                >= count
+    fn until_in_line(queue: &Queue, count: usize) {
+        until_queue_folder_says(queue, "no build joined the line", || {
+            queue.order().unwrap().len() >= count
         });
     }
 
@@ -910,7 +898,7 @@ mod owners {
         let agent = owner_in(&scratch, "agent");
         let building = take_as(&places, Some(&agent));
         let (heard, free) = take_on_thread_as(&places, None);
-        until_waits_recorded(&Queue::of(&places, "demo", Lane::MAC), 1);
+        until_in_line(&Queue::of(&places, "demo", Lane::MAC), 1);
         assert!(
             heard.try_recv().is_err(),
             "a build took the checkout its agent builds in"
@@ -1060,7 +1048,7 @@ mod owners {
         // what it waits for among the checkouts, and no checkout.
         let (got, free_owner) = take_on_thread_as(&places, Some(owner));
         let queue = Queue::of(&places, "demo", Lane::MAC);
-        until_waits_recorded(&queue, 1);
+        until_in_line(&queue, 1);
         assert!(got.try_recv().is_err());
         // The checkout the other agent owns frees, and is not building: the
         // owner takes it, not waiting for app-1.

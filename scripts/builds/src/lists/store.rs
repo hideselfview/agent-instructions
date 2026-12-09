@@ -486,7 +486,7 @@ impl Loaded {
 }
 
 /// Every store, each loaded and checked, for what reads them all (the
-/// daemon, `builds health`): a store that fails stays in the answer with its
+/// daemon, `builds fix`): a store that fails stays in the answer with its
 /// fault, since nothing repairs it. Err when the folder can't be listed.
 pub fn load_all(places: &Places) -> std::result::Result<Vec<Loaded>, String> {
     load_paths(places, &database_paths(places).map_err(Fail::text)?)

@@ -744,7 +744,7 @@ fn install_on_hosts(
     }
     if !failed.is_empty() {
         fail!(
-            "builds install updated builds on this Mac but could not install it on these hosts: {}. `builds health` reports each host whose builds differs from this Mac's or whose sccache config does not hold builds' cap, and `builds host setup <name>` installs it there",
+            "builds install updated builds on this Mac but could not install it on these hosts: {}. `builds host setup <name>` installs it there",
             failed.join("; ")
         );
     }

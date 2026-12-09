@@ -62,21 +62,18 @@ fn finds_the_processes_whose_caller_is_gone() {
         ),
     ];
     let found = find(&scans, &holders);
-    let shown: Vec<(String, Option<String>)> = found
+    let shown: Vec<(String, bool)> = found
         .iter()
-        .map(|orphan| (orphan.host.name.clone(), orphan.stop_command()))
+        .map(|orphan| (orphan.host.name.clone(), orphan.stop_script().is_some()))
         .collect();
     assert_eq!(
         shown,
         [
-            ("local".to_string(), Some("kill -TERM 300 301".to_string())),
-            ("local".to_string(), None),
-            ("local".to_string(), Some("kill -TERM 308".to_string())),
-            ("local".to_string(), Some("kill -TERM 311".to_string())),
-            (
-                "m1".to_string(),
-                Some("ssh u@m1 'kill -TERM -6000'".to_string())
-            ),
+            ("local".to_string(), true),
+            ("local".to_string(), false),
+            ("local".to_string(), true),
+            ("local".to_string(), true),
+            ("m1".to_string(), true),
         ]
     );
     assert_eq!(
@@ -85,53 +82,6 @@ fn finds_the_processes_whose_caller_is_gone() {
             job: gone,
             caller: 999_999
         }
-    );
-}
-
-/// A finding says what the orphan is and, for one health stops, the command
-/// that stops it on its host; a `builds` command that still does its work
-/// gets no command.
-#[test]
-fn a_finding_names_the_orphan_and_how_to_stop_it() {
-    let rows = crate::host_scan::parse_ps(HERE).unwrap();
-    let git = Orphan {
-        host: m1(),
-        kind: Kind::Process {
-            row: rows[1].clone(),
-            tree: vec![300, 301],
-            stops: true,
-        },
-    };
-    assert_eq!(
-        git.finding().line(),
-        "orphan: host m1 pid 300 (/usr/bin/git -C /tmp/builds-test-1/demo-worktrees/side-1 -c x commit), 2d7h old, with 1 process under it: its caller is gone, so nothing reads what it prints; stop it with `ssh u@m1 'kill -TERM 300 301'`"
-    );
-    let land = Orphan {
-        host: Host::local(),
-        kind: Kind::Process {
-            row: rows[6].clone(),
-            tree: vec![307],
-            stops: false,
-        },
-    };
-    assert_eq!(
-        land.finding().line(),
-        "orphan: this Mac pid 307 (builds land side-3), 40m old: its caller is gone; it does its work to its end, and nothing reads what it prints"
-    );
-    let job = Orphan {
-        host: m1(),
-        kind: Kind::Job {
-            caller: 999999,
-            job: JobRun {
-                worktree: "/Users/u/dev/bae-worktrees/remote-side-5".to_string(),
-                leader: 6000,
-                run: "999999-1795067690799282000".to_string(),
-            },
-        },
-    };
-    assert_eq!(
-        job.finding().line(),
-        "orphan: the job in bae/remote-side-5 on host m1 (process group 6000), which process 999999 on this Mac ran: its caller is gone, so nothing reads what it prints; stop it with `ssh u@m1 'kill -TERM -6000'`"
     );
 }
 

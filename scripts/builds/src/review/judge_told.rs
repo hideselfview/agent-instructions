@@ -18,12 +18,10 @@
 //!   findings raised before it listened reached no judge;
 //! - after each settle, dispute and answer, so that a finding that waits again
 //!   because of it reaches the judge too;
-//! - from `builds health`, which also forgets a judge that no session can
+//! - from `builds fix`, which also forgets a judge that no session can
 //!   judge for any more (`forget_ended`) and starts a judge for a project that
 //!   has none, or one that cannot work (judge_stall.rs), and has matters that
 //!   wait (`start_missing`).
-
-use std::collections::BTreeSet;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -35,7 +33,6 @@ use crate::lists::Stamp;
 use crate::lists::store::Store;
 use crate::procs::Processes;
 use crate::review::judge::{self, Delivery, Judge, Reached, ToSettle, Wait, Waiting};
-use crate::review::judge_stall::Stall;
 use crate::review::judge_start::Starter;
 use crate::review::record;
 
@@ -177,53 +174,6 @@ pub fn first_told(db: &Connection, session: &str) -> Result<Option<i64>> {
         first = first.into_iter().chain(at).min();
     }
     Ok(first)
-}
-
-/// When the oldest finding to settle and the oldest dispute to answer
-/// started waiting, if the project has no judge that builds reaches or is
-/// starting.
-pub struct OldestWithoutJudge {
-    /// Why the registered judge cannot work, when that is why there is none.
-    pub stall: Option<Stall>,
-    pub settle: Option<i64>,
-    pub answer: Option<i64>,
-}
-
-pub fn oldest_waiting_without_judge(
-    store: &Store,
-    sessions: &crate::inbox::Sessions,
-    running: &[crate::claude_sessions::Running],
-    now: i64,
-) -> Result<OldestWithoutJudge> {
-    let conn = store.open_existing()?;
-    let read = conn.unchecked_transaction().sql()?;
-    let mut oldest = OldestWithoutJudge {
-        stall: None,
-        settle: None,
-        answer: None,
-    };
-    let reached = judge::reach(&read, sessions, running, now)?;
-    if matches!(reached, Reached::Judge(_)) || judge::is_starting(&read, running)? {
-        return Ok(oldest);
-    }
-    if let Reached::CannotWork(stall) = reached {
-        oldest.stall = Some(stall);
-    }
-    let older = |known: Option<i64>, at: i64| Some(known.map_or(at, |known| known.min(at)));
-    let mut runs = BTreeSet::new();
-    for waiting in waiting_in(&read)? {
-        match waiting.wait {
-            Wait::Settle => {
-                runs.insert(waiting.finding.run_id);
-            }
-            Wait::Answer { disputed_at } => oldest.answer = older(oldest.answer, disputed_at),
-        }
-    }
-    for run in runs {
-        let at = super::exchange_time::run_finished_at(&read, run)?;
-        oldest.settle = older(oldest.settle, at);
-    }
-    Ok(oldest)
 }
 
 /// The matters that wait for <judge> and that no builds process is still
@@ -431,32 +381,6 @@ fn rewrite_writers(store: &Store, set: &str) {
             Ok(())
         })
         .unwrap();
-}
-
-/// Since when each matter that waits for the judge has waited: the findings
-/// to settle (from the end of their run) and the disputes to answer (from the
-/// dispute).
-pub struct JudgeWaits {
-    pub settle: Vec<i64>,
-    pub answer: Vec<i64>,
-}
-
-/// What waits for the judge in <db>'s project.
-pub fn waits(db: &Connection) -> Result<JudgeWaits> {
-    let mut waits = JudgeWaits {
-        settle: Vec::new(),
-        answer: Vec::new(),
-    };
-    for waiting in waiting_in(db)? {
-        match waiting.wait {
-            Wait::Settle => waits.settle.push(super::exchange_time::run_finished_at(
-                db,
-                waiting.finding.run_id,
-            )?),
-            Wait::Answer { disputed_at } => waits.answer.push(disputed_at),
-        }
-    }
-    Ok(waits)
 }
 
 #[cfg(test)]

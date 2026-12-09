@@ -1,18 +1,21 @@
-//! Whether origin/main builds in each app lane of a repo, from the merge
-//! bases that app builds built (app_build_bases.rs). A build of a branch
-//! builds the branch's merge base, a commit of origin/main, to make the runs
-//! its shots compare with. When that build fails, main failed to build at
-//! that commit: `broken_words` says so to the agent whose build met it, and
-//! `builds health` lists the lane until a build of a later main commit
-//! passes.
+//! The words that say origin/main does not build in an app lane. A build of
+//! a branch builds the branch's merge base, a commit of origin/main, to make
+//! the runs its shots compare with. When that build fails, main failed to
+//! build at that commit: `broken_words` says so to the agent whose build met
+//! it.
 
 use std::path::Path;
 
-use crate::app_build_bases::{Built, Failure};
 use crate::fail;
 use crate::fail::Result;
-use crate::health::Advice;
 use crate::places::Places;
+
+/// The step that failed building a merge base.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failure {
+    pub step: String,
+    pub excerpt: Option<String>,
+}
 
 /// The lines of a failed step's excerpt that the words quote.
 const EXCERPT_LINES: usize = 6;
@@ -94,90 +97,6 @@ pub fn broken_words(
         commit_words(top, commit)?,
         said_words(failure)
     ))
-}
-
-/// The lanes whose merge base failed to build at a commit that origin/main
-/// still has and that no later build of a main commit has passed, one
-/// finding each, in the repos that have a main checkout on this Mac.
-pub fn findings(places: &Places, now: i64) -> Result<Vec<Advice>> {
-    let mut builds: Vec<Built> = Vec::new();
-    for path in crate::lists::store::database_paths(places)? {
-        let Some(conn) = crate::db::open_reader(&path)? else {
-            continue;
-        };
-        builds.extend(crate::app_build_bases::built_in(&conn)?);
-    }
-    builds.sort_by_key(|built| built.at);
-    let mut lanes: Vec<(String, String)> = builds
-        .iter()
-        .map(|built| (built.repo.clone(), built.lane.clone()))
-        .collect();
-    lanes.sort();
-    lanes.dedup();
-    let mut found = Vec::new();
-    for (repo, lane) in lanes {
-        let of_lane: Vec<&Built> = builds
-            .iter()
-            .filter(|built| built.repo == repo && built.lane == lane)
-            .collect();
-        let top = crate::main_checkout::main_checkout_path(&places.home, &repo);
-        if !top.is_dir() {
-            if of_lane.iter().any(|built| built.failure.is_some()) {
-                found.push(Advice::said(format!(
-                    "main: an app build of {repo} found that origin/main did not build in {lane}, and builds cannot tell whether it builds now: {repo} has no main checkout at {}",
-                    top.display()
-                )));
-            }
-            continue;
-        }
-        let Some((broken, failure)) = latest_broken(&top, &of_lane)? else {
-            continue;
-        };
-        found.push(Advice::said(format!(
-            "main: {}; found {} ago; no build of a later main commit has passed since",
-            broken_words(places, &top, &repo, &lane, &broken.commit, failure)?,
-            crate::text::duration((now - broken.at).max(0))
-        )));
-    }
-    Ok(found)
-}
-
-/// The newest merge base of <of_lane> that failed to build, that origin/main
-/// of the repo at <top> still has, and that no pass of the same commit or a
-/// later one follows; None when there is none.
-fn latest_broken<'a>(
-    top: &Path,
-    of_lane: &[&'a Built],
-) -> Result<Option<(&'a Built, &'a Failure)>> {
-    for (at, built) in of_lane.iter().enumerate().rev() {
-        let Some(failure) = &built.failure else {
-            continue;
-        };
-        if !commit_known(top, &built.commit)?
-            || !crate::git::is_ancestor(top, &built.commit, "origin/main")?
-        {
-            continue;
-        }
-        let mut passed = false;
-        for later in &of_lane[at + 1..] {
-            if later.failure.is_none()
-                && commit_known(top, &later.commit)?
-                && crate::git::is_ancestor(top, &built.commit, &later.commit)?
-            {
-                passed = true;
-                break;
-            }
-        }
-        if !passed {
-            return Ok(Some((*built, failure)));
-        }
-    }
-    Ok(None)
-}
-
-/// Whether the repo at <top> has the commit <commit>.
-fn commit_known(top: &Path, commit: &str) -> Result<bool> {
-    crate::git::commit_exists(top, commit)
 }
 
 #[cfg(test)]

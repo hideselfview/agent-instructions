@@ -1,8 +1,7 @@
 use super::*;
 use crate::fail::Fail;
 use crate::host::tests::fake_ssh;
-use crate::host::{LOCAL, hosts_file, record_refusal, refusals};
-use crate::host_installed::Installed;
+use crate::host::{hosts_file, record_refusal, refusals};
 use crate::testing::Scratch;
 
 /// What `SCRIPT` prints on a Mac with every setting on, as m1 printed it.
@@ -245,100 +244,5 @@ fn setup_fails_when_sudo_fails() {
             "m1".to_string(),
             Refused::AppBuilds(crate::host::AppFault::UiAutomation)
         )]
-    );
-}
-
-fn installed(name: &str, ui_tests: UiTestSettings) -> HostInstalled {
-    HostInstalled {
-        host: name.to_string(),
-        read: Ok(Installed {
-            builds: Some("ab12".to_string()),
-            mac: Some(crate::host_installed::MacInstalled { ui_tests }),
-            sccache_cap: true,
-            unstartable_services: Vec::new(),
-            sccache: None,
-        }),
-    }
-}
-
-fn refusal(name: &str) -> Refusal {
-    Refusal {
-        host: name.to_string(),
-        refused: Refused::AppBuilds(crate::host::AppFault::UiAutomation),
-        at: 1_800_000_000,
-        said: "Timed out while enabling automation mode.".to_string(),
-    }
-}
-
-/// A host that lacks a setting gets one line that names the commands to run
-/// there and `builds host setup`; a host with every setting gets none.
-#[test]
-fn a_host_that_lacks_a_setting_is_a_finding_that_names_the_commands() {
-    assert_eq!(findings(&[], &[installed("m1", settings(&[]))]), []);
-    let found = findings(
-        &[],
-        &[
-            installed(LOCAL, settings(&[Setting::DeveloperMode])),
-            installed("m1", settings(&[])),
-        ],
-    );
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert_eq!(found[0].command.as_deref(), Some("builds host setup local"));
-    assert!(
-        found[0]
-            .text
-            .starts_with("this Mac lacks developer mode, so XCTest asks for a password")
-            && found[0]
-                .text
-                .contains("Run `sudo DevToolsSecurity -enable` on this Mac"),
-        "{found:?}"
-    );
-}
-
-/// A host whose UI tests timed out gets one line, with what xcodebuild
-/// printed and, when builds read its settings, the commands for the ones it
-/// lacks; `builds host setup` lets mac and ios app builds use it again.
-#[test]
-fn a_host_whose_ui_tests_timed_out_is_one_finding_with_its_settings() {
-    let other = Refusal {
-        refused: Refused::AppBuilds(crate::host::AppFault::Xcode),
-        ..refusal("m1")
-    };
-    let line = |reads: &[HostInstalled]| {
-        let found = findings(&[refusal("m1"), other.clone()], reads);
-        assert_eq!(found.len(), 1, "{found:?}");
-        assert_eq!(found[0].command.as_deref(), Some("builds host setup m1"));
-        assert!(
-            found[0]
-                .text
-                .starts_with("host m1 cannot run steps that open windows: its UI tests time out turning on automation mode (since ")
-                && found[0]
-                    .text
-                    .contains("the step printed: Timed out while enabling automation mode). Mac and iOS app builds skip its app checkouts"),
-            "{found:?}"
-        );
-        found[0].text.clone()
-    };
-    let lacking = line(&[installed("m1", settings(&[Setting::AutomationMode]))]);
-    assert!(
-        lacking.contains("Host m1 lacks Automation Mode without a password. To run `sudo automationmodetool enable-automationmode-without-authentication` there through sudo and then let mac and ios app builds use host m1 again, run this from a terminal:"),
-        "{lacking}"
-    );
-    let all_on = line(&[installed("m1", settings(&[]))]);
-    assert!(
-        all_on.ends_with(
-            "Host m1 has the settings that UI tests need now. Let mac and ios app builds use it again with"
-        ),
-        "{all_on}"
-    );
-    let unread = line(&[HostInstalled {
-        host: "m1".to_string(),
-        read: Err("ssh failed".to_string()),
-    }]);
-    assert!(
-        unread.contains(
-            "To check the settings that UI tests need on host m1, turn on the ones that are off"
-        ),
-        "{unread}"
     );
 }

@@ -22,7 +22,6 @@ mod agent_record;
 mod agent_stream;
 mod app_build;
 mod app_build_base_misses;
-mod app_build_bases;
 mod app_build_commit;
 mod app_build_purpose;
 mod app_build_requested_commit;
@@ -108,6 +107,11 @@ mod download;
 mod evict;
 mod fail;
 mod finder_dates;
+mod fix;
+mod fix_log;
+mod fix_ran;
+mod fix_timing;
+mod fixes;
 mod flock;
 mod floor;
 mod free_worktrees;
@@ -116,18 +120,6 @@ mod git;
 mod glob;
 mod gradle_tokens;
 mod health;
-mod health_actions;
-mod health_fix;
-mod health_hosts;
-mod health_log;
-mod health_new;
-mod health_outcomes;
-mod health_outcomes_read;
-mod health_rates;
-mod health_room;
-mod health_since;
-mod health_stillness;
-mod health_timing;
 mod held_connection;
 mod help;
 mod holder_run;
@@ -152,7 +144,6 @@ mod host_scan;
 mod host_setting_stack;
 mod host_setup;
 mod host_spare;
-mod host_usage;
 mod inbox;
 mod install;
 mod install_gate;
@@ -252,7 +243,6 @@ mod step_failure;
 mod step_meter;
 mod step_outcomes;
 mod step_store;
-mod stuck;
 mod system;
 mod temp_builds;
 mod test_times;
@@ -279,6 +269,7 @@ mod web_picture;
 mod whole_file;
 mod window_lock;
 mod worktree;
+mod worktree_movement;
 mod worktree_removal;
 mod xcode;
 mod xcode_cache;
@@ -701,7 +692,6 @@ fn run(
             Ok(())
         }
         Programs => programs::cmd_programs(&Places::from_env()?, system, args),
-        SccacheTmpdir => sccache::cmd_tmpdir(&Places::from_env()?.root, args),
         TokenPool(pool::Serve) => {
             let places = Places::from_env()?;
             let log = places
@@ -815,7 +805,7 @@ fn run(
         Units(units::GitCheckouts) => crate::units::cmd_git_checkouts(args),
         Units(units::Room) => crate::units::room::cmd_room(&tool(session)?.places, args),
         Du => usage::cmd_du(args),
-        Health => health::cmd_health(&tool(session)?, args),
+        Fix => fix::cmd_fix(&tool(session)?, args),
         Lists(command) => crate::lists::cmd_lists(&tool(session)?, command, args),
         Decision(command) => crate::lists::cmd_decision(&tool(session)?, command, args),
         Design(command) => crate::lists::cmd_design(&tool(session)?, command, args),

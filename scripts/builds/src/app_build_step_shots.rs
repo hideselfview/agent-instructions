@@ -1,8 +1,7 @@
 //! What each shots step of an app build said of the saved base run and the
 //! saved pictures it used (app_build_step_shots.sql): whether the run of the
 //! merge base that the step compares with was already saved, and how many of
-//! its screenshots came from the picture folder and how many it shot. `builds
-//! health` shows the rates (shots_hits.rs).
+//! its screenshots came from the picture folder and how many it shot. shots_hits.rs reads the rates.
 //!
 //! app_build.rs reads each line of a shots step's output as it passes through
 //! (`ReusedRead`) and builds each step's `ShotsUse`; app_timing.rs calls

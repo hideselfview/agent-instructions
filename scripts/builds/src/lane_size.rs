@@ -856,10 +856,7 @@ fn fitting_hosts(
                 probe.platform.os.word()
             ));
         } else if refusing.contains(&host.name) {
-            lacks.push(format!(
-                "{} cannot build the mac lane (`builds health` says why)",
-                host.name
-            ));
+            lacks.push(format!("{} cannot build the mac lane", host.name));
         } else if let Err(lack) = disk.judge(&host.name, lane) {
             lacks.push(lack);
         } else {

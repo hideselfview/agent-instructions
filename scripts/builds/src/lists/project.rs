@@ -163,47 +163,6 @@ pub fn set_design_globs(db: &Connection, kind: GlobKind, globs: &Globs) -> Resul
     insert_globs(db, kind, globs)
 }
 
-/// The health finding for each repo of a loaded store whose main checkout
-/// (`<home>/dev/<repo>`) has a design folder and that no store gives design
-/// place globs: landing cannot tell which boards a branch of it edits. A repo two projects hold has its design files in one of
-/// them (agent-instructions is in bae and builds, and builds' store names its
-/// boards), so the other store needs no globs for it.
-pub fn missing_globs_findings(
-    home: &std::path::Path,
-    loaded: &std::result::Result<Vec<crate::lists::store::Loaded>, String>,
-) -> Vec<crate::health::Advice> {
-    let Ok(loaded) = loaded else {
-        return Vec::new();
-    };
-    let stores: Vec<&crate::lists::Lists> = loaded
-        .iter()
-        .filter_map(|store| store.lists.as_ref().ok())
-        .collect();
-    let mut found = Vec::new();
-    for lists in &stores {
-        for repo in &lists.repos {
-            let design = home.join(crate::host::clone_path(repo)).join("design");
-            let globbed = stores
-                .iter()
-                .any(|store| store.design_places.contains_key(repo));
-            if design.is_dir() && !globbed {
-                found.push(crate::health::Advice::run(
-                    format!(
-                        "lists: repo {repo} has a design folder ({}), and project {}'s store names none of its design places, so landing cannot tell which boards a branch of it edits; set its globs with",
-                        design.display(),
-                        lists.project
-                    ),
-                    format!(
-                        "builds lists design-globs {} --design-places {repo}:GLOB,... [--design-sources {repo}:GLOB,...] [--spec-files {repo}:GLOB,...]",
-                        lists.project
-                    ),
-                ));
-            }
-        }
-    }
-    found
-}
-
 /// `R:GLOB,R:GLOB` as each repo's globs, for the flag <flag>.
 pub fn parse_globs(flag: &str, text: &str) -> Result<Globs> {
     let mut places = Globs::new();

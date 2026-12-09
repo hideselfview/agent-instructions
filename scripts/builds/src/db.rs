@@ -73,10 +73,6 @@ pub const PUBLISH_PART: &str = include_str!("lists/publish.sql");
 /// schema holds it after the publish requests' part.
 pub const RUST_RELEASE_PART: &str = include_str!("lists/rust_release.sql");
 
-/// How the last check for a stable Rust release ended (lists/rust_check.sql);
-/// the schema holds it after the Rust release items' part.
-pub const RUST_CHECK_PART: &str = include_str!("lists/rust_check.sql");
-
 /// The moments an item changed state or gained or lost a wait
 /// (lists/item_event.sql); the schema holds it after the Rust checks' part.
 pub const ITEM_EVENT_PART: &str = include_str!("lists/item_event.sql");
@@ -180,10 +176,6 @@ pub const APP_BUILD_BASE_MISSES_PART: &str = include_str!("app_build_base_misses
 /// the schema holds it after the shots cache's misses.
 pub const ITEM_WAIT_FOREIGN_PART: &str = include_str!("lists/item_wait_foreign.sql");
 
-/// The merge base each app build run built and whether it failed
-/// (app_build_bases.sql); the schema holds it after the items' foreign waits.
-pub const APP_BUILD_BASES_PART: &str = include_str!("app_build_bases.sql");
-
 /// What each app build step used (app_build_step_usage.sql); the schema
 /// holds it after the index of the calls that kept a finding open.
 pub const APP_BUILD_STEP_USAGE_PART: &str = include_str!("app_build_step_usage.sql");
@@ -197,13 +189,8 @@ pub const COORDINATOR_PART: &str = include_str!("coordinator.sql");
 /// coordinator.
 pub const OVER_CAP_PART: &str = include_str!("review/over_cap.sql");
 
-/// How busy each host's CPU was and each simulator boot a step waited for
-/// (host_usage.sql); the schema holds it after the branches over the review's
-/// cap.
-pub const HOST_USAGE_PART: &str = include_str!("host_usage.sql");
-
 /// When each judge session last gave a verdict (review/judge_stall.sql);
-/// the schema holds it after the hosts' CPU use.
+/// the schema holds it after the branches over the review's cap.
 pub const JUDGE_VERDICT_PART: &str = include_str!("review/judge_stall.sql");
 
 /// What agents said of the shot warnings that failed their runs
@@ -244,10 +231,10 @@ pub const COMPILE_REASON_PARTS: [&str; 2] = [CARGO_RUN_UNIT_PART, APP_BUILD_STEP
 /// the cargo runs' outcomes, then the commits of the cargo runs and the app
 /// builds, then what the failed hook checks said, then what the failed app
 /// build steps said, then what builds told the judge, then the branches over the
-/// review's cap, then the hosts' CPU use and the simulator boots a step waited for, then when each judge last gave a verdict, then the calls on shot warnings, then the app builds that make pictures, then each app build step's CPU time over its run, then the units each cargo run compiled and the Swift files each app build step compiled. A table points at ones earlier or
+/// review's cap, then when each judge last gave a verdict, then the calls on shot warnings, then the app builds that make pictures, then each app build step's CPU time over its run, then the units each cargo run compiled and the Swift files each app build step compiled. A table points at ones earlier or
 /// later (SQLite resolves foreign keys when rows are written), but the order is
 /// the one to read the schema in. A part that joins the schema goes at the end.
-const SCHEMA_PARTS: [&str; 59] = [
+const SCHEMA_PARTS: [&str; 56] = [
     include_str!("lists/project.sql"),
     include_str!("lists/area.sql"),
     include_str!("lists/record.sql"),
@@ -269,7 +256,6 @@ const SCHEMA_PARTS: [&str; 59] = [
     ACK_PART,
     PUBLISH_PART,
     RUST_RELEASE_PART,
-    RUST_CHECK_PART,
     ITEM_EVENT_PART,
     LAND_RUN_PART,
     EXCHANGE_TIME_PART,
@@ -295,12 +281,10 @@ const SCHEMA_PARTS: [&str; 59] = [
     ITEM_CHANGE_PART,
     APP_BUILD_BASE_MISSES_PART,
     ITEM_WAIT_FOREIGN_PART,
-    APP_BUILD_BASES_PART,
     REVIEW_KEPT_OPEN_FINDING_PART,
     APP_BUILD_STEP_USAGE_PART,
     COORDINATOR_PART,
     OVER_CAP_PART,
-    HOST_USAGE_PART,
     JUDGE_VERDICT_PART,
     SHOT_WARNING_CALL_PART,
     APP_BUILD_PICTURE_RUN_PART,
@@ -397,6 +381,34 @@ const CARGO_RUN_MEMORY_TABLE: &str = "CREATE TABLE builds_cargo_run_memory (run_
 #[cfg(test)]
 const RUN_USAGE_TABLE: &str = "CREATE TABLE builds_run_usage (run_id INTEGER);";
 
+/// The tables of each host's CPU use, the simulator boots a step waited for,
+/// the outcome of the Rust release check and the merge base each app build
+/// built that builds no longer records, as
+/// the schemas before it held them, each standing in with one column as above.
+#[cfg(test)]
+const HOST_CPU_SAMPLE_TABLE: &str = "CREATE TABLE host_cpu_sample (host TEXT);";
+#[cfg(test)]
+const SIMULATOR_BOOT_WAIT_TABLE: &str = "CREATE TABLE simulator_boot_wait (host TEXT);";
+#[cfg(test)]
+const RUST_CHECK_TABLE: &str = "CREATE TABLE rust_check (at INTEGER);";
+#[cfg(test)]
+const APP_BUILD_BASES_TABLE: &str = "CREATE TABLE app_build_bases (run_id INTEGER);";
+
+/// The schema as it was before builds stopped recording each host's CPU use,
+/// the simulator boots a step waited for, the outcome of the Rust release
+/// check and the merge base each app build built, which nothing read.
+#[cfg(test)]
+pub fn schema_before_no_report_records() -> String {
+    [
+        schema().as_str(),
+        HOST_CPU_SAMPLE_TABLE,
+        SIMULATOR_BOOT_WAIT_TABLE,
+        RUST_CHECK_TABLE,
+        APP_BUILD_BASES_TABLE,
+    ]
+    .join("\n")
+}
+
 /// The tables of what each job was granted and waited for that builds no
 /// longer records, as the schemas before it held them, each standing in with
 /// one column as above.
@@ -415,7 +427,7 @@ const STEP_WAIT_TABLE: &str = "CREATE TABLE app_build_step_wait (run_id INTEGER)
 #[cfg(test)]
 pub fn schema_before_no_job_grants() -> String {
     [
-        schema().as_str(),
+        schema_before_no_report_records().as_str(),
         CARGO_RUN_RESERVATION_TABLE,
         CARGO_RUN_WAIT_TABLE,
         STEP_RESERVATION_TABLE,
@@ -522,10 +534,11 @@ pub fn schema_before_step_work() -> String {
 }
 
 /// The schema as it was before builds recorded the hosts' CPU use and the
-/// simulator boots a step waited for.
+/// simulator boots a step waited for: the one of before the work of each app
+/// build step, which holds neither.
 #[cfg(test)]
 pub fn schema_before_host_usage() -> String {
-    without_parts(schema_before_step_work(), &[HOST_USAGE_PART])
+    schema_before_step_work()
 }
 
 /// The schema as it was before builds recorded the branches over the

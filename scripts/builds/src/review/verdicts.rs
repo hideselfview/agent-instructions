@@ -17,6 +17,7 @@ use crate::fail::Fail;
 use crate::lists::Lists;
 use crate::lists::design_paths::Globs;
 use crate::lists::store::Store;
+#[cfg(test)]
 use crate::places::Places;
 use crate::review::commits::{self, Unread};
 use crate::review::landing::{self, CodeCheck, Need, Verdict};
@@ -292,49 +293,6 @@ impl Reads {
             scope,
         )
         .map_err(Fail::text)
-    }
-}
-
-/// How a reading of health gets the verdict on a branch. Judging asks git for
-/// the branch's net change, which takes from a second to half a minute for
-/// each worktree with commits to land, so only a reading that keeps its
-/// judgments can afford to judge while it answers.
-#[derive(Clone, Copy)]
-pub enum Judging<'a> {
-    /// Judges each branch now, one after another.
-    #[cfg(test)]
-    Now(&'a Reads),
-    /// Takes the verdicts the dashboard's worker has judged, and asks it for
-    /// the rest, which a later reading finds.
-    Worker(&'a Reads, &'a Queries),
-    /// Judges none.
-    Skipped,
-}
-
-impl Judging<'_> {
-    /// The verdict on the commits of <worktree>, a worktree of <lists>'
-    /// project, or why this reading has none.
-    pub fn verdict_of(
-        self,
-        places: &Places,
-        lists: &Lists,
-        worktree: &Worktree,
-    ) -> Result<Arc<Verdict>, String> {
-        match self {
-            #[cfg(test)]
-            Judging::Now(reads) => reads.verdict_of(places, lists, worktree),
-            Judging::Worker(reads, queries) => {
-                let store = Store::named(places, &lists.project).map_err(Fail::text)?;
-                queries
-                    .request(reads, &store, lists, worktree)
-                    .unwrap_or_else(|| {
-                        Err("the dashboard is still reading the review records of its branch; run builds health again in a minute".to_string())
-                    })
-            }
-            Judging::Skipped => Err(
-                "builds did not read the review records of its branch, because reading them takes minutes and the dashboard did not answer with its reading; run builds health again in a minute".to_string(),
-            ),
-        }
     }
 }
 

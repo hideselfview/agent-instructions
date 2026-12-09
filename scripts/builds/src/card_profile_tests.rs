@@ -278,7 +278,6 @@ fn landed_card(scratch: &Scratch) -> (crate::lists::store::Store, Id) {
                 usage: None,
                 swift: Vec::new(),
             }],
-            base: None,
         },
     )
     .unwrap();
@@ -617,7 +616,6 @@ fn a_failed_shots_step_names_its_shots_in_the_cards_failures_and_totals() {
                 usage: None,
                 swift: Vec::new(),
             }],
-            base: None,
         },
     )
     .unwrap();

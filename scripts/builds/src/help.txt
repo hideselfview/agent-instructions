@@ -41,8 +41,7 @@ Everything builds prints is one of three things:
     had more: `builds: left out N more lines of one kind, the last of them:
     <line>`.
   - Output the caller asked for: help, rules, the text of `builds ack`, what
-    the show, list and status commands report, the report of `builds health`,
-    findings, JSON and paths. builds prints it whole. To see less of a list,
+    the show, list and status commands report, findings, JSON and paths. builds prints it whole. To see less of a list,
     narrow it with the command's filters.
   - What another program prints, such as cargo, a test, a check or git.
     builds passes it on as it is.
@@ -72,7 +71,7 @@ person's terminal needs none.
 
 Every command takes --project P. In a repo that two projects hold
 (agent-instructions is in bae and builds), an agent's command from a checkout
-whose claim names neither project needs --project, except `host`, `health`
+whose claim names neither project needs --project, except `host`, `fix`
 and `prune`. For `lock`, --project goes before the command it runs, and for
 `remote run` and `run`, before `--`. Every word after `cargo` and `lake`
 belongs to the tool.
@@ -141,14 +140,13 @@ process ends.
         names the plan's brief. The planner runs the strongest model.
       - judge: `--role judge --project P` takes no item and no --brief. builds
         refuses while the project has a judge it reaches, and starts a judge
-        itself when a review or `builds health` finds the project has none.
+        itself when a review or `builds fix` finds the project has none.
         builds reaches no judge that cannot work: one that builds told of
         findings that still wait and that has then settled and answered
         nothing for 10 times the usual review turnaround, and for at least 30
         minutes, counted from the latest of the first such message, its last
         `judge listen` and its last verdict. The judge that starts replaces
-        it when it runs `builds judge listen`, and `builds health` says that
-        the old one cannot work.
+        it when it runs `builds judge listen`.
       The agent's prompt gives, in order: the project's description (the
       first paragraph of projects/<project>.md), the role's line, the
       worktree, branch and land command of an implementing agent, each item
@@ -390,7 +388,7 @@ WORKTREES AND CLAIMS
 
 Each repo has a main checkout, the person's, and side worktrees for agents at
 <parent>/<repo>-worktrees/side-N. side-1 is long-lived; `builds new` and
-`builds item take --repo` hand out the others, and `builds health` and the
+`builds item take --repo` hand out the others, and `builds fix` and the
 cleanup retire each one that is free. A new worktree starts from a clone of a
 warm checkout's build that no build uses, so its first build compiles little;
 when every warm checkout is building, it starts cold and waits for none.
@@ -401,8 +399,8 @@ and `status` shows its age. A landing that leaves nothing to land releases the
 claim (`builds land`); otherwise whoever handed out the worktree releases it
 when the work stops, once the worktree has nothing origin/main lacks. A local
 branch with commits waiting to land that no worktree checks out and no open
-item names is work left behind: `builds health` lists it, with `builds new
-<repo> --resume <branch>` to check it out in a worktree.
+item names is work left behind: the dashboard lists it under Leftover work, and `builds new
+<repo> --resume <branch>` checks it out in a worktree.
 
 A claim may carry a one-line note that says what its work waits on ("waiting on
 Linux CI"), which `status` and the dashboard show, with a state:
@@ -411,7 +409,7 @@ Linux CI"), which `status` and the dashboard show, with a state:
                   take
   winding-down    the agent is on its last item, then its handoff
   starting        `claim` and `new` set it until `item take` starts an item
-                  there; `health` never releases such a claim
+                  there; `fix` never releases such a claim
   held            someone keeps the worktree on purpose with no work
                   running; the note says why and until when. Every item
                   running there must wait on an open record
@@ -574,12 +572,8 @@ To test builds itself, run `builds cargo nextest run --bin builds -E
 'test(/^trees::/)'` with a filter for the modules you changed. Use nextest,
 which runs each test in a process of its own, never `cargo test`.
 
-One sccache server serves every checkout on each host. `builds health` says
-when a server needs a restart, and `builds help workflow` (HEALTH CHECK) gives
-the command.
+One sccache server serves every checkout on each host.
 
-  {sccache-tmpdir}
-      `builds health` runs this on each host; no one else does.
   {cargo #1}
       Runs cargo (build, check, clippy, doc, rustc, rustdoc, test, bench,
       run, install, nextest run|list|archive) and passes its output through.
@@ -1030,7 +1024,7 @@ closed lid with no display, for shots shown in a window, or an Automation Mode
 that asks for a password, for a step that drives the UI) while another host can;
 when none can, it takes one and holds its window steps there.
 
-`builds health` lists each held step. A host whose Xcode cannot start, whose
+A host whose Xcode cannot start, whose
 UI tests time out turning on automation mode, or that has no iOS simulator
 runtime the ios lane can use, takes no more builds of the lanes that need it
 until `builds host clear-xcode` or `builds host setup` clears it, and the
@@ -1448,9 +1442,8 @@ it reserves its place, on every host, and says each minute that
 builds is paused, by whom, since when and why (the wait does not count against
 a step's time limit). A job that runs already finishes. `builds agent run` and
 `builds agent resume` refuse while builds is paused, naming the pause, so no
-coordinator starts an agent. `builds host list`, `builds health` and the
-dashboard show the pause on the first line, and health prints no "ready with no
-agent" line meanwhile.
+coordinator starts an agent. `builds host list` and the
+dashboard show the pause on the first line.
 
   {pause}
       Pauses builds. Pausing again keeps the first beginning and takes the new
@@ -1503,8 +1496,7 @@ connection waits ten seconds, then opens its own.
 
 A host refuses jobs when it answers but cannot start one, such as a Mac whose
 Xcode license is not accepted, so that git fails there. builds passes over it,
-`builds health` lists it under "needs action" with what it said, and builds
-uses it again once a probe finds git working. Fix the cause on the host.
+and uses it again once a probe finds git working. Fix the cause on the host.
 
 No Mac that builds uses sleeps while builds works on it or for it: each builds
 process that runs work holds macOS's power assertions, and `pmset -g
@@ -1523,8 +1515,7 @@ while enabling automation mode", and the test class runs no tests:
 
 `builds host setup` turns on the ones that are off when a person is at this
 terminal to type the password, and otherwise fails and names the commands.
-`builds health` lists each host that lacks one, with the commands, and in the
-same reading puts a your-step question first on each project's stack (effect
+`builds fix` reads each host, and puts a your-step question first on each project's stack (effect
 slows-agents) that names the host and the command for each setting that is off;
 the question closes when a reading shows the setting on. In the same way, setup turns off Spotlight's indexing of a Mac's build volume (`sudo
 mdutil -i off /Volumes/Builds`), stops macOS's history of the build volume's
@@ -1580,9 +1571,7 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
       shared one. The next run asks again, so the shared cache comes back
       with the first run that starts after the server answers. A run that
       loses the shared cache while it runs waits at most 1 second (sccache's
-      read timeout) for each compile that misses the disk cache. `builds
-      health` lists the cache server under needs action while it does not
-      answer. `prune` deletes each cache file that no compile used for 24
+      read timeout) for each compile that misses the disk cache. `prune` deletes each cache file that no compile used for 24
       hours, then the least recently used ones while the cache is over 100
       GiB, and says how many it deleted and when a compile last used the
       newest of them. With no words, `cache-server` says which host serves and
@@ -1612,9 +1601,7 @@ DISK
 
 builds keeps disk use bounded with one cleanup service on each host, which
 runs every 6 hours and whenever a builds command finds the volume under the
-floor, and deletes only whole folders that no build uses. `builds health`
-shows when the last cleanup finished and what it did, and lists it as needing
-action when none finished in 12 hours. No other builds command deletes, except
+floor, and deletes only whole folders that no build uses. No other builds command deletes, except
 that a build that adds an app checkout on this Mac runs the cleanup itself
 when the disk lacks the checkout's room (APP BUILDS), and waits for it.
 
@@ -1693,7 +1680,7 @@ after a toolchain upgrade is fine.
                               APFS clones and hard links share once
 
 
-STATUS, HEALTH AND THE DASHBOARD
+STATUS, FIXES AND THE DASHBOARD
 
   {status #1}                 every entry on the volume: size per folder
                               against its cap, last write, links, and the
@@ -1705,67 +1692,33 @@ STATUS, HEALTH AND THE DASHBOARD
       `note_state`, each build folder) and the volume's free space against
       both floors, as JSON. --no-folders leaves out the build folders, whose
       sizes take nearly all its time.
-  {health}
-      How work is moving, and what is stuck, within a minute. It exits 1
-      when a measure is far from its usual value or something else needs
-      acting on, and never runs sudo. It prints, in this order: one line for
-      each build Mac, every time (its load against its cores, its 15-minute
-      load and the room that leaves, how many of builds' jobs run there, its
-      memory pressure and free memory, its CPU use over the last 15 minutes
-      against the 70% target, the simulator steps that waited on a boot, its
-      booted simulator devices, and its three busiest processes with what each
-      belongs to), then one line that says which Macs have room for more work
-      and what could fill it; one line for each measure far from its usual
-      value, with the usual value beside it
-      (a measure at its usual value prints nothing); one line for each
-      project about now (its items in flight, its builds waiting, the questions
-      that wait on you, and the items landed this hour against the usual
-      hour); and one line for each project about what changed since the same
-      caller's last run, or in the last hour for a caller with none (what
-      landed, how many landings, app builds and test runs failed, and each
-      agent that ended without landing). The far measures cover each item
-      in flight and its worktree's time since the last write and last commit
-      and its commits waiting (items that share a worktree are one line), the findings and disputes that wait for the
-      judge, the questions that wait on you, each app lane's builds waiting
-      and running, each host's memory pressure, and the rates of landings,
-      the time from start to landing, reviews, app builds, test and hook
-      failures, the time work spends in each state and the load on each host
-      against that host's own usual.
-      Every usual value is the median of the
-      last 14 days of what builds records (`builds waits` shows part of it). A
-      measure is far from its usual value when it is at least twice the usual
-      and, for a time, 5 minutes over it, or, for a count, 3 over it. Under
-      "needs action" it lists each other finding with what to run, and one
-      line for each kind of step that many items ask for (branches ready to
-      land, branches whose agent must fix confirmed findings, findings that
-      wait for the judge, items ready with no agent, items that block
-      others), with the count and the names to act on: a host that
-      does not answer or refuses jobs, low free disk, an sccache server that
-      stalls, junk agent shells (each line names the pid, age and command of a
-      shell that runs now, and --stop-junk stops those shells), busy processes that
-      look stuck, each lane whose app origin/main did not build ("origin/main
-      is broken for <lane>", which an app build of a branch also says, since
-      the branch did not cause it), whether the dashboard runs, and each open
-      item (not the design session's), claimed worktree, agent process, app build, review, landing and
-      install that has not moved for 30 minutes (BUILDS_STILL_MINUTES),
-      following its waits to the work at the end. A status that is as usual
-      (shells, the dashboard, cleanup, busy processes) prints no row. Before it prints, health
-      makes each fix that needs no judgment call and writes one line for each
-      to ~/Library/Caches/builds/health.log (`builds help workflow`, HEALTH
-      CHECK). --json prints every finding whole as JSON, with the far
-      measures and the lines about now and since the last check under
-      `outcomes`. The dashboard draws none of it. --to-coordinators, in
-      place of printing the report, sends each project's coordinator
-      (`coordinator listen`) the far and needs-action lines that are new
-      since its last report, each on one line; when no line is new it sends
-      nothing. The dashboard runs
-      it every 5 minutes, and a dashboard that restarts runs it 5 minutes
-      after the last report that went out.
+  {fix}
+      Makes each fix that needs no judgment call and writes one line for
+      each to ~/Library/Caches/builds/fixes.log. It prints nothing and
+      never runs sudo. The dashboard runs it every 5 minutes, and a
+      dashboard that restarts runs it 5 minutes after the last run. The
+      fixes, in order:
+        - releases the claim of a worktree whose items closed and that has
+          nothing to land;
+        - fast-forwards each project's main checkout to origin/main;
+        - ends the reviews whose change landed or whose branch is gone, and
+          tells each judge of findings that wait;
+        - asks each host for a cleanup when its volume is under the floor;
+        - deletes the run folders of runs that ended;
+        - stops processes whose caller is gone;
+        - releases the claim of a worktree that holds nothing origin/main
+          lacks and that nothing has moved for 2 hours (its claim, git,
+          review, landing or a process that works for it), and stops the
+          item marked running there;
+        - puts a your-step question on the stack for each Mac that lacks a
+          setting that UI tests need, and closes it once the setting is on.
+      --stop-junk stops the shells that wait or poll for another process
+      instead of doing work, the one fix that needs a person's word, and
+      prints a line for each.
   {coordinator listen}
       Registers this session as project P's coordinator, replacing any
-      earlier one. While the session runs, builds sends it the new lines of
-      the health report every 5 minutes (`health --to-coordinators`), and
-      each implementing agent of P that ends with
+      earlier one. While the session runs, builds sends it each
+      implementing agent of P that ends with
       items that did not land, however it was started: the agent's session,
       the items builds stopped, its worktree and its last message. builds
       refuses it outside a session that can take messages, and from an agent
@@ -1781,9 +1734,8 @@ STATUS, HEALTH AND THE DASHBOARD
       at <address> too with --listen (such as this Mac's Wi-Fi address, for a
       phone: anyone on that network can then read the page, and the
       dashboard refuses every button that changes state from any address but
-      this Mac's). It runs `builds prune` every 6 hours, sends the
-      coordinators the new lines of the health report every 5 minutes (`health
-      --to-coordinators`) and shows why a run failed, adds a queue item when a new stable Rust release
+      this Mac's). It runs `builds prune` every 6 hours, runs `builds fix`
+      every 5 minutes and shows why a run failed, adds a queue item when a new stable Rust release
       is newer than a project's pin, and keeps every checkout's state
       current. The page shows each host's name and
       cores, load, sccache hit rate over the last hour, memory pressure,
@@ -2028,7 +1980,7 @@ negative. A finding counts as its last settle, and a confirmed finding that a
 later review closed stays a true positive.
 
 REVIEW RECORDS' ENDS: a review stays open until its change ends. It ends as
-landed when `builds land` records the push, or when `builds health` finds
+landed when `builds land` records the push, or when `builds fix` finds
 every commit of the branch on origin/main. It ends as abandoned when the
 branch is gone, no other ref has the commit its last review read, origin/main
 lacks that commit and no open item names the branch. A branch of the same name
@@ -2242,7 +2194,6 @@ INSTALLING
       until an install succeeds. A builds command that an app build's step
       runs, such as its `builds cargo`, never waits for an install that
       waits for the app build. When a host cannot take the install, builds
-      installs on every other host, fails naming that host, and `builds
-      health` lists it.
+      installs on every other host and fails naming that host.
   {version}                   print `builds` and a hash of the sources this
                               program was built from

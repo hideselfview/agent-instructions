@@ -259,8 +259,7 @@ main checkout holds or that more than one holds; an absolute path is itself.
       else. --tier names the tier of model the agent of the items runs
       (`builds help workflow`, PLAN, BRIEF, EXECUTE): implementation when
       omitted, strongest for an item that coordinates, plans or writes a spec.
-      The items keep the tier they are taken at, `item show` prints it, and
-      `builds health` lists an agent that runs another tier's model.
+      The items keep the tier they are taken at, and `item show` prints it.
       Refused for an item that waits, a running item in a repo where it runs
       already (stop it first) or with another brief than the one it runs
       with (`item handoff` changes that), running items named with items
@@ -766,10 +765,7 @@ PROJECTS
       REPO:GLOB entries as init, and with --canvas whether the project
       publishes its boards as a canvas (bae does; builds does not). Each
       glob flag given replaces that kind's globs for each repo it names; the
-      other kinds and repos keep theirs. `builds
-      health` names a repo whose main checkout has a design folder and that
-      no project gives --design-places globs, since landing cannot tell which boards a
-      branch of that repo edits. A repo two projects hold needs
+      other kinds and repos keep theirs. A repo two projects hold needs
       the globs in one of them: the one whose design files it holds.
 
   {lists add-repo}

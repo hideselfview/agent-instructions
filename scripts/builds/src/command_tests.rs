@@ -187,7 +187,7 @@ fn the_commands_that_run_work_keep_this_mac_awake_and_the_rest_do_not() {
         "review run /w",
         "review copy /w",
         "land /w",
-        "health",
+        "fix",
         "checks run",
         "item take 1 --repo bae --branch b",
         "new",
@@ -237,7 +237,7 @@ fn the_commands_that_start_build_work_make_a_run_folder() {
         assert!(command(line).makes_run_folder(), "{line}");
     }
     for line in [
-        "health",
+        "fix",
         "item list",
         "shots findings",
         "shots check-program",

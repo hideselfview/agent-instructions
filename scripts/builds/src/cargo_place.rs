@@ -1162,7 +1162,7 @@ pub fn start<'a>(
         Start::Started(job) => Ok(Some(*job)),
         Start::Refused(said) => {
             note(format!(
-                "host {name} refused the job: {said}\nbuilds {command} runs it on this Mac, and passes over host {name} until a probe finds it answering with git running (`builds health` says what to do)",
+                "host {name} refused the job: {said}\nbuilds {command} runs it on this Mac, and passes over host {name} until a probe finds it answering with git running",
                 name = host.name
             ));
             Ok(None)

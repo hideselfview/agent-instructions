@@ -106,9 +106,7 @@
 //! that it cannot start (xcode.rs), or after XCTest printed that it timed out
 //! turning on automation mode (ui_test_settings.rs), the host caused the
 //! failure, not the code. The lane then records the host as refusing mac and
-//! ios app builds (host.rs), and `builds health` lists the host with what
-//! fixes it: the fix xcodebuild named, or the commands that turn on the
-//! settings that UI tests need. An ios lane whose host has no iOS simulator
+//! ios app builds (host.rs), and the lane passes over the host. An ios lane whose host has no iOS simulator
 //! runtime it can use (simulator.rs) records the host as refusing ios app
 //! builds the same way, with `builds host setup` as the fix.
 //! The lane runs again from its place in the queue, in a checkout on another
@@ -3039,8 +3037,6 @@ struct Timing {
     steps: Vec<StepRecord>,
     /// The commit the run checked out to build; None until it checks one out.
     commit: Option<String>,
-    /// The merge base the run built, once it has (`ensure_base`).
-    base: Option<crate::app_build_bases::BaseBuild>,
 }
 
 /// The queue wait and checkout `lock::Held` records, with the checkout
@@ -3071,7 +3067,6 @@ impl Timing {
             held: None,
             steps: Vec::new(),
             commit: None,
-            base: None,
         }
     }
 
@@ -3115,7 +3110,6 @@ impl Timing {
             outcome,
             load: held.load,
             steps: self.steps,
-            base: self.base,
         };
         let recorded = (|| -> Result<()> {
             if let Some(project) = crate::lists::store::project_named(places, repo, project)? {
@@ -3537,7 +3531,7 @@ fn build_lane(
                 crate::host::record_refusal(places, Refused::AppBuilds(fault), &host, &said)?;
                 let words = fault.words(&said);
                 note(format!(
-                    "on host {host}, {words}, so the build failed there and the code did not cause it. builds health now lists {host} with what fixes it, {} app builds skip its app checkouts, and {commit} builds again in a checkout on another host",
+                    "on host {host}, {words}, so the build failed there and the code did not cause it. {} app builds skip its app checkouts, and {commit} builds again in a checkout on another host",
                     lane.word()
                 ));
                 if said != words {
@@ -4145,25 +4139,15 @@ impl<'a> LaneBuild<'a> {
             })
             .map(|at| steps_before + at);
         let failed = match ran {
-            Ok(Ended::Finished) => {
-                timing.base = Some(crate::app_build_bases::BaseBuild {
-                    commit: base.commit.clone(),
-                    failed: None,
-                });
-                None
-            }
+            Ok(Ended::Finished) => None,
             Ok(other) => return Ok((other, BaseMade::default())),
             // A shots run whose pairs fail it cached its findings, and a
             // capture that failed let the prefixes' runs cache theirs: what
             // matters is whether every run is cached.
             Err(Fail::Exit(code)) => {
                 if let Some(at) = broken {
-                    timing.base = Some(crate::app_build_bases::BaseBuild {
-                        commit: base.commit.clone(),
-                        failed: Some(at),
-                    });
                     let step = &timing.steps[at];
-                    let failure = crate::app_build_bases::Failure {
+                    let failure = crate::main_broken::Failure {
                         step: step.name.clone(),
                         excerpt: step.result.failure().and_then(|said| said.excerpt.clone()),
                     };

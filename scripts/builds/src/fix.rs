@@ -1,0 +1,214 @@
+//! `builds fix`: the fixes builds makes on its own, each one a step that needs
+//! no judgment call. The dashboard's daemon runs it every 5 minutes
+//! (daemon/fixes.rs). It releases idle claims, brings the main checkouts
+//! forward, closes review landings with nothing left to land, tells the judges
+//! of findings that wait, starts a prune on a host under the free-disk floor,
+//! deletes the run folders of ended runs, stops processes whose caller is
+//! gone, releases claims on worktrees that stood still, and puts the stack
+//! question for a missing UI test setting. Each fix writes one line to the log
+//! (`fix_log`). A host that does not answer, a host whose git fails and a
+//! worktree with uncommitted work stay as they are, since they need a person.
+//! `builds fix --stop-junk` also stops the junk agent shells and the zombie
+//! processes of a host that nothing else stops.
+
+use crate::checkout::parallel_map;
+use crate::fail::{Context, Fail, Result};
+use crate::fix_log::routine;
+use crate::health::{ClaudeSessions, Scanned};
+use crate::lists::store::stores;
+use crate::tool::Tool;
+
+/// `builds fix [--stop-junk]`.
+pub fn cmd_fix(tool: &Tool, args: &crate::args::Args) -> Result<()> {
+    tool.places.require_volume()?;
+    if args.switch("stop-junk") {
+        return stop_junk(tool);
+    }
+    let mut timing = crate::fix_timing::Timing::start("fix");
+    fix_pass(tool, &mut timing)?;
+    crate::fix_ran::write(&tool.places.home, tool.now)?;
+    if let Some(line) = timing.slow_line() {
+        crate::output::note(line);
+    }
+    Ok(())
+}
+
+/// Stops the junk shells and the processes that exceed a host's limit, from
+/// the shells that run now and never from the daemon's last reading. Exits 1
+/// when one did not stop.
+fn stop_junk(tool: &Tool) -> Result<()> {
+    let (mut lines, mut failed) =
+        crate::shells::stop(&crate::health::current_shells(tool)?, &tool.places)?;
+    if lines.is_empty() {
+        crate::output::say("no junk shells");
+    }
+    let (zombie_lines, zombie_failed) = crate::proc_limit::stop(&tool.ssh(), tool.places.uid)?;
+    lines.extend(zombie_lines);
+    failed += zombie_failed;
+    for line in lines {
+        crate::output::say(line);
+    }
+    if failed == 0 {
+        Ok(())
+    } else {
+        Err(Fail::Exit(1))
+    }
+}
+
+/// Logs each of <lines>.
+fn log(tool: &Tool, lines: &[String]) {
+    for line in lines {
+        routine(&tool.places.home, tool.now, line);
+    }
+}
+
+/// Runs every fix, in the order that lets a later one read what an earlier
+/// one left.
+fn fix_pass(tool: &Tool, timing: &mut crate::fix_timing::Timing) -> Result<()> {
+    match crate::fixes::release_idle_claims(tool) {
+        Ok((released, failed)) => {
+            log(tool, &released);
+            for line in failed {
+                crate::output::note(line);
+            }
+        }
+        Err(error) => crate::output::note(format!(
+            "Builds could not check which claims it can release. {}",
+            error.text()
+        )),
+    }
+    timing.done("release idle claims");
+    match crate::fixes::forward_main_checkouts(tool) {
+        Ok(lines) => log(tool, &lines),
+        Err(error) => crate::output::note(format!(
+            "could not bring the main checkouts forward: {}",
+            error.text()
+        )),
+    }
+    match crate::fixes::close_dead_reviews(tool) {
+        Ok(lines) => log(tool, &lines),
+        Err(error) => crate::output::note(format!(
+            "could not check which reviews have nothing left to land: {}",
+            error.text()
+        )),
+    }
+    timing.done("forward mains, close reviews");
+    let projects = stores(&tool.places);
+    let running: ClaudeSessions =
+        crate::claude_sessions::running_now(&tool.places.claude_sessions());
+    match &projects {
+        Ok(stores) => log(tool, &crate::fixes::tell_judges(tool, stores, &running)),
+        Err(error) => crate::output::note(format!(
+            "Builds could not check which projects need a judge. {error}"
+        )),
+    }
+    timing.done("tell judges");
+    let loaded = crate::health::project_lists(&projects);
+    let mut health = crate::health::report_health(tool, &loaded, timing)?;
+    let ssh = tool.ssh();
+    let hosts = crate::host::all(&tool.places)?;
+    // Read before the scans, so a job that a process here started after this
+    // reading counts as running (job_claim.rs).
+    let holders = crate::job_claim::Holders::read()?;
+    let (progress, (scans, probes)): (_, (Vec<_>, Vec<_>)) = std::thread::scope(|scope| {
+        let progress =
+            scope.spawn(|| crate::worktree_movement::Progress::read(&tool.places, &loaded));
+        let scans = parallel_map(&hosts, |host| {
+            (
+                crate::host_scan::read(&ssh, host, &tool.places),
+                crate::host::probe(&tool.places, &ssh, host),
+            )
+        })
+        .into_iter()
+        .unzip();
+        (
+            progress
+                .join()
+                .expect("reading the progress does not panic"),
+            scans,
+        )
+    });
+    timing.done("scan and probe hosts");
+    log(
+        tool,
+        &crate::fixes::fix_hosts(
+            &hosts,
+            &probes,
+            tool.rules.floor_kib,
+            &crate::fixes::Fixes {
+                prune: &|| match crate::cleanup::ask(tool, crate::cleanup::Request::default()) {
+                    Ok(crate::cleanup::Asked::Started) => Ok(()),
+                    Ok(crate::cleanup::Asked::AlreadyRunning) => {
+                        Err(crate::cleanup::BUSY.to_string())
+                    }
+                    Err(fault) => Err(fault.text()),
+                },
+            },
+        ),
+    );
+    timing.done("fix hosts");
+    for (host, probe) in hosts.iter().zip(&probes) {
+        if probe.is_err() {
+            continue;
+        }
+        let place = crate::host::place(&host.name);
+        match crate::run_tmp::sweep(&tool.places, &ssh, host, &holders) {
+            Ok(swept) => {
+                for folder in swept.deleted {
+                    routine(
+                        &tool.places.home,
+                        tool.now,
+                        format!(
+                            "deleted the temporary folder {folder} on {place}: the run that made it ended"
+                        ),
+                    );
+                }
+                for error in swept.undeleted {
+                    routine(&tool.places.home, tool.now, error);
+                }
+                for entry in swept.unexpected {
+                    routine(
+                        &tool.places.home,
+                        tool.now,
+                        format!(
+                            "{place} has an entry in its run folders that no run of builds made: {entry}"
+                        ),
+                    );
+                }
+            }
+            Err(fault) => crate::output::note(fault.text()),
+        }
+    }
+    timing.done("sweep run folders");
+    let scans: Vec<_> = hosts.iter().cloned().zip(scans).collect();
+    let orphans = crate::orphans::find(&scans, &holders);
+    let scanned = Scanned::judge(&tool.places, scans, &holders, tool.now);
+    let stops = crate::fixes::stop_orphans(orphans, &|host, script| {
+        crate::host::output_at(
+            &ssh,
+            host,
+            script,
+            &format!("the stop script on {}", crate::host::place(&host.name)),
+        )
+    });
+    log(tool, &stops);
+    timing.done("stop orphans");
+    crate::worktree_movement::append(&mut health, &progress, &scanned);
+    match crate::fixes::release_stalled_claims(tool, &ssh, &health) {
+        Ok(lines) => log(tool, &lines),
+        Err(error) => log(
+            tool,
+            &[format!(
+                "could not check which idle claims hold nothing: {}",
+                error.text()
+            )],
+        ),
+    }
+    timing.done("release stalled claims");
+    let installed = crate::host_installed::read_all_installed(&tool.places, &ssh, &hosts);
+    crate::host_setting_stack::reconcile(&tool.places, &installed, tool.now).context(|| {
+        "putting a missing UI test setting on the stack, or closing its question".to_string()
+    })?;
+    timing.done("stack UI test settings");
+    Ok(())
+}

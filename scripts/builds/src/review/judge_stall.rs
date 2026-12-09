@@ -47,9 +47,29 @@ impl Stall {
         format!(
             "builds told it of findings that still wait, and it has settled and answered nothing for {} (usual review turnaround: {})",
             crate::text::duration(self.waited),
-            crate::health_outcomes::usual_time(self.usual)
+            usual_time(self.usual)
         )
     }
+}
+
+/// A usual time in words.
+fn usual_time(usual: Option<i64>) -> String {
+    usual.map_or("none recorded yet".to_string(), crate::text::duration)
+}
+
+/// The usual review turnaround of <db>'s project at <now>: the median seconds
+/// from a review run to its last settle over the last `FLOW_DAYS` days; None
+/// when it records none.
+fn usual_turnaround(db: &Connection, now: i64) -> Result<Option<i64>> {
+    let since = now - crate::lists::derive::FLOW_DAYS as i64 * crate::text::DAY;
+    let mut times: Vec<u64> = crate::review::record::turnarounds_since(db, since)?
+        .iter()
+        .map(|(_, secs)| u64::try_from(*secs).expect("a turnaround is not negative"))
+        .collect();
+    if times.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(crate::hook_stats::median_of(&mut times) as i64))
 }
 
 /// The stall of <judge>, the project's registered judge, at <now>; None while
@@ -64,7 +84,7 @@ pub fn stall(db: &Connection, judge: &Judge, now: i64) -> Result<Option<Stall>> 
         .into_iter()
         .flatten()
         .fold(told, i64::max);
-    let usual = crate::health_outcomes_read::usual_turnaround(db, now)?;
+    let usual = usual_turnaround(db, now)?;
     let limit = usual.map_or(SHORTEST, |usual| (usual * TURNAROUNDS).max(SHORTEST));
     Ok((now - since >= limit).then(|| Stall {
         by: judge.by.clone(),

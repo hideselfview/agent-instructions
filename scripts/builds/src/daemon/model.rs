@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::clock::Moment;
 
@@ -22,9 +22,7 @@ use crate::checkout::{Checkout, Root, absolute_link_target, all_roots, parallel_
 use crate::claim::Claim;
 use crate::claude_sessions::Running;
 use crate::fail::Context;
-use crate::health::{
-    Claimed, Health, Machine, Unclaimed, assess, locks_of, places_of, sample, sccache_reading,
-};
+use crate::health::{Claimed, Health, Machine, Unclaimed, assess, locks_of, places_of, sample};
 use crate::lists::design_paths::Globs;
 use crate::lists::view::ClaimFacts;
 use crate::manifest::{BuildDir, build_dirs};
@@ -46,8 +44,6 @@ const IDLE_SAMPLE_EVERY: Duration = Duration::from_secs(10);
 /// How often the hosts are asked while a page watches, and while none does.
 const HOSTS_EVERY: Duration = Duration::from_secs(5);
 const IDLE_HOSTS_EVERY: Duration = Duration::from_secs(60);
-/// How often sccache is asked for its count.
-const SCCACHE_EVERY: Duration = Duration::from_secs(30);
 /// How long a host's load samples are kept for the page's line, seconds.
 const HOST_LOAD_SECONDS: i64 = 600;
 /// Load samples kept for the page's line: ten minutes at SAMPLE_EVERY.
@@ -110,14 +106,12 @@ pub enum LinkState {
 }
 
 /// What the daemon learned the last time it listed the processes: what they
-/// do, the list of places that each build's place index points into, and
-/// the volume's free space. Each time the daemon works out health from it,
+/// do, and the list of places that each build's place index points into. Each time the daemon works out health from it,
 /// the daemon reads every claim from its file at that moment.
 #[derive(Clone)]
 struct Sample {
     machine: Machine,
     places: Vec<Place>,
-    disk: DiskSpace,
 }
 
 #[derive(Default)]
@@ -125,8 +119,6 @@ struct State {
     page: PageRead,
     /// pid -> (CPU seconds, when read), for CPU %.
     cpu: HashMap<i32, (f64, Moment)>,
-    sccache_at: Option<Instant>,
-    sccache: Option<crate::health::SccacheServer>,
     /// Each host's 1-minute load over the last ten minutes, by host name.
     host_load: HashMap<String, VecDeque<(i64, f64)>>,
     /// Each host's pages swapped since boot at its latest readings, for the
@@ -183,8 +175,8 @@ enum BranchReading {
     /// out, and what the reading found of each branch tip, for the next
     /// reading to start from.
     Read(crate::unlanded::Judged, Vec<crate::unlanded::LooseBranch>),
-    /// Why the reading failed.
-    Failed(String),
+    /// The reading failed, and the daemon noted why.
+    Failed,
 }
 
 /// The readings health needs after releasing the model lock.
@@ -192,7 +184,6 @@ struct HealthInputs {
     roots: Vec<Root>,
     facts: HashMap<PathBuf, Facts>,
     loose: Vec<crate::unlanded::LooseBranch>,
-    unread: Vec<crate::health::Finding>,
 }
 
 impl HealthInputs {
@@ -201,16 +192,11 @@ impl HealthInputs {
             roots: state.page.roots.clone(),
             facts: state.page.facts.clone(),
             loose: Vec::new(),
-            unread: Vec::new(),
         };
-        for (main, reading) in &state.loose {
+        for reading in state.loose.values() {
             match reading {
                 BranchReading::Read(_, branches) => inputs.loose.extend(branches.iter().cloned()),
-                BranchReading::Failed(error) => {
-                    inputs
-                        .unread
-                        .push(crate::health::branches_unread(main, error));
-                }
+                BranchReading::Failed => {}
             }
         }
         inputs
@@ -240,9 +226,8 @@ struct PageRead {
     /// The hosts whose unused devices or daemons could not be stopped in the
     /// last round, each with what went wrong.
     warm_stop_errors: Vec<(String, String)>,
-    /// Why the last health run for the coordinators failed
-    /// (daemon/coordinators.rs).
-    coordinator_report_error: Option<String>,
+    /// Why the last `builds fix` run failed (daemon/fixes.rs).
+    fix_error: Option<String>,
     host_scan: Option<Arc<crate::health::Scanned>>,
 }
 
@@ -694,11 +679,18 @@ impl Model {
                 .remove(&main)
             {
                 Some(BranchReading::Read(judged, _)) => judged,
-                Some(BranchReading::Failed(_)) | None => Default::default(),
+                Some(BranchReading::Failed) | None => Default::default(),
             };
             let reading = match crate::unlanded::loose_branches(&main, &mut judged) {
                 Ok(loose) => BranchReading::Read(judged, loose),
-                Err(error) => BranchReading::Failed(error.text()),
+                Err(error) => {
+                    crate::output::note(format!(
+                        "could not read the branches of {}: {}",
+                        main.display(),
+                        error.text()
+                    ));
+                    BranchReading::Failed
+                }
             };
             self.state
                 .lock()
@@ -814,12 +806,12 @@ impl Model {
     /// Asks the hosts for their load and busy processes on a thread of its
     /// own: an ssh round trip to a host that does not answer takes ten
     /// seconds, which no other reading waits for.
-    /// Records how the last health run for the coordinators ended: <failure>
+    /// Records how the last run of `builds fix` ended: <failure>
     /// says why it failed, None when it succeeded.
-    pub fn record_coordinator_reports(&self, failure: Option<String>) {
+    pub fn record_fix_run(&self, failure: Option<String>) {
         let mut state = self.state.lock().expect("no panic holding it");
-        if state.page.coordinator_report_error != failure {
-            state.page.coordinator_report_error = failure;
+        if state.page.fix_error != failure {
+            state.page.fix_error = failure;
             self.changes.advance();
         }
     }
@@ -992,25 +984,16 @@ impl Model {
         ssh: &crate::host::Ssh,
     ) -> crate::fail::Result<crate::health::Scanned> {
         let hosts = crate::host::all(&self.places)?;
-        // This daemon is the dashboard.
-        let dashboard = std::process::id() as i32;
         // Read before the scans, so a job that a process here started after
         // this reading counts as running (job_claim.rs).
         let holders = crate::job_claim::Holders::read()?;
-        let mut scans = Vec::new();
-        for (host, processes) in hosts
+        let scans = hosts
             .iter()
+            .cloned()
             .zip(crate::checkout::parallel_map(&hosts, |host| {
-                crate::health::HostProcesses::read(
-                    ssh,
-                    host,
-                    &self.places,
-                    host.target.is_none().then_some(dashboard),
-                )
+                crate::host_scan::read(ssh, host, &self.places)
             }))
-        {
-            scans.push((host.clone(), processes.scan));
-        }
+            .collect();
         Ok(crate::health::Scanned::judge(
             &self.places,
             scans,
@@ -1040,14 +1023,9 @@ impl Model {
     /// Judges health at <now> from <sample>, the roots and their facts in
     /// <inputs>, and the claims as their files say now.
     fn judge(&self, inputs: HealthInputs, now: i64, sample: Sample) -> crate::fail::Result<Health> {
-        let Sample {
-            mut machine,
-            places,
-            disk,
-        } = sample;
+        let Sample { machine, places } = sample;
         let places = with_places_of(places, &inputs.roots);
-        let (mut claimed, held) =
-            claimed_of(&inputs.roots, &inputs.facts, &places, &machine.commits)?;
+        let claimed = claimed_of(&inputs.roots, &inputs.facts, &places)?;
         // Read after the claims, so an item started since a claim is seen:
         // the feed's lists lag a write. Each store whose revision has not
         // moved since the feed read it is kept as read.
@@ -1059,21 +1037,8 @@ impl Model {
             &places,
             &crate::lists::kept_work::kept_worktrees(&loaded),
         )?;
-        let lists = crate::health::lists_findings(
-            &self.places,
-            &loaded,
-            self.lists.integrity(),
-            &places,
-            &mut claimed,
-            &held,
-            crate::review::verdicts::Judging::Worker(&self.review_reads, &self.review_queries),
-        )?;
-        let (agents, unread_agents) = crate::model_tier::still_running(&machine.agents, &places);
-        machine.unread.extend(unread_agents);
-        let models = crate::health::model_findings(&agents, &places, &loaded);
-        let mut health = assess(
+        Ok(assess(
             now,
-            disk,
             machine,
             &places,
             claimed,
@@ -1081,21 +1046,14 @@ impl Model {
                 worktrees: unclaimed,
                 branches: crate::unlanded::unheld(inputs.loose, &loaded),
             },
-            lists,
-        );
-        health
-            .findings
-            .extend(crate::main_checkout::findings(&self.places.home, &loaded));
-        health.findings.extend(inputs.unread);
-        health.findings.extend(models);
-        Ok(health)
+        ))
     }
 
     /// Tells the person of each dialog that covers a host's apps while
     /// <health> shows a step held there, and closes the question of each
-    /// dialog the last reading of the hosts shows gone (host_dialog.rs).
-    /// Returns the finding that says why it could not, for health to show.
-    fn watch_dialogs(&self, health: &Health) -> Option<crate::health::Finding> {
+    /// dialog the last reading of the hosts shows gone (host_dialog.rs). A
+    /// failure goes to the daemon's log.
+    fn watch_dialogs(&self, health: &Health) {
         let scan = self
             .state
             .lock()
@@ -1109,7 +1067,7 @@ impl Model {
         let held = crate::host_dialog::held_in(health);
         // Read after the held steps, as `judge` reads them.
         let (_, kept) = self.lists.current();
-        crate::lists::store::load_all_after(&self.places, &kept)
+        let done = crate::lists::store::load_all_after(&self.places, &kept)
             .map_err(crate::fail::Fail::Message)
             .and_then(|loaded| {
                 crate::host_dialog::reconcile(
@@ -1120,17 +1078,13 @@ impl Model {
                     now_seconds(),
                     &|notice| crate::host_dialog::post(&self.system, notice),
                 )
-            })
-            .err()
-        .map(|error| {
-            crate::health::Finding::new(
-                crate::health::FindingKind::Host,
-                crate::health::Advice::said(format!(
-                    "builds could not tell you of a dialog over a host's apps, or close its question: {}",
-                    error.text()
-                )),
-            )
-        })
+            });
+        if let Err(error) = done {
+            crate::output::note(format!(
+                "builds could not tell you of a dialog over a host's apps, or close its question: {}",
+                error.text()
+            ));
+        }
     }
 
     /// Reads the processes and judges health now.
@@ -1139,10 +1093,9 @@ impl Model {
             let inputs = HealthInputs::of(&self.state.lock().expect("no panic holding it"));
             self.judge(inputs, now, sample).map_err(Arc::new)
         });
-        let health = health.map(|mut health| {
-            health.findings.extend(self.watch_dialogs(&health));
-            health
-        });
+        if let Ok(health) = &health {
+            self.watch_dialogs(health);
+        }
         let mut state = self.state.lock().expect("no panic holding it");
         let (reading, result) = match health {
             Ok(health) => (HealthReading::Read(Arc::new(health)), Ok(())),
@@ -1186,29 +1139,13 @@ impl Model {
     /// Updates the process and queue data as soon as the read finishes.
     fn take_process_sample(&self) -> crate::fail::Result<(i64, Sample)> {
         let now = now_seconds();
-        let (roots, sccache_due) = {
-            let state = self.state.lock().expect("no panic holding it");
-            (
-                state.page.roots.clone(),
-                state
-                    .sccache_at
-                    .is_none_or(|at| at.elapsed() >= SCCACHE_EVERY),
-            )
-        };
-        let sccache = if sccache_due {
-            let reading = sccache_reading(&self.system, &self.places.home, now)?;
-            let mut state = self.state.lock().expect("no panic holding it");
-            state.sccache_at = Some(Instant::now());
-            state.sccache = Some(reading.clone());
-            reading
-        } else {
-            self.state
-                .lock()
-                .expect("no panic holding it")
-                .sccache
-                .clone()
-                .expect("read before")
-        };
+        let roots = self
+            .state
+            .lock()
+            .expect("no panic holding it")
+            .page
+            .roots
+            .clone();
         let places = places_of(&roots);
         let machine = sample(
             &places,
@@ -1216,15 +1153,9 @@ impl Model {
             &locks_of(&self.places, &roots)?,
             &self.places,
             now,
-            sccache,
         )?;
         let read_at = Moment::now();
-        let free_kib = volume_space(&self.places.root)?.free_kib;
-        let sample = Sample {
-            machine,
-            places,
-            disk: self.rules.disk_space(free_kib),
-        };
+        let sample = Sample { machine, places };
         let mut state = self.state.lock().expect("no panic holding it");
         let mut percent = HashMap::new();
         let mut cpu = HashMap::new();
@@ -1570,7 +1501,7 @@ impl Model {
     /// The whole state, as the page reads it.
     pub fn page(&self) -> crate::fail::Result<Page> {
         let space = volume_space(&self.places.root)?;
-        let (snapshot, progress) = self.lists.health_data();
+        let (_, snapshot) = self.lists.current();
         let version = self.changes.current();
         let state = self.state.lock().expect("no panic holding it").page.clone();
         let machine = state.sample.as_ref().map(|sample| &sample.machine);
@@ -1772,18 +1703,7 @@ impl Model {
             &repo_of_path,
             &project_of_repo,
         );
-        let mut health = last_health.map(|health| health.as_ref().clone());
-        if let Some(health) = &mut health {
-            crate::health_stillness::append(
-                health,
-                &snapshot,
-                &progress,
-                state.host_scan.as_deref(),
-                &self.places,
-                now_seconds(),
-                self.rules.still_minutes,
-            );
-        }
+        let health = last_health.map(|health| health.as_ref().clone());
         Ok(Page {
             version,
             generated_at: now_seconds(),
@@ -1808,7 +1728,7 @@ impl Model {
             compile_cache: state.compile_cache,
             compile_cache_error: state.compile_cache_error,
             warm_stop_errors: state.warm_stop_errors,
-            coordinator_report_error: state.coordinator_report_error,
+            fix_error: state.fix_error,
             jobs,
             simulator,
             repos,
@@ -2184,10 +2104,8 @@ fn claimed_of(
     roots: &[Root],
     facts: &HashMap<PathBuf, Facts>,
     places: &[Place],
-    commits: &crate::procs::GitCommits,
-) -> crate::fail::Result<(Vec<Claimed>, Vec<crate::lists::held::Worktree>)> {
+) -> crate::fail::Result<Vec<Claimed>> {
     let mut claimed = Vec::new();
-    let mut held = Vec::new();
     for root in roots {
         let Some(checkout) = &root.live else { continue };
         // The claim is read now, not taken from the facts: a command that
@@ -2217,24 +2135,15 @@ fn claimed_of(
                 checkout.top.display()
             )
         };
-        held.push(crate::lists::held::Worktree::read(
-            places[place].label.clone(),
-            checkout,
-            claim,
-            branch.clone(),
-            git,
-            commits,
-        )?);
         claimed.push(Claimed {
             place,
             claim: claim.clone(),
             branch: branch.clone(),
             git: git.clone(),
             noted_at: *noted_at,
-            landing: None,
         });
     }
-    Ok((claimed, held))
+    Ok(claimed)
 }
 
 /// The unclaimed side worktrees of <roots>, leaving out the worktrees in
@@ -2272,7 +2181,6 @@ fn unclaimed_of(
         unclaimed.push(Unclaimed {
             place,
             git: git.clone(),
-            kept_unknown: kept.as_ref().err().cloned(),
         });
     }
     Ok(unclaimed)
@@ -2327,8 +2235,7 @@ pub struct Page {
     pub root: String,
     pub volume: VolumePage,
     pub load: Option<LoadPage>,
-    /// The last health reading, with the hosts' findings after its own: the
-    /// list `builds health` prints under "needs action".
+    /// The last health reading.
     pub health: Option<Health>,
     /// Why the daemon could not read processes or judge health.
     pub health_error: Option<String>,
@@ -2342,9 +2249,9 @@ pub struct Page {
     /// The hosts whose unused devices or daemons could not be stopped, each
     /// with what went wrong.
     pub warm_stop_errors: Vec<(String, String)>,
-    /// Why the last health run for the coordinators failed, so that a
-    /// coordinator may have missed its report.
-    pub coordinator_report_error: Option<String>,
+    /// Why the last `builds fix` run failed, so that some fixes may not have
+    /// run.
+    pub fix_error: Option<String>,
     /// This Mac's memory, for its row of the host strip.
     pub local_memory: Option<super::hosts::MemoryPage>,
     /// The jobs table: every job joined to a host's token pool, and the jobs

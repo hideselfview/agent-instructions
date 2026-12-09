@@ -2246,7 +2246,6 @@ fn a_build_that_reuses_a_cached_run_leaves_the_passing_build_that_land_counts() 
                 step("macos", StepKind::Step, StepResult::Passed),
                 step("shots mac.a.one", StepKind::Shots, shots),
             ],
-            base: None,
         };
         crate::app_timing::record(&store.database(), &run).unwrap();
     };
@@ -2662,11 +2661,6 @@ fn a_merge_base_that_does_not_build_counts_each_of_its_scenes_as_never_rendered(
     let unbuilt = made.unbuilt.as_ref().expect("the merge base did not build");
     assert_eq!(unbuilt.commit, base);
     assert!(unbuilt.why.contains("step macos failed"), "{}", unbuilt.why);
-    assert_eq!(
-        timing.base.as_ref().map(|built| built.failed.is_some()),
-        Some(true),
-        "the store records that origin/main did not build, for `builds health`"
-    );
 
     let store = ShotsCache::of(
         &places,

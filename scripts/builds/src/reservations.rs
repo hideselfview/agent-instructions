@@ -71,7 +71,7 @@ use crate::places::Places;
 
 /// How many nice values the processes of every job builds runs for an agent
 /// run below the process that started them, so that the control processes
-/// (the agents' sessions, `builds health`, the dashboard daemon and ssh) keep
+/// (the agents' sessions, `builds fix`, the dashboard daemon and ssh) keep
 /// their share of the CPU on an oversubscribed host, whatever nice value they
 /// run at themselves. Not macOS's background class, which confines a process
 /// to the efficiency cores.

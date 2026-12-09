@@ -38,9 +38,9 @@ and other queued work fills the hosts the round leaves idle
 (`builds help workflow`, DISPATCH). Put new questions on the decision stack for
 after the round.
 
-After each landing, update the plan's current round and its **Next** line. On
-each health check (`builds help workflow`, HEALTH CHECK), read the **Next** line
-and start that step as soon as its condition holds.
+After each landing, update the plan's current round and its **Next** line. When
+an agent ends (`builds help workflow`, ENDED AGENTS), read the **Next** line and
+start that step as soon as its condition holds.
 
 ## Rounds
 

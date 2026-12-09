@@ -45,7 +45,7 @@ pub enum Note {
     /// What `builds claim` and `builds new` set on a claim for an item that
     /// `builds item take` has not started there: take clears it, `builds note`
     /// never sets it, and health releases no claim that carries it
-    /// (health_fix.rs). Its text is fixed.
+    /// (fixes.rs). Its text is fixed.
     Starting,
 }
 

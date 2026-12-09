@@ -167,22 +167,6 @@ fn a_server_that_is_stopped_or_hung_does_not_answer_within_the_limit() {
 }
 
 #[test]
-fn health_says_what_to_run_when_the_server_does_not_answer() {
-    assert_eq!(down_finding(None, false), None);
-    assert_eq!(down_finding(Some(&record()), true), None);
-    let advice = down_finding(Some(&record()), false).unwrap();
-    assert!(
-        advice
-            .text
-            .contains("host m1 does not answer at 10.77.0.2:4227")
-    );
-    assert_eq!(
-        advice.command.as_deref(),
-        Some("builds host cache-server m1 10.77.0.2")
-    );
-}
-
-#[test]
 fn a_mac_script_points_the_run_at_the_second_server_only_when_the_probe_fails() {
     let role = Role {
         address: "127.0.0.1".parse().unwrap(),

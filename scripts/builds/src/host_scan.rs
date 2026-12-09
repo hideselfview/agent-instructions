@@ -1,10 +1,10 @@
-//! One reading of a host as a whole, for `builds health` and the dashboard:
+//! One reading of a host as a whole, for `builds fix` and the dashboard:
 //! its processes, the records of those builds detached there (process.rs),
 //! how much of its CPU sits idle, the commands that builds' jobs run there,
 //! and its sccache server. One script prints them, over the
 //! ssh builds already uses for hosts or with sh on this Mac, so a health
-//! check asks each host once. stuck.rs judges the processes, host_load.rs the
-//! idle share, health_stillness.rs the jobs, orphans.rs the processes whose caller
+//! check asks each host once. host_load.rs judges the
+//! idle share, worktree_movement.rs the jobs, orphans.rs the processes whose caller
 //! is gone and sccache_history.rs the server.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -86,10 +86,10 @@ impl JobRun {
         self.run.split_once('-')?.0.parse().ok()
     }
 
-    /// `bae/remote-side-3` (`stuck::checkout_label`), or the worktree's path
+    /// `bae/remote-side-3` (`checkout_label`), or the worktree's path
     /// when it is in no checkout's place.
     pub fn label(&self) -> String {
-        crate::stuck::checkout_label(&self.worktree).unwrap_or_else(|| self.worktree.clone())
+        checkout_label(&self.worktree).unwrap_or_else(|| self.worktree.clone())
     }
 }
 
@@ -440,6 +440,33 @@ pub fn arguments(row: &Row) -> Vec<&str> {
         .into_iter()
         .skip(1)
         .collect()
+}
+
+/// The checkout a path is in: `repo/side-N` for `~/dev/<repo>-worktrees/side-N`
+/// and `/Volumes/Builds/<repo>/<checkout>`, `repo/main` for `~/dev/<repo>`.
+pub fn checkout_label(path: &str) -> Option<String> {
+    let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+    let worktree = parts.iter().enumerate().find_map(|(at, part)| {
+        let repo = part.strip_suffix("-worktrees")?;
+        Some(format!("{repo}/{}", parts.get(at + 1)?))
+    });
+    let volume = under_builds_root(&parts);
+    let main = parts
+        .windows(3)
+        .find_map(|w| (w[0] == "dev" && !w[1].contains('.')).then(|| format!("{}/main", w[1])));
+    worktree.or(volume).or(main)
+}
+
+/// The checkout (`repo/checkout`) that <parts>, the parts of a path, name under
+/// a builds root: `/Volumes/Builds`, or a folder named `REMOTE_ROOT` or
+/// `LINUX_ROOT`, which a remote host keeps in its home.
+fn under_builds_root(parts: &[&str]) -> Option<String> {
+    let at = parts.iter().enumerate().find_map(|(at, part)| {
+        let root = [crate::host::REMOTE_ROOT, crate::host::LINUX_ROOT].contains(part)
+            || (*part == "Builds" && at > 0 && parts[at - 1] == "Volumes");
+        root.then_some(at)
+    })?;
+    Some(format!("{}/{}", parts.get(at + 1)?, parts.get(at + 2)?))
 }
 
 #[cfg(test)]

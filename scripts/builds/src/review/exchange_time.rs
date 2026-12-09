@@ -4,7 +4,7 @@
 use rusqlite::{Connection, params};
 
 use crate::db::Sql;
-use crate::fail::{Fail, Result};
+use crate::fail::Result;
 
 /// The end of an exchange, rounded up to a whole second. The row has alias `t`.
 pub const END_AT: &str = "t.started_at + (t.ms + 999) / 1000";
@@ -28,43 +28,6 @@ pub fn run_end_at() -> String {
          JOIN review_exchange e ON e.id = t.exchange_id
          JOIN review_call c ON c.id = e.call_id WHERE c.run_id = run.id))"
     )
-}
-
-/// The recorded finish of <run>, which must have timed exchanges.
-pub fn run_finished_at(db: &Connection, run: i64) -> Result<i64> {
-    let end = run_end_at();
-    let at: Option<i64> = db
-        .query_row(
-            &format!("SELECT {end} FROM review_run run WHERE run.id = ?1"),
-            [run],
-            |row| row.get(0),
-        )
-        .sql()?;
-    at.ok_or_else(|| {
-        Fail::Message(format!(
-            "Builds has no recorded finish time for review run {run}."
-        ))
-    })
-}
-
-#[cfg(test)]
-pub(super) fn set_call_finish_for_finding(db: &Connection, finding: i64, at: i64) -> Result<()> {
-    db.execute(
-        "UPDATE review_exchange_time SET started_at = ?1, ms = 1000
-         WHERE exchange_id IN (
-             SELECT e.id FROM review_exchange e
-             JOIN review_finding f ON f.call_id = e.call_id WHERE f.id = ?2
-         )",
-        params![at - 1, finding],
-    )
-    .sql()?;
-    Ok(())
-}
-
-#[cfg(test)]
-pub(super) fn clear(db: &Connection) -> Result<()> {
-    db.execute("DELETE FROM review_exchange_time", []).sql()?;
-    Ok(())
 }
 
 #[cfg(test)]

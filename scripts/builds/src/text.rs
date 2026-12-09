@@ -107,11 +107,6 @@ pub fn local_minute(epoch: i64) -> String {
     strftime(epoch, c"%Y-%m-%d %H:%M")
 }
 
-/// <epoch> as local `%H:%M`.
-pub fn local_clock(epoch: i64) -> String {
-    strftime(epoch, c"%H:%M")
-}
-
 /// <epoch> as local `%Y-%m-%d %H:%M:%S`.
 pub fn local_second(epoch: i64) -> String {
     strftime(epoch, c"%Y-%m-%d %H:%M:%S")

@@ -353,35 +353,6 @@ pub fn record(db: &Connection, run: i64, outcome: &Outcome) -> Result<()> {
     Ok(())
 }
 
-/// A `builds cargo` run that started at or after a moment, with how it ended.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FinishedRun {
-    pub started_at: i64,
-    pub failed: bool,
-}
-
-/// The runs that started at or after <since> and recorded how they ended,
-/// oldest first. A run a stop signal ended counts as neither passed nor
-/// failed and is left out.
-pub fn runs_since(db: &Connection, since: i64) -> Result<Vec<FinishedRun>> {
-    let mut statement = db
-        .prepare(
-            "SELECT r.started_at, o.outcome \
-             FROM builds_cargo_runs r JOIN builds_cargo_run_outcome o ON o.run_id = r.id \
-             WHERE r.started_at >= ?1 AND o.outcome <> 'stopped' ORDER BY r.started_at, r.id",
-        )
-        .sql()?;
-    let rows = statement
-        .query_map([since], |row| {
-            Ok(FinishedRun {
-                started_at: row.get(0)?,
-                failed: row.get::<_, String>(1)? == "failed",
-            })
-        })
-        .sql()?;
-    rows.map(|row| row.sql()).collect()
-}
-
 #[cfg(test)]
 #[path = "cargo_run_outcome_tests.rs"]
 mod tests;

@@ -1,6 +1,5 @@
 //! The stack's your-step question for each setting that UI tests need and a
-//! host lacks (ui_test_settings.rs). The reading that makes health's line
-//! for the setting calls `reconcile`: each missing setting has one open
+//! host lacks (ui_test_settings.rs). `builds fix` reads each host and calls `reconcile`: each missing setting has one open
 //! question first on the stack of every project, naming the host and the
 //! command that turns the setting on, and the question closes once a reading
 //! shows the setting on.

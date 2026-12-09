@@ -309,39 +309,6 @@ pub fn local_role(places: &Places) -> Result<Option<Role>> {
     ))
 }
 
-/// The finding that the shared cache's server does not answer, which `builds
-/// health` prints under "needs action": None when no host serves the cache
-/// or <answered> says the server answers. Runs compile without the shared
-/// cache meanwhile, so the finding names the command that starts the server
-/// again.
-pub fn down_finding(record: Option<&Record>, answered: bool) -> Option<crate::health::Advice> {
-    let record = record.filter(|_| !answered)?;
-    Some(crate::health::Advice::run(
-        format!(
-            "the shared compile cache's server on host {host} does not answer at {address}:{PORT}, so builds compile from each Mac's own cache until it does. If the cable is plugged in, start the server with",
-            host = record.host,
-            address = record.address
-        ),
-        format!(
-            "builds host cache-server {} {}",
-            record.host, record.address
-        ),
-    ))
-}
-
-/// `down_finding` for the server of the record under <places>, which it asks
-/// now.
-pub fn down_finding_now(places: &Places) -> Result<Option<crate::health::Advice>> {
-    let record = read(places)?;
-    let answered = record
-        .as_ref()
-        .is_none_or(|record| answers(record.address, HEALTH_LIMIT));
-    Ok(down_finding(record.as_ref(), answered))
-}
-
-/// How long health waits for the server to answer.
-const HEALTH_LIMIT: Duration = Duration::from_secs(1);
-
 /// Whether something accepts connections on <address>'s port.
 fn listening(address: Ipv4Addr) -> bool {
     TcpStream::connect_timeout(

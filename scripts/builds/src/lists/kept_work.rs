@@ -3,7 +3,7 @@
 //! them, and the item waits in the queue, ready, until an agent takes it
 //! there (take.rs). A kept worktree has no claim, since no agent works
 //! there, and `builds new`, `prune` and `retire` never hand it out or remove
-//! it. `findings` is what `builds health` says about kept work.
+//! it.
 
 use std::collections::BTreeMap;
 
@@ -13,12 +13,10 @@ use serde::{Deserialize, Serialize};
 use crate::db::Sql;
 use crate::fail;
 use crate::fail::Result;
-use crate::health::Advice;
 use crate::lists::item::{self, Item};
-use crate::lists::item_wait_foreign::ForeignStanding;
 use crate::lists::running::{PlaceTable, insert_places};
 use crate::lists::store::Loaded;
-use crate::lists::{Closed, Id, Lists, Stamp, Wait};
+use crate::lists::{Id, Lists, Stamp};
 
 /// A worktree an open item keeps, in one repo (an item that spans repos has
 /// one of these per repo): its work waits there on the branch.
@@ -118,81 +116,12 @@ pub fn kept_worktrees(
     Ok(kept)
 }
 
-/// When <wait>, which is met, was met: the time the record that met it
-/// closed.
-pub fn met_at(lists: &Lists, wait: &Wait) -> Result<i64> {
-    if let Wait::Foreign { project, item } = wait {
-        return match lists.foreign_item_read(project, *item).standing() {
-            Some(ForeignStanding::Met(at)) => Ok(*at),
-            _ => fail!("a met wait names {item} of project {project}, which no store shows landed"),
-        };
-    }
-    Ok(met_by(lists, wait)?.closed.at)
-}
-
-/// The record that met <wait>, which is met, so it names a closed record. A
-/// condition is never met, so it never reaches here.
-pub fn met_by<'a>(lists: &'a Lists, wait: &Wait) -> Result<&'a Closed> {
-    let (Wait::Question(id) | Wait::Item(id)) = wait else {
-        unreachable!("only a wait on a record of this project has a closed record here")
-    };
-    match lists.closed_record(*id) {
-        Some(closed) => Ok(closed),
-        None => fail!("a met wait names {id}, which no closed record holds"),
-    }
-}
-
 /// Is <claim> older than the keep <kept>? A claim made before the item kept
 /// the worktree names the agent that worked there, and no agent works there
 /// now. A claim made after it, to take the item, is a new agent's. A claim
 /// records its minute, so a claim in the minute of the keep is a new one.
 pub fn is_stale_claim(kept: &KeptWork, claim: &crate::claim::Claim) -> bool {
     claim.since < kept.since.at - kept.since.at.rem_euclid(60)
-}
-
-/// What `builds health` says about kept work: one line for each item that
-/// keeps a worktree that is not a live worktree, one for each kept
-/// worktree that still has a claim older than the keep.
-pub fn findings(loaded: &std::result::Result<Vec<Loaded>, String>) -> Result<Vec<Advice>> {
-    let Ok(loaded) = loaded else {
-        return Ok(Vec::new());
-    };
-    let mut findings = Vec::new();
-    for project in loaded {
-        let Ok(lists) = &project.lists else { continue };
-        for item in &lists.items {
-            for kept in &item.kept {
-                if let Some(checkout) = crate::lists::running::live_worktree(&kept.worktree)? {
-                    if let Some(claim) = crate::claim::Claim::read(&checkout.claim_file())?
-                        .filter(|claim| is_stale_claim(kept, claim))
-                    {
-                        findings.push(Advice::run(
-                            format!(
-                                "lists: item {} \"{}\" keeps {}, which still has a claim ({}); remove the claim with",
-                                item.id.0,
-                                item.title,
-                                kept.worktree,
-                                claim.text()
-                            ),
-                            format!(
-                                "builds item stop {} --why WHY --project {}",
-                                item.id.0, project.project
-                            ),
-                        ));
-                    }
-                    continue;
-                }
-                findings.push(Advice::run(
-                    format!(
-                        "lists: item {} \"{}\" keeps {}, which is not a live worktree; see what it holds with",
-                        item.id.0, item.title, kept.worktree
-                    ),
-                    format!("builds item show {} --project {}", item.id.0, project.project),
-                ));
-            }
-        }
-    }
-    Ok(findings)
 }
 
 /// The worktrees and branches <places> name, as a message lists them.
@@ -203,7 +132,3 @@ pub fn places_words<'a>(places: impl IntoIterator<Item = (&'a String, &'a String
         .collect::<Vec<_>>()
         .join(" and ")
 }
-
-#[cfg(test)]
-#[path = "kept_work_tests.rs"]
-mod tests;

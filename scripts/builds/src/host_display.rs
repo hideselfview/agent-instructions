@@ -25,20 +25,18 @@
 //! also reads each host before it takes a checkout, and takes a host that can
 //! draw when one can (lock.rs). Every host's scan runs the same script
 //! (host_scan.rs). While a host holds a step, the lane records the hold
-//! beside its lock (`Wait`, holder_run.rs), and `builds health` names each
-//! reason that holds a step, with how long it has waited, and each reason a
-//! host's scan gives that holds no step, in one shape (`finding`).
+//! beside its lock (`Wait`, holder_run.rs), and the dashboard shows each
+//! reason that holds a step, with how long it has waited.
 
 use std::ops::ControlFlow;
 
 use serde::{Deserialize, Serialize};
 
 use crate::fail::{Fail, Result};
-use crate::health::{Advice, LockHealth};
+use crate::health::LockHealth;
 use crate::holder_run::StepTime;
 use crate::host::{Host, Ssh, Terminal, answer_value, command_at, output_at, place};
 use crate::host_hold::Hold;
-use crate::host_scan::Scan;
 use crate::lock::Ran;
 
 /// The apps that show macOS's system alerts: notifications that ask for an
@@ -234,18 +232,6 @@ impl Windows {
     }
 }
 
-/// Why a host cannot run a step that opens windows, by what builds does
-/// about it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Reason {
-    /// The person fixes it at the Mac, so builds holds the step and waits,
-    /// naming the reason.
-    Waits(WaitReason),
-    /// builds records the host and runs the lane on another host (host.rs
-    /// `Refused`).
-    MovesLane(MoveReason),
-}
-
 /// A reason a host holds a step that opens windows until the person fixes
 /// it at the Mac.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -338,29 +324,6 @@ impl MoveReason {
             MoveReason::XcodeCannotStart => "its Xcode cannot start".to_string(),
             MoveReason::UiAutomationTimesOut => {
                 "its UI tests time out turning on automation mode".to_string()
-            }
-        }
-    }
-}
-
-impl Reason {
-    pub fn words(&self) -> String {
-        match self {
-            Reason::Waits(reason) => reason.words(),
-            Reason::MovesLane(reason) => reason.words(),
-        }
-    }
-
-    /// What builds does about the reason on host <name>, as a sentence.
-    fn effect(&self, name: &str) -> String {
-        match self {
-            Reason::Waits(_) => format!(
-                "builds holds each step that needs windows on {} until it ends, unless another host that can show windows has room for it.",
-                place(name)
-            ),
-            Reason::MovesLane(_) => {
-                "Mac and iOS app builds skip its app checkouts until builds is told it is fixed."
-                    .to_string()
             }
         }
     }
@@ -771,29 +734,6 @@ pub fn hold(
     )
 }
 
-/// The finding for host <name> that <reason> keeps from running steps that
-/// open windows, in the one shape every such finding has: the reason with
-/// <detail>, what builds does about it (`Reason::effect`), then <fix>, the person's
-/// step, and the command <run> when the fix has one.
-pub fn finding(
-    name: &str,
-    reason: &Reason,
-    detail: &str,
-    fix: &str,
-    run: Option<String>,
-) -> Advice {
-    let text = format!(
-        "{} cannot run steps that open windows: {}{detail}. {} {fix}",
-        place(name),
-        reason.words(),
-        reason.effect(name)
-    );
-    match run {
-        Some(command) => Advice::run(text, command),
-        None => Advice::said(text),
-    }
-}
-
 /// What the person does on host <name> about <reason>, and the command that does it when one does.
 pub fn fix(name: &str, reason: &WaitReason) -> (String, Option<String>) {
     let at = place(name);
@@ -835,81 +775,6 @@ pub fn held_steps(locks: &[LockHealth]) -> impl Iterator<Item = (&LockHealth, &S
         let step = lock.holder.as_ref()?.run.as_ref()?.step.as_ref()?;
         Some((lock, step, step.waits.as_ref()?))
     })
-}
-
-/// The lines for each reason that holds a step of a build that holds one of
-/// <locks>, with the host, the build, its step and how long the step has
-/// waited. They come from the records beside the locks and need no host's
-/// answer, so the dashboard's health shows them too (health.rs `assess`).
-pub fn held_findings(locks: &[LockHealth]) -> Vec<Advice> {
-    let mut found = Vec::new();
-    for (lock, step, wait) in held_steps(locks) {
-        for reason in &wait.reasons {
-            let (fix, run) = fix(&wait.host, reason);
-            let build = format!(
-                "the {} app build of {} has waited {} minutes on checkout {} to run step {}",
-                lock.lane.word(),
-                lock.repo,
-                step.minutes,
-                lock.checkout,
-                step.name
-            );
-            found.push(finding(
-                &wait.host,
-                &Reason::Waits(reason.clone()),
-                &format!("; {build}"),
-                &fix,
-                run,
-            ));
-        }
-    }
-    found
-}
-
-/// The lines for <scans>: each reason a host's display reading gives a step
-/// that opens no window scene, unless a held step of <locks> names it
-/// (`held_findings` names those), and each host whose display health could
-/// not read. A host whose scan failed, and one that is no Mac, get no line.
-pub fn findings(
-    scans: &[(Host, std::result::Result<Scan, String>)],
-    locks: &[LockHealth],
-) -> Vec<Advice> {
-    let held: Vec<(&str, &WaitReason)> = held_steps(locks)
-        .flat_map(|(_, _, wait)| {
-            wait.reasons
-                .iter()
-                .map(|reason| (wait.host.as_str(), reason))
-        })
-        .collect();
-    let mut found = Vec::new();
-    for (host, scan) in scans {
-        let Ok(scan) = scan else { continue };
-        let name = &host.name;
-        let display = match &scan.display {
-            Ok(Some(display)) => display,
-            Ok(None) => continue,
-            Err(error) => {
-                found.push(Advice::said(format!(
-                    "health could not read the display of {}: {error}",
-                    place(name)
-                )));
-                continue;
-            }
-        };
-        for reason in display.reasons(Windows::default()) {
-            // The alerts that run change between the lane's record and the
-            // scan, so a held step's reason counts by its kind.
-            if held.iter().any(|(held_host, held_reason)| {
-                *held_host == name.as_str()
-                    && std::mem::discriminant(*held_reason) == std::mem::discriminant(&reason)
-            }) {
-                continue;
-            }
-            let (fix, run) = fix(name, &reason);
-            found.push(finding(name, &Reason::Waits(reason), "", &fix, run));
-        }
-    }
-    found
 }
 
 #[cfg(test)]

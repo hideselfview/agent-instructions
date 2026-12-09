@@ -145,7 +145,6 @@ fn a_run_read_back_holds_what_each_step_used() {
             step("unmeasured", None),
             step("shots ios.a.", Some(on_m1())),
         ],
-        base: None,
     };
     crate::app_timing::record(&path, &run).unwrap();
     assert_eq!(crate::app_timing::read_named_run(&path).unwrap(), run);

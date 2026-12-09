@@ -1,16 +1,13 @@
-//! What `builds health` fixes before it lists what needs acting on: each
-//! dispatch blocker that a command fixes with no judgment call. A build host
-//! under the free-disk floor gets the prune `builds prune` runs, started in the
-//! background so that health does not wait for it, and a claim on a worktree
-//! that nothing holds is released, a review landing with nothing left to land is ended (landed or
-//! abandoned), and a process whose caller is gone and whose only work is what
-//! it prints is stopped (orphans.rs), and a main checkout that lacks commits
-//! of origin/main is fast-forwarded unless it holds the person's own work,
-//! which goes on the stack.
-//! Each fix says in one line what it did. Health never runs sudo, and stops
-//! no other process without `--stop-junk`. A host that does not answer, a
-//! host whose git fails and a worktree with uncommitted work stay findings,
-//! with the reason, because they need a person's judgment.
+//! What `builds fix` fixes: each routine problem that a command fixes with no
+//! judgment call. A build host under the free-disk floor gets the prune
+//! `builds prune` runs, started in the background so that the fix pass does
+//! not wait for it, a claim on a worktree that nothing holds is released, a
+//! review landing with nothing left to land is ended (landed or abandoned), a
+//! process whose caller is gone and whose only work is what it prints is
+//! stopped (orphans.rs), and a main checkout that lacks commits of origin/main
+//! is fast-forwarded unless it holds the person's own work, which goes on the
+//! stack. Each fix says in one line what it did. The fix pass never runs sudo,
+//! and stops no other process without `--stop-junk`.
 
 use crate::claim::Claim;
 use crate::fail::Result;
@@ -48,7 +45,7 @@ pub fn fix_hosts(hosts: &[Host], probes: &[Probed], floor_kib: u64, fixes: &Fixe
             let had = human(free_kib);
             match prune.get_or_insert_with(|| (fixes.prune)()) {
                 Ok(()) => lines.push(format!(
-                    "asked for a cleanup for {place}, which has {had} free, under the floor of {}: a later health run says what it did",
+                    "asked for a cleanup for {place}, which has {had} free, under the floor of {}",
                     human(floor_kib)
                 )),
                 Err(said) if said.contains(crate::cleanup::BUSY) => lines.push(format!(
@@ -62,48 +59,30 @@ pub fn fix_hosts(hosts: &[Host], probes: &[Probed], floor_kib: u64, fixes: &Fixe
     lines
 }
 
-/// What the stop pass reported, what it stopped and what still runs.
-pub struct OrphanStops {
-    pub lines: Vec<String>,
-    pub remaining: Vec<crate::orphans::Orphan>,
-    pub stopped: Vec<crate::orphans::Orphan>,
-}
-
-/// Stops each of <orphans> that health stops, with <stop>, which runs an
-/// orphan's `stop_script` on its host. The script says which targets still run.
+/// Stops each of <orphans> that `builds fix` stops, with <stop>, which runs an
+/// orphan's `stop_script` on its host. The script says which targets still
+/// run. Returns one line for each orphan it stopped and each stop that failed.
 pub fn stop_orphans(
     orphans: Vec<crate::orphans::Orphan>,
     stop: &dyn Fn(&Host, &str) -> std::result::Result<String, String>,
-) -> OrphanStops {
-    let mut stopped = Vec::new();
+) -> Vec<String> {
     let mut lines = Vec::new();
-    let mut left = Vec::new();
     for orphan in orphans {
         let Some(script) = orphan.stop_script() else {
-            left.push(orphan);
             continue;
         };
         match stop(&orphan.host, &script) {
             Ok(printed) if printed.trim().is_empty() => {
                 lines.push(format!("stopped {}: its caller was gone", orphan.what()));
-                stopped.push(orphan);
             }
             Ok(printed) => {
                 let said = printed.lines().collect::<Vec<_>>().join(". ");
                 lines.push(format!("stopping {}: {said}", orphan.what()));
-                left.push(orphan);
             }
-            Err(said) => {
-                lines.push(format!("stopping {} failed: {said}", orphan.what()));
-                left.push(orphan);
-            }
+            Err(said) => lines.push(format!("stopping {} failed: {said}", orphan.what())),
         }
     }
-    OrphanStops {
-        lines,
-        remaining: left,
-        stopped,
-    }
+    lines
 }
 
 /// Releases each claim that health would tell the coordinator to release
@@ -112,7 +91,7 @@ pub fn stop_orphans(
 /// item, where no item runs, no commit origin/main lacks waits, no file is
 /// uncommitted and no `git commit` runs. Returns one line for each worktree it
 /// released.
-pub fn release_idle_claims(tool: &Tool) -> Result<(Vec<String>, Vec<crate::health::Advice>)> {
+pub fn release_idle_claims(tool: &Tool) -> Result<(Vec<String>, Vec<String>)> {
     let every = crate::lists::store::every_lists(&tool.places)?;
     let commits = crate::procs::git_commits(&crate::procs::Processes::read()?);
     let mut released = Vec::new();
@@ -151,12 +130,10 @@ pub fn release_idle_claims(tool: &Tool) -> Result<(Vec<String>, Vec<crate::healt
         match attempt {
             Ok(Some(line)) => released.push(line),
             Ok(None) => {}
-            Err(error) => failed.push(crate::health::Advice::run(
-                format!(
-                    "Builds could not release the claim on {top}. {} Check it again with",
-                    error.text()
-                ),
-                format!("builds release {}", crate::text::shell_word(&top)),
+            Err(error) => failed.push(format!(
+                "Builds could not release the claim on {top}. {} Check it again with `builds release {}`",
+                error.text(),
+                crate::text::shell_word(&top)
             )),
         }
     }
@@ -211,7 +188,7 @@ pub fn release_stalled_claims(
                     "--project".to_string(),
                     lists.project.clone(),
                     "--by".to_string(),
-                    "health".to_string(),
+                    "fix".to_string(),
                 ],
             )?;
             let said = crate::lists::cmd_item(tool, ssh, crate::command::item::Stop, &words);
@@ -273,7 +250,7 @@ pub fn tell_judges(
     };
     let stamp = crate::lists::Stamp {
         at: tool.now,
-        by: "health".to_string(),
+        by: "fix".to_string(),
     };
     let mut lines = Vec::new();
     for store in stores {
@@ -318,7 +295,7 @@ pub fn tell_judges(
 pub fn forward_main_checkouts(tool: &Tool) -> Result<Vec<String>> {
     let stamp = crate::lists::Stamp {
         at: tool.now,
-        by: "health".to_string(),
+        by: "fix".to_string(),
     };
     crate::main_checkout::settle_all(&tool.places, None, &stamp)
 }
@@ -338,7 +315,7 @@ pub fn close_dead_reviews(tool: &Tool) -> Result<Vec<String>> {
     );
     let stamp = crate::lists::Stamp {
         at: tool.now,
-        by: "health".to_string(),
+        by: "fix".to_string(),
     };
     let mut lines = Vec::new();
     for store in crate::lists::store::stores(&tool.places)? {
@@ -355,5 +332,5 @@ pub fn close_dead_reviews(tool: &Tool) -> Result<Vec<String>> {
 }
 
 #[cfg(test)]
-#[path = "health_fix_tests.rs"]
+#[path = "fixes_tests.rs"]
 mod tests;

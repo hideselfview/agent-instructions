@@ -69,7 +69,6 @@ fn build(branch: &str, commit: &str, prefix: &str) -> RunRecord {
             usage: None,
             swift: Vec::new(),
         }],
-        base: None,
     }
 }
 

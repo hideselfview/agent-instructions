@@ -34,8 +34,8 @@
 //! build ends, however it ends. Ctrl-C then reaches the build's group directly.
 //! With no terminal on stdin nothing changes.
 //!
-//! The holder is the process that has the file open: `health` and the
-//! dashboard read holder and waiters that way.
+//! The holder is the process that has the file open: the
+//! dashboard reads holder and waiters that way.
 //!
 //! A command run with a time limit (`run_in_group_within`) is stopped when the
 //! limit passes: its whole group gets SIGTERM, and SIGKILL for what still runs
@@ -833,7 +833,7 @@ impl Held {
         let (ticket, lock, checkout) = match (ticket, own) {
             (Some(ticket), _) => {
                 queue.wait_for_turn(&ticket.name)?;
-                let wait = Wait::Line(&ticket.name);
+                let wait = Wait::Line;
                 let Taken::Locked(lock, checkout) =
                     take_free_lock(at, &takes, &queue, wait, owner.as_ref(), &mut hosts)?
                 else {
@@ -1057,11 +1057,10 @@ impl Screens<'_> {
                 Ok(None) => sorted.drawing.push(entry),
                 Ok(Some(reason)) => {
                     let (fix, run) = crate::host_display::fix(&host, &reason);
-                    let fix = crate::health::Advice {
-                        text: fix,
-                        command: run,
-                    }
-                    .line();
+                    let fix = match run {
+                        Some(command) => format!("{fix} `{command}`"),
+                        None => fix,
+                    };
                     sorted.closed.push(format!(
                         "{entry} (on host {host}, {}, so it cannot run this build's window steps. {fix})",
                         reason.words()
@@ -1235,7 +1234,7 @@ fn takeable(at: RepoLane, takes: &Takes) -> Result<(Vec<String>, Vec<String>)> {
         .iter()
         .map(|entry| {
             format!(
-                "{entry} (on host {}, {}; `builds health` says what fixes it)",
+                "{entry} (on host {}, {})",
                 host_of(entry),
                 cause_on(entry).expect("the partition put only an entry with a cause here")
             )
@@ -1316,10 +1315,10 @@ fn skip_note(at: RepoLane, takes: &Takes, own: &str, skipped: &[String]) -> Opti
 /// How a build waits for a lock.
 #[derive(Clone, Copy)]
 enum Wait<'a> {
-    /// With a place in the lane's line, named by the ticket, for a checkout
-    /// of the pool, or for its agent's checkout when the agent has come to
-    /// own one since the build joined.
-    Line(&'a str),
+    /// With a place in the lane's line, for a checkout of the pool, or for
+    /// its agent's checkout when the agent has come to own one since the
+    /// build joined.
+    Line,
     /// With no place in the line, for this checkout of its agent's, which
     /// `place_owned` picked.
     Owned(&'a str),
@@ -1369,7 +1368,6 @@ fn take_free_lock(
     } = at;
     let dir = places.app_locks_dir(repo, lane);
     std::fs::create_dir_all(&dir).context(|| format!("creating {}", dir.display()))?;
-    let mut waiting_for: Option<Vec<String>> = None;
     // The record that this build waits for its agent's checkout, and the
     // words it said about what it waits for.
     let mut owned_wait = None;
@@ -1403,7 +1401,7 @@ fn take_free_lock(
                 Wait::Owned(planned) => owns.iter().find(|own| **own == planned).copied(),
                 // A checkout lent to another agent's build stays that build's,
                 // so the build passes over it to the agent's next one.
-                Wait::Line(_) => ordered
+                Wait::Line => ordered
                     .iter()
                     .find_map(|entry| {
                         owns.iter()
@@ -1416,7 +1414,7 @@ fn take_free_lock(
             // A build in the line that passes over its agent's checkout says
             // why, or plans again when the checkout changed meanwhile.
             let skip = match (wait, usable_own, own) {
-                (Wait::Line(_), None, Some(own)) => match skip_note(at, takes, own, &skipped) {
+                (Wait::Line, None, Some(own)) => match skip_note(at, takes, own, &skipped) {
                     Some(text) => Some(text),
                     // The checkout is in the set, so the next plan finds why.
                     None => continue,
@@ -1435,22 +1433,19 @@ fn take_free_lock(
             let eligible: Vec<String> = match (wait, usable_own) {
                 (Wait::Owned(planned), Some(own)) if own == planned => vec![own.to_string()],
                 (Wait::Owned(_), _) => return Ok(Taken::OwnerChanged),
-                (Wait::Line(_), Some(own)) if own_lent.is_none() => vec![own.to_string()],
-                (Wait::Line(_), _) => ordered
+                (Wait::Line, Some(own)) if own_lent.is_none() => vec![own.to_string()],
+                (Wait::Line, _) => ordered
                     .into_iter()
                     .filter(|entry| set.contains(entry) && !owners.reserves(entry))
                     .collect(),
             };
-            let waits_for_own = usable_own.is_some() && own_lent.is_none();
             // A build in the line with no checkout it can use takes a free one
             // that another agent owns, when none of the pool is free.
             let lendable: Vec<&String> = match (wait, usable_own) {
-                (Wait::Line(_), usable) if usable.is_none() || own_lent.is_some() => {
-                    ordered_reserved
-                        .iter()
-                        .filter(|entry| set.contains(entry) && owners.owner_of(entry) != owner)
-                        .collect()
-                }
+                (Wait::Line, usable) if usable.is_none() || own_lent.is_some() => ordered_reserved
+                    .iter()
+                    .filter(|entry| set.contains(entry) && owners.owner_of(entry) != owner)
+                    .collect(),
                 _ => Vec::new(),
             };
             let candidates = eligible
@@ -1524,12 +1519,6 @@ fn take_free_lock(
                     )),
                     (None, None) | (Some(_), _) => {}
                 }
-            }
-            if let (Wait::Line(ticket), false) = (wait, waits_for_own)
-                && waiting_for.as_ref() != Some(&eligible)
-            {
-                queue.record_checkout_wait(ticket, &eligible)?;
-                waiting_for = Some(eligible);
             }
             if let (Wait::Owned(planned), None) = (wait, &owned_wait) {
                 owned_wait = Some(queue.record_owned_wait(planned)?);
@@ -1794,9 +1783,8 @@ fn acquire(
             }
             None => queue.wait_for_turn(&ticket.name)?,
         }
-        let name = ticket.name.clone();
         let Taken::Locked(lock, checkout) =
-            take_free_lock(at, takes, &queue, Wait::Line(&name), owner, hosts)?
+            take_free_lock(at, takes, &queue, Wait::Line, owner, hosts)?
         else {
             unreachable!("a build in the line is never told its owned checkout changed");
         };

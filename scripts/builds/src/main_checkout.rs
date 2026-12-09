@@ -9,13 +9,12 @@
 //! on the project's stack, once, that names the checkout and the cause. In
 //! agent-instructions the fast-forward also installs the landed change: the
 //! checkout's post-merge hook runs install.sh. `builds main sync` and
-//! `builds health` bring each project's main checkout forward the same way.
+//! `builds fix` bring each project's main checkout forward the same way.
 //!
 //! This module reads the checkout's refs as they are and fetches nothing.
 
 use std::path::Path;
 
-use crate::health::{Advice, Finding, FindingKind};
 use crate::side_git::run;
 
 /// Where a main checkout stands against origin/main.
@@ -165,7 +164,7 @@ pub fn stack_person_step(
             return Ok(None);
         }
         let details = format!(
-            "The main checkout {} {cause}, so builds cannot bring it to origin/main without touching your work. Commit and push your commits, or discard your edits, or check out main there; builds then fast-forwards it on the next landing or health run, and agents read the landed code there.",
+            "The main checkout {} {cause}, so builds cannot bring it to origin/main without touching your work. Commit and push your commits, or discard your edits, or check out main there; builds then fast-forwards it on the next landing or fix run, and agents read the landed code there.",
             main.display()
         );
         let new = NewQuestion {
@@ -367,69 +366,6 @@ pub fn main_checkouts<'a>(
         .map(|repo| main_checkout_path(home, repo))
         .filter(|main| main.is_dir())
         .collect()
-}
-
-/// The finding for each main checkout of a project's repo on this Mac
-/// (`<home>/dev/<repo>`) whose main lacks commits that origin/main has, or
-/// that git could not read. A repo two projects hold counts once, and a repo
-/// with no main checkout here is no finding.
-pub fn findings(
-    home: &Path,
-    loaded: &std::result::Result<Vec<crate::lists::store::Loaded>, String>,
-) -> Vec<Finding> {
-    let Ok(loaded) = loaded else {
-        return Vec::new();
-    };
-    let repos = loaded
-        .iter()
-        .filter_map(|store| store.lists.as_ref().ok())
-        .flat_map(|lists| lists.repos.iter().map(String::as_str));
-    main_checkouts(home, repos)
-        .into_iter()
-        .flat_map(|main| {
-            let install = failed_install_words(&main).map(|words| {
-                Advice::run(
-                    format!("install: {words}; once the cause is fixed, run"),
-                    install_command(&main),
-                )
-            });
-            finding(&main).into_iter().chain(install)
-        })
-        .map(|advice| Finding::new(FindingKind::MainCheckout, advice))
-        .collect()
-}
-
-/// What health says about the main checkout at <main>, or None when its main
-/// has every commit that origin/main has.
-fn finding(main: &Path) -> Option<Advice> {
-    let standing = match Standing::read(main) {
-        Ok(standing) => standing,
-        Err(error) => {
-            return Some(Advice::said(format!(
-                "checkout: builds could not read the main checkout {}: {error}",
-                main.display()
-            )));
-        }
-    };
-    if standing.behind == 0 {
-        return None;
-    }
-    let lacks = format!(
-        "checkout: the main checkout {} lacks {} that origin/main has",
-        main.display(),
-        crate::text::counted(standing.behind, "commit", "commits")
-    );
-    if standing.ahead > 0 || off_main(standing.on.as_deref()).is_some() {
-        // builds has asked the person on the stack (`settle`) when their own
-        // work is what stops it.
-        return Some(Advice::said(format!(
-            "{lacks}; if the person's own work stops builds from moving it, the stack asks the person, and otherwise `builds main sync` moves it"
-        )));
-    }
-    Some(Advice::run(
-        format!("{lacks}; bring it forward with"),
-        "builds main sync".to_string(),
-    ))
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@
 //! agents run commands at once, each in a shell its tool starts; some of those
 //! are junk: a wait loop, a search over the whole disk, a copy of a command
 //! already running in the same worktree, a command stuck on input or a lock.
-//! `builds health` lists them, and `builds health --stop-junk` stops each one's
+//! `builds fix --stop-junk` stops each one's
 //! tree by PID, but for the processes builds detached and what runs under them
 //! (process.rs).
 //!
@@ -49,8 +49,8 @@ pub struct Shells {
 }
 
 impl Shells {
-    /// Leaves out the idle shells, which `builds health` neither reports nor
-    /// stops.
+    /// Leaves out the idle shells, which `builds fix --stop-junk` does not
+    /// stop.
     pub fn drop_idle(&mut self) {
         self.junk
             .retain(|shell| !matches!(shell.reason, Reason::Idle { .. }));
@@ -825,31 +825,6 @@ pub fn judge(
         junk,
         active,
     }
-}
-
-/// The lines `builds health` prints for <shells>.
-pub fn lines(shells: &Shells) -> Vec<String> {
-    let mut out = vec![format!(
-        "shells: {} running, {} junk",
-        shells.running,
-        shells.junk.len()
-    )];
-    for j in &shells.junk {
-        let age = if j.minutes >= 60 {
-            format!("{}h{:02}m", j.minutes / 60, j.minutes % 60)
-        } else {
-            format!("{}m", j.minutes)
-        };
-        out.push(format!(
-            "    pid {} ({}) {age}  {}  {}: {}",
-            j.pid,
-            origin(j),
-            j.worktree,
-            j.reason.describe(),
-            j.command
-        ));
-    }
-    out
 }
 
 /// Who left <junk>: its agent, when known, and the process that started it.

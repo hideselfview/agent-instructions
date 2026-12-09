@@ -10,8 +10,7 @@
 //!   reads) and holds the build while Chrome prints no address, saying so in
 //!   the build's output, naming the host (`wait_until_starts`). The build
 //!   keeps its checkout while it holds, and records the step `STEP` beside
-//!   its lock with the hold, which `builds health` names (host_display.rs
-//!   `findings`).
+//!   its lock with the hold, which the dashboard shows.
 //! - `builds web picture` waits for Chrome on this Mac the same way
 //!   (web_picture.rs).
 

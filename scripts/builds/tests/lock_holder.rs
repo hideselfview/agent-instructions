@@ -1,26 +1,19 @@
-//! `builds lock` and `builds health` on a scratch repo and build volume, with
-//! `sleep` standing in for a build: a waiting command does not start while any
-//! process of the holder's build lives, whether the holder is killed outright
-//! or asked to stop; health counts a build under the lock as the build of
-//! the worktree it is for, and finds the holder by the lock file's open
-//! descriptor once `builds lock` itself is gone; and health counts a `builds
-//! cargo` run whose cargo runs on another host as a build of the worktree it
-//! starts in.
+//! `builds lock` on a scratch repo and build volume, with `sleep` standing in
+//! for a build: a waiting command does not start while any process of the
+//! holder's build lives, whether the holder is killed outright or asked to
+//! stop.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 mod common;
-mod fake_launchctl;
-use fake_launchctl::FakeLaunchctl;
 mod spawned;
 use spawned::{Spawned, wait_for_free_lanes};
 
 mod test_dir;
 use test_dir::test_dir;
 
-const BUILDS: &str = env!("CARGO_BIN_EXE_builds");
 const PATIENCE: Duration = Duration::from_secs(30);
 
 /// A repo `demo` with origin/main, its app checkout mac-1, and side-2,
@@ -30,9 +23,6 @@ struct Demo {
     dir: PathBuf,
     side: PathBuf,
     app: PathBuf,
-    work: String,
-    /// The launchctl of the demo's stand-in system.
-    launchctl: FakeLaunchctl,
     started: Vec<Spawned>,
 }
 
@@ -112,19 +102,15 @@ impl Demo {
         std::fs::write(side.join("file"), "change\n").unwrap();
         git(&side, &["add", "file"], None);
         git(&side, &["commit", "-q", "-m", "Work"], Some(&old));
-        let work = git(&side, &["rev-parse", "HEAD"], None);
         for (name, top) in [("main", &main), ("mac-1", &app), ("side-2", &side)] {
             let root = dir.join("volume/demo").join(name);
             std::fs::create_dir_all(&root).unwrap();
             std::fs::write(root.join(".checkout"), format!("{}\n", top.display())).unwrap();
         }
-        let launchctl = FakeLaunchctl::new(&common::system(&dir));
         let demo = Demo {
-            launchctl,
             dir,
             side,
             app,
-            work,
             started: Vec::new(),
         };
         let app = demo.app.to_str().unwrap().to_string();
@@ -163,55 +149,11 @@ impl Demo {
     }
 
     /// Returns a `builds` command that uses the demo's volume, lists and
-    /// hosts, and its stand-in system: the fake ssh that `host_m1` writes, so
-    /// it never reaches a real host, and the fake launchctl, which the
-    /// commands that ssh runs inherit.
+    /// hosts, and its stand-in system.
     fn builds(&self) -> Command {
         let mut command = common::builds(&self.dir);
         command.env("BUILDS_LISTS", self.dir.join("lists"));
         command
-    }
-
-    /// Records host m1, whose home is <dir>/m1 with a clone of demo and
-    /// <builds> as its `builds`, behind a fake ssh that runs each command on
-    /// this Mac in that home. The ssh stays the command's parent, as a real
-    /// one does, so its arguments still name the host. BUILDS_VOLUME names no
-    /// folder, so the host's builds root is in its own home, not on this Mac's
-    /// build volume.
-    fn host_m1(&self, builds: &str) {
-        let home = self.dir.join("m1");
-        let origin = self.dir.join("origin.git");
-        std::fs::create_dir_all(home.join("dev")).unwrap();
-        git(
-            &self.dir,
-            &[
-                "clone",
-                "-q",
-                origin.to_str().unwrap(),
-                home.join("dev/demo").to_str().unwrap(),
-            ],
-            None,
-        );
-        script(&home.join(".local/bin/builds"), builds);
-        // A host takes a `cargo test` only with the node builds installs.
-        script(&home.join(".cargo/bin/node"), "#!/bin/sh\necho v22.17.0\n");
-        script(
-            &common::system(&self.dir).join("ssh"),
-            &format!(
-                r#"#!/bin/sh
-while [ $# -gt 0 ]; do
-  case "$1" in
-    -o) shift 2;;
-    *) break;;
-  esac
-done
-shift
-cd '{home}' && HOME='{home}' BUILDS_VOLUME='{home}/no-volume' sh -c "$*"
-"#,
-                home = home.display()
-            ),
-        );
-        std::fs::write(self.dir.join("hosts"), "m1 user@m1 10\n").unwrap();
     }
 
     fn run(&self, args: &[&str]) -> std::process::Output {
@@ -257,42 +199,6 @@ cd '{home}' && HOME='{home}' BUILDS_VOLUME='{home}/no-volume' sh -c "$*"
                 .stderr(Stdio::null()),
         )
     }
-
-    /// `builds health --json`, which exits 1 when it finds something to act
-    /// on: its JSON.
-    fn health(&self) -> serde_json::Value {
-        let output = self.run(&["health", "--json"]);
-        serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
-            panic!(
-                "health said {}: {error}\n{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            )
-        })
-    }
-
-    fn side_2(&self, health: &serde_json::Value) -> serde_json::Value {
-        health["worktrees"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|worktree| worktree["checkout"] == "demo/side-2")
-            .unwrap_or_else(|| panic!("no side-2 in {health}"))
-            .clone()
-    }
-
-    fn idle(&self, health: &serde_json::Value) -> bool {
-        health["findings"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|finding| {
-                finding["text"]
-                    .as_str()
-                    .unwrap()
-                    .starts_with("worktree demo/side-2 ")
-            })
-    }
 }
 
 impl Drop for Demo {
@@ -301,14 +207,6 @@ impl Drop for Demo {
         wait_for_free_lanes(&self.dir.join("volume/demo"));
         let _ = std::fs::remove_dir_all(&self.dir);
     }
-}
-
-/// Writes the program <text> at <path>.
-fn script(path: &Path, text: &str) {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 fn until(what: &str, mut done: impl FnMut() -> bool) {
@@ -329,20 +227,6 @@ fn kill(pid: i32, signal: i32) {
 
 fn wait_for(child: &mut Child) -> std::process::ExitStatus {
     child.wait().unwrap()
-}
-
-/// The pid of the one child of <pid>.
-fn child_of(pid: i32) -> i32 {
-    let output = Command::new("pgrep")
-        .args(["-P", &pid.to_string()])
-        .output()
-        .unwrap();
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .next()
-        .unwrap_or_else(|| panic!("{pid} has no child"))
-        .parse()
-        .unwrap()
 }
 
 #[test]
@@ -382,8 +266,7 @@ fn a_killed_holders_build_keeps_the_lock_until_it_ends() {
 
 /// The holder asked to stop (SIGTERM). It passes the signal on to its build's
 /// whole process group, the background sleep included, and the waiter starts
-/// once all of it has exited, well before the sleep would have ended. Health
-/// names the `builds lock` with the file open as the holder.
+/// once all of it has exited, well before the sleep would have ended.
 #[test]
 fn a_stopped_holder_stops_its_whole_build_before_the_waiter_starts() {
     let mut demo = Demo::new("term");
@@ -395,12 +278,6 @@ fn a_stopped_holder_stops_its_whole_build_before_the_waiter_starts() {
     );
     until("the build to start", || dir.join("started").exists());
     let mut waiter = demo.waiter(&dir.join("build.stopped"), &dir.join("waiter"));
-    let health = demo.health();
-    assert_eq!(
-        health["locks"][0]["holder"]["pid"].as_i64(),
-        Some(holder as i64),
-        "health named another process as the lock's holder: {health}"
-    );
     let begun = Instant::now();
     kill(holder, libc::SIGTERM);
     let index = demo
@@ -422,159 +299,5 @@ fn a_stopped_holder_stops_its_whole_build_before_the_waiter_starts() {
     assert!(
         begun.elapsed() < Duration::from_secs(30),
         "the build's background sleep was not stopped"
-    );
-}
-
-/// A setup replaces the host's builds and loads a launchd job under the label
-/// of the person's sccache server. On the demo's host, health does neither:
-/// it only reads the jobs, through the fake launchctl.
-#[test]
-fn health_reads_a_tests_host_without_setting_it_up_or_changing_a_launchd_job() {
-    let demo = Demo::new("jobs");
-    let stand_in = "#!/bin/sh\nexit 1\n";
-    demo.host_m1(stand_in);
-    demo.health();
-    assert_eq!(
-        std::fs::read(demo.dir.join("m1/.local/bin/builds")).unwrap(),
-        stand_in.as_bytes(),
-        "health set up host m1, replacing its builds"
-    );
-    let ran = demo.launchctl.ran();
-    assert!(!ran.is_empty(), "health read no job through the fake");
-    assert!(
-        ran.iter().all(|command| command.starts_with("print ")),
-        "{ran:?}"
-    );
-}
-
-/// side-2, claimed and quiet for three hours with no build of its own, is
-/// idle.
-#[test]
-fn a_side_worktree_quiet_for_hours_with_no_build_is_idle() {
-    let demo = Demo::new("idle");
-    assert!(
-        demo.idle(&demo.health()),
-        "health did not call the quiet side-2 idle"
-    );
-}
-
-/// A `builds lock` run from side-2 builds for it: side-2 is not idle.
-#[test]
-fn a_lock_run_from_a_side_worktree_builds_for_it() {
-    let mut demo = Demo::new("from");
-    let dir = demo.dir.clone();
-    let side = demo.side.clone();
-    let holder = demo.lock(
-        &side,
-        r#"touch "$1"; exec sleep 30"#,
-        &[path(&dir.join("started"))],
-    );
-    until("the build to start", || dir.join("started").exists());
-    let health = demo.health();
-    assert_eq!(
-        demo.side_2(&health)["app_build"].as_i64(),
-        Some(holder as i64),
-        "health did not link the lock run from side-2 to it: {health}"
-    );
-    assert!(
-        !demo.idle(&health),
-        "health called side-2 idle while its build held the app lock"
-    );
-}
-
-/// A `builds lock` run from elsewhere that moves the app checkout to side-2's
-/// commit, then killed outright: its build still holds the lock, and health
-/// finds that build by the open lock file and links it to side-2 through the
-/// commit.
-#[test]
-fn a_killed_holders_build_is_found_by_the_open_lock_file_and_linked_by_commit() {
-    let mut demo = Demo::new("found");
-    let dir = demo.dir.clone();
-    let app = demo.app.clone();
-    let holder = demo.lock(
-        &dir,
-        r#"cd "$1" && git checkout -q --detach "$2" && touch "$3" && sleep 30"#,
-        &[path(&app), demo.work.clone(), path(&dir.join("started"))],
-    );
-    until("the build to start", || dir.join("started").exists());
-    let build = child_of(holder);
-    kill(holder, libc::SIGKILL);
-    let index = demo
-        .started
-        .iter()
-        .position(|child| child.id() as i32 == holder)
-        .unwrap();
-    let _ = wait_for(&mut demo.started[index]);
-    let health = demo.health();
-    assert_eq!(
-        health["locks"][0]["holder"]["pid"].as_i64(),
-        Some(build as i64),
-        "health did not find the killed holder's build by the open lock file: {health}"
-    );
-    assert_eq!(
-        demo.side_2(&health)["app_build"].as_i64(),
-        Some(build as i64),
-        "health did not link the app checkout's build at side-2's commit to side-2"
-    );
-    assert!(
-        !demo.idle(&health),
-        "health called side-2 idle while a build at its commit held the app lock"
-    );
-    kill(-build, libc::SIGTERM);
-}
-
-/// A `builds cargo test` run from side-2 whose cargo runs on host m1 builds
-/// for side-2, though no build process of it runs on this Mac: side-2 is
-/// not idle, and health names the run's host.
-#[test]
-fn a_cargo_run_on_another_host_builds_for_the_worktree_it_was_run_from() {
-    let mut demo = Demo::new("remote");
-    // The fake cargo on m1 says it started through this FIFO, which a thread
-    // here reads. The job's claim runs `builds setup` there first.
-    let started = demo.dir.join("started");
-    let made = Command::new("mkfifo").arg(&started).status().unwrap();
-    assert!(made.success(), "mkfifo");
-    demo.host_m1(&format!(
-        "#!/bin/sh\n[ \"$1\" != __hold-awake ] || exec '{BUILDS}' \"$@\"\n[ \"$1\" != __hold-guard ] || {{ echo held; cat > /dev/null; exit 0; }}\n[ \"$1 $2\" != 'host memory-here' ] || {{ printf 'memory_total=16000000000\\nmemory_reserve=0\\ngradle_running=0\\ndevice_memory=\\n'; exit 0; }}\n[ \"$1\" = setup ] && exit 0\n[ \"$1\" = cargo ] || exit 1\necho started > '{}'\nexec sleep 30\n",
-        started.display()
-    ));
-    let (said, heard) = std::sync::mpsc::channel();
-    let fifo = started.clone();
-    std::thread::spawn(move || {
-        let _ = said.send(std::fs::read_to_string(fifo));
-    });
-    let run = Spawned::start(
-        demo.builds()
-            .current_dir(&demo.side)
-            .args(["cargo", "--cores", "1", "test"])
-            .env("BUILDS_CARGO_HOST", "m1")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null()),
-    );
-    let pid = run.id() as i64;
-    demo.started.push(run);
-    // PATIENCE only bounds a run that never starts; the FIFO says when it does.
-    match heard.recv_timeout(PATIENCE) {
-        Ok(Ok(text)) => assert_eq!(text, "started\n"),
-        Ok(Err(error)) => panic!("reading the FIFO: {error}"),
-        Err(_) => panic!("cargo never started on m1"),
-    }
-    let health = demo.health();
-    let side = demo.side_2(&health);
-    let runs: Vec<(i64, &str)> = side["remote_runs"]
-        .as_array()
-        .unwrap_or_else(|| panic!("no remote runs in {side}"))
-        .iter()
-        .map(|run| (run["pid"].as_i64().unwrap(), run["host"].as_str().unwrap()))
-        .collect();
-    assert_eq!(
-        runs,
-        [(pid, "m1")],
-        "health did not find the run on m1: {side}"
-    );
-    assert!(
-        !demo.idle(&health),
-        "health called side-2 idle while its cargo ran on m1"
     );
 }

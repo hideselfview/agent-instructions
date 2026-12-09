@@ -1,6 +1,6 @@
-//! How long each step of `builds health` takes, so that a slow run says which
-//! step made it slow. `builds health` prints one line, and so does each part that times itself, when a run takes
-//! `SLOW` or longer.
+//! How long each step of `builds fix` takes, so that a slow run says which
+//! step made it slow. `builds fix` writes one line, and so does each part that
+//! times itself, when a run takes `SLOW` or longer.
 
 use std::time::Duration;
 
@@ -62,7 +62,7 @@ mod tests {
 
     #[test]
     fn a_slow_run_lists_its_steps_longest_first_and_a_fast_one_says_nothing() {
-        let mut timing = Timing::start("health");
+        let mut timing = Timing::start("fix");
         timing.steps = vec![
             ("claims", Duration::from_secs(2)),
             ("ssh", Duration::from_secs(40)),
@@ -70,7 +70,7 @@ mod tests {
         ];
         assert_eq!(
             timing.slow_line().unwrap(),
-            "health took 42s: ssh 40s, claims 2s"
+            "fix took 42s: ssh 40s, claims 2s"
         );
         timing.steps = vec![("ssh", Duration::from_secs(5))];
         assert_eq!(timing.slow_line(), None);

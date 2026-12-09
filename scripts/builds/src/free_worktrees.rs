@@ -1,5 +1,5 @@
 //! Free side worktrees: ones nobody holds and no work is left in. `builds new`
-//! hands one out before adding another, and `builds health` and `builds prune`
+//! hands one out before adding another, and `builds fix` and `builds prune`
 //! retire them, so they don't pile up. A new worktree costs seconds, because
 //! `builds new` fills its host `target` with a clone of a warm checkout's
 //! (warm.rs), so a free worktree keeps nothing worth a wait.

@@ -6,19 +6,16 @@
 //!
 //! Each setting is a fact about one host, this Mac included: `builds host
 //! setup` checks it and turns it on through sudo when a person is at the
-//! terminal; `builds health` reads it with what the host
-//! has installed (host_installed.rs) and lists each host that lacks one; and
+//! terminal; `builds fix` reads it (host_installed.rs) and puts a question on the stack for
+//! each host that lacks one; and
 //! an app build whose step timed out turning on automation mode records the
 //! host as refusing mac and ios app builds (host.rs), which setup removes once the
 //! settings are in place.
 
 use crate::fail;
 use crate::fail::Result;
-use crate::health::Advice;
-use crate::host::{self, Host, Refusal, Refused, Ssh};
-use crate::host_installed::HostInstalled;
+use crate::host::{self, Host, Refused, Ssh};
 use crate::places::Places;
-use crate::text::local_minute;
 
 /// What XCTest prints, within a line, when it could not turn on automation
 /// mode for a UI test because the host asked for a password.
@@ -217,91 +214,6 @@ fn set_up_with(
         name,
     )?;
     Ok(said)
-}
-
-/// The "needs action" lines about UI tests: one for each host, this Mac
-/// included, that lacks a setting that UI tests need (as <reads> say) or that
-/// builds recorded as timing out turning on automation mode (<refusals>,
-/// which may hold other kinds). Each names the commands to run on the host
-/// when <reads> know them, and `builds host setup`, which runs them through
-/// sudo and lets mac and ios app builds use the host again.
-pub fn findings(refusals: &[Refusal], reads: &[HostInstalled]) -> Vec<Advice> {
-    let mut names: Vec<&str> = refusals
-        .iter()
-        .filter(|refusal| {
-            refusal.refused == Refused::AppBuilds(crate::host::AppFault::UiAutomation)
-        })
-        .map(|refusal| refusal.host.as_str())
-        .chain(reads.iter().filter_map(|read| {
-            let settings = &read.read.as_ref().ok()?.mac.as_ref()?.ui_tests;
-            (!settings.missing.is_empty()).then_some(read.host.as_str())
-        }))
-        .collect();
-    names.sort();
-    names.dedup();
-    names
-        .into_iter()
-        .map(|name| {
-            let refusal = refusals.iter().find(|refusal| {
-                refusal.refused == Refused::AppBuilds(crate::host::AppFault::UiAutomation)
-                    && refusal.host == name
-            });
-            let settings = reads
-                .iter()
-                .find(|read| read.host == name)
-                .and_then(|read| read.read.as_ref().ok()?.mac.as_ref())
-                .map(|mac| &mac.ui_tests);
-            finding(name, refusal, settings)
-        })
-        .collect()
-}
-
-/// The line for host <name>, with its record of timing out when it has one
-/// and its settings when builds could read them.
-pub fn finding(name: &str, refusal: Option<&Refusal>, settings: Option<&UiTestSettings>) -> Advice {
-    let place = host::place(name);
-    let setup = format!("builds host setup {name}");
-    let lacking = settings.filter(|settings| !settings.missing.is_empty());
-    let Some(refusal) = refusal else {
-        let settings =
-            lacking.expect("findings lists a host with no record only when a setting there is off");
-        return Advice::run(
-            format!(
-                "{place} lacks {}, so XCTest asks for a password on its screen or times out turning on automation mode, and its UI tests run nothing. Run {} on {place}, or, to run them there through sudo, run this from a terminal:",
-                settings.whats(),
-                host::shown_commands(&settings.commands())
-            ),
-            setup,
-        );
-    };
-    let next = match (lacking, settings) {
-        (Some(settings), _) => format!(
-            "{} lacks {}. To run {} there through sudo and then let mac and ios app builds use {place} again, run this from a terminal:",
-            capitalized(&place),
-            settings.whats(),
-            host::shown_commands(&settings.commands())
-        ),
-        (None, Some(_)) => format!(
-            "{} has the settings that UI tests need now. Let mac and ios app builds use it again with",
-            capitalized(&place)
-        ),
-        (None, None) => format!(
-            "To check the settings that UI tests need on {place}, turn on the ones that are off through sudo and then let mac and ios app builds use {place} again, run this from a terminal:"
-        ),
-    };
-    crate::host_display::finding(
-        name,
-        &crate::host_display::Reason::MovesLane(
-            crate::host_display::MoveReason::UiAutomationTimesOut,
-        ),
-        &format!(
-            " (since {}; the step printed: {})",
-            local_minute(refusal.at),
-            refusal.said.trim_end_matches('.')
-        ),
-        &next,
-        Some(setup),
-    )
 }
 
 /// <text> with its first letter a capital, to start a sentence.

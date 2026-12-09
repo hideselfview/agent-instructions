@@ -47,7 +47,7 @@
 //! and sends the judge every matter it has not told that session of: when the
 //! session starts listening, and after each settle, dispute or answer,
 //! whichever put the matter there. A matter whose builds process still runs
-//! is left to that process, which tells the judge itself; `builds health`
+//! is left to that process, which tells the judge itself; `builds fix`
 //! sends the others again.
 
 use std::path::{Path, PathBuf};

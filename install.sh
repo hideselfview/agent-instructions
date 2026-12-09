@@ -13,7 +13,7 @@ set -euo pipefail
 repo="$(git -C "$(dirname "${BASH_SOURCE[0]}")" worktree list --porcelain | sed -n '1s/^worktree //p')"
 
 # How this install ends goes into the repo's git folder, where `builds land`
-# and `builds health` read it: `ok <commit>`, or `failed <commit> <step>` for
+# and `builds fix` read it: `ok <commit>`, or `failed <commit> <step>` for
 # the step that was running when the script stopped. The post-merge hook runs
 # this script, and git does not report a hook's failure, so without the record
 # nothing says that the builds on PATH is older than main. The record is

@@ -179,17 +179,6 @@ pub fn branch_ends(db: &Connection) -> Result<Vec<BranchEnd>> {
     rows.map(|row| row.sql()).collect()
 }
 
-/// How many landing runs that started at or after <since> did not land.
-pub fn failed_since(db: &Connection, since: i64) -> Result<usize> {
-    db.query_row(
-        "SELECT COUNT(*) FROM land_run WHERE started_at >= ?1 AND landed = 0",
-        [since],
-        |row| row.get::<_, i64>(0),
-    )
-    .sql()
-    .map(|count| count as usize)
-}
-
 #[cfg(test)]
 #[path = "land_run_tests.rs"]
 mod tests;

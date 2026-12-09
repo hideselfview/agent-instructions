@@ -12,16 +12,14 @@
 //! - A job's command on a host (host_scan.rs) whose `builds` process on this
 //!   Mac is gone, judged as job_claim.rs judges a claim.
 //!
-//! `builds health` stops each one whose only work is what it prints (a cargo
+//! `builds fix` stops each one whose only work is what it prints (a cargo
 //! run, a hook run whose commit is gone, a compile, a test, a job), with what
-//! runs under it, in its fix pass (health_fix.rs), and lists the rest under
-//! "needs action": a `builds` command such as a landing or an install still
-//! does its work when no one reads it.
+//! runs under it (fixes.rs), and leaves the rest: a `builds` command such as a
+//! landing or an install still does its work when no one reads it.
 
 use std::collections::BTreeSet;
 
 use crate::command::Command;
-use crate::health::Advice;
 use crate::host::{Host, place};
 use crate::host_scan::Row;
 use crate::host_scan::{JobRun, Scan, arguments, program, tree, trees};
@@ -105,18 +103,6 @@ impl Orphan {
         Some(statements.join("\n"))
     }
 
-    /// The command that stops it, as the person runs it: over ssh on a host.
-    fn stop_command(&self) -> Option<String> {
-        let script = match &self.kind {
-            Kind::Job { .. } => format!("kill -TERM {}", self.targets()?.join(" ")),
-            Kind::Process { .. } => format!("kill -TERM {}", self.targets()?.join(" ")),
-        };
-        Some(crate::host::person_command(
-            self.host.target.as_deref(),
-            &script,
-        ))
-    }
-
     /// What it is, for a line: `host m1 pid 12 (cargo test), 3h05m old`.
     pub fn what(&self) -> String {
         let place = place(&self.host.name);
@@ -139,22 +125,6 @@ impl Orphan {
                 job.label(),
                 job.leader,
             ),
-        }
-    }
-
-    /// The line under "needs action".
-    pub fn finding(&self) -> Advice {
-        let what = self.what();
-        match self.stop_command() {
-            Some(command) => Advice::run(
-                format!(
-                    "orphan: {what}: its caller is gone, so nothing reads what it prints; stop it with"
-                ),
-                command,
-            ),
-            None => Advice::said(format!(
-                "orphan: {what}: its caller is gone; it does its work to its end, and nothing reads what it prints"
-            )),
         }
     }
 }
@@ -288,13 +258,12 @@ impl crate::command::Command {
             | Queue
             | Takeover
             | AppClone
-            | SccacheTmpdir
             | Toolchain
             | Prune
             | Cleanup
             | Du
             | Status
-            | Health
+            | Fix
             | InstallHook
             | Waits
             | Land

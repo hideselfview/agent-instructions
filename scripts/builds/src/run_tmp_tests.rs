@@ -40,7 +40,7 @@ fn a_command_that_starts_no_build_work_gets_no_folder() {
     let scratch = Scratch::new("run-tmp-none");
     let places = scratch.places();
     for command in [
-        Command::Health,
+        Command::Fix,
         Command::Item(crate::command::item::List),
         Command::Shots(crate::command::shots::Findings),
         Command::Shots(crate::command::shots::CheckProgram),
@@ -48,47 +48,6 @@ fn a_command_that_starts_no_build_work_gets_no_folder() {
         assert!(enter(&places, command).unwrap().is_none(), "{command:?}");
     }
     assert!(!places.root.join(FOLDER).exists());
-}
-
-#[test]
-fn a_run_folder_can_have_a_symlink_and_a_path_through_its_parent() {
-    use std::os::unix::fs::symlink;
-
-    let scratch = Scratch::new("run-tmp-classify");
-    let root = scratch.places().root;
-    let parent = root.join(FOLDER);
-    let run = parent.join("1-2");
-    std::fs::create_dir_all(&run).unwrap();
-    let persistent = root.join(".sccache-tmp");
-    std::fs::create_dir(&persistent).unwrap();
-    let alias = root.join("alias");
-    symlink(&run, &alias).unwrap();
-    symlink(&persistent, run.join("outward")).unwrap();
-    let relay = root.join("relay");
-    symlink(run.join("outward"), &relay).unwrap();
-
-    assert_eq!(classify(&root, &alias).unwrap(), Folder::Run);
-    assert_eq!(classify(&root, &relay).unwrap(), Folder::Run);
-    assert_eq!(classify(&root, &relay.join("")).unwrap(), Folder::Run);
-    assert_eq!(
-        classify(&root, &alias.join("outward")).unwrap(),
-        Folder::Run
-    );
-    assert_eq!(
-        classify(&root, &persistent.join("../.tmp/1-2")).unwrap(),
-        Folder::Run
-    );
-    assert_eq!(
-        classify(&root, &parent.join("../.sccache-tmp")).unwrap(),
-        Folder::Directory
-    );
-    assert_eq!(classify(&root, &parent).unwrap(), Folder::Directory);
-    std::fs::write(run.join("file"), "").unwrap();
-    assert_eq!(
-        classify(&root, &run.join("file")).unwrap(),
-        Folder::NotDirectory
-    );
-    assert_eq!(classify(&root, &run.join("gone")).unwrap(), Folder::Missing);
 }
 
 #[test]

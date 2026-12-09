@@ -190,7 +190,6 @@ impl Scratch {
                 hard_floor_kib: 0,
                 unused_days: 3,
                 idle_claim_hours: 2,
-                still_minutes: 30,
             },
             // A builds whose `shots states` finds no component state a change
             // adds, and whose `shots draws` finds every board it is asked

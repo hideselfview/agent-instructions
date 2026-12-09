@@ -22,7 +22,7 @@
 //!     and settles, and counts as landed nowhere.
 //!
 //! A landing whose branch still holds commits to land, or that an item keeps,
-//! stays open. `builds health` runs `close` (health_fix.rs).
+//! stays open. `builds fix` runs `close` (fixes.rs).
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

@@ -6,21 +6,15 @@
 //!
 //! The probe reads the user's process count and the limit on every host,
 //! this Mac included (`PROBE_LINES`, which `host.rs`'s probe script runs).
-//! `builds health` lists under "needs action" each host
-//! whose count passes `WARN_SHARE` of the limit, with the parents that hold the
-//! most zombie children, which stuck.rs's `ps` listing shows. `stop` ends such
-//! a parent on this Mac when it is a test binary, under `builds health
-//! --stop-junk`.
+//! `stop` ends the parent that holds the most zombie children on this Mac when
+//! it is a test binary, under `builds fix --stop-junk`.
 
 use std::collections::HashMap;
 
 use crate::fail;
 use crate::fail::{Context, Fail, Result};
-use crate::health::Advice;
-use crate::host::{Host, Ssh, answer_value, place};
+use crate::host::{Ssh, answer_value};
 use crate::host_scan::Row;
-use crate::shells::{basename, shown};
-use crate::text::duration;
 
 /// A host above this share of its process limit needs action.
 pub const WARN_SHARE: f64 = 0.6;
@@ -112,77 +106,6 @@ fn zombie_parents(rows: &[Row]) -> Vec<ZombieParent> {
     parents.sort_by_key(|parent| (std::cmp::Reverse(parent.zombies), parent.pid));
     parents.truncate(PARENTS);
     parents
-}
-
-fn parent_text(parent: &ZombieParent) -> String {
-    format!(
-        "pid {} ({}, {} old) holds {} zombie children",
-        parent.pid,
-        shown(basename(
-            parent.command.split_whitespace().next().unwrap_or("")
-        )),
-        duration(parent.age_seconds),
-        parent.zombies
-    )
-}
-
-fn head_of(host: &Host, used: &ProcessUse) -> String {
-    format!(
-        "processes: {} runs {} of its {} processes per user ({:.0}%), and every fork fails at the limit",
-        place(&host.name),
-        used.count,
-        used.limit,
-        used.share() * 100.0
-    )
-}
-
-/// What to do when a host nears its process limit. The original scan names
-/// the parents that hold the most zombies.
-pub fn finding(
-    host: &Host,
-    used: ProcessUse,
-    rows: std::result::Result<&[Row], &str>,
-) -> Option<Advice> {
-    if !used.near_limit() {
-        return None;
-    }
-    let head = head_of(host, &used);
-    let rows = match rows {
-        Ok(rows) => rows,
-        Err(error) => {
-            return Some(Advice::said(format!(
-                "{head}; reading its processes failed, so the parents of zombies are unknown: {error}"
-            )));
-        }
-    };
-    let parents = zombie_parents(rows);
-    Some(match parents.first() {
-        None => Advice::said(format!(
-            "{head}; no process there holds zombie children, so read `ps` on it for what holds the rest"
-        )),
-        Some(top) => {
-            let list = parents
-                .iter()
-                .map(parent_text)
-                .collect::<Vec<_>>()
-                .join("; ");
-            if top.test_binary {
-                Advice::run(
-                    format!(
-                        "{head}; the top parents of zombies are {list}; stop the first, a test binary, with"
-                    ),
-                    crate::host::person_command(
-                        host.target.as_deref(),
-                        &format!("kill {}", top.pid),
-                    ),
-                )
-            } else {
-                Advice::said(format!(
-                    "{head}; the top parents of zombies are {list}; the first is not a test binary, so look at what it is before stopping it"
-                ))
-            }
-        }
-    })
 }
 
 /// Stops each test-binary parent of zombies of <uid> on this Mac when this

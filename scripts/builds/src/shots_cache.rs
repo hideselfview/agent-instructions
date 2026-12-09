@@ -55,8 +55,7 @@
 //! The prune never deletes a run that a branch waiting to land names, as the
 //! run that covers one of the branch's app builds or as the run that build
 //! compared with (shots_in_use.rs), however long ago the run was used. When
-//! those runs alone pass `CAP_KIB`, the prune keeps them all and `builds
-//! health` names no branch.
+//! those runs alone pass `CAP_KIB`, the prune keeps them all.
 //!
 //! The folder `shots` is a capped store (capped_store.rs): its lock on
 //! `shots/.writing` is held by each run that caches its output, and by

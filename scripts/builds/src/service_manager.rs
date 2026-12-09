@@ -201,37 +201,6 @@ impl Manager {
     pub fn keeps_program_requirement(self) -> bool {
         self.os == Os::Mac
     }
-
-    /// A shell script, for a host of this manager's OS, that prints `job=none`
-    /// when the manager has not loaded the server's job, else `job=loaded`
-    /// and then what the manager says about it, which `parse_job` reads.
-    pub fn job_script(self) -> String {
-        match self.os {
-            Os::Mac => format!(
-                r#"if job=$(launchctl print "gui/$(id -u)/{LABEL}" 2>/dev/null); then echo job=loaded; printf '%s\n' "$job"; else echo job=none; fi"#
-            ),
-            Os::Linux => format!(
-                r#"if job=$(systemctl --user show {unit} {properties} 2>&1); then case "$job" in *LoadState=not-found*) echo job=none;; *) echo job=loaded; printf '%s\n' "$job";; esac; else echo job=unread; printf '%s\n' "$job" | tr '\n' ' '; echo; fi"#,
-                unit = self.unit_name(),
-                properties = SYSTEMD_PROPERTIES
-                    .iter()
-                    .map(|name| format!("-p {name}"))
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            ),
-        }
-    }
-
-    /// Reads what `job_script` printed after `job=loaded`.
-    pub fn parse_job(self, text: &str) -> Result<Job> {
-        match self.os {
-            Os::Mac => crate::sccache::parse_job(text),
-            Os::Linux => match parse_systemd_job(text)? {
-                Some(job) => Ok(job),
-                None => fail!("systemd has not loaded {}: {text:?}", self.unit_name()),
-            },
-        }
-    }
 }
 
 /// The properties of the server's unit that builds reads from `systemctl

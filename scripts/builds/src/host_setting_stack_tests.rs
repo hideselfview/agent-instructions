@@ -10,16 +10,12 @@ fn read(host: &str, missing: Vec<Setting>) -> HostInstalled {
     HostInstalled {
         host: host.to_string(),
         read: Ok(Installed {
-            builds: None,
             mac: Some(MacInstalled {
                 ui_tests: UiTestSettings {
                     user: "dev".to_string(),
                     missing,
                 },
             }),
-            sccache_cap: true,
-            unstartable_services: Vec::new(),
-            sccache: None,
         }),
     }
 }

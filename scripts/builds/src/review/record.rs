@@ -1242,51 +1242,6 @@ pub fn abandoned_why(db: &Connection, landing: i64) -> Result<Option<String>> {
     .map(Option::flatten)
 }
 
-/// A finding of a review run, with how the judge settled it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FindingRow {
-    /// How the judge settled it (`confirmed` or `dropped`) and when; None while
-    /// it waits.
-    pub settled: Option<(String, i64)>,
-}
-
-/// The findings raised or settled at or after <since>, oldest run first, with
-/// how each was settled.
-pub fn findings_since(db: &Connection, since: i64) -> Result<Vec<FindingRow>> {
-    let mut statement = db
-        .prepare(
-            "SELECT f.settled, f.settled_at FROM review_finding f \
-             JOIN review_call c ON c.id = f.call_id JOIN review_run r ON r.id = c.run_id \
-             WHERE r.at >= ?1 OR f.settled_at >= ?1 ORDER BY r.at, f.id",
-        )
-        .sql()?;
-    let rows = statement
-        .query_map([since], |row| {
-            let (how, at): (Option<String>, Option<i64>) = (row.get(0)?, row.get(1)?);
-            Ok(FindingRow {
-                settled: how.zip(at),
-            })
-        })
-        .sql()?;
-    rows.map(|row| row.sql()).collect()
-}
-
-/// For each landing that landed at or after <since>: when, and how many
-/// review runs it took.
-pub fn rounds_per_landing(db: &Connection, since: i64) -> Result<Vec<(i64, i64)>> {
-    let mut statement = db
-        .prepare(
-            "SELECT l.landed_at, (SELECT COUNT(*) FROM review_run r \
-                                  WHERE r.landing_id = l.id AND r.kind = 'review') \
-             FROM review_landing l WHERE l.landed_at >= ?1 ORDER BY l.landed_at",
-        )
-        .sql()?;
-    let rows = statement
-        .query_map([since], |row| Ok((row.get(0)?, row.get(1)?)))
-        .sql()?;
-    rows.map(|row| row.sql()).collect()
-}
-
 /// Records <at> as when the run that raised finding <finding> was made.
 #[cfg(test)]
 pub(super) fn set_run_at_for_finding(db: &Connection, finding: i64, at: i64) -> Result<()> {

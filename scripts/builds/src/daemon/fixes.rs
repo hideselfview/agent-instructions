@@ -1,18 +1,16 @@
-//! The daemon's health runs for the coordinators: every 5 minutes it runs
-//! `builds health --to-coordinators` (health.rs), which sends each project's
-//! coordinator the new lines of its report (coordinator.rs), and records when
-//! it sent some (`health_new::write_sent_at`). A daemon that
-//! restarts waits until 5 minutes after the last such record.
-//! health judges how long work has waited, so the time between reports is
-//! what the schedule sets, and no event stands for it.
+//! The daemon's fix runs: every 5 minutes it runs `builds fix` (fix.rs), which
+//! records when it ran to its end (`fix_ran::write`). A daemon that restarts
+//! waits until 5 minutes after the last such record. The fixes judge how long
+//! work has stood still, so the time between runs is what the schedule sets,
+//! and no event stands for it.
 //!
 //! Each run is a child process of this builds program, with its own clock and
 //! its own reading of the stores, as a run the person starts in a terminal:
 //! the child gets none of the variables that name an agent's session, which
 //! the daemon has when an agent's command started it. The child writes its
 //! output to the daemon's log. A run that is still going when the next one is
-//! due is stopped. The dashboard shows why the last run failed, since then a
-//! coordinator may have missed its report (`Model::record_coordinator_reports`).
+//! due is stopped. The dashboard shows why the last run failed, since then
+//! a fix may not have run (`Model::record_fix_run`).
 
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
@@ -25,16 +23,15 @@ use crate::fail;
 use crate::fail::{Context, Result};
 use crate::output::note;
 
-/// How often the daemon runs health for the coordinators.
+/// How often the daemon runs `builds fix`.
 pub const EVERY: Duration = Duration::from_secs(5 * 60);
 
 /// How long the daemon waits before its first run: until `EVERY` after the
-/// last report that went out (<sent_at>), so that a daemon that restarts
-/// sends no report out of turn. None when no report went out: the run is at
-/// once. <now> and <sent_at> are seconds since 1970.
-fn first_wait(sent_at: Option<i64>, now: i64) -> Duration {
-    sent_at.map_or(Duration::ZERO, |sent| {
-        let due = sent.saturating_add(EVERY.as_secs() as i64);
+/// last run that ended (<ran_at>), so that a daemon that restarts runs no
+/// fix out of turn. None when no run ended: the run is at once. <now> and <ran_at> are seconds since 1970.
+fn first_wait(ran_at: Option<i64>, now: i64) -> Duration {
+    ran_at.map_or(Duration::ZERO, |ran| {
+        let due = ran.saturating_add(EVERY.as_secs() as i64);
         Duration::from_secs(due.saturating_sub(now).clamp(0, EVERY.as_secs() as i64) as u64)
     })
 }
@@ -52,7 +49,7 @@ const SESSION_VARIABLES: [&str; 6] = [
 /// The command of one run of <program>.
 fn command(program: &std::path::Path) -> Result<Command> {
     let mut command = Command::new(program);
-    command.args(["health", "--to-coordinators"]);
+    command.arg("fix");
     for variable in SESSION_VARIABLES {
         command.env_remove(variable);
     }
@@ -68,28 +65,26 @@ fn command(program: &std::path::Path) -> Result<Command> {
 fn finish(mut child: Child, limit: Duration) -> Result<()> {
     match child
         .wait_timeout(limit)
-        .context(|| "waiting for the health run".to_string())?
+        .context(|| "waiting for the fix run".to_string())?
     {
         Some(status) if status.success() => Ok(()),
-        Some(status) => fail!(
-            "`builds health --to-coordinators` ended with {status}; the daemon's log has its output"
-        ),
+        Some(status) => fail!("`builds fix` ended with {status}; the daemon's log has its output"),
         None => {
             child
                 .kill()
-                .context(|| "stopping the health run".to_string())?;
+                .context(|| "stopping the fix run".to_string())?;
             child
                 .wait()
-                .context(|| "waiting for the stopped health run".to_string())?;
+                .context(|| "waiting for the stopped fix run".to_string())?;
             fail!(
-                "builds stopped `builds health --to-coordinators`, which ran past {} minutes",
+                "builds stopped `builds fix`, which ran past {} minutes",
                 limit.as_secs() / 60
             )
         }
     }
 }
 
-/// Runs `builds health --to-coordinators` with <program> once.
+/// Runs `builds fix` with <program> once.
 fn run_once(program: &std::path::Path) -> Result<()> {
     let child = command(program)?
         .spawn()
@@ -97,9 +92,9 @@ fn run_once(program: &std::path::Path) -> Result<()> {
     finish(child, EVERY)
 }
 
-/// Starts the thread that runs `builds health --to-coordinators` with
-/// <program> every `EVERY`, the first run `EVERY` after the last report that
-/// went out (<home>'s record, which survives a restart of the daemon; <now>
+/// Starts the thread that runs `builds fix` with
+/// <program> every `EVERY`, the first run `EVERY` after the last run that
+/// ended (<home>'s record, which survives a restart of the daemon; <now>
 /// is the time now, seconds since 1970), and records in <model> how each run ended.
 pub fn start(
     program: std::path::PathBuf,
@@ -107,23 +102,23 @@ pub fn start(
     now: i64,
     model: Arc<Model>,
 ) -> Result<()> {
-    let sent_at = crate::health_new::read_sent_at(&home)?;
-    let wait = first_wait(sent_at, now);
+    let ran_at = crate::fix_ran::read(&home)?;
+    let wait = first_wait(ran_at, now);
     std::thread::Builder::new()
-        .name("builds-coordinators".into())
+        .name("builds-fixes".into())
         .spawn(move || {
             std::thread::sleep(wait);
             loop {
                 let started = Instant::now();
                 let failure = run_once(&program).err().map(|error| {
                     let text = format!(
-                        "The health run for the coordinators failed, so a coordinator may have missed its report: {}",
+                        "The fix run failed, so some fixes may not have run: {}",
                         error.text()
                     );
                     note(&text);
                     text
                 });
-                model.record_coordinator_reports(failure);
+                model.record_fix_run(failure);
                 std::thread::sleep(EVERY.saturating_sub(started.elapsed()));
             }
         })
@@ -132,5 +127,5 @@ pub fn start(
 }
 
 #[cfg(test)]
-#[path = "coordinators_tests.rs"]
+#[path = "fixes_tests.rs"]
 mod tests;

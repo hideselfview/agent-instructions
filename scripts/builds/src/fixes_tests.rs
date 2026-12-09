@@ -53,9 +53,7 @@ fn a_host_under_the_floor_gets_a_prune_started_and_is_not_probed_again() {
     assert_eq!(*pruned.borrow(), ["started"]);
     assert_eq!(
         lines,
-        [
-            "asked for a cleanup for host m1, which has 29.7G free, under the floor of 30.0G: a later health run says what it did"
-        ]
+        ["asked for a cleanup for host m1, which has 29.7G free, under the floor of 30.0G"]
     );
     assert_eq!(
         probes[0].as_ref().unwrap().free_kib,
@@ -174,11 +172,7 @@ fn stops_the_orphans_health_stops_and_lists_the_rest() {
             _ => Ok(String::new()),
         }
     };
-    let OrphanStops {
-        lines,
-        remaining,
-        stopped,
-    } = stop_orphans(
+    let lines = stop_orphans(
         vec![
             orphan(0, true),
             orphan(1, false),
@@ -198,16 +192,6 @@ fn stops_the_orphans_health_stops_and_lists_the_rest() {
             "stopping this Mac pid 304 (cargo check), 40m old failed: ssh to the host failed",
         ]
     );
-    assert_eq!(
-        remaining,
-        [
-            orphan(1, false),
-            orphan(2, true),
-            orphan(3, true),
-            orphan(4, true)
-        ]
-    );
-    assert_eq!(stopped, [orphan(0, true)]);
 }
 
 mod stalled_claims {
@@ -279,32 +263,17 @@ mod stalled_claims {
         scan: std::result::Result<crate::host_scan::Scan, String>,
     ) -> Vec<String> {
         let tool = &demo.tool;
-        let health = crate::health::health(tool).unwrap();
+        let mut health = crate::health::health(tool).unwrap();
         let scanned = crate::health::Scanned::judge(
             &tool.places,
             vec![(crate::host::Host::local(), scan)],
             &crate::job_claim::Holders::read().unwrap(),
             tool.now,
         );
-        let projects = Ok(vec![demo.store.clone()]);
-        let mut loaded = crate::lists::store::load_all(&tool.places);
-        let prepared = crate::health::Prepared::read(
-            tool,
-            &loaded,
-            &projects,
-            &crate::claude_sessions::running_now(&tool.places.claude_sessions()),
-        );
-        crate::health::finish_health(
-            tool,
-            &crate::testing::no_ssh(),
-            health,
-            &mut loaded,
-            &scanned,
-            &projects,
-            prepared,
-        )
-        .unwrap()
-        .1
+        let loaded = crate::lists::store::load_all(&tool.places);
+        let progress = crate::worktree_movement::Progress::read(&tool.places, &loaded);
+        crate::worktree_movement::append(&mut health, &progress, &scanned);
+        release_stalled_claims(tool, &crate::testing::no_ssh(), &health).unwrap()
     }
 
     fn fix(demo: &Demo) -> Vec<String> {
@@ -406,7 +375,6 @@ mod stalled_claims {
                 outcome: crate::run_end::RunEnd::Passed,
                 load: None,
                 steps: Vec::new(),
-                base: None,
             },
         )
         .unwrap();

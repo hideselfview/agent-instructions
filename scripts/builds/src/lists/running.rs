@@ -3,8 +3,7 @@
 //! the person. The agent is the claim of
 //! the item's worktree, never stored on the item, so the two can't disagree;
 //! `agent_of` reads the claim. builds refuses to release a worktree while an
-//! item runs in it (kept.rs). `findings` is what `builds health` says about
-//! the lists.
+//! item runs in it (kept.rs).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -17,10 +16,8 @@ use crate::claim::Claim;
 use crate::db::Sql;
 use crate::fail;
 use crate::fail::Result;
-use crate::health::Advice;
 use crate::lists::derive::wait_on_person;
 use crate::lists::item::{self, Item};
-use crate::lists::store::Loaded;
 use crate::lists::{Id, Lists, Stamp};
 
 /// An item an agent is working on, in one worktree of one repo (an item that
@@ -566,74 +563,6 @@ pub fn runs_in_any(lists: &[Lists], worktree: &str) -> bool {
     lists
         .iter()
         .any(|lists| !running_in(lists, worktree).is_empty())
-}
-
-/// What `builds health` says about the lists: each fault <integrity> holds,
-/// which SQLite's integrity checks found in a store's database
-/// (`store::Store::integrity`), a store that fails its check,
-/// and a running item whose worktree is gone or has no claim. `builds
-/// release` and a landing's release (kept.rs), `builds
-/// item drop` each refuse to remove a claim while another item runs in the
-/// worktree, so only a hand edit can leave a running item with no claim;
-/// `builds health` reports such an item and does not repair it. One line
-/// per fault.
-///
-/// <loaded> was read before the claims are, and a landing closes an item and
-/// then releases its worktree's claim, so a landing that ended in between
-/// leaves <loaded> with a running item and a worktree with no claim. Before
-/// it reports a fault, findings reads the project's lists again with
-/// <reread> and reports only an item that still runs there: a claim that is
-/// gone while the item still runs after the claim was read is a fault.
-pub fn findings(
-    integrity: Vec<String>,
-    loaded: &std::result::Result<Vec<Loaded>, String>,
-    reread: impl Fn(&str) -> Result<Lists>,
-) -> Result<Vec<Advice>> {
-    let loaded = match loaded {
-        Ok(loaded) => loaded,
-        Err(fault) => return Ok(vec![Advice::said(format!("lists: {fault}"))]),
-    };
-    let mut findings: Vec<Advice> = integrity.into_iter().map(Advice::said).collect();
-    for project in loaded {
-        let lists = match &project.lists {
-            Ok(lists) => lists,
-            Err(fault) => {
-                findings.push(Advice::said(format!(
-                    "lists: project {} fails its check: {fault}",
-                    project.project
-                )));
-                continue;
-            }
-        };
-        for item in &lists.items {
-            for running in &item.running {
-                let live = live_worktree(&running.worktree)?;
-                let fault = match agent_in(live.as_ref())? {
-                    Agent::WorktreeGone => "is not a live worktree",
-                    Agent::Unclaimed => "has no claim",
-                    Agent::Claimed(_) => continue,
-                };
-                let fresh = reread(&project.project)?;
-                let still_runs = running_in(&fresh, &running.worktree)
-                    .iter()
-                    .any(|now| now.id == item.id);
-                if !still_runs {
-                    continue;
-                }
-                findings.push(Advice::run(
-                    format!(
-                        "lists: item {} \"{}\" runs in {}, which {fault}; end it with",
-                        item.id.0, item.title, running.worktree
-                    ),
-                    format!(
-                        "builds item stop {} --why WHY --project {}",
-                        item.id.0, project.project
-                    ),
-                ));
-            }
-        }
-    }
-    Ok(findings)
 }
 
 /// The tables running.rs owns.

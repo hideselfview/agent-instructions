@@ -158,22 +158,6 @@ pub fn take_waiter(places: &Places) -> Result<std::fs::File> {
     Ok(file)
 }
 
-/// The process of the waiter that holds the waiter lock, None when no
-/// waiter holds it.
-pub fn waiter(places: &Places) -> Result<Option<i32>> {
-    let path = waiter_lock(places);
-    if !crate::flock::is_held(&path)? {
-        return Ok(None);
-    }
-    let Some(text) = read_text(&path)? else {
-        return Ok(None);
-    };
-    match text.parse() {
-        Ok(pid) => Ok(Some(pid)),
-        Err(_) => crate::fail!("{} holds {text:?}, not a process", path.display()),
-    }
-}
-
 /// Starts the waiter of <version>, the pending install, in a process group
 /// of its own with no input, writing to `log_file`. The waiter holds the
 /// version's folder for its life through <folder_hold>, the descriptor of a

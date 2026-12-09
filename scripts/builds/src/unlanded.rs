@@ -4,7 +4,7 @@
 //! worktree that holds such work which nothing else holds, and `builds new`
 //! hands out no such worktree (`in_worktree`, which kept.rs calls for all
 //! three; `retire` and `new` also refuse one whose HEAD has such work that
-//! something else holds, `Held::past_main`), so a session can't drop the work by releasing. `builds health`
+//! something else holds, `Held::past_main`), so a session can't drop the work by releasing. the dashboard
 //! lists each local branch that holds such work while no worktree checks it
 //! out and no open item names it (`loose_branches`, `unheld`). Work leaves a
 //! worktree only by landing, by an item that holds it (running held on the

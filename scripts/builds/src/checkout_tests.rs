@@ -22,7 +22,7 @@ fn roots_while_closed(tool: &crate::tool::Tool, path: &Path) -> String {
 }
 
 /// A claimed worktree whose git dir (which holds its claim) git cannot open is
-/// not a gone checkout: `tool.roots()`, which `builds health` and the volume
+/// not a gone checkout: `tool.roots()`, which `builds fix` and the volume
 /// floor read, fails and names the worktree. A gone root's build folders are
 /// what the floor deletes.
 #[test]

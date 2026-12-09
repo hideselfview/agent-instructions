@@ -42,7 +42,7 @@ use crate::fail::{Context, Fail, Result};
 use crate::host_memory::Memory;
 use crate::places::Places;
 use crate::system::{Program, System};
-use crate::text::{human, local_minute};
+use crate::text::human;
 use crate::tool::Tool;
 
 /// The name of this Mac among the hosts. No other host may take it.
@@ -415,16 +415,6 @@ pub fn answer_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
 /// <text> as one word for a POSIX shell.
 pub fn sh_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
-}
-
-/// The command a person runs to run <script> on the host whose ssh target
-/// is <target>: over ssh, with the script quoted, or as it is on this Mac
-/// (no target).
-pub fn person_command(target: Option<&str>, script: &str) -> String {
-    match target {
-        Some(target) => format!("ssh {target} {}", sh_quote(script)),
-        None => script.to_string(),
-    }
 }
 
 /// `host m1`, or `this Mac` for this Mac: how a line names host <name>.
@@ -950,48 +940,6 @@ fn refusals_of(places: &Places, refused: Refused, hosts: &[Host]) -> Result<Vec<
     }
     found.sort_by(|a, b| a.host.cmp(&b.host));
     Ok(found)
-}
-
-/// The line for <refusal> under "needs action". For a host whose UI tests
-/// timed out, this line says nothing about the host's settings, so `builds
-/// health` prints the line that `ui_test_settings::findings` writes with
-/// them instead.
-pub fn refusal_finding(refusal: &Refusal) -> crate::health::Advice {
-    let name = &refusal.host;
-    let at = local_minute(refusal.at);
-    let said = refusal.said.trim_end_matches('.');
-    match refusal.refused {
-        Refused::Jobs => crate::health::Advice::run(
-            format!(
-                "host {name} refuses jobs (since {at}), so builds runs its jobs on this Mac. {name} said: {said}. Fix what {name} said on {name}. builds uses {name} again once a probe finds it answering with git running. Each builds cargo that may leave this Mac probes it; to probe every host now, run"
-            ),
-            "builds host list".to_string(),
-        ),
-        Refused::AppBuilds(AppFault::Xcode) => {
-            let fix = match crate::xcode::fix_named_in(&refusal.said) {
-                Some(fix) => format!("Run sudo {fix} on {name}"),
-                None => format!("Fix what xcodebuild said on {name}"),
-            };
-            crate::host_display::finding(
-                name,
-                &crate::host_display::Reason::MovesLane(
-                    crate::host_display::MoveReason::XcodeCannotStart,
-                ),
-                &format!(" (since {at}; xcodebuild said: {said})"),
-                &format!("{fix}, then tell builds to use {name} again with"),
-                Some(format!("builds host clear-xcode {name}")),
-            )
-        }
-        Refused::AppBuilds(AppFault::UiAutomation) => {
-            crate::ui_test_settings::finding(name, Some(refusal), None)
-        }
-        Refused::AppBuilds(AppFault::Simulator) => crate::health::Advice::run(
-            format!(
-                "host {name} cannot run iOS simulator runs (since {at}): {said}. App builds of lanes that use the simulator skip its app checkouts. To install the iOS runtime build of its Xcode, delete every other iOS runtime and their devices, and use {name} again, run"
-            ),
-            format!("builds host setup {name}"),
-        ),
-    }
 }
 
 /// Why a host cannot take a job.

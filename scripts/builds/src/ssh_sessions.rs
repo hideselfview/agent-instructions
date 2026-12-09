@@ -35,9 +35,6 @@ const SPARE: usize = 2;
 /// sessions of all of them wait for one to end.
 pub const MASTERS: usize = 4;
 
-/// What ssh prints when the master's host refuses a session.
-pub const REFUSED: &str = "Session open refused by peer";
-
 /// How many sessions builds opens on one master when the host allows <limit>.
 pub fn capacity(limit: usize) -> usize {
     limit.saturating_sub(SPARE).max(1)
@@ -177,17 +174,6 @@ fn limit_file(folder: &Path, target: &str) -> PathBuf {
 /// record that cannot be read or is no number fails.
 pub fn recorded_limit(folder: &Path, target: &str) -> Result<Option<usize>> {
     crate::readings_file::read_value(&limit_file(folder, target))
-}
-
-/// <stderr> without the lines ssh printed when a host refused a session, and
-/// those lines joined, when there are any.
-pub fn split_refused(stderr: &str) -> (Option<String>, String) {
-    let (refused, rest): (Vec<&str>, Vec<&str>) =
-        stderr.lines().partition(|line| line.contains(REFUSED));
-    (
-        (!refused.is_empty()).then(|| refused.join("; ")),
-        rest.join("\n"),
-    )
 }
 
 /// Records <limit> for the host at <target>, whole.

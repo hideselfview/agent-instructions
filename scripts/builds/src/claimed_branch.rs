@@ -187,13 +187,12 @@ impl crate::command::Command {
             | Queue
             | Takeover
             | AppClone
-            | SccacheTmpdir
             | Toolchain
             | Prune
             | Cleanup
             | Du
             | Status
-            | Health
+            | Fix
             | InstallHook
             | Waits
             | Brief

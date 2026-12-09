@@ -3,7 +3,7 @@
 //! `m1:<name>` in the lane's set, beside the entries of the checkouts on this
 //! Mac. The lock, the queue and the record of what the checkout last built
 //! stay on this Mac, under the entry's name, so the queue, takeovers, the
-//! dashboard and `builds health` treat a checkout on a host as any other.
+//! dashboard and the fix pass treat a checkout on a host as any other.
 //!
 //! The checkout on the host is the worktree `~/dev/<repo>-worktrees/<name>` of
 //! the host's clone of the repo, set up as a side worktree is here: made with

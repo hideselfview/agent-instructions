@@ -207,95 +207,6 @@ fn a_write_to_the_store_moves_the_version_the_feed_reports() {
     assert!(fault.contains("not a database"), "{fault}");
 }
 
-#[test]
-fn a_store_edited_outside_builds_reaches_the_feeds_integrity_findings() {
-    let scratch = Scratch::new("daemon-integrity");
-    let places = scratch.places();
-    let store = make_store(&places, &["bae", "coven"]);
-    let now = Arc::new(AtomicI64::new(NOON));
-    let clock = now.clone();
-    let feed = Feed::start_with_clock(places, Box::new(move || clock.load(Ordering::SeqCst)));
-    assert_eq!(*feed.integrity(), Vec::<String>::new());
-    let (sent, moved) = mpsc::channel();
-    feed.listen(Box::new(move |_| {
-        let _ = sent.send(());
-    }));
-    // The check at the start was a pace ago.
-    now.store(NOON + INTEGRITY_EVERY_SECONDS, Ordering::SeqCst);
-
-    // Written with the foreign keys off, as the sqlite3 shell does.
-    let db = crate::db::open(&store.database(), crate::db::Make::Never).unwrap();
-    db.execute_batch("PRAGMA foreign_keys = OFF").unwrap();
-    crate::lists::item::plant(
-        &db,
-        "item_wait_item",
-        &[("item_id", 41_i64.into()), ("on_item", 42_i64.into())],
-    )
-    .unwrap();
-    drop(db);
-    let found = loop {
-        moved
-            .recv_timeout(HANG_GUARD)
-            .expect("the edit reached the feed");
-        let found = feed.integrity();
-        if !found.is_empty() {
-            break found;
-        }
-    };
-    assert!(
-        found
-            .iter()
-            .any(|f| f.contains("item_wait_item") && f.contains("points at nothing")),
-        "{found:?}"
-    );
-}
-
-/// A store whose database changes within `INTEGRITY_EVERY_SECONDS` of its
-/// last integrity check is checked again once that time has passed since the
-/// check, not at the change. The reading thread makes the same calls, and
-/// they find the same at each time the clock gives.
-#[test]
-fn a_store_that_changes_is_checked_again_once_the_pace_has_passed() {
-    let scratch = Scratch::new("daemon-integrity-pace");
-    let places = scratch.places();
-    let store = make_store(&places, &["bae"]);
-    let now = Arc::new(AtomicI64::new(NOON));
-    let clock = now.clone();
-    let feed = Feed::start_with_clock(places, Box::new(move || clock.load(Ordering::SeqCst)));
-    // Written with the foreign keys off, as the sqlite3 shell does.
-    let db = crate::db::open(&store.database(), crate::db::Make::Never).unwrap();
-    db.execute_batch("PRAGMA foreign_keys = OFF").unwrap();
-    crate::lists::item::plant(
-        &db,
-        "item_wait_item",
-        &[("item_id", 41_i64.into()), ("on_item", 42_i64.into())],
-    )
-    .unwrap();
-    drop(db);
-    feed.check_integrity(&[store.database()]);
-    assert_eq!(
-        feed.integrity(),
-        Vec::<String>::new(),
-        "checked at the start"
-    );
-    now.store(NOON + INTEGRITY_EVERY_SECONDS - 1, Ordering::SeqCst);
-    feed.check_integrity(&[]);
-    assert_eq!(
-        feed.integrity(),
-        Vec::<String>::new(),
-        "the pace has not passed"
-    );
-    now.store(NOON + INTEGRITY_EVERY_SECONDS, Ordering::SeqCst);
-    feed.check_integrity(&[]);
-    let found = feed.integrity();
-    assert!(
-        found
-            .iter()
-            .any(|f| f.contains("item_wait_item") && f.contains("points at nothing")),
-        "{found:?}"
-    );
-}
-
 /// The feed's own reads of a store (the loads, the integrity checks, the
 /// hook runs' figures) commit nothing and leave its database as it was, so
 /// the feed's next look finds no database changed; a write is found.
@@ -352,68 +263,11 @@ fn a_write_that_records_no_app_build_run_leaves_the_figures_mark() {
             wait_ms: 1,
             outcome: crate::run_end::RunEnd::Passed,
             load: None,
-            base: None,
             steps: vec![],
         },
     )
     .unwrap();
     assert_ne!(crate::hook_stats::dashboard_mark(&places), before);
-}
-
-#[test]
-fn a_recorded_app_build_run_reaches_the_feeds_hooks_and_health() {
-    use crate::app_timing::{RunRecord, StepKind, StepRecord, StepResult, record};
-    use crate::db::DATABASE;
-    let scratch = Scratch::new("daemon-app-timing");
-    let places = scratch.places();
-    let store = make_store(&places, &["bae", "coven"]);
-    let feed = Feed::start_with_clock(places, Box::new(|| NOON));
-    let before_progress = feed.health_data().1;
-    let before = feed.hooks();
-    assert!(!before.contains("\"median_wait_ms\""), "{before}");
-    let (sent, moved) = mpsc::channel();
-    feed.listen(Box::new(move |_| {
-        let _ = sent.send(());
-    }));
-    let at = NOON - 60;
-    let run = RunRecord {
-        purpose: crate::app_build_purpose::Purpose::Check,
-        started_at: at,
-        repo: "bae".into(),
-        lane: crate::lane::Lane::MAC,
-        checkout: "side-4".into(),
-        built_ref: "branch".into(),
-        requested_commit: None,
-        built_commit: None,
-        who: None,
-        wait_ms: 1234,
-        outcome: crate::run_end::RunEnd::Passed,
-        load: None,
-        steps: vec![StepRecord {
-            at_merge_base: None,
-            name: "macos".into(),
-            kind: StepKind::Step,
-            started_at: at,
-            wall_ms: 5000,
-            result: StepResult::Passed,
-            shots: None,
-            usage: None,
-            swift: Vec::new(),
-        }],
-        base: None,
-    };
-    record(&store.dir.join(DATABASE), &run).unwrap();
-    moved
-        .recv_timeout(HANG_GUARD)
-        .expect("the run reached the feed");
-    assert!(feed.health_data().1.as_ref() != before_progress.as_ref());
-    let after = feed.hooks();
-    assert!(
-        after.contains("\"app_builds\"")
-            && after.contains("\"median_wait_ms\":1234")
-            && after.contains("\"macos\""),
-        "{after}"
-    );
 }
 
 #[test]

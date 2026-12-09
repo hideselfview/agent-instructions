@@ -101,7 +101,7 @@ const GROUPS: [Group; 4] = [
             "PLAN, BRIEF, EXECUTE",
             "WHAT A PLANNER DOES",
             "DISPATCH",
-            "HEALTH CHECK",
+            "ENDED AGENTS",
         ],
         roles: &[Role::Coordinator],
     },

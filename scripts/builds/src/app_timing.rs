@@ -170,9 +170,6 @@ pub struct RunRecord {
     /// checkout; None when the host did not answer.
     pub load: Option<crate::host::Load>,
     pub steps: Vec<StepRecord>,
-    /// The merge base the run built to make the runs its shots compare with;
-    /// None when it built none.
-    pub base: Option<crate::app_build_bases::BaseBuild>,
 }
 
 /// The checked-out commit and the comparisons the run reused for it.
@@ -414,9 +411,6 @@ pub fn record(path: &Path, run: &RunRecord) -> Result<()> {
     crate::app_build_step_shots::record(&tx, id, &run.steps)?;
     crate::app_build_step_usage::record(&tx, id, &run.steps)?;
     crate::app_build_step_swift::record(&tx, id, &run.steps)?;
-    if let Some(base) = &run.base {
-        crate::app_build_bases::record(&tx, id, base)?;
-    }
     if let Some(commit) = &run.requested_commit {
         crate::app_build_requested_commit::record(&tx, id, commit).context(what)?;
     }
@@ -513,7 +507,6 @@ pub fn read_named_run(path: &Path) -> Result<RunRecord> {
                 one_minute,
             }),
         steps: Vec::new(),
-        base: crate::app_build_bases::read(&conn, id)?,
     };
     let mut said = crate::app_build_step_failure::read(&conn, id)?;
     let mut used = crate::app_build_step_shots::read(&conn, id)?;
@@ -835,33 +828,6 @@ pub fn shots_builds(
     Ok(builds)
 }
 
-/// The runs of <repo>'s lane <lane> that started at or after <since>, as
-/// (start, seconds waited in the queue, seconds its steps took).
-pub fn lane_runs(
-    conn: &Connection,
-    repo: &str,
-    lane: &str,
-    since: i64,
-    path: &Path,
-) -> Result<Vec<(i64, i64, i64)>> {
-    let what = || format!("reading the app builds in {}", path.display());
-    let mut statement = conn
-        .prepare(
-            "SELECT r.started_at, r.wait_ms / 1000,
-                    COALESCE((SELECT SUM(s.wall_ms) FROM app_build_steps s
-                              WHERE s.run_id = r.id), 0) / 1000
-             FROM app_build_runs r
-             WHERE r.repo = ?1 AND r.lane = ?2 AND r.started_at >= ?3",
-        )
-        .context(what)?;
-    let rows = statement
-        .query_map(params![repo, lane, since], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-        })
-        .context(what)?;
-    rows.map(|row| row.context(what)).collect()
-}
-
 /// Each app build run's queue wait and each step, of the runs and steps that
 /// started at or after <since>, as waits (waits.rs), whatever their result,
 /// each with the load of the run's host when the run took its checkout.
@@ -1148,38 +1114,6 @@ impl<'de> serde::Deserialize<'de> for StepKind {
         StepKind::from_word(&word)
             .ok_or_else(|| serde::de::Error::custom(format!("no step kind {word:?}")))
     }
-}
-
-/// A lane's run of `builds app-build` that started at or after a moment.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RunRow {
-    pub started_at: i64,
-    /// Seconds in the lane's queue.
-    pub waited: i64,
-    pub failed: bool,
-}
-
-/// The runs of every repo that started at or after <since>, oldest first. A
-/// run a stop signal ended is left out.
-pub fn runs_since(conn: &Connection, since: i64, path: &Path) -> Result<Vec<RunRow>> {
-    let what = || format!("reading the app builds in {}", path.display());
-    let mut statement = conn
-        .prepare(
-            "SELECT r.started_at, r.wait_ms / 1000, r.outcome \
-             FROM app_build_runs r WHERE r.started_at >= ?1 AND r.outcome <> 'stopped' \
-             ORDER BY r.started_at, r.id",
-        )
-        .context(what)?;
-    let rows = statement
-        .query_map([since], |row| {
-            Ok(RunRow {
-                started_at: row.get(0)?,
-                waited: row.get(1)?,
-                failed: row.get::<_, String>(2)? == "failed",
-            })
-        })
-        .context(what)?;
-    rows.map(|row| row.context(what)).collect()
 }
 
 #[cfg(test)]

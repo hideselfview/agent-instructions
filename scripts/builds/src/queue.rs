@@ -121,19 +121,6 @@ impl Locks {
             .chain(self.owned_holders.iter().copied())
             .collect()
     }
-
-    fn holder_wait(&self, entry: &str) -> AppWait {
-        self.held[entry].map_or_else(
-            || AppWait::HeldCheckout(entry.to_string()),
-            AppWait::Process,
-        )
-    }
-}
-
-fn push_wait(blockers: &mut Vec<AppWait>, wait: AppWait) {
-    if !blockers.contains(&wait) {
-        blockers.push(wait);
-    }
 }
 
 /// The room left for the next ticket after accounting for earlier waiters.
@@ -150,7 +137,6 @@ struct Admission {
 }
 
 struct Waiter {
-    pid: Option<i32>,
     allowed: Where,
 }
 
@@ -181,12 +167,10 @@ impl Admission {
     }
 
     fn waiter(&self, ticket: &str) -> Option<Waiter> {
-        let pid = pid_of(ticket);
-        if pid.is_some_and(|pid| self.holders.contains(&pid)) {
+        if pid_of(ticket).is_some_and(|pid| self.holders.contains(&pid)) {
             return None;
         }
         Some(Waiter {
-            pid,
             allowed: where_for_waiter(ticket),
         })
     }
@@ -218,13 +202,6 @@ impl Admission {
             Where::On(host) => *self.on.entry(host.clone()).or_insert(0) += 1,
         }
     }
-}
-
-/// What has to change for an app build to move in its queue.
-#[derive(Debug, PartialEq, Eq)]
-pub enum AppWait {
-    Process(i32),
-    HeldCheckout(String),
 }
 
 /// A build that waits for the checkout its agent owns, as its record says
@@ -526,19 +503,6 @@ impl Queue {
         Ok(gone.len())
     }
 
-    fn checkout_wait_file(&self, ticket: &str) -> PathBuf {
-        checkout_wait_file_in(&self.dir, ticket)
-    }
-
-    /// The checkouts the build tried after its ticket passed the queue.
-    pub fn record_checkout_wait(&self, ticket: &str, entries: &[String]) -> Result<()> {
-        crate::whole_file::write(&self.checkout_wait_file(ticket), entries.join("\n"))
-    }
-
-    fn checkout_wait(&self, ticket: &str) -> Result<Option<Vec<String>>> {
-        Self::line_file(&self.checkout_wait_file(ticket))
-    }
-
     fn owned_wait_file(&self, pid: u32, number: u64) -> PathBuf {
         self.dir.join(format!(".{pid}-{number}.owned"))
     }
@@ -581,56 +545,6 @@ impl Queue {
         }
         found.sort();
         Ok(found)
-    }
-
-    /// Each live waiter's blockers. The queue decides admission. After it
-    /// admits a build, checkout selection records which locks it tried.
-    pub fn app_waits(&self) -> Result<Vec<(i32, Vec<AppWait>)>> {
-        let order = self.order()?;
-        let locks = self.locks()?;
-        let mut admission = Admission::read(&locks);
-        let (mut last_here, mut last_host) = (None, None);
-        let mut waiting = Vec::new();
-        for ticket in order {
-            let Some(waiter) = admission.waiter(&ticket) else {
-                continue;
-            };
-            let Waiter { pid, allowed } = waiter;
-            let admitted = admission.admits(&locks, &allowed);
-            if let Some(pid) = pid
-                && crate::flock::is_held(&self.ticket_path(&ticket))?
-            {
-                let mut blockers = Vec::new();
-                if let Some(entries) = self.checkout_wait(&ticket)? {
-                    if entries.iter().all(|entry| locks.held.contains_key(entry)) {
-                        blockers.extend(entries.iter().map(|entry| locks.holder_wait(entry)));
-                    }
-                } else if !admitted {
-                    for entry in locks.entries.iter().filter(|entry| allowed.allows(entry)) {
-                        let prior = if Where::Here.allows(entry) {
-                            last_here
-                        } else {
-                            last_host
-                        };
-                        if let Some(pid) = prior {
-                            push_wait(&mut blockers, AppWait::Process(pid));
-                        }
-                        if locks.held.contains_key(entry) {
-                            push_wait(&mut blockers, locks.holder_wait(entry));
-                        }
-                    }
-                }
-                waiting.push((pid, blockers));
-            }
-            if allowed != Where::Here {
-                last_host = pid;
-            }
-            if allowed == Where::Here || !admitted || admission.admits(&locks, &Where::Here) {
-                last_here = pid;
-            }
-            admission.count(&allowed);
-        }
-        Ok(waiting)
     }
 
     /// Makes this process's next ticket, for a build that may take a
@@ -1084,14 +998,8 @@ fn write_order_in(dir: &Path, order: &[String]) -> Result<()> {
     crate::whole_file::write(&dir.join("order"), text)
 }
 
-fn checkout_wait_file_in(dir: &Path, ticket: &str) -> PathBuf {
-    dir.join(format!(".{ticket}.checkouts"))
-}
-
-/// Removes the file of the ticket <name> in the line in the folder <dir>,
-/// and the record of the checkouts its build tried.
+/// Removes the file of the ticket <name> in the line in the folder <dir>.
 fn unlink_in(dir: &Path, name: &str) -> Result<()> {
-    crate::whole_file::remove_if_present(&checkout_wait_file_in(dir, name))?;
     let path = dir.join(name);
     match std::fs::remove_file(&path) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => {

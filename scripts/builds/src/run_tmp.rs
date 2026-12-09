@@ -21,13 +21,11 @@
 //! that owns the run and the time it started, so `Holders::holder` judges
 //! every folder on every host from this Mac's process table.
 
-use std::collections::HashSet;
-use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::command::Command;
 use crate::fail;
-use crate::fail::{Context, Result, gone};
+use crate::fail::{Context, Result};
 use crate::host::{Host, Ssh};
 use crate::job_claim::{Holder, Holders};
 use crate::places::Places;
@@ -36,66 +34,6 @@ use crate::places::Places;
 /// starts with a dot is one of the volume's own (`Places::is_reserved_name`),
 /// so no repo and no build root is read from it.
 pub const FOLDER: &str = ".tmp";
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum Folder {
-    Run,
-    Directory,
-    NotDirectory,
-    Missing,
-}
-
-/// Inspect a temporary folder that a process already uses. Its path can
-/// reach a run's folder or depend on an intermediate directory in one.
-pub fn classify(root: &Path, folder: &Path) -> io::Result<Folder> {
-    let resolved = match folder.canonicalize() {
-        Ok(folder) => folder,
-        Err(error) if gone(&error) => return Ok(Folder::Missing),
-        Err(error) => return Err(error),
-    };
-    match resolved.metadata() {
-        Ok(metadata) if !metadata.is_dir() => return Ok(Folder::NotDirectory),
-        Ok(_) => {}
-        Err(error) if gone(&error) => return Ok(Folder::Missing),
-        Err(error) => return Err(error),
-    }
-    let parent = match root.join(FOLDER).canonicalize() {
-        Ok(parent) => parent,
-        Err(error) if gone(&error) => return Ok(Folder::Directory),
-        Err(error) => return Err(error),
-    };
-    if under_runs(&parent, &resolved) {
-        return Ok(Folder::Run);
-    }
-    if folder != resolved && passes_through_run(&parent, folder)? {
-        return Ok(Folder::Run);
-    }
-    Ok(Folder::Directory)
-}
-
-/// Canonical paths show the destination. The original path and the paths
-/// named by its links also show which directories it needs to get there.
-fn passes_through_run(parent: &Path, folder: &Path) -> io::Result<bool> {
-    let mut pending = vec![folder.to_path_buf()];
-    let mut inspected = HashSet::new();
-    while let Some(path) = pending.pop() {
-        let path: PathBuf = path.components().collect();
-        for step in path.ancestors() {
-            if !inspected.insert(step.to_path_buf()) {
-                break;
-            }
-            if step != folder && under_runs(parent, &step.canonicalize()?) {
-                return Ok(true);
-            }
-            match step.read_link() {
-                Ok(link) => pending.push(step.with_file_name(link)),
-                Err(error) if error.kind() == io::ErrorKind::InvalidInput => {}
-                Err(error) => return Err(error),
-            }
-        }
-    }
-    Ok(false)
-}
 
 fn under_runs(parent: &Path, folder: &Path) -> bool {
     folder != parent && folder.starts_with(parent)
@@ -314,13 +252,12 @@ impl crate::command::Command {
             | Queue
             | Takeover
             | AppClone
-            | SccacheTmpdir
             | Toolchain
             | Prune
             | Cleanup
             | Du
             | Status
-            | Health
+            | Fix
             | InstallHook
             | Waits
             | Land

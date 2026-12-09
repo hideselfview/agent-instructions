@@ -19,7 +19,7 @@ rules for the paths you will edit.
 prints the sections every agent uses, with the lists overview. A coordinator, a
 design session and a judge also read the sections of their role, with `builds
 ack --role coordinator`, `--role design` or `--role judge`: PLAN, BRIEF,
-EXECUTE, DISPATCH and HEALTH CHECK for the coordinator, BOARD EDITS and
+EXECUTE, DISPATCH and ENDED AGENTS for the coordinator, BOARD EDITS and
 PUBLISHING DESIGNS for the design session, JUDGING for the judge. An agent that
 takes up another role reads that role's sections the same way. `builds help
 workflow` prints every section, and `builds help workflow DISPATCH` prints that
@@ -39,7 +39,7 @@ brief, and its job is that the work lands: while the queue holds work, it keeps
 every build host busy (DISPATCH). The agents implement, review their own
 branches and land them. When it starts, the coordinator runs `builds
 coordinator listen --project P` for each project it coordinates, and builds
-then sends it what needs it (HEALTH CHECK).
+then sends it each agent that ends without landing (ENDED AGENTS).
 
 A judge session settles the findings of those reviews (REVIEW). Only the
 project's judge and the person give a verdict on a finding, and the
@@ -237,14 +237,11 @@ PLAN, BRIEF, EXECUTE
       writes briefs.
   - Implementation: the brief specifies the behavior and how to test it.
     builds names the model from the tier the item was taken at:
-    claude-sonnet-5-5 in Claude, GPT-6.2 Sol (gpt-6.2-sol) in Codex. `builds
-    health` lists an agent that runs another model than its item's tier, or
-    names none.
+    claude-sonnet-5-5 in Claude, GPT-6.2 Sol (gpt-6.2-sol) in Codex.
   - Tier: name an item's tier when taking it. `builds item take --tier
     strongest` is for an item whose agent coordinates, plans or writes a
     spec or another document that takes judgment; `--tier implementation`
-    (the default) is for the rest. `builds health` compares each agent's
-    model to its item's tier.
+    (the default) is for the rest.
   - Use the strongest tier for coordination, planning, review, and document
     edits and surveys that require judgment: claude-opus-5-5 in Claude,
     GPT-6.2 Astra (gpt-6.2-astra) in Codex. When a brief leaves a design
@@ -442,9 +439,9 @@ oldest job first, while its memory pressure is normal (`builds help`, CORES),
 and `builds host list` shows how many jobs run on each host and what waits
 for its simulator devices, Gradle daemons or windows; jobs waiting for one of
 those take it by priority (the person's builds, then items placed first, then
-the rest) and then by arrival, and no running job stops for another. It proposes an improvement only on evidence (HEALTH CHECK).
+the rest) and then by arrival, and no running job stops for another. It proposes an improvement only on evidence (ENDED AGENTS).
 
-Each health check, and each time an agent ends:
+Each time an agent ends:
   - See what runs: `builds agent list` (each agent, its item, its context),
     and the last commit in each agent's worktree. After a compaction,
     `builds item list --running` shows each running item and its worktree.
@@ -712,7 +709,7 @@ change, and the person's approval is a decision, not a step of the edit.
      view on the dashboard,
      http://127.0.0.1:7787/design/PROJECT/scratch/WORKTREE/BOARD, which draws
      the worktree's files again after each save (`builds help`, STATUS,
-     HEALTH AND THE DASHBOARD). Never make a page of your own or open a
+     FIXES AND THE DASHBOARD). Never make a page of your own or open a
      browser tab; the person reloads the scratch view.
   2. An item whose brief or plan names a board, or the person's OK of a
      scratch board, gets that design. An item that names no design gets the
@@ -760,30 +757,19 @@ which takes it (`builds design publish take N`), publishes, and ends it with
 (`builds help lists`).
 
 
-HEALTH CHECK
+ENDED AGENTS
 
-builds runs `builds health` every 5 minutes and sends the coordinator of each
-project, the session that last ran `builds coordinator listen --project P`,
-the far and needs-action lines that are new since its last report, each on one
-line; when no line is new, builds sends nothing. A far line is the same line
-while only its numbers move, a line about a Mac's room, CPU use or boot waits
-is the same while it says that of the same Mac, and a line that comes back
-after it went away is new again. The message has no other line of the report:
-run `builds health` to read the whole report when you need the rest. The
-message's last line says in one sentence to keep work moving and to propose an
-improvement only for repeated waste whose cost and cause the records show.
-builds also sends the
-coordinator each implementing agent of the project that ends with items that
-did not land, however the agent was started: the agent's session, the items
-builds stopped, its worktree and its last message. While a project has work for
-a coordinator and no coordinator listens, the dashboard's Waiting on you says
-so. Each message of new lines and each ended agent is a check, and
-the coordinator acts on it as this section and DISPATCH say. A check that finds
-nothing the person must act on needs no message to them.
+builds sends the coordinator of each project, the session that last ran
+`builds coordinator listen --project P`, a message for each implementing agent
+of the project that ends with items that did not land, however the agent was
+started: the agent's session, the items builds stopped, its worktree and its
+last message. While a project has work for a coordinator and no coordinator
+listens, the dashboard's Waiting on you says so. The coordinator acts on each
+message as DISPATCH says. A message that needs nothing from the person needs
+no message to them.
 
-At a check, the coordinator keeps work moving: it starts ready work, unblocks
-stopped items and answers agents. It reads a far line to see whether it stops
-work that should move, and unblocks that work.
+When an agent ends, the coordinator keeps work moving: it starts ready work,
+unblocks stopped items and answers agents.
 
 It proposes an improvement only when the records show the same waste more than
 once, how much time it cost, and its cause, confirmed in the code or the logs.
@@ -798,55 +784,12 @@ plans/ with its layers, not one-off items. A plan whose change the area's
 measurements prove better than today's rule goes ahead with no approval. A plan that rests on a choice no measurement settles goes to the
 person first, on the stack.
 
-Health prints, in this order:
-  - The Macs: one line for each build Mac, every time: its load against its
-    cores, its 15-minute load and the room that leaves, how many of builds'
-    jobs run there, its memory pressure and free memory, its CPU use over the
-    last 15 minutes against the 70% target, the simulator steps that waited on
-    a boot, its booted simulator devices, and its three busiest processes with
-    what each belongs to ("not builds" when no build step or agent does). Then
-    one verdict line: which Macs have room (2 cores or more left by the
-    15-minute load, memory under no pressure) and the ready items and waiting
-    builds that could fill it, or that no Mac has room. Read them beside what
-    builds thinks the Macs do.
-  - Far from usual: one line for each measure far from its usual value, with
-    the usual value beside it. A measure at its usual value prints nothing.
-  - Now: one line for each project: its items in flight, its builds waiting,
-    the questions that wait on the person, and the items landed this hour
-    against the usual hour.
-  - Since the last check: one line for each project: the items that landed, how
-    many landings, app builds and test runs failed, and each agent that ended
-    without landing.
-  - Needs action: one line for each other finding, such as a junk process to
-    stop or a Mac whose screen blocks steps, and one line for each kind of
-    step that many items ask for, with the count and the names to act on:
-    branches reviewed and ready to land (worktree names), branches whose
-    agent must fix confirmed findings (worktree and count), findings that
-    wait for the judge, items ready with no agent (count and the first three
-    in queue order), and items that block others (how many each blocks). A
-    line marked `new:` is a finding that the caller's last report did not
-    carry. A busy or wedged process is the same finding while its host and pid
-    stay, whatever its sample file's name says.
-  A needs-action line that names a Mac is one of: a Mac with room beside ready
-  work or waiting builds (start the ready work there), a Mac with room and an
-  empty queue (the backlog holds N items for the person to start), a Mac under
-  its 70% CPU target while work is ready or builds wait, or simulator steps
-  that waited on a boot while work is ready or builds wait.
-  Status rows (shells, the dashboard, cleanup, busy processes) print only
-  when something is wrong. Far lines name one cause each: items that share a
-  worktree are one line that names the worktree and its items. Branches that
-  no worktree or item holds are on the dashboard's Leftover work list, not in
-  the report. `builds health --json` carries every finding whole.
-The dashboard draws none of it.
+Before it starts work, the coordinator reads each Mac's load and what waits
+with `builds host list`, and decides whether more work can run. When a Mac has
+room, the coordinator starts ready work on that Mac in the same turn, and when
+the queue is empty it leaves the backlog's items for the person to start.
 
-The coordinator also runs the person's flowchart at every check: read each
-Mac's load average and available memory in the Macs lines of `builds health`,
-read the verdict line, and decide whether more work can run. When a Mac has room, the
-coordinator starts ready work on that Mac in the same turn, and when the queue
-is empty it leaves the backlog's items for the person to start.
-
-Health makes each fix that needs no judgment call before it prints, and
-writes one line for each to its log (`builds help`, STATUS, HEALTH AND THE
-DASHBOARD), so the report names none of them. Two lines stay for a person:
-junk shells, which `builds health --stop-junk` stops, and a host that cannot
-run steps that open windows, which needs the person at that Mac.
+Every 5 minutes builds runs `builds fix`, which makes each fix that needs no
+judgment call and writes one line for each to its log (`builds help`, STATUS,
+FIXES AND THE DASHBOARD). One fix stays for a person: junk shells, which
+`builds fix --stop-junk` stops.

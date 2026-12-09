@@ -1,10 +1,6 @@
 use super::*;
 use crate::fail::Fail;
-use crate::health::Holder;
-use crate::holder_run::{RunTimes, StepTime};
 use crate::host::Host;
-use crate::host_scan::Scan;
-use crate::lane::Lane;
 use crate::testing::Scratch;
 use std::cell::{Cell, RefCell};
 
@@ -69,55 +65,6 @@ fn host(name: &str) -> Host {
         name: name.to_string(),
         target: Some(format!("u@{name}")),
         cores: 10,
-    }
-}
-
-fn scan(display: std::result::Result<Option<Display>, String>) -> Scan {
-    Scan {
-        uid: 501,
-        active: Default::default(),
-        at: 0,
-        rows: Vec::new(),
-        detached: Default::default(),
-        jobs: Vec::new(),
-        sccache: Ok(None),
-        display,
-        here: Default::default(),
-    }
-}
-
-/// Each reason's finding says what builds does about it: a reason the person
-/// fixes at the Mac holds the step, and a reason in the host's Xcode moves
-/// the lane to another host.
-#[test]
-fn each_reason_says_what_builds_does_about_it() {
-    let effect = |reason: Reason| finding("m1", &reason, "", "", None).line();
-    for reason in [
-        WaitReason::ScreenLocked,
-        WaitReason::SystemAlert {
-            front: alert("SecurityAgent", 90),
-            behind: vec![],
-        },
-        WaitReason::LidClosed,
-        WaitReason::ChromeCannotStart {
-            why: "no address in 120 seconds".to_string(),
-        },
-    ] {
-        let line = effect(Reason::Waits(reason));
-        assert!(
-            line.contains("builds holds each step that needs windows on host m1 until it ends, unless another host that can show windows has room for it."),
-            "{line}"
-        );
-    }
-    for reason in [
-        MoveReason::XcodeCannotStart,
-        MoveReason::UiAutomationTimesOut,
-    ] {
-        let line = effect(Reason::MovesLane(reason));
-        assert!(
-            line.contains("Mac and iOS app builds skip its app checkouts"),
-            "{line}"
-        );
     }
 }
 
@@ -326,140 +273,6 @@ fn a_pgrep_that_fails_fails_the_reading() {
     scratch.stand_in("pgrep", "echo 'pgrep: sysctl error' >&2; exit 3");
     let error = read(&scratch.ssh(), &Host::local()).unwrap_err();
     assert!(error.contains("pgrep said"), "{error}");
-}
-
-/// Each reason a host's reading gives gets a line in the one shape, with
-/// what builds does and how to fix it, and a host whose display health could
-/// not read gets a line that says why. A closed lid gets none, and neither
-/// does a host that is no Mac or whose scan failed.
-#[test]
-fn each_reason_in_a_hosts_reading_needs_action() {
-    let here = Host::local();
-    let found = findings(
-        &[
-            (
-                host("m1"),
-                Ok(scan(Ok(Some(display(&[("front_app", ALERT)]))))),
-            ),
-            (
-                here,
-                Ok(scan(Ok(Some(display(&[(
-                    "screen_locked",
-                    r#""IOConsoleLocked" = Yes"#,
-                )]))))),
-            ),
-            (
-                host("m2"),
-                Ok(scan(Ok(Some(display(&[
-                    ("lid", "closed"),
-                    ("screens", "0"),
-                ]))))),
-            ),
-            (host("m3"), Ok(scan(Ok(None)))),
-            (host("m4"), Err("ssh failed".to_string())),
-            (
-                host("m5"),
-                Ok(scan(Err("ioreg named no console lock state".to_string()))),
-            ),
-        ],
-        &[],
-    );
-    let lines: Vec<String> = found.iter().map(|advice| advice.line()).collect();
-    assert_eq!(
-        lines,
-        [
-            "host m1 cannot run steps that open windows: the system alert UserNotificationCenter (pid 812) is in front of every app. builds holds each step that needs windows on host m1 until it ends, unless another host that can show windows has room for it. Answer or close the alerts on host m1, or end every one, and any that follow, with `builds host alerts end m1`",
-            "this Mac cannot run steps that open windows: its screen is locked. builds holds each step that needs windows on this Mac until it ends, unless another host that can show windows has room for it. Unlock the screen on this Mac.",
-            "health could not read the display of host m5: ioreg named no console lock state",
-        ]
-    );
-}
-
-/// The lock of <lane>'s <checkout> in repo bae, whose build has waited 7
-/// minutes for <wait> to let step <step> start.
-fn held_lock(lane: Lane, checkout: &str, step: &str, wait: Option<Wait>) -> LockHealth {
-    LockHealth {
-        repo: "bae".to_string(),
-        lane,
-        checkout: checkout.to_string(),
-        path: String::new(),
-        in_set: true,
-        holder: Some(Holder {
-            pid: 4,
-            minutes: 12,
-            command: "builds app-build".to_string(),
-            running: Vec::new(),
-            started_from: None,
-            app_head: None,
-            driver_running: true,
-            run: Some(RunTimes {
-                moved_at: 0,
-                waited_minutes: 0,
-                building_minutes: 12,
-                step: Some(StepTime {
-                    name: step.to_string(),
-                    minutes: 7,
-                    waits: wait,
-                }),
-            }),
-        }),
-    }
-}
-
-/// Each reason that holds a step gets a line in the one shape, naming the
-/// host, the build, its step and how long the step has waited, the closed
-/// lid and Chrome's reason among them, and a step that runs gets none. A
-/// reason a held step names gets no second line from the host's scan.
-#[test]
-fn each_reason_that_holds_a_step_needs_action_with_how_long_it_waited() {
-    let alert = WaitReason::SystemAlert {
-        front: alert("UserNotificationCenter", 812),
-        behind: vec![alert("UserNotificationCenter", 900)],
-    };
-    let locks = [
-        held_lock(
-            Lane::MAC,
-            "m2:mac-1",
-            "shots",
-            Some(Wait::on(&host("m2"), vec![WaitReason::LidClosed])),
-        ),
-        held_lock(
-            Lane::ANDROID,
-            "m1:app-2",
-            crate::host_chrome::STEP,
-            Some(Wait::on(
-                &host("m1"),
-                vec![WaitReason::ChromeCannotStart {
-                    why: "no address in 120 seconds".to_string(),
-                }],
-            )),
-        ),
-        held_lock(
-            Lane::MAC,
-            "m1:mac-2",
-            "test UITests",
-            Some(Wait::on(&host("m1"), vec![alert])),
-        ),
-        held_lock(Lane::MAC, "m3:mac-3", "macos", None),
-    ];
-    let scans = [(
-        host("m1"),
-        Ok(scan(Ok(Some(display(&[("front_app", ALERT)]))))),
-    )];
-    assert!(
-        findings(&scans, &locks).is_empty(),
-        "the alert of m1's scan is the one that holds its step"
-    );
-    let found = held_findings(&locks);
-    let lines: Vec<String> = found.iter().map(|advice| advice.line()).collect();
-    assert_eq!(
-        lines,
-        [
-            "host m2 cannot run steps that open windows: its lid is closed and it lists no other display; the mac app build of bae has waited 7 minutes on checkout m2:mac-1 to run step shots. builds holds each step that needs windows on host m2 until it ends, unless another host that can show windows has room for it. Open the lid of host m2, or attach a display to it.",
-            "host m1 cannot run steps that open windows: Chrome cannot start there, since the window server does not answer: no address in 120 seconds; the android app build of bae has waited 7 minutes on checkout m1:app-2 to run step start Chrome. builds holds each step that needs windows on host m1 until it ends, unless another host that can show windows has room for it. The build goes on once the window server on host m1 answers.",
-            "host m1 cannot run steps that open windows: the system alert UserNotificationCenter (pid 812) is in front of every app, and these run behind it: UserNotificationCenter (pid 900); the mac app build of bae has waited 7 minutes on checkout m1:mac-2 to run step test UITests. builds holds each step that needs windows on host m1 until it ends, unless another host that can show windows has room for it. Answer or close the alerts on host m1, or end every one, and any that follow, with `builds host alerts end m1`",
-        ]
-    );
 }
 
 /// The lane holds the step while the host gives a reason, names each new

@@ -23,8 +23,7 @@ fn a_side_worktree_the_daemon_has_not_read_fails_the_judgment() {
     let scratch = crate::testing::Scratch::new("daemon-claims-whole");
     let (tool, _) = crate::testing::demo_with_a_side(&scratch);
     let roots = tool.roots().unwrap();
-    let commits = crate::procs::GitCommits::default();
-    let unread = claimed_of(&roots, &HashMap::new(), &[], &commits)
+    let unread = claimed_of(&roots, &HashMap::new(), &[])
         .err()
         .expect("an unread worktree fails")
         .text();
@@ -46,14 +45,8 @@ fn a_side_worktree_the_daemon_has_not_read_fails_the_judgment() {
     // The judgment adds the places that the last reading of the processes
     // predates, so a worktree made since is judged, not failed.
     let places = with_places_of(Vec::new(), &roots);
-    assert!(
-        claimed_of(&roots, &facts, &places, &commits)
-            .unwrap()
-            .0
-            .len()
-            == 1
-    );
-    let placeless = claimed_of(&roots, &facts, &[], &commits)
+    assert!(claimed_of(&roots, &facts, &places).unwrap().len() == 1);
+    let placeless = claimed_of(&roots, &facts, &[])
         .err()
         .expect("a worktree with no place fails")
         .text();

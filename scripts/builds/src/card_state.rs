@@ -135,17 +135,6 @@ pub fn read_item(db: &Connection, id: Id, until: i64) -> Result<Vec<Stretch>> {
     )
 }
 
-/// The stretches of every card since <since>, in time order for each
-/// worktree, a worktree's last row ending at <until>.
-pub fn stretches_since(db: &Connection, since: i64, until: i64) -> Result<Vec<Stretch>> {
-    stretches(
-        db,
-        "FROM card_state s WHERE s.at >= ?1 ORDER BY s.worktree, s.at, s.id",
-        since,
-        until,
-    )
-}
-
 /// The stretches of the rows that <from_where> (a FROM … WHERE … ORDER BY over
 /// `card_state s`, with one parameter) selects. A row's stretch ends where the
 /// next row of its worktree begins, and the last one at <until>.

@@ -25,64 +25,6 @@ fn plant_dead(queue: &Queue, name: &str) {
 }
 
 #[test]
-fn health_reads_waits_from_unused_and_held_app_checkouts() {
-    let scratch = Scratch::new("queue-health-waits");
-    let queue = queue_with(&scratch, &["app-1", "m1:app-1", "app-2"]);
-    let local = hold(&queue, "app-1", 10);
-    let remote = crate::flock::lock_creating(&queue.lock_path("m1:app-1"), libc::LOCK_EX).unwrap();
-    let tickets = [
-        plant_live(&queue, 30, Where::Here),
-        plant_live(&queue, 40, Where::Here),
-        plant_live(&queue, 50, Where::Anywhere),
-    ];
-    let waits = || {
-        queue
-            .app_waits()
-            .unwrap()
-            .into_iter()
-            .collect::<BTreeMap<_, _>>()
-    };
-    let first = waits();
-    assert!(
-        first[&30].is_empty(),
-        "one local checkout has never been used"
-    );
-    assert!(first[&40].contains(&AppWait::Process(30)));
-    assert!(first[&40].contains(&AppWait::Process(10)));
-    assert!(first[&50].contains(&AppWait::HeldCheckout("m1:app-1".into())));
-
-    drop(remote);
-    assert!(
-        waits()[&50].is_empty(),
-        "the anywhere build can use the free remote checkout"
-    );
-    queue
-        .record_checkout_wait(&tickets[2].name, &["app-1".to_string()])
-        .unwrap();
-    assert_eq!(waits()[&50], [AppWait::Process(10)]);
-    drop(tickets);
-    drop(local);
-}
-
-#[test]
-fn a_waiter_that_can_only_pass_on_a_remote_checkout_does_not_take_a_local_waiters_place() {
-    let scratch = Scratch::new("queue-health-remote-pass");
-    let queue = queue_with(&scratch, &["app-1", "m1:app-1"]);
-    let local = hold(&queue, "app-1", 10);
-    let tickets = [
-        plant_live(&queue, 20, Where::Here),
-        plant_live(&queue, 30, Where::Anywhere),
-        plant_live(&queue, 40, Where::Here),
-    ];
-    let found: BTreeMap<_, _> = queue.app_waits().unwrap().into_iter().collect();
-    drop(tickets);
-    drop(local);
-    assert!(found[&30].is_empty());
-    assert!(found[&40].contains(&AppWait::Process(20)), "{found:?}");
-    assert!(!found[&40].contains(&AppWait::Process(30)), "{found:?}");
-}
-
-#[test]
 fn an_unreadable_order_leaves_no_ticket() {
     let scratch = Scratch::new("queue-order-unreadable");
     let queue = queue(&scratch);
@@ -558,31 +500,6 @@ fn a_ticket_nobody_holds_is_no_waiter_and_leaves_the_line_when_a_build_joins() {
     assert_eq!(ahead, 0, "the build ahead is gone");
     assert_eq!(queue.order().unwrap(), vec![mine.name.clone()]);
     assert!(!queue.ticket_path("1-1-anywhere").exists());
-}
-
-#[test]
-fn a_waiter_that_chose_a_host_waits_for_that_hosts_checkout_while_others_take_the_free_ones() {
-    let scratch = Scratch::new("queue-chosen-host");
-    let queue = queue_with(&scratch, &["app-1", "m1:app-1", "m2:app-1"]);
-    std::fs::create_dir_all(queue.lock_path("m1:app-1").parent().unwrap()).unwrap();
-    let held = crate::flock::lock_creating(&queue.lock_path("m1:app-1"), libc::LOCK_EX).unwrap();
-    let tickets = [
-        plant_live(&queue, 20, Where::On("m1".to_string())),
-        plant_live(&queue, 30, Where::Anywhere),
-    ];
-    let found: BTreeMap<_, _> = queue.app_waits().unwrap().into_iter().collect();
-    assert!(
-        found[&20].contains(&AppWait::HeldCheckout("m1:app-1".into())),
-        "{found:?}"
-    );
-    assert!(
-        found[&30].is_empty(),
-        "the free checkouts of this Mac and m2 take the other build: {found:?}"
-    );
-    drop(held);
-    let found: BTreeMap<_, _> = queue.app_waits().unwrap().into_iter().collect();
-    assert!(found[&20].is_empty(), "{found:?}");
-    drop(tickets);
 }
 
 #[test]

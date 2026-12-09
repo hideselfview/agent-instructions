@@ -3,14 +3,13 @@
 //! answered (hits) and those it ran (misses) since the server started, so
 //! this module keeps a sample of those counts every `EVERY_SECONDS`, for a
 //! week, in the file `sccache-host-history.json` in builds' caches folder
-//! (`builds health` and the dashboard daemon both add samples, as they do to
+//! (`builds fix` and the dashboard daemon both add samples, as they do to
 //! the readings of sccache_readings.rs, which cover only an hour). The rate
 //! over the last hour, day or week is the growth of the counts across the
 //! samples in it. A server that started again counts from zero: the growth
 //! across its start is the new server's counts.
 //!
-//! `builds host cache` prints the rates, `builds health` adds them to each
-//! host's compile cache line, and the dashboard draws them.
+//! `builds host cache` prints the rates, and the dashboard draws them.
 
 use std::path::{Path, PathBuf};
 

@@ -175,7 +175,6 @@ fn a_store_gives_each_kind_its_own_rows_and_leaves_out_other_cargo_runs() {
             outcome: crate::run_end::RunEnd::Passed,
             load: here,
             steps: vec![step("macos", 300_000), step("macos-tests", 100_000)],
-            base: None,
         },
     )
     .unwrap();

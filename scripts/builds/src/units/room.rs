@@ -372,7 +372,7 @@ pub fn make_room_holding(
     make_room_in(
         &root,
         &folders_of(places, &root)?,
-        crate::stuck::now_seconds(),
+        crate::clock::now_seconds(),
         counts,
     )
 }

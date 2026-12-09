@@ -84,13 +84,18 @@ const BEFORE_NO_JOB_USAGE_STAMP: i64 = 316_641_380;
 /// granted and waited for, which nothing read.
 const BEFORE_NO_JOB_GRANTS_STAMP: i64 = 2_083_326_035;
 
+/// The stamp of the schema before builds stopped recording each host's CPU
+/// use, the simulator boots a step waited for, the outcome of the Rust
+/// release check and the merge base each app build built, which nothing read.
+const BEFORE_NO_REPORT_RECORDS_STAMP: i64 = 505_469_321;
+
 /// The stamp of today's schema (`db::STAMP`). A change to the schema changes
 /// its stamp, and builds then fails to compile until the change gives it a
 /// move from the schema before it, since every store carries that stamp: the
 /// change adds the move, puts that stamp in `STAMPS` under a name that says
 /// what the schema lacked, and sets this to the new schema's stamp, which the
 /// compiler's error names.
-const SCHEMA_STAMP: i64 = 505_469_321;
+const SCHEMA_STAMP: i64 = 1_034_605_360;
 
 // The compiler refuses a schema whose stamp is not SCHEMA_STAMP. A const
 // assert could not print the new stamp, so the check compares two array
@@ -99,7 +104,8 @@ const SCHEMA_STAMP: i64 = 505_469_321;
 const _: [(); SCHEMA_STAMP as usize] = [(); db::STAMP as usize];
 
 /// Every stamp a store can carry that `move_store` moves.
-const STAMPS: [i64; 19] = [
+const STAMPS: [i64; 20] = [
+    BEFORE_NO_REPORT_RECORDS_STAMP,
     BEFORE_NO_JOB_GRANTS_STAMP,
     BEFORE_NO_JOB_USAGE_STAMP,
     BEFORE_RUN_USAGE_STAMP,
@@ -230,7 +236,8 @@ pub fn move_store(path: &Path) -> Result<()> {
     }
     // Every store older than these lacks the units each build compiled, and a
     // store of the schema before them lacks only those.
-    if found != BEFORE_NO_JOB_GRANTS_STAMP
+    if found != BEFORE_NO_REPORT_RECORDS_STAMP
+        && found != BEFORE_NO_JOB_GRANTS_STAMP
         && found != BEFORE_NO_JOB_USAGE_STAMP
         && found != BEFORE_RUN_USAGE_STAMP
     {
@@ -248,32 +255,30 @@ pub fn move_store(path: &Path) -> Result<()> {
                             && found != BEFORE_JUDGE_VERDICT_STAMP
                             && found != BEFORE_CARGO_RUN_USAGE_STAMP
                             && found != BEFORE_STEP_WORK_STAMP
+                            && found != BEFORE_HOST_USAGE_STAMP
                         {
-                            if found != BEFORE_HOST_USAGE_STAMP {
-                                if found != BEFORE_OVER_CAP_STAMP {
-                                    if found != BEFORE_COORDINATOR_STAMP {
-                                        if found == BEFORE_KEPT_OPEN_FINDING_STAMP {
-                                            tx.execute_batch(db::REVIEW_KEPT_OPEN_FINDING_PART)
-                                                .sql()?;
-                                        }
-                                        // Every store from before the step usage tables has the table
-                                        // of each step's peak memory and the column of each step's CPU
-                                        // time, which the step usage tables replace.
-                                        if found != BEFORE_STEP_USAGE_STAMP {
-                                            tx.execute_batch("DROP TABLE app_build_step_peaks;")
-                                                .sql()?;
-                                            tx.execute_batch(
-                                                "ALTER TABLE app_build_steps DROP COLUMN cpu_ms;",
-                                            )
+                            if found != BEFORE_OVER_CAP_STAMP {
+                                if found != BEFORE_COORDINATOR_STAMP {
+                                    if found == BEFORE_KEPT_OPEN_FINDING_STAMP {
+                                        tx.execute_batch(db::REVIEW_KEPT_OPEN_FINDING_PART)
                                             .sql()?;
-                                        }
-                                        tx.execute_batch(db::APP_BUILD_STEP_USAGE_PART).sql()?;
                                     }
-                                    tx.execute_batch(db::COORDINATOR_PART).sql()?;
+                                    // Every store from before the step usage tables has the table
+                                    // of each step's peak memory and the column of each step's CPU
+                                    // time, which the step usage tables replace.
+                                    if found != BEFORE_STEP_USAGE_STAMP {
+                                        tx.execute_batch("DROP TABLE app_build_step_peaks;")
+                                            .sql()?;
+                                        tx.execute_batch(
+                                            "ALTER TABLE app_build_steps DROP COLUMN cpu_ms;",
+                                        )
+                                        .sql()?;
+                                    }
+                                    tx.execute_batch(db::APP_BUILD_STEP_USAGE_PART).sql()?;
                                 }
-                                tx.execute_batch(db::OVER_CAP_PART).sql()?;
+                                tx.execute_batch(db::COORDINATOR_PART).sql()?;
                             }
-                            tx.execute_batch(db::HOST_USAGE_PART).sql()?;
+                            tx.execute_batch(db::OVER_CAP_PART).sql()?;
                         }
                         if found != BEFORE_SHOT_WARNING_CALL_STAMP {
                             tx.execute_batch(db::JUDGE_VERDICT_PART).sql()?;
@@ -290,10 +295,14 @@ pub fn move_store(path: &Path) -> Result<()> {
         }
     }
     // Every store from before builds stopped recording what jobs used, were
-    // granted and waited for holds some of these tables, which no part of
-    // today's schema holds.
+    // granted and waited for, or what only the health report read, holds some
+    // of these tables, which no part of today's schema holds.
     tx.execute_batch(
-        "DROP TABLE IF EXISTS builds_cargo_run_wait;
+        "DROP TABLE IF EXISTS host_cpu_sample;
+         DROP TABLE IF EXISTS simulator_boot_wait;
+         DROP TABLE IF EXISTS rust_check;
+         DROP TABLE IF EXISTS app_build_bases;
+         DROP TABLE IF EXISTS builds_cargo_run_wait;
          DROP TABLE IF EXISTS builds_cargo_run_reservation;
          DROP TABLE IF EXISTS app_build_step_wait;
          DROP TABLE IF EXISTS app_build_step_reservation;

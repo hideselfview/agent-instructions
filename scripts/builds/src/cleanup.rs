@@ -6,7 +6,7 @@
 //! trash and removes the trash (evict.rs, trash.rs), never a file or a cargo
 //! unit inside a folder it keeps.
 //!
-//! `builds setup`, `builds cargo`, provisioning, landing and health delete
+//! `builds setup`, `builds cargo`, provisioning, landing and `builds fix` delete
 //! nothing. `setup`, which runs before every hook and build, asks for a
 //! cleanup under the floor (`require_room`) and goes on; under the hard
 //! floor, where a build would fail, it fails and says what the service is
@@ -18,15 +18,14 @@
 //! (places.rs `cleanup_lock`), and the manager starts no second run of a job
 //! that runs. A cleanup that finishes records when, how long it took, how
 //! many folders it deleted and the free space before and after
-//! (`cleanup_record`), which `builds health` reports.
+//! (`cleanup_record`).
 
 use std::fs::File;
 use std::time::Instant;
 
-use crate::cleanup_service::{CLEANUP_HOURS, kickstart, manager_here};
+use crate::cleanup_service::{kickstart, manager_here};
 use crate::fail;
 use crate::fail::{Context, Result};
-use crate::health::Advice;
 use crate::output::note;
 use crate::places::Places;
 use crate::prune::Run;
@@ -413,29 +412,6 @@ pub fn cmd_prune(tool: &Tool, args: &crate::args::Args) -> Result<()> {
         Asked::AlreadyRunning => note(format!("{BUSY}. {}", state(tool))),
     }
     Ok(())
-}
-
-/// The advice of the finding `builds health` makes when no cleanup has
-/// finished in twice CLEANUP_HOURS.
-pub fn health(places: &Places, now: i64) -> Option<Advice> {
-    let every = format!("the service manager runs it every {CLEANUP_HOURS}h");
-    match last(places) {
-        Ok(Some(last)) => (now - last.at > 2 * CLEANUP_HOURS as i64 * 3600).then(|| {
-            Advice::run(
-                format!(
-                    "cleanup: {}; {every}; no cleanup has finished in {}h",
-                    last.text(now),
-                    2 * CLEANUP_HOURS
-                ),
-                "builds prune".to_string(),
-            )
-        }),
-        Ok(None) => Some(Advice::run(
-            format!("cleanup: no cleanup has finished; {every}"),
-            "builds prune".to_string(),
-        )),
-        Err(error) => Some(Advice::said(format!("cleanup: {}", error.text()))),
-    }
 }
 
 #[cfg(test)]

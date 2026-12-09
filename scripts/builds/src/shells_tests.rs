@@ -255,12 +255,6 @@ fn a_junk_shell_names_the_process_that_started_it() {
     let live = child(71, &polling, 0.0, &["caffeinate", "-w", "4242"]);
     let found = judge_all(&[polling, live]);
     assert_eq!(found.junk[0].parent, 555);
-    assert!(
-        lines(&found)[1]
-            .starts_with("    pid 7 (agent unknown, started by pid 555) 3m  demo/side-1  waits"),
-        "{}",
-        lines(&found)[1]
-    );
 }
 
 #[test]
@@ -474,7 +468,7 @@ fn a_wait_in_the_app_build_queue_is_not_idle() {
 
 #[test]
 fn a_queued_app_build_the_queue_list_missed_is_not_idle_either() {
-    // `builds health` once judged this one idle at 0.2% of a core and
+    // `builds fix` once judged this one idle at 0.2% of a core and
     // stopped it: it runs a build, so its CPU says nothing.
     let queued = shell(1, 60, &side(1), "builds app-build demo work macos");
     let queued_child = child(
@@ -506,35 +500,6 @@ fn the_dashboard_and_the_forked_shell_of_a_command_are_not_shells_of_their_own()
     let found = judge_all(&[dashboard, parts, fork]);
     assert_eq!(found.running, 2);
     assert!(found.junk.is_empty(), "{:?}", reasons(&found));
-}
-
-#[test]
-fn the_lines_say_the_count_and_each_junk_shell() {
-    let long = "x".repeat(300);
-    let sleeper = shell(7, 171, &side(1), &format!("sleep 598 # {long}"));
-    let sleep = child(71, &sleeper, 0.0, &["sleep", "598"]);
-    let found = judge_all(&[
-        sleeper,
-        sleep,
-        shell(8, 5, Path::new("/tmp"), "cargo check"),
-    ]);
-    let lines = lines(&found);
-    assert_eq!(lines[0], "shells: 2 running, 1 junk");
-    assert!(
-        lines[1].starts_with(
-            "    pid 7 (agent unknown, started by pid 0) 2h51m  demo/side-1  waits (sleep): sleep 598 # xxx"
-        ),
-        "{}",
-        lines[1]
-    );
-    assert!(lines[1].ends_with('…'));
-    assert_eq!(lines.len(), 2);
-    assert_eq!(
-        judge_all(&[shell(9, 5, Path::new("/tmp"), "ls")])
-            .junk
-            .len(),
-        0
-    );
 }
 
 #[test]
@@ -611,11 +576,6 @@ fn a_junk_shell_names_its_agent_on_both_lines() {
     let sleep = child(71, &polling, 0.0, &["sleep", "590"]);
     let found = judge_all(&[polling, sleep]);
     assert_eq!(found.junk[0].agent.as_deref(), Some("a77"));
-    assert!(
-        lines(&found)[1].starts_with("    pid 7 (agent a77, started by pid 0) 3m"),
-        "{}",
-        lines(&found)[1]
-    );
     assert!(
         stopped_line(&found.junk[0], 2)
             .starts_with("stopped pid 7 and 1 processes under it (agent a77, started by pid 0, "),
@@ -704,10 +664,6 @@ fn a_perl_ruby_or_python_sleep_is_a_wait_with_its_agent() {
         let found = judge_all(&[top, sleeper]);
         assert_eq!(reasons(&found), vec![(7, waits(by))], "{command}");
         assert_eq!(found.junk[0].agent.as_deref(), Some("a9e"), "{command}");
-        assert!(
-            lines(&found)[1].contains(&format!("waits ({by})")),
-            "{command}"
-        );
     }
     let work = shell(8, 3, &side(1), "perl -e 'print 1'");
     let found = judge_all(&[

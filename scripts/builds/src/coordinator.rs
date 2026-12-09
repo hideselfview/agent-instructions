@@ -9,10 +9,8 @@
 //! `listen` keeps the inbox of the session that runs it (inbox.rs) as the
 //! project's coordinator, in place of any earlier one (listener.rs). Only a main session
 //! coordinates. builds sends the coordinator a message while its Claude Code
-//! session runs or its Codex thread can be resumed (`listening`): each health
-//! report that needs action, which the dashboard's daemon has `builds health
-//! --to-coordinators` make every 5 minutes (health.rs, daemon/coordinators.rs),
-//! and each implementing agent that ends with items that did not land
+//! session runs or its Codex thread can be resumed (`listening`): each
+//! implementing agent that ends with items that did not land
 //! (agent_command.rs). The table is `coordinator.sql`; listener.rs is the
 //! only code that writes it.
 
@@ -28,7 +26,6 @@ use crate::db::Sql;
 use crate::fail::Result;
 use crate::inbox::{Messaging, Sent, Sessions};
 use crate::listener::{self, Listener, Role};
-use crate::lists::store::Store;
 use crate::tool::Tool;
 
 /// The session that coordinates a project.
@@ -154,41 +151,6 @@ pub struct Listening {
     pub projects: Vec<String>,
 }
 
-/// The coordinators of <stores> that listen, one for each session and inbox,
-/// with the projects each coordinates, in the order of <stores>. builds
-/// checks that it reaches each such session once (`Sessions::reaches`),
-/// since a check of a Codex thread starts a Codex program.
-pub fn every_listening(
-    stores: &[Store],
-    sessions: &Sessions,
-    running: &[Running],
-) -> Result<Vec<Listening>> {
-    let mut registered: Vec<Listening> = Vec::new();
-    for store in stores {
-        let Some(coordinator) = listener::registered(&*store.open_existing()?, Role::Coordinator)?
-        else {
-            continue;
-        };
-        match registered.iter_mut().find(|one| {
-            one.coordinator.session == coordinator.session
-                && one.coordinator.inbox == coordinator.inbox
-        }) {
-            Some(one) => one.projects.push(store.project.clone()),
-            None => registered.push(Listening {
-                coordinator,
-                projects: vec![store.project.clone()],
-            }),
-        }
-    }
-    let mut found = Vec::new();
-    for one in registered {
-        if sessions.reaches(&one.coordinator.inbox, &one.coordinator.session, running)? {
-            found.push(one);
-        }
-    }
-    Ok(found)
-}
-
 /// Sends <text> to the coordinator <to>, after an opening that names the
 /// projects it coordinates.
 pub fn send(sessions: &Sessions, to: &Listening, text: &str) -> Result<Sent> {
@@ -216,7 +178,7 @@ pub fn listen_command(
 ) -> Result<String> {
     let (store, _) = listener::register(tool, args, cwd, caller, inbox, Role::Coordinator)?;
     Ok(format!(
-        "This session coordinates project {}. Every 5 minutes builds sends it the new lines of the health report. builds also sends it each implementing agent that ends without landing.\n",
+        "This session coordinates project {}. builds sends it each implementing agent that ends without landing.\n",
         store.project
     ))
 }

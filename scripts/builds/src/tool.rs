@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use crate::ack::agent::Session;
 use crate::checkout::{Root, all_roots};
 use crate::fail::Result;
-use crate::places::{DiskSpace, Places, Rules};
+use crate::places::{Places, Rules};
 use crate::review::Reviewer;
 use crate::roots::Changed;
 use crate::system::System;
@@ -172,11 +172,6 @@ impl Tool {
     /// The volume's free space in KiB, as `df -k` gives Available.
     pub fn free_kib(&self) -> Result<u64> {
         Ok(volume_space(&self.places.root)?.free_kib)
-    }
-
-    /// The volume's free space against the rules' floors.
-    pub fn disk_space(&self) -> Result<DiskSpace> {
-        Ok(self.rules.disk_space(self.free_kib()?))
     }
 }
 

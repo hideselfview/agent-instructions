@@ -19,8 +19,8 @@ watch for that one failure again. Each such addition names one cause that
 already happened. Together they make a report too long to read, so people and
 agents skim or filter it, and the next failure has a cause that no row names.
 
-This holds for code and for process text alike: a status command, a health
-report, a dashboard, a hook, a review rule, a skill and an agent's instructions.
+This holds for code and for process text alike: a status command, a report, a
+dashboard, a hook, a review rule, a skill and an agent's instructions.
 
 ### What to do instead
 

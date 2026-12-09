@@ -3,7 +3,7 @@
 //! backlog is full. A live daemon holds an exclusive lock on its lock file
 //! until it exits, and the system drops the lock when the process dies, so the
 //! lock says whether a daemon owns the socket. The lock file holds the pid of
-//! the daemon that claimed it, so `builds health` knows which process is the
+//! the daemon that claimed it, so a reader can tell which process is the
 //! dashboard.
 
 use std::fs::{File, OpenOptions};
@@ -80,6 +80,7 @@ impl<'a> DashboardLock<'a> {
 
     /// Waits for a claimant to publish its PID, then reads it. None when
     /// no daemon holds the claim when the reader acquires the publication lock.
+    #[cfg(any(test, target_os = "macos"))]
     pub fn pid(&self) -> io::Result<Option<i32>> {
         let publication = match self.publication_lock() {
             Ok(file) => file,

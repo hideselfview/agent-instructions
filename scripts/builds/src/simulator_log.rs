@@ -325,11 +325,6 @@ impl<'a> Log<'a> {
             };
             Ok(((), vec![line]))
         })?;
-        // Only a run that leased a device and found it shut down boots one, so
-        // each boot is a step that waited for it.
-        if change == Change::Boot && acted.is_ok() {
-            crate::host_usage::record_boot_wait(self.places, &self.host, name, (at / 1000) as i64);
-        }
         acted
     }
 

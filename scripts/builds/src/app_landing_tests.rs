@@ -508,7 +508,6 @@ impl ShotsLanding {
                     swift: Vec::new(),
                 })
                 .collect(),
-            base: None,
         }
     }
 
@@ -891,7 +890,6 @@ fn a_landing_is_judged_over_its_own_commits() {
             usage: None,
             swift: Vec::new(),
         }],
-        base: None,
     };
     crate::app_timing::record(&store.database(), &run).unwrap();
     let top = dir.display().to_string();
@@ -1060,7 +1058,6 @@ fn a_rebase_that_keeps_every_patch_keeps_the_branchs_app_build() {
             usage: None,
             swift: Vec::new(),
         }],
-        base: None,
     };
     crate::app_timing::record(&store.database(), &run).unwrap();
     // Main takes the branch's first commit and changes another app file.
@@ -1217,7 +1214,6 @@ fn land_refuses_a_branch_whose_builds_skipped_the_classes_its_paths_need() {
             outcome: RunEnd::Passed,
             load: None,
             steps: step_names.iter().map(|name| step(name)).collect(),
-            base: None,
         };
         crate::app_timing::record(&store.database(), &run).unwrap();
     };

@@ -37,7 +37,6 @@ fn run(at: i64, lane: Lane, wait_ms: u64, outcome: RunEnd, steps: Vec<StepRecord
         outcome,
         load: None,
         steps,
-        base: None,
     }
 }
 

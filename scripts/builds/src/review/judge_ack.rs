@@ -1,7 +1,7 @@
 //! Tells the project's judge that it has not acknowledged the text every
 //! agent reads. The judge idles until a message comes, and builds refuses
 //! every command of an agent that has no acknowledgement, so a judge that
-//! nobody told would find out only when it tries to settle. `builds health` calls `tell_outdated`.
+//! nobody told would find out only when it tries to settle. `builds fix` calls `tell_outdated`.
 
 use crate::fail::Result;
 use crate::inbox::Sent;

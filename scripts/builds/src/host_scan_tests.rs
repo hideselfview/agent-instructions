@@ -278,3 +278,20 @@ fn a_reading_names_the_detached_processes_and_removes_ended_records() {
     assert!(scan.detached.is_empty());
     assert_eq!(records(), 0);
 }
+
+#[test]
+fn places_work_by_its_folder() {
+    assert_eq!(
+        checkout_label("/Users/x/dev/bae-worktrees/side-3/a/b").as_deref(),
+        Some("bae/side-3")
+    );
+    assert_eq!(
+        checkout_label("/Volumes/Builds/coven/side-1/target").as_deref(),
+        Some("coven/side-1")
+    );
+    assert_eq!(
+        checkout_label("/Users/x/dev/bae/bae-app").as_deref(),
+        Some("bae/main")
+    );
+    assert_eq!(checkout_label("/tmp/x"), None);
+}

@@ -26,12 +26,6 @@ pub fn is_log(path: &Path) -> bool {
             .is_some_and(|name| name == crate::places::AGENTS_FOLDER)
 }
 
-/// Whether <words>, a builds command line without the program, start or
-/// resume an agent.
-pub fn starts_agent(words: &[&str]) -> bool {
-    crate::command::Command::of(words).is_some_and(|parsed| parsed.command.starts_agent())
-}
-
 impl crate::command::Command {
     /// Whether the command starts or resumes an agent.
     pub fn starts_agent(self) -> bool {

@@ -923,7 +923,7 @@ watcher=$!
 [ -n "$own_group" ] || set +m
 exec 5<&-
 if ! said=$( {{ echo "$pid" {run} > "$job/{run_file}.new" && mv "$job/{run_file}.new" "$job/{run_file}"; }} 2>&1 ); then
-  echo "builds could not record the command's process group $pid in $job on host {host}, so builds health will not list it: $said" >&2
+  echo "builds could not record the command's process group $pid in $job on host {host}, so builds cannot tell that it runs: $said" >&2
 fi
 wait $pid 2>/dev/null
 status=$?

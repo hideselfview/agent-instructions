@@ -10,7 +10,7 @@ CREATE TABLE running (
     since_at INTEGER NOT NULL,
     since_by TEXT NOT NULL CONSTRAINT running_since_by_says_something CHECK (trim(since_by) <> ''),
     -- The tier of model the coordinator named when it took the item
-    -- (`item take --tier`): builds health compares the agent's model to it.
+    -- (`item take --tier`): the agent runs the model of this tier.
     tier TEXT NOT NULL CONSTRAINT running_tier_known CHECK (tier IN ('implementation', 'strongest'))
 ) STRICT;
 

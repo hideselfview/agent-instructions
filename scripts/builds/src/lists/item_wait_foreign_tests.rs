@@ -150,38 +150,6 @@ fn the_daemon_reloads_a_store_when_the_item_it_waits_on_lands() {
     assert!(demo_lists.foreign_item("other", Id(1)).unwrap().met());
 }
 
-/// Health follows a wait on an item of another project to that item, as it
-/// follows a wait on an item of the same project, so the waiting item needs
-/// no hand-ended condition and gets no row of its own.
-#[test]
-fn health_lists_the_item_of_the_other_project_not_the_item_that_waits_on_it() {
-    let (mut demo, _other) = two_projects("foreign-wait-health");
-    item(&demo, &["wait", "1", "--on", "item:other/1"]).unwrap();
-    demo.tool.now = NOON + 2 * 60 * 60;
-    let mut health = crate::health::health(&demo.tool).unwrap();
-    let loaded = crate::lists::store::load_all(&demo.tool.places);
-    crate::health_stillness::append(
-        &mut health,
-        &loaded,
-        &crate::health_stillness::Progress::read(&demo.tool.places, &loaded),
-        None,
-        &demo.tool.places,
-        demo.tool.now,
-        demo.tool.rules.still_minutes,
-    );
-    let lines = crate::health::lines(&health);
-    assert!(
-        lines
-            .iter()
-            .any(|line| line.contains("ready with no agent: 1 item;")),
-        "{lines:?}"
-    );
-    assert!(
-        lines.iter().any(|line| line.contains("blocks 1 item")),
-        "{lines:?}"
-    );
-}
-
 /// The lists a write reads inside its transaction hold the other project's
 /// item too, so a write judges the wait as a load does.
 #[test]

@@ -2,7 +2,6 @@ use std::path::Path;
 
 use super::*;
 use crate::inbox::Messaging;
-use crate::review::exchange_time;
 use crate::review::fakes::{BAD, fake};
 use crate::review::judge::tests::{Reviewed, TOKEN, caller, confirmed, message, reviewed, stamp};
 use crate::testing::{FakeInbox, running_session};
@@ -233,11 +232,11 @@ fn a_dispute_that_reached_no_judge_is_sent_when_the_judge_settles_another_findin
     assert_eq!(told_sessions(&r, r.finding, "answer"), ["s-judge"]);
 }
 
-/// Runs `builds health`'s fix for the judges, in the scratch folder of <r>,
+/// Runs `builds fix`'s fix for the judges, in the scratch folder of <r>,
 /// and returns its lines about findings: the tests here give the judge no
 /// acknowledgement, which judge_ack_tests.rs covers.
 fn health(r: &Reviewed) -> Vec<String> {
-    let mut lines = crate::health_fix::tell_judges(
+    let mut lines = crate::fixes::tell_judges(
         &r.demo.scratch.tool(0),
         std::slice::from_ref(&r.demo.store),
         &crate::claude_sessions::running_now(&r.demo.scratch.tool(0).places.claude_sessions()),
@@ -351,140 +350,6 @@ fn health_forgets_a_judge_a_session_registered_when_the_session_ends_and_starts_
         .query_row("SELECT count(*) FROM review_judge", [], |row| row.get(0))
         .unwrap();
     assert_eq!(kept, 0);
-}
-
-fn health_report(r: &Reviewed) -> crate::health::Health {
-    let tool = &r.demo.tool;
-    let health = crate::health::health(tool).unwrap();
-    let scanned = crate::health::Scanned::judge(
-        &tool.places,
-        Vec::new(),
-        &crate::job_claim::Holders::read().unwrap(),
-        tool.now,
-    );
-    let projects = Ok(vec![r.demo.store.clone()]);
-    let mut loaded = crate::lists::store::load_all(&tool.places);
-    let prepared = crate::health::Prepared::read(
-        tool,
-        &loaded,
-        &projects,
-        &crate::claude_sessions::running_now(&tool.places.claude_sessions()),
-    );
-    crate::health::finish_health(
-        tool,
-        &crate::testing::no_ssh(),
-        health,
-        &mut loaded,
-        &scanned,
-        &projects,
-        prepared,
-    )
-    .unwrap()
-    .0
-}
-
-#[test]
-fn health_lists_a_project_whose_findings_wait_for_a_missing_judge() {
-    let mut r = reviewed("health-missing-judge", Some(&caller("s1", "a1")));
-    let oldest = another_review(&r, 2, "other");
-    let recorded_at = crate::lists::fixtures::NOON + 60;
-    r.demo
-        .store
-        .write(&stamp("tester"), "set reviewer timing", |db| {
-            exchange_time::set_call_finish_for_finding(db, r.finding, recorded_at + 60)?;
-            exchange_time::set_call_finish_for_finding(db, oldest, recorded_at)
-        })
-        .unwrap();
-    r.demo.tool.now = recorded_at + 12 * 60;
-    let lines = crate::health::lines(&health_report(&r));
-    let expected = "    No judge answers for project demo. The oldest finding has waited 12m for a settle. builds health starts a judge session for the project (`builds agent run --role judge`), which settles it: when this line stays, read the judge's log with `builds agent list --project demo`";
-    assert_eq!(
-        lines
-            .iter()
-            .skip_while(|line| *line != "needs action:")
-            .filter(|line| line.contains("No judge answers for project demo"))
-            .collect::<Vec<_>>(),
-        [expected],
-        "{lines:#?}"
-    );
-}
-
-#[test]
-fn health_flags_a_missing_judge_only_while_a_finding_needs_a_settle() {
-    let r = reviewed("health-judge-availability", Some(&caller("s1", "a1")));
-    let needs_judge = || {
-        health_report(&r)
-            .findings
-            .iter()
-            .any(|finding| finding.kind == crate::health::FindingKind::Judge)
-    };
-    r.listen_as_judge(&r.inbox("j.sock"));
-    assert!(needs_judge(), "the judge's session has ended");
-
-    running_session(&r.demo.tool.places, "s-judge");
-    assert!(!needs_judge(), "the judge listens");
-
-    settle_as_judge(&r, r.finding);
-    running_session(&r.demo.tool.places, "other-session");
-    assert!(!needs_judge(), "the finding has a settle");
-}
-
-#[test]
-fn health_reports_when_a_findings_wait_time_is_missing() {
-    let r = reviewed("health-judge-wait-time", Some(&caller("s1", "a1")));
-    r.demo
-        .store
-        .write(
-            &stamp("tester"),
-            "remove reviewer timing",
-            exchange_time::clear,
-        )
-        .unwrap();
-    let health = health_report(&r);
-    let judge = health
-        .findings
-        .iter()
-        .find(|finding| finding.kind == crate::health::FindingKind::Judge)
-        .unwrap();
-    assert!(
-        judge.advice.text.contains("no recorded finish time"),
-        "{}",
-        judge.advice.text
-    );
-}
-
-#[test]
-fn health_names_a_dispute_that_waits_for_a_missing_judge_as_one_to_answer() {
-    let r = reviewed("health-missing-judge-dispute", Some(&caller("s1", "a1")));
-    let disputed_at = crate::lists::fixtures::NOON + 600;
-    r.demo
-        .store
-        .write(&stamp("tester"), "confirm and dispute", |db| {
-            crate::review::record::settle(
-                db,
-                r.finding,
-                "confirmed",
-                "bad",
-                disputed_at - 60,
-                "coordinator",
-            )?;
-            crate::review::judge::dispute(db, r.finding, "wrong", &stamp_at("agent", disputed_at))?;
-            Ok(())
-        })
-        .unwrap();
-    let mut r = r;
-    r.demo.tool.now = disputed_at + 3 * 60;
-    let lines = crate::health::lines(&health_report(&r));
-    let expected = "    No judge answers for project demo. The oldest dispute has waited 3m for an answer. builds health starts a judge session for the project (`builds agent run --role judge`), which settles it: when this line stays, read the judge's log with `builds agent list --project demo`";
-    assert_eq!(
-        lines
-            .iter()
-            .skip_while(|line| *line != "needs action:")
-            .filter(|line| line.contains("No judge answers for project demo"))
-            .collect::<Vec<_>>(),
-        [expected],
-        "{lines:#?}"
-    );
 }
 
 fn stamp_at(by: &str, at: i64) -> crate::lists::record::Stamp {
@@ -651,7 +516,7 @@ fn told_judge(name: &str) -> Reviewed {
 /// `health`, at <now>.
 fn health_at(r: &mut Reviewed, now: i64) -> Vec<String> {
     r.demo.tool.now = now;
-    let mut lines = crate::health_fix::tell_judges(
+    let mut lines = crate::fixes::tell_judges(
         &r.demo.tool,
         std::slice::from_ref(&r.demo.store),
         &crate::claude_sessions::running_now(&r.demo.tool.places.claude_sessions()),
@@ -668,7 +533,7 @@ const NEW_JUDGE: &str = "agent run --role judge --project demo --by builds";
 const NOON: i64 = crate::lists::fixtures::NOON;
 
 #[test]
-fn health_replaces_a_judge_that_took_a_message_and_settled_nothing_since() {
+fn the_fix_replaces_a_judge_that_took_a_message_and_settled_nothing_since() {
     let mut r = told_judge("told-stuck");
     // A later message of the same finding does not start the wait again.
     crate::review::judge_told::record(
@@ -683,13 +548,6 @@ fn health_replaces_a_judge_that_took_a_message_and_settled_nothing_since() {
     assert!(starts(&r).is_empty());
 
     r.demo.tool.now = NOON + 6 * 3600;
-    let report = crate::health::lines(&health_report(&r)).join("\n");
-    assert!(
-        report.contains(
-            "The judge judge of project demo cannot work: builds told it of findings that still wait, and it has settled and answered nothing for 6h00m (usual review turnaround: none recorded yet)"
-        ),
-        "{report}"
-    );
     let lines = health_at(&mut r, NOON + 6 * 3600);
     assert!(
         lines

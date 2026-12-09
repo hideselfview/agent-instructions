@@ -10,8 +10,7 @@
 //! builds asks FSEvents for the UUID of the volume's history, which it gives a
 //! volume that has one and not one that has none.
 //!
-//! `builds host setup` creates the file through sudo, and `builds health`
-//! lists a build volume that keeps a history.
+//! `builds host setup` creates the file through sudo.
 
 use crate::fail::Result;
 use crate::host::{self, Host, sh_quote};

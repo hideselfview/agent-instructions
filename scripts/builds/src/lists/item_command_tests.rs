@@ -31,68 +31,6 @@ fn open(demo: &Demo) -> Lists {
 }
 
 #[test]
-fn health_lists_an_old_wait_through_to_the_item_at_its_end() {
-    let mut demo = demo("health-item-wait");
-    add(&demo, FIVE, &[]).unwrap();
-    demo.tool.now += 10 * 60;
-    add(&demo, "Do the second thing now", &["--wait", "item:1"]).unwrap();
-    add(&demo, "Do the third thing now", &["--wait", "item:2"]).unwrap();
-    demo.tool.now += 30 * 60;
-    let mut health = crate::health::health(&demo.tool).unwrap();
-    let loaded = crate::lists::store::load_all(&demo.tool.places);
-    crate::health_stillness::append(
-        &mut health,
-        &loaded,
-        &crate::health_stillness::Progress::read(&demo.tool.places, &loaded),
-        None,
-        &demo.tool.places,
-        demo.tool.now,
-        demo.tool.rules.still_minutes,
-    );
-    let lines = crate::health::lines(&health);
-    assert!(
-        lines
-            .iter()
-            .any(|line| line.contains("ready with no agent: 1 item;") && line.ends_with(" #1")),
-        "only the item at the end of the waits: {lines:?}"
-    );
-    assert!(
-        lines.iter().any(|line| line.contains("#1 blocks 2 items")),
-        "{lines:?}"
-    );
-}
-
-#[test]
-fn health_uses_the_configured_threshold_and_the_last_item_note() {
-    let mut demo = demo("health-item-note");
-    demo.tool.rules.still_minutes = 10;
-    add(&demo, FIVE, &[]).unwrap();
-    demo.tool.now += 20 * 60;
-    item(&demo, &["note", "1", "The build finished"]).unwrap();
-    let still = |demo: &Demo| {
-        let mut health = crate::health::health(&demo.tool).unwrap();
-        let loaded = crate::lists::store::load_all(&demo.tool.places);
-        crate::health_stillness::append(
-            &mut health,
-            &loaded,
-            &crate::health_stillness::Progress::read(&demo.tool.places, &loaded),
-            None,
-            &demo.tool.places,
-            demo.tool.now,
-            demo.tool.rules.still_minutes,
-        );
-        health.findings.iter().any(|finding| {
-            finding.kind == crate::health::FindingKind::Still
-                && finding.advice.text.contains("item #1")
-        })
-    };
-    demo.tool.now += 10 * 60 - 1;
-    assert!(!still(&demo));
-    demo.tool.now += 1;
-    assert!(still(&demo));
-}
-
-#[test]
 fn add_makes_a_ready_item_and_refuses_what_it_lacks() {
     let demo = demo("item-add");
     add(&demo, FIVE, &[]).unwrap();
@@ -973,158 +911,6 @@ fn finished_closes_a_running_item_with_what_it_made() {
     assert!(refusal(item(&demo, &["finished", "9", "--made", "nothing"])).contains("not a record"));
 }
 
-/// Stopping an item that ran where work is left keeps the worktree for it:
-/// the item stops running, its worktree loses its claim, `next` lists the
-/// worktree, and health says nothing of the unclaimed worktree's commits.
-/// Taking the item without --worktree runs it there again.
-#[test]
-fn stop_keeps_the_worktree_of_unfinished_work_and_take_runs_the_item_there_again() {
-    let demo = demo("item-stop-keeps");
-    let side = demo.add_side(1, "agent A", "work");
-    let side_arg = side.display().to_string();
-    let checkout = Checkout::find(&side_arg).unwrap();
-    crate::setup::setup(&demo.tool, &crate::testing::no_ssh(), &checkout).unwrap();
-    demo.commit(&side, "unlanded");
-    add(&demo, FIVE, &[]).unwrap();
-    let brief = demo.brief("b.md");
-    item(&demo, &take_args(&side_arg, &brief, &["1"], "work")).unwrap();
-
-    item(&demo, &["stop", "1", "--why", "the agent ran out of room"]).unwrap();
-    let lists = open(&demo);
-    let stopped = &lists.items[0];
-    assert!(stopped.running.is_empty(), "a stopped item still runs");
-    assert_eq!(
-        stopped
-            .kept
-            .iter()
-            .map(|p| (p.worktree.as_str(), p.branch.as_str()))
-            .collect::<Vec<_>>(),
-        [(side_arg.as_str(), "work")]
-    );
-    assert!(
-        crate::claim::Claim::read(&checkout.claim_file())
-            .unwrap()
-            .is_none(),
-        "the kept worktree kept its agent's claim"
-    );
-    let next = crate::lists::item_show::next_text(&lists, Audience::Coordinator);
-    assert!(
-        next.contains(FIVE) && next.contains(&format!("keeps {side_arg} on work")),
-        "{next}"
-    );
-    let health = crate::health::health(&demo.tool).unwrap();
-    assert!(
-        health
-            .findings
-            .iter()
-            .all(|finding| !finding.advice.text.contains("has no claim")),
-        "{:?}",
-        health.findings
-    );
-
-    crate::claim::cmd_claim(
-        &demo.tool.places,
-        &crate::args::Args::of(
-            crate::command::Command::Claim,
-            &[side_arg.clone(), "agent B".into()],
-        )
-        .unwrap(),
-        NOON,
-    )
-    .unwrap();
-    item(&demo, &["take", "1", "--brief", &brief]).unwrap();
-    let taken = &open(&demo).items[0];
-    assert!(taken.kept.is_empty(), "a taken item kept its worktree");
-    assert_eq!(taken.running[0].worktree, side_arg);
-}
-
-/// When stop cannot remove a kept worktree's claim, the item already keeps
-/// the worktree, the failure names the worktree and the command to run
-/// again, and health says the worktree still has a claim. The same stop
-/// again removes the claim; a third does nothing.
-#[test]
-fn a_stop_whose_claim_stayed_finishes_when_run_again_and_then_does_nothing() {
-    use std::os::unix::fs::PermissionsExt;
-    let demo = demo("item-stop-again");
-    let side = demo.add_side(1, "agent A", "work");
-    let side_arg = side.display().to_string();
-    let checkout = Checkout::find(&side_arg).unwrap();
-    crate::setup::setup(&demo.tool, &crate::testing::no_ssh(), &checkout).unwrap();
-    demo.commit(&side, "unlanded");
-    add(&demo, FIVE, &[]).unwrap();
-    let brief = demo.brief("b.md");
-    item(&demo, &take_args(&side_arg, &brief, &["1"], "work")).unwrap();
-    // The claim file stays while its folder refuses to lose a file.
-    let folder = checkout.claim_file().parent().unwrap().to_path_buf();
-    let mode = std::fs::metadata(&folder).unwrap().permissions().mode();
-    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
-    let failed = item(&demo, &["stop", "1", "--why", "out of room"]);
-    let health = crate::health::health(&demo.tool).unwrap();
-    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
-    let said = refusal(failed);
-    assert!(
-        said.contains(&side_arg) && said.contains("builds item stop 1 --why WHY"),
-        "{said}"
-    );
-    assert_eq!(open(&demo).items[0].kept.len(), 1, "the keep was written");
-    assert!(open(&demo).items[0].running.is_empty());
-    assert!(
-        health.findings.iter().any(|finding| {
-            finding.advice.text.contains("still has a claim")
-                && finding.advice.command.as_deref().is_some_and(|command| {
-                    crate::command::assert_runs_as_written(command);
-                    command.starts_with("builds item stop 1 --why WHY --project ")
-                })
-        }),
-        "{:?}",
-        health.findings
-    );
-
-    item(&demo, &["stop", "1", "--why", "out of room"]).unwrap();
-    assert!(
-        crate::claim::Claim::read(&checkout.claim_file())
-            .unwrap()
-            .is_none()
-    );
-    let before = demo.state();
-    item(&demo, &["stop", "1", "--why", "out of room"]).unwrap();
-    assert_eq!(demo.state(), before, "a third stop wrote something");
-    assert_eq!(open(&demo).items[0].kept.len(), 1);
-}
-
-/// A claim made after the item kept the worktree, to take the item, is a new
-/// agent's: health does not report it and the same stop leaves it.
-#[test]
-fn a_claim_made_after_the_keep_is_neither_reported_nor_removed() {
-    let demo = demo("item-stop-fresh-claim");
-    let side = demo.add_side(1, "agent A", "work");
-    let side_arg = side.display().to_string();
-    let checkout = Checkout::find(&side_arg).unwrap();
-    crate::setup::setup(&demo.tool, &crate::testing::no_ssh(), &checkout).unwrap();
-    demo.commit(&side, "unlanded");
-    add(&demo, FIVE, &[]).unwrap();
-    let brief = demo.brief("b.md");
-    item(&demo, &take_args(&side_arg, &brief, &["1"], "work")).unwrap();
-    item(&demo, &["stop", "1", "--why", "out of room"]).unwrap();
-    crate::claim::write_claim(&checkout, "agent B", demo.tool.now + 600, None).unwrap();
-    let health = crate::health::health(&demo.tool).unwrap();
-    assert!(
-        health
-            .findings
-            .iter()
-            .all(|finding| !finding.advice.text.contains("still has a claim")),
-        "{:?}",
-        health.findings
-    );
-    let before = demo.state();
-    item(&demo, &["stop", "1", "--why", "out of room"]).unwrap();
-    assert_eq!(demo.state(), before);
-    let claim = crate::claim::Claim::read(&checkout.claim_file())
-        .unwrap()
-        .expect("the new agent's claim stayed");
-    assert_eq!(claim.who, "agent B");
-}
-
 /// Stopping an item whose worktree holds only a scratch board keeps the
 /// worktree for the item, and the stop's note names the board.
 #[test]
@@ -1462,54 +1248,6 @@ fn take_and_finished_refuse_what_would_split_an_item_from_its_kept_work() {
     );
     let said = refusal(item(&demo, &["finished", "2", "--made", "nothing"]));
     assert!(said.contains("keeps"), "{said}");
-}
-
-/// In a repo two projects hold, an item of the project the claim does not
-/// name still holds the worktree: release refuses, and health does not say
-/// to release it.
-#[test]
-fn release_and_health_see_an_item_of_another_project_in_the_worktree() {
-    let demo = demo("release-other-project");
-    let other = crate::lists::fixtures::make_store_named(&demo.tool.places, "other", &["demo"]);
-    let side = demo.add_side(1, "agent A", "work");
-    let side_arg = side.display().to_string();
-    let checkout = Checkout::find(&side_arg).unwrap();
-    std::fs::write(checkout.project_file(), "demo\n").unwrap();
-    crate::setup::setup(&demo.tool, &crate::testing::no_ssh(), &checkout).unwrap();
-    other
-        .write(&crate::lists::fixtures::stamp(NOON), "start", |db| {
-            let id = crate::lists::fixtures::item(db, vec![]);
-            crate::lists::running::start(
-                db,
-                &[id],
-                &[crate::lists::Running {
-                    worktree: side_arg.clone(),
-                    branch: "work".into(),
-                    brief: "b.md".into(),
-                    since: crate::lists::fixtures::stamp(NOON),
-                    tier: crate::model_tier::Tier::Implementation,
-                }],
-            )
-        })
-        .unwrap();
-    let refused = refusal(cmd_release(
-        &demo.tool.places,
-        &crate::args::Args::of(
-            crate::command::Command::Release,
-            std::slice::from_ref(&side_arg),
-        )
-        .unwrap(),
-    ));
-    assert!(refused.contains("still runs #1"), "{refused}");
-    let health = crate::health::health(&demo.tool).unwrap();
-    assert!(
-        health
-            .findings
-            .iter()
-            .all(|finding| !finding.advice.text.contains("no item runs there")),
-        "{:?}",
-        health.findings
-    );
 }
 
 /// Dropping a running item throws its work away in one step: the closed item
@@ -1959,80 +1697,6 @@ fn release_refuses_a_branch_the_worktree_left_and_detached_commits() {
     assert!(said.contains("detached HEAD: "), "{said}");
 }
 
-/// While a `git commit` runs in a worktree (its hook can wait for minutes),
-/// release refuses it and health does not say to release it; once the
-/// commit ends with nothing committed, both let it go.
-#[test]
-fn release_and_health_wait_for_a_git_commit_that_runs_in_the_worktree() {
-    let demo = demo("release-committing");
-    let side = demo.add_side(1, "agent A", "work");
-    let checkout = Checkout::find(&side.display().to_string()).unwrap();
-    crate::setup::setup(&demo.tool, &crate::testing::no_ssh(), &checkout).unwrap();
-    let hooks = demo.scratch.dir.join("hooks");
-    std::fs::create_dir_all(&hooks).unwrap();
-    let gate = demo.scratch.dir.join("gate");
-    let started = demo.scratch.dir.join("started");
-    assert!(
-        std::process::Command::new("mkfifo")
-            .arg(&gate)
-            .arg(&started)
-            .status()
-            .unwrap()
-            .success()
-    );
-    // The hook writes to `started`, which blocks until the test reads it,
-    // waits for the test to write to `gate`, and then fails, so the commit
-    // commits nothing.
-    let hook = hooks.join("pre-commit");
-    std::fs::write(
-        &hook,
-        format!(
-            "#!/bin/sh\necho started > '{}'\nread line < '{}'\nexit 1\n",
-            started.display(),
-            gate.display()
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    let mut commit = std::process::Command::new("git")
-        .arg("-C")
-        .arg(&side)
-        .arg("-c")
-        .arg(format!("core.hooksPath={}", hooks.display()))
-        .args(["commit", "-q", "--allow-empty", "-m", "waits"])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
-    assert_eq!(std::fs::read_to_string(&started).unwrap(), "started\n");
-    let releases = |health: &crate::health::Health| {
-        health
-            .findings
-            .iter()
-            .any(|finding| finding.advice.text.contains("no item runs there"))
-    };
-    let said = release_refused(&demo, &side);
-    assert!(said.contains("a git commit runs in it (pid "), "{said}");
-    assert!(!releases(&crate::health::health(&demo.tool).unwrap()));
-
-    std::fs::write(&gate, "go\n").unwrap();
-    assert!(
-        !commit.wait().unwrap().success(),
-        "the hook let the commit through"
-    );
-    assert!(releases(&crate::health::health(&demo.tool).unwrap()));
-    cmd_release(
-        &demo.tool.places,
-        &crate::args::Args::of(
-            crate::command::Command::Release,
-            &[side.display().to_string()],
-        )
-        .unwrap(),
-    )
-    .unwrap();
-}
-
 /// Release removes the claim of a worktree whose work an item keeps, or
 /// whose work landed.
 #[test]
@@ -2086,75 +1750,15 @@ fn copy_to_side(demo: &Demo, n: usize, branch: &str, sha: &str) -> std::path::Pa
     side
 }
 
-/// Release frees a worktree whose commits origin/main lacks all have the same
-/// patch as commits on a branch that another worktree checks out, and says
-/// which branch keeps them. Health says to release it too, and a worktree
-/// with one commit that no other branch holds is refused as before.
-#[test]
-fn release_frees_a_worktree_whose_commits_are_copies_on_another_branch() {
-    let demo = demo("release-copies");
-    let first = demo.add_side(1, "agent A", "staging");
-    let sha = demo.commit(&first, "copied");
-    let copy = copy_to_side(&demo, 2, "work", &sha);
-    let checkout = Checkout::find(&copy.display().to_string()).unwrap();
-    crate::setup::setup(&demo.tool, &crate::testing::no_ssh(), &checkout).unwrap();
-    let advises = |label: &str| {
-        crate::health::health(&demo.tool)
-            .unwrap()
-            .findings
-            .iter()
-            .any(|finding| {
-                finding.advice.text.contains("no item runs there")
-                    && finding.advice.text.contains(label)
-            })
-    };
-    assert!(advises("demo/side-2"));
-
-    let extra = demo.add_side(3, "agent C", "extra");
-    demo.commit(&extra, "held by no one");
-    crate::testing::git(&extra, &["cherry-pick", &sha]);
-    let said = release_refused(&demo, &extra);
-    assert!(
-        said.contains("branch extra: ") && said.contains("held by no one"),
-        "{said}"
-    );
-    assert!(!said.contains(" copied"), "{said}");
-
-    let kept = crate::kept::read(
-        &crate::lists::store::every_lists(&demo.tool.places).unwrap(),
-        &Checkout::find(&copy.display().to_string()).unwrap(),
-        &crate::procs::git_commits(&crate::procs::Processes::read().unwrap()),
-    )
-    .unwrap();
-    assert!(kept.unheld.is_empty());
-    assert_eq!(
-        kept.unheld.copied_on.iter().collect::<Vec<_>>(),
-        ["staging"]
-    );
-    cmd_release(
-        &demo.tool.places,
-        &crate::args::Args::of(
-            crate::command::Command::Release,
-            &[copy.display().to_string()],
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    let checkout = Checkout::find(&copy.display().to_string()).unwrap();
-    assert!(
-        crate::claim::Claim::read(&checkout.claim_file())
-            .unwrap()
-            .is_none()
-    );
-}
-
-/// The findings about loose branches that health reports for <demo>.
-fn branch_findings(demo: &Demo) -> Vec<crate::health::Finding> {
+/// The leftover work that the dashboard lists for the loose branch of <demo>.
+fn branch_findings(demo: &Demo) -> Vec<crate::health::Leftover> {
     crate::health::health(&demo.tool)
         .unwrap()
-        .findings
+        .leftover
         .into_iter()
-        .filter(|f| f.kind == crate::health::FindingKind::Branch)
+        .filter(|left| {
+            matches!(left, crate::health::Leftover::Waiting { name, .. } if name == "demo loose")
+        })
         .collect()
 }
 
@@ -2170,8 +1774,8 @@ fn add_loose_branch(demo: &Demo) -> String {
     sha
 }
 
-/// Health lists a branch with commits origin/main lacks that no worktree
-/// checks out and no item names, and
+/// The dashboard lists a branch with commits origin/main lacks that no
+/// worktree checks out and no item names, and
 /// stops listing it once a worktree checks it out again or the branch lands.
 #[test]
 fn health_lists_a_loose_branch_until_a_worktree_takes_it_or_it_lands() {
@@ -2180,13 +1784,12 @@ fn health_lists_a_loose_branch_until_a_worktree_takes_it_or_it_lands() {
     let found = branch_findings(&demo);
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(
-        found[0]
-            .advice
-            .text
-            .starts_with("branch: demo loose holds 1 commit"),
+        matches!(
+            &found[0],
+            crate::health::Leftover::Waiting { commits: 1, .. }
+        ),
         "{found:?}"
     );
-    assert_eq!(found[0].advice.command, None, "the row has no control");
 
     crate::worktree::cmd_new(
         &demo.tool,
@@ -2224,7 +1827,7 @@ fn health_lists_a_loose_branch_until_a_worktree_takes_it_or_it_lands() {
 }
 
 /// An open item of any project that names a loose branch in one of its
-/// running places holds it, so health does not list the branch.
+/// running places holds it, so the dashboard does not list the branch.
 #[test]
 fn health_leaves_a_branch_an_item_of_another_project_names() {
     let demo = demo("health-loose-other");
@@ -2534,4 +2137,278 @@ fn take_with_a_repo_refuses_a_branch_that_exists_and_a_worktree_named_too() {
     let mut unknown = repo_take(&brief, "1", "work");
     unknown[3] = "other";
     assert!(refusal(item(&demo, &unknown)).contains("not one of project"));
+}
+
+/// Stopping an item that ran where work is left keeps the worktree for it:
+/// the item stops running, its worktree loses its claim, `next` lists the
+/// worktree.
+/// Taking the item without --worktree runs it there again.
+#[test]
+fn stop_keeps_the_worktree_of_unfinished_work_and_take_runs_the_item_there_again() {
+    let demo = demo("item-stop-keeps");
+    let side = demo.add_side(1, "agent A", "work");
+    let side_arg = side.display().to_string();
+    let checkout = Checkout::find(&side_arg).unwrap();
+    crate::setup::setup(&demo.tool, &crate::testing::no_ssh(), &checkout).unwrap();
+    demo.commit(&side, "unlanded");
+    add(&demo, FIVE, &[]).unwrap();
+    let brief = demo.brief("b.md");
+    item(&demo, &take_args(&side_arg, &brief, &["1"], "work")).unwrap();
+
+    item(&demo, &["stop", "1", "--why", "the agent ran out of room"]).unwrap();
+    let lists = open(&demo);
+    let stopped = &lists.items[0];
+    assert!(stopped.running.is_empty(), "a stopped item still runs");
+    assert_eq!(
+        stopped
+            .kept
+            .iter()
+            .map(|p| (p.worktree.as_str(), p.branch.as_str()))
+            .collect::<Vec<_>>(),
+        [(side_arg.as_str(), "work")]
+    );
+    assert!(
+        crate::claim::Claim::read(&checkout.claim_file())
+            .unwrap()
+            .is_none(),
+        "the kept worktree kept its agent's claim"
+    );
+    let next = crate::lists::item_show::next_text(&lists, Audience::Coordinator);
+    assert!(
+        next.contains(FIVE) && next.contains(&format!("keeps {side_arg} on work")),
+        "{next}"
+    );
+    crate::claim::cmd_claim(
+        &demo.tool.places,
+        &crate::args::Args::of(
+            crate::command::Command::Claim,
+            &[side_arg.clone(), "agent B".into()],
+        )
+        .unwrap(),
+        NOON,
+    )
+    .unwrap();
+    item(&demo, &["take", "1", "--brief", &brief]).unwrap();
+    let taken = &open(&demo).items[0];
+    assert!(taken.kept.is_empty(), "a taken item kept its worktree");
+    assert_eq!(taken.running[0].worktree, side_arg);
+}
+
+/// When stop cannot remove a kept worktree's claim, the item already keeps
+/// the worktree, the failure names the worktree and the command to run
+/// again. The same stop
+/// again removes the claim; a third does nothing.
+#[test]
+fn a_stop_whose_claim_stayed_finishes_when_run_again_and_then_does_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let demo = demo("item-stop-again");
+    let side = demo.add_side(1, "agent A", "work");
+    let side_arg = side.display().to_string();
+    let checkout = Checkout::find(&side_arg).unwrap();
+    crate::setup::setup(&demo.tool, &crate::testing::no_ssh(), &checkout).unwrap();
+    demo.commit(&side, "unlanded");
+    add(&demo, FIVE, &[]).unwrap();
+    let brief = demo.brief("b.md");
+    item(&demo, &take_args(&side_arg, &brief, &["1"], "work")).unwrap();
+    // The claim file stays while its folder refuses to lose a file.
+    let folder = checkout.claim_file().parent().unwrap().to_path_buf();
+    let mode = std::fs::metadata(&folder).unwrap().permissions().mode();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let failed = item(&demo, &["stop", "1", "--why", "out of room"]);
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+    let said = refusal(failed);
+    assert!(
+        said.contains(&side_arg) && said.contains("builds item stop 1 --why WHY"),
+        "{said}"
+    );
+    assert_eq!(open(&demo).items[0].kept.len(), 1, "the keep was written");
+    assert!(open(&demo).items[0].running.is_empty());
+    item(&demo, &["stop", "1", "--why", "out of room"]).unwrap();
+    assert!(
+        crate::claim::Claim::read(&checkout.claim_file())
+            .unwrap()
+            .is_none()
+    );
+    let before = demo.state();
+    item(&demo, &["stop", "1", "--why", "out of room"]).unwrap();
+    assert_eq!(demo.state(), before, "a third stop wrote something");
+    assert_eq!(open(&demo).items[0].kept.len(), 1);
+}
+
+/// A claim made after the item kept the worktree, to take the item, is a new
+/// agent's: the same stop leaves it.
+#[test]
+fn a_claim_made_after_the_keep_is_not_removed() {
+    let demo = demo("item-stop-fresh-claim");
+    let side = demo.add_side(1, "agent A", "work");
+    let side_arg = side.display().to_string();
+    let checkout = Checkout::find(&side_arg).unwrap();
+    crate::setup::setup(&demo.tool, &crate::testing::no_ssh(), &checkout).unwrap();
+    demo.commit(&side, "unlanded");
+    add(&demo, FIVE, &[]).unwrap();
+    let brief = demo.brief("b.md");
+    item(&demo, &take_args(&side_arg, &brief, &["1"], "work")).unwrap();
+    item(&demo, &["stop", "1", "--why", "out of room"]).unwrap();
+    crate::claim::write_claim(&checkout, "agent B", demo.tool.now + 600, None).unwrap();
+    let before = demo.state();
+    item(&demo, &["stop", "1", "--why", "out of room"]).unwrap();
+    assert_eq!(demo.state(), before);
+    let claim = crate::claim::Claim::read(&checkout.claim_file())
+        .unwrap()
+        .expect("the new agent's claim stayed");
+    assert_eq!(claim.who, "agent B");
+}
+
+/// In a repo two projects hold, an item of the project the claim does not
+/// name still holds the worktree: release refuses.
+#[test]
+fn release_sees_an_item_of_another_project_in_the_worktree() {
+    let demo = demo("release-other-project");
+    let other = crate::lists::fixtures::make_store_named(&demo.tool.places, "other", &["demo"]);
+    let side = demo.add_side(1, "agent A", "work");
+    let side_arg = side.display().to_string();
+    let checkout = Checkout::find(&side_arg).unwrap();
+    std::fs::write(checkout.project_file(), "demo\n").unwrap();
+    crate::setup::setup(&demo.tool, &crate::testing::no_ssh(), &checkout).unwrap();
+    other
+        .write(&crate::lists::fixtures::stamp(NOON), "start", |db| {
+            let id = crate::lists::fixtures::item(db, vec![]);
+            crate::lists::running::start(
+                db,
+                &[id],
+                &[crate::lists::Running {
+                    worktree: side_arg.clone(),
+                    branch: "work".into(),
+                    brief: "b.md".into(),
+                    since: crate::lists::fixtures::stamp(NOON),
+                    tier: crate::model_tier::Tier::Implementation,
+                }],
+            )
+        })
+        .unwrap();
+    let refused = refusal(cmd_release(
+        &demo.tool.places,
+        &crate::args::Args::of(
+            crate::command::Command::Release,
+            std::slice::from_ref(&side_arg),
+        )
+        .unwrap(),
+    ));
+    assert!(refused.contains("still runs #1"), "{refused}");
+}
+
+/// While a `git commit` runs in a worktree (its hook can wait for minutes),
+/// release refuses it; once the commit ends with nothing committed, it lets
+/// the worktree go.
+#[test]
+fn release_waits_for_a_git_commit_that_runs_in_the_worktree() {
+    let demo = demo("release-committing");
+    let side = demo.add_side(1, "agent A", "work");
+    let checkout = Checkout::find(&side.display().to_string()).unwrap();
+    crate::setup::setup(&demo.tool, &crate::testing::no_ssh(), &checkout).unwrap();
+    let hooks = demo.scratch.dir.join("hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    let gate = demo.scratch.dir.join("gate");
+    let started = demo.scratch.dir.join("started");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&gate)
+            .arg(&started)
+            .status()
+            .unwrap()
+            .success()
+    );
+    // The hook writes to `started`, which blocks until the test reads it,
+    // waits for the test to write to `gate`, and then fails, so the commit
+    // commits nothing.
+    let hook = hooks.join("pre-commit");
+    std::fs::write(
+        &hook,
+        format!(
+            "#!/bin/sh\necho started > '{}'\nread line < '{}'\nexit 1\n",
+            started.display(),
+            gate.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let mut commit = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&side)
+        .arg("-c")
+        .arg(format!("core.hooksPath={}", hooks.display()))
+        .args(["commit", "-q", "--allow-empty", "-m", "waits"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(&started).unwrap(), "started\n");
+    let said = release_refused(&demo, &side);
+    assert!(said.contains("a git commit runs in it (pid "), "{said}");
+
+    std::fs::write(&gate, "go\n").unwrap();
+    assert!(
+        !commit.wait().unwrap().success(),
+        "the hook let the commit through"
+    );
+    cmd_release(
+        &demo.tool.places,
+        &crate::args::Args::of(
+            crate::command::Command::Release,
+            &[side.display().to_string()],
+        )
+        .unwrap(),
+    )
+    .unwrap();
+}
+
+/// Release frees a worktree whose commits origin/main lacks all have the same
+/// patch as commits on a branch that another worktree checks out, and says
+/// which branch keeps them, and a worktree with one commit that no other
+/// branch holds is refused as before.
+#[test]
+fn release_frees_a_worktree_whose_commits_are_copies_on_another_branch() {
+    let demo = demo("release-copies");
+    let first = demo.add_side(1, "agent A", "staging");
+    let sha = demo.commit(&first, "copied");
+    let copy = copy_to_side(&demo, 2, "work", &sha);
+    let checkout = Checkout::find(&copy.display().to_string()).unwrap();
+    crate::setup::setup(&demo.tool, &crate::testing::no_ssh(), &checkout).unwrap();
+    let extra = demo.add_side(3, "agent C", "extra");
+    demo.commit(&extra, "held by no one");
+    crate::testing::git(&extra, &["cherry-pick", &sha]);
+    let said = release_refused(&demo, &extra);
+    assert!(
+        said.contains("branch extra: ") && said.contains("held by no one"),
+        "{said}"
+    );
+    assert!(!said.contains(" copied"), "{said}");
+
+    let kept = crate::kept::read(
+        &crate::lists::store::every_lists(&demo.tool.places).unwrap(),
+        &Checkout::find(&copy.display().to_string()).unwrap(),
+        &crate::procs::git_commits(&crate::procs::Processes::read().unwrap()),
+    )
+    .unwrap();
+    assert!(kept.unheld.is_empty());
+    assert_eq!(
+        kept.unheld.copied_on.iter().collect::<Vec<_>>(),
+        ["staging"]
+    );
+    cmd_release(
+        &demo.tool.places,
+        &crate::args::Args::of(
+            crate::command::Command::Release,
+            &[copy.display().to_string()],
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let checkout = Checkout::find(&copy.display().to_string()).unwrap();
+    assert!(
+        crate::claim::Claim::read(&checkout.claim_file())
+            .unwrap()
+            .is_none()
+    );
 }

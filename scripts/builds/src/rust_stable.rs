@@ -20,7 +20,7 @@ use crate::fail;
 use crate::fail::{Context, Fail, Result};
 use crate::lists::item::{Audience, ItemDraft};
 use crate::lists::store::{Store, stores};
-use crate::lists::{Stamp, area, rust_check, rust_release};
+use crate::lists::{Stamp, area, rust_release};
 use crate::output::note;
 use crate::places::Places;
 
@@ -268,70 +268,23 @@ fn queue_for(places: &Places, store: &Store, stable: Version, now: i64) -> Resul
     }))
 }
 
-/// Records in each project's store that the check at <now> ended with
-/// <fault>, or with none; `builds health` lists a fault (lists/rust_check.rs).
-fn record_check(store: &Store, now: i64, fault: Option<&str>) -> Result<()> {
-    let stamp = Stamp {
-        at: now,
-        by: BY.to_string(),
-    };
-    store.write(&stamp, "rust stable check", |db| {
-        rust_check::record(db, now, fault)
-    })
-}
-
-/// Records <fault>, a check that failed before it read any project, in every
-/// project's store. Tries every store; returns what each store that refused
-/// said, one line each (none when all recorded it).
-pub fn record_failure(places: &Places, fault: &str, now: i64) -> Vec<String> {
-    let stores = match stores(places) {
-        Ok(stores) => stores,
-        Err(error) => return vec![format!("listing the stores: {}", error.text())],
-    };
-    stores
-        .iter()
-        .filter_map(|store| {
-            record_check(store, now, Some(fault))
-                .err()
-                .map(|error| format!("{}: {}", store.project, error.text()))
-        })
-        .collect()
-}
-
 /// Queues the move to <manifest>'s stable release in every project whose
-/// repos pin an older one, and records in each project how the check ended.
-/// Returns each item made and each fault: a project that faults does not
-/// stop the others. A manifest that can't be read is an error, recorded in
-/// every project.
+/// repos pin an older one. Returns each item made and each fault: a project
+/// that faults does not stop the others. A manifest that can't be read is an
+/// error.
 pub fn check(places: &Places, manifest: &str, now: i64) -> Result<Outcome> {
     let stable = match stable_version(manifest) {
         Ok(stable) => stable,
-        Err(error) => {
-            let text = error.text();
-            let refused = record_failure(places, &text, now);
-            if refused.is_empty() {
-                fail!("{text}");
-            }
-            fail!("{text}; recording it failed in: {}", refused.join("; "));
-        }
+        Err(error) => fail!("{}", error.text()),
     };
     let mut outcome = Outcome::default();
     for store in stores(places)? {
-        let fault = match queue_for(places, &store, stable, now) {
-            Ok(Some(made)) => {
-                outcome.queued.push(made);
-                None
-            }
-            Ok(None) => None,
-            Err(error) => Some(error.text()),
-        };
-        if let Err(error) = record_check(&store, now, fault.as_deref()) {
-            outcome
+        match queue_for(places, &store, stable, now) {
+            Ok(Some(made)) => outcome.queued.push(made),
+            Ok(None) => {}
+            Err(error) => outcome
                 .faults
-                .push(format!("{}: {}", store.project, error.text()));
-        }
-        if let Some(fault) = fault {
-            outcome.faults.push(format!("{}: {fault}", store.project));
+                .push(format!("{}: {}", store.project, error.text())),
         }
     }
     Ok(outcome)
@@ -351,13 +304,7 @@ fn run_once(places: &Places) -> bool {
     let result = match fetch_manifest() {
         Ok(manifest) => check(places, &manifest, now),
         Err(error) => {
-            let text = error.text();
-            note(format!("stable Rust check: {text}"));
-            for refused in record_failure(places, &text, now) {
-                note(format!(
-                    "stable Rust check: recording that failure failed in {refused}"
-                ));
-            }
+            note(format!("stable Rust check: {}", error.text()));
             return false;
         }
     };

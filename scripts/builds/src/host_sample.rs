@@ -43,7 +43,7 @@ pub fn samples_of(answers: &[(Host, std::result::Result<Probe, String>)]) -> Vec
             Ok(probe) => {
                 if probe.cpu_used_percent.is_none() {
                     crate::output::note(format!(
-                        "host {} measured no CPU use, so health has none of it recorded",
+                        "host {} measured no CPU use, so the host has no CPU use recorded",
                         host.name
                     ));
                 }
@@ -85,11 +85,6 @@ pub fn record(db: &mut Connection, at: i64, samples: &[Sample]) -> Result<()> {
         [at - KEEP_DAYS * 86400],
     )
     .sql()?;
-    let cpu: Vec<(String, u32)> = samples
-        .iter()
-        .filter_map(|sample| Some((sample.host.clone(), sample.cpu_used?)))
-        .collect();
-    crate::host_usage::record_cpu(&tx, at, &cpu)?;
     tx.commit().sql()
 }
 
@@ -132,35 +127,6 @@ pub fn start(places: Places, ssh: Ssh) -> Result<()> {
         })
         .context(|| "starting a thread".to_string())?;
     Ok(())
-}
-
-/// The newest sample of each host: its name and its memory pressure word.
-pub fn latest(db: &Connection) -> Result<Vec<(String, String)>> {
-    let mut statement = db
-        .prepare(
-            "SELECT host, memory FROM host_sample s \
-             WHERE at = (SELECT MAX(at) FROM host_sample WHERE host = s.host) ORDER BY host",
-        )
-        .sql()?;
-    let rows = statement
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
-        .sql()?;
-    rows.map(|row| row.sql()).collect()
-}
-
-/// The samples taken at or after <since> as (host, when, 1-minute load per
-/// core in thousandths), oldest first.
-pub fn host_loads_since(db: &Connection, since: i64) -> Result<Vec<(String, i64, i64)>> {
-    let mut statement = db
-        .prepare(
-            "SELECT host, at, CAST(load_1 * 1000 / cores AS INTEGER) FROM host_sample \
-             WHERE at >= ?1 ORDER BY at",
-        )
-        .sql()?;
-    let rows = statement
-        .query_map([since], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
-        .sql()?;
-    rows.map(|row| row.sql()).collect()
 }
 
 #[cfg(test)]

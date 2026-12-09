@@ -1050,7 +1050,7 @@ fn run_here(
 ) -> Result<Exited> {
     // Held until cargo has exited and the recorder has read its last line.
     let guard = crate::units::hold_guard(places, checkout)?;
-    let started = crate::stuck::now_seconds();
+    let started = crate::clock::now_seconds();
     // SAFETY: isatty(2) reads nothing but the descriptor's kind.
     let relayed = unsafe { libc::isatty(libc::STDERR_FILENO) } == 0;
     let verbosity =

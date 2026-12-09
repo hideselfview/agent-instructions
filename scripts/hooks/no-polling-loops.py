@@ -6,7 +6,7 @@ command line holds the pattern, so pgrep always finds it. With other agents
 building, a pattern like "cargo" always matches someone else's process too.
 Such loops ran for 15 hours before anyone killed them. The same goes for a
 wait on a pid or a time without a loop (`caffeinate -w <pid>`, `caffeinate -t
-170`), which `builds health` stopped as junk several times an hour. Work that
+170`), which `builds fix` stopped as junk several times an hour. Work that
 takes a while runs in the background, and the harness reports when it exits.
 The same goes for one `sleep` followed by a read of the build's output.
 """

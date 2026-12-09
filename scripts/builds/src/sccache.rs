@@ -167,19 +167,6 @@ if [ "$listener_status" = 0 ]; then printf 'sccache_stats=%s\n' "$({STATS} 2>&1 
 /// The command that prints the listening server's stats as one line of JSON.
 const STATS: &str = "sccache --show-stats --stats-format json";
 
-/// The max cache size, in bytes, of the server whose JSON stats are on the
-/// `sccache_stats=` line among <text>'s. Fails when the host reports no
-/// stats or the stats have no max cache size.
-pub fn parse_stats_line(text: &str) -> Result<u64> {
-    let Some(stats) = text
-        .lines()
-        .find_map(|line| line.strip_prefix("sccache_stats="))
-    else {
-        fail!("The host reported no sccache stats.")
-    };
-    parse_max_cache_size(stats)
-}
-
 /// The max cache size, in bytes, in the JSON stats <json> that the server
 /// printed. Fails, with what it printed, when the JSON holds none.
 pub fn parse_max_cache_size(json: &str) -> Result<u64> {
@@ -265,13 +252,6 @@ pub fn running_max_cache_size() -> Result<u64> {
     parse_max_cache_size(&running_stats_json()?)
 }
 
-/// What the server listening on sccache's port says about its compiles.
-/// Ask only a server that listens. Fails when sccache fails or prints stats
-/// `parse_json_stats` cannot read.
-pub fn running_stats() -> Result<CacheStats> {
-    parse_json_stats(&running_stats_json()?)
-}
-
 /// Reads the lines `listener_script` printed among <text>'s.
 pub fn parse_listener_lines(text: &str) -> Result<Option<u32>> {
     let value = |key: &str| crate::host::answer_value(text, key);
@@ -303,75 +283,6 @@ pub fn listener(system: &System) -> Result<Option<u32>> {
         &String::from_utf8_lossy(&output.stdout),
         &String::from_utf8_lossy(&output.stderr),
     )
-}
-
-/// Whether the listening process uses a run's folder, a file, or a folder
-/// it cannot find. Read the process's environment on its own host to
-/// preserve the original path bytes.
-pub fn tmpdir_issue(transport: &crate::remote::Transport<'_>, pid: u32) -> Result<Option<String>> {
-    if transport.host.target.is_none() {
-        return tmpdir_here(&transport.places.root, pid);
-    }
-    let answer = transport.capture(
-        &format!(
-            "{}exec \"$HOME/.local/bin/builds\" sccache-tmpdir {pid}",
-            crate::remote::root_script(transport.host)
-        ),
-        &format!("reading TMPDIR for the sccache server (pid {pid})"),
-    )?;
-    serde_json::from_str(&answer)
-        .context(|| format!("reading the TMPDIR report for the sccache server (pid {pid})"))
-}
-
-fn tmpdir_here(root: &Path, pid: u32) -> Result<Option<String>> {
-    let pid = i32::try_from(pid).context(|| format!("reading the environment of pid {pid}"))?;
-    let Some(environment) = crate::procs::environment(pid) else {
-        fail!("Builds could not read the environment of pid {pid}.");
-    };
-    let Some(folder) = crate::procs::environment_value(&environment, "TMPDIR") else {
-        return Ok(None);
-    };
-    let folder = Path::new(folder);
-    if folder.is_absolute() {
-        tmpdir_problem(root, folder)
-    } else {
-        let Some(cwd) = crate::procs::cwd(pid) else {
-            fail!("Builds could not read the working folder of pid {pid}.");
-        };
-        tmpdir_problem(root, &cwd.join(folder))
-    }
-}
-
-fn tmpdir_problem(root: &Path, folder: &Path) -> Result<Option<String>> {
-    use crate::run_tmp::Folder;
-    let folder_kind = crate::run_tmp::classify(root, folder)
-        .context(|| format!("reading the sccache temporary folder {folder:?}"))?;
-    Ok(match folder_kind {
-        Folder::Run => Some(format!(
-            "uses a temporary folder that builds deletes when the command ends ({folder:?})"
-        )),
-        Folder::NotDirectory => Some(format!("uses a TMPDIR that names a file ({folder:?})")),
-        Folder::Missing => Some(format!(
-            "uses a temporary folder that the host cannot find ({folder:?})"
-        )),
-        Folder::Directory => None,
-    })
-}
-
-/// The host side of `tmpdir_issue`. Print the issue as a JSON value so it
-/// passes over SSH without using a path as a field delimiter.
-pub fn cmd_tmpdir(root: &Path, args: &crate::args::Args) -> Result<()> {
-    let [pid] = args.positional() else {
-        fail!("{}", crate::command::Command::SccacheTmpdir.usage_text());
-    };
-    let pid = pid
-        .parse()
-        .context(|| format!("reading a process ID from {pid:?}"))?;
-    let issue = tmpdir_here(root, pid)?;
-    let json =
-        serde_json::to_string(&issue).context(|| "writing the sccache TMPDIR report".into())?;
-    crate::output::answer_line(json);
-    Ok(())
 }
 
 /// Is a server listening on sccache's port? Fails when lsof fails.
