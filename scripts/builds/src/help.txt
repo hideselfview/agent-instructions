@@ -612,6 +612,52 @@ the command.
       Runs that read on this Mac with --locked.
 
 
+THE TOKEN POOL
+
+Each build host runs one token pool, which hands the host's cores out to jobs
+as tokens, one token for each core. `builds install` starts it on this Mac and
+`builds host setup` on each other host, as a launchd job (a systemd unit on
+Linux) that starts the pool at login and again whenever it exits. An install
+starts the pool again only when the pool's code changed; the jobs that were
+joined then join the new pool at their old places in line.
+
+A job joins the pool of the host its commands run on with a named pipe of its
+own, in the pool's folder /Volumes/Builds/.token-pool/jobs, and its commands
+take their tokens from that pipe (TAKING A CORE TOKEN FOR A COMMAND). The pool
+puts at most one spare token in each pipe, and looks at every pipe 50 times a
+second:
+  - A job whose process took its spare token gets the next free token at once.
+  - A spare token that no process takes within 100 ms goes back to the pool,
+    and the job waits twice as long for its next one each time, up to 1.6 s.
+  - Free tokens go to the jobs in the order they started, the oldest first. A
+    step of an app build stands where its build started.
+  - While the oldest job that waits for a token has none and no token is free,
+    the pool takes back the tokens that the processes of younger jobs give
+    back, and gives them to the oldest job.
+The pool hands out no token while macOS's memory pressure level
+(kern.memorystatus_vm_pressure_level) is not normal, and takes back each token
+that a process gives back meanwhile; a process that holds a token keeps it
+until it ends. On Linux the pool reads the level from the memory available, as
+builds' host probe does. When a job's builds process ends, however it ends, the
+pool counts every token it handed the job as free again.
+
+The pool writes ~/Library/Logs/builds-token-pool.log (~/.cache/builds-token-pool.log
+on Linux): a line for each job that joins and each that ends, with the tokens
+the pool gave it, the most it held at once and how long it waited for a token;
+a line each time the memory pressure leaves normal, with the tokens the pool
+handed out in the 10 seconds before; and a line each minute that a job was
+joined, with the tokens jobs held on average and how long they waited.
+
+  {token-pool serve}
+      Runs this host's pool until it is stopped. The pool's launchd job runs
+      it.
+  {token-pool join}
+      Joins this host's pool as the job <text> that started at <ms>
+      (milliseconds since 1970), runs the command with the job's pipe, and
+      exits with the command's status. builds runs it on a host for a job
+      whose commands run there.
+
+
 TAKING A CORE TOKEN FOR A COMMAND
 
 A job's core tokens are the bytes of a named pipe whose path is in the

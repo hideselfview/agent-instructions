@@ -282,6 +282,12 @@ declare! {
             ];
             AlertsEnd => [["host", "alerts", "end"]], ["builds host alerts end <name>"];
         }
+        TokenPool(pool::TokenPool) {
+            Serve => [["token-pool", "serve"]], ["builds token-pool serve"];
+            Join => [["token-pool", "join"]], [
+                "builds token-pool join --started <ms> --what <text> -- <command> [<args>...]",
+            ];
+        }
         Remote(remote::Remote) {
             Run => [["remote", "run"]], [
                 "builds remote run <repo> <ref> [--host <name>] [--cores N] -- <command> [<args>...]",

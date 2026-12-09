@@ -1368,7 +1368,8 @@ pub fn cmd_setup_here(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     crate::programs::remove_others(&tool.places.home, kept)?;
     crate::cargo_program::install_all(&tool.places.home)?;
     crate::install::run_sccache_server(&tool.places, &tool.system, role.as_ref())?;
-    crate::cleanup_service::install(&tool.places, &tool.system)
+    crate::cleanup_service::install(&tool.places, &tool.system)?;
+    crate::token_pool_service::install(&tool.places, &tool.system)
 }
 
 /// `builds host clear-xcode`.

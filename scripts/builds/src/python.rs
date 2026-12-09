@@ -273,6 +273,7 @@ impl crate::command::Command {
             | Remote(remote::Run | remote::Step)
             | Units(units::GitCheckouts | units::Room)
             | Dashboard(dashboard::Stage | dashboard::Serve)
+            | TokenPool(pool::Serve | pool::Join)
             | Review(
                 review::Run
                 | review::Copy

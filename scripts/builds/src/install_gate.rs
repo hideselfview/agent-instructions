@@ -1302,6 +1302,7 @@ impl crate::command::Command {
             | Agent(agent::Start)
             | Host(host::SetupHere | host::MemoryHere)
             | Dashboard(dashboard::Serve | dashboard::Stage)
+            | TokenPool(pool::Serve | pool::Join)
             | Shots(shots::Checker)
             | Web(web::Picture)
             // A replay reads copies of the stores (replay/copies.rs).

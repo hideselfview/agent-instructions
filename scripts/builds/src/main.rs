@@ -271,6 +271,10 @@ mod test_times;
 mod testing;
 mod text;
 mod token;
+mod token_pool;
+mod token_pool_job;
+mod token_pool_serve;
+mod token_pool_service;
 mod tool;
 mod trash;
 mod tree_state;
@@ -719,6 +723,14 @@ fn run(
         }
         Programs => programs::cmd_programs(&Places::from_env()?, system, args),
         SccacheTmpdir => sccache::cmd_tmpdir(&Places::from_env()?.root, args),
+        TokenPool(pool::Serve) => {
+            let places = Places::from_env()?;
+            let log = places
+                .home
+                .join(token_pool::log_file(host_platform::Os::here()));
+            token_pool_serve::serve(&places, &log)
+        }
+        TokenPool(pool::Join) => token_pool_job::cmd_join(&Places::from_env()?, args),
         Checks(checks::Run) => checks_run::cmd_run(
             crate::checks::Machine {
                 places: &Places::from_env()?,

@@ -127,6 +127,12 @@ fn parse_devices(text: &str) -> Result<BTreeMap<String, u64>> {
     Ok(devices)
 }
 
+/// This host's memory pressure level now: on macOS the kernel's, on Linux
+/// the level that the memory available gives.
+pub fn pressure_here() -> Result<Pressure> {
+    os::pressure()
+}
+
 /// This host's memory now, with <places>' root, which keeps the data of
 /// builds' simulator devices.
 pub fn here(places: &Places) -> Result<Measured> {

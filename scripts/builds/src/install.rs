@@ -603,8 +603,8 @@ fn finish(tool: &Tool, replaced: Replaced) -> Result<()> {
 }
 
 /// What `builds install` does once its program is on PATH: the caches, the
-/// cargo programs, the sccache server, the cleanup service, Xcode's
-/// DerivedData, and the same builds on every host.
+/// cargo programs, the sccache server, the cleanup service, the token pool,
+/// Xcode's DerivedData, and the same builds on every host.
 fn install_the_rest(tool: &Tool) -> Result<()> {
     let home = &tool.places.home;
     tool.places.require_volume()?;
@@ -630,6 +630,7 @@ fn install_the_rest(tool: &Tool) -> Result<()> {
         this_mac_role(&tool.places)?.as_ref(),
     )?;
     crate::cleanup_service::install(&tool.places, &tool.system)?;
+    crate::token_pool_service::install(&tool.places, &tool.system)?;
     crate::programs::remove_others(home, &[])?;
     // xcodebuild runs without -derivedDataPath, and the Xcode app, write
     // here.

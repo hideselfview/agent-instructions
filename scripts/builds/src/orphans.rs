@@ -6,8 +6,9 @@
 //!   whose parent is launchd: the process that started it ended, and
 //!   launchd took it over. A process that builds detached, and what runs
 //!   under it, is none: its host has a record of it (process.rs). Nor are
-//!   git's daemons and the sccache server, which run that way on purpose and
-//!   which builds does not detach.
+//!   git's daemons, the sccache server and the token pool
+//!   (token_pool_service.rs), which run that way on purpose and which builds
+//!   does not detach.
 //! - A job's command on a host (host_scan.rs) whose `builds` process on this
 //!   Mac is gone, judged as job_claim.rs judges a claim.
 //!
@@ -164,10 +165,11 @@ impl Orphan {
 fn judge(row: &Row, targets: &[&str]) -> Option<bool> {
     let words = arguments(row);
     match program(row) {
-        "builds" => Some(
-            Command::of(&words)
-                .is_some_and(|parsed| parsed.command.orphaned() == Orphaned::OnlyPrints),
-        ),
+        "builds" => match Command::of(&words).map(|parsed| parsed.command.orphaned()) {
+            Some(Orphaned::Service) => None,
+            Some(Orphaned::OnlyPrints) => Some(true),
+            Some(Orphaned::Works) | None => Some(false),
+        },
         "git" => (!words.iter().any(|word| word.ends_with("--daemon"))).then_some(true),
         "sccache" => (!words.is_empty()).then_some(true),
         "ssh" => (words.contains(&"BatchMode=yes")
@@ -247,6 +249,9 @@ pub enum Orphaned {
     OnlyPrints,
     /// It does its work to its end.
     Works,
+    /// The service manager runs it, under launchd on purpose, and it is no
+    /// orphan.
+    Service,
 }
 
 impl crate::command::Command {
@@ -256,6 +261,8 @@ impl crate::command::Command {
         use crate::command::Command::*;
         use crate::command::*;
         match self {
+            TokenPool(pool::Serve) => Orphaned::Service,
+            TokenPool(pool::Join) => Orphaned::OnlyPrints,
             Cargo
             | Run
             | Remote(remote::Run | remote::Step)

@@ -482,6 +482,44 @@ The spec uses these words:
   runs an action. With `BUILDS_TOKENS` unset or empty the script does nothing.
   The Android Gradle plugin has no setting for D8's thread count, so builds sets
   none.
+- Each build host runs one token pool, which hands the host's cores out to jobs
+  as tokens, one token for each core. `builds install` starts it on this Mac and
+  `builds host setup` on each other host, as a launchd job (a systemd unit on
+  Linux) that starts the pool at login and again whenever it exits; an install
+  starts the pool again only when the pool's code changed, and the jobs that
+  were joined join the new pool at their old places in line. A job joins the
+  pool of the host its commands run on with a named pipe of its own in the
+  pool's folder (`.token-pool/jobs` on the build volume), over the pool's
+  socket, and stays joined while its builds process runs: when that process
+  ends, however it ends, the pool counts every token it handed the job as free
+  again. A job on another host joins there through `builds token-pool join`,
+  which runs the job's command with the pipe and exits with its status.
+  - The pool cannot see a process that waits for a token, and a job's processes
+    give tokens back into the job's own pipe. So the pool puts at most one spare
+    token in each pipe and looks at every pipe 50 times a second. A job whose
+    process took its spare gets the next free token at once. A spare that no
+    process takes within 100 ms goes back to the pool, and the job waits twice
+    as long for its next spare each time, up to 1.6 s.
+  - Free tokens go to the jobs in the order they started, the oldest first; a
+    step of an app build stands where its build started. While the oldest job
+    that waits for a token has none and no token is free, the pool takes back
+    the tokens that the processes of younger jobs give back and gives them to
+    the oldest job; a younger job's process that waits for a token races the
+    pool for each one.
+  - The pool hands out no token while macOS's memory pressure level
+    (`kern.memorystatus_vm_pressure_level`) is not normal (1), and takes back
+    each token that a process gives back meanwhile; a process that holds a token
+    keeps it until it ends. On Linux the pool reads the level from the memory
+    available, as the host probe does. A pool that cannot read the level hands
+    out no token and logs why.
+  - The pool logs to `~/Library/Logs/builds-token-pool.log`
+    (`~/.cache/builds-token-pool.log` on Linux), which it starts again past 16
+    MiB, keeping the last one beside it: a line for each job that joins and each
+    that ends, with the tokens the pool gave it, the most it held at once and
+    how long it waited for a token; a line each time the memory pressure leaves
+    normal, with the tokens the pool handed out in the 10 seconds before, by
+    job; and a line each minute that a job was joined, with the tokens jobs held
+    on average and how long hungry jobs waited.
 - Live builds runs under one rule, named by the first line of the file
   `live-rule` beside the lists' folder, or by the default name when the file
   does not exist:
