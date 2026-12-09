@@ -479,6 +479,9 @@ origin/main has no commit with the same change.
       `release` would refuse for, one whose HEAD has a commit origin/main
       lacks, one git has locked and one with submodules. A retire removes the
       worktree whole or leaves it as it was.
+      When a process uses the build root, `builds retire` fails after it
+      removed the worktree, and the cleanup only says so and goes on: a later
+      cleanup deletes the root.
 
 
 CARGO

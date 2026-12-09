@@ -28,7 +28,7 @@ use crate::output::note;
 use crate::procs::{BUILD_NAMES, GitCommits, Processes, build_processes};
 use crate::prune::Run;
 use crate::tool::Tool;
-use crate::worktree::retire_checkout;
+use crate::worktree::{Retired, retire_checkout};
 
 /// The worktrees and folders where an agent that builds started still runs,
 /// in any project. An agent keeps running after it lands, to write its
@@ -144,7 +144,16 @@ pub fn retire_free(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
         if run.dry() {
             note(format!("would retire {} (free)", checkout.top.display()));
         } else {
-            retire_checkout(tool, checkout, &picking, &occupied)?;
+            // The worktree is gone either way. A root a process uses stays
+            // for the prune of gone checkouts, and the cleanup goes on.
+            if let Retired::RootInUse(root) = retire_checkout(tool, checkout, &picking, &occupied)?
+            {
+                note(format!(
+                    "retired {}; a process uses its build root {}, which a later cleanup deletes",
+                    checkout.top.display(),
+                    root.display()
+                ));
+            }
         }
     }
     Ok(())

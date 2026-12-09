@@ -1375,6 +1375,10 @@ The spec uses these words:
   store. It records the folders it left alone, and the cleanup service's state,
   which `builds prune` and a build stopped under the hard floor print, names
   them until a cleanup leaves none alone.
+- A worktree whose build root a process still uses stops no cleanup. The cleanup
+  retires the worktree, says the root is in use, and prunes everything else; a
+  later cleanup deletes the root as the root of a gone worktree. `builds retire`
+  by hand fails instead, and says the same.
 - The step store, the review texts and the web pictures each stay under their
   cap as they grow, with no cleanup: before a writer puts a unit in the store,
   it deletes the store's least recently used units until the store and the new

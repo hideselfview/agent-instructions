@@ -5,7 +5,7 @@
 //! builds what: the caps bound whatever a checkout builds, and the floor
 //! bounds every checkout but main.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::checkout::Checkout;
 use crate::claim::{
@@ -376,7 +376,13 @@ pub fn cmd_retire(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     }
     let picking = lock_picking(&checkout.main)?;
     let occupied = crate::free_worktrees::occupied_folders(tool)?;
-    retire_checkout(tool, &checkout, &picking, &occupied)
+    if let Retired::RootInUse(root) = retire_checkout(tool, &checkout, &picking, &occupied)? {
+        fail!(
+            "worktree removed, but a process holds files in {}; run builds prune once it exits",
+            root.display()
+        );
+    }
+    Ok(())
 }
 
 /// Removes the unclaimed side worktree <checkout> that nothing keeps and
@@ -389,7 +395,7 @@ pub(crate) fn retire_checkout(
     checkout: &Checkout,
     _picking: &PickingLock,
     occupied: &[String],
-) -> Result<()> {
+) -> Result<Retired> {
     let top = checkout.top.display();
     let root = checkout.build_root(&tool.places);
     if let Some(claim) = Claim::read(&checkout.claim_file())? {
@@ -412,13 +418,19 @@ pub(crate) fn retire_checkout(
     kept.require_removable("retire", &checkout.top)?;
     crate::worktree_removal::remove(&tool.places, checkout, &tool.deleted)?;
     if root.is_dir() && delete(tool, &root, Recreate::No, Removal::Background)? == Evicted::InUse {
-        fail!(
-            "worktree removed, but a process holds files in {}; run builds prune once it exits",
-            root.display()
-        );
+        return Ok(Retired::RootInUse(root));
     }
     note(format!("retired {top} and deleted {}", root.display()));
-    Ok(())
+    Ok(Retired::Whole)
+}
+
+/// What a retire left: the worktree is always gone.
+pub(crate) enum Retired {
+    /// The build root went with it.
+    Whole,
+    /// A process uses the build root, which stays until a later prune deletes
+    /// it as the root of a gone checkout.
+    RootInUse(PathBuf),
 }
 
 #[cfg(test)]

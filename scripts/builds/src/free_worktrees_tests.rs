@@ -297,6 +297,38 @@ fn set_mode(path: &Path, mode: u32) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
 }
 
+/// A process that uses the build root of one retired worktree leaves the
+/// retire of the next free worktree running; the busy root stays.
+#[test]
+fn a_busy_build_root_leaves_the_rest_of_the_cleanup_running() {
+    let scratch = Scratch::new("free-busy-root");
+    let (mut tool, main) = demo(&scratch);
+    tool.system = scratch.with_lsof();
+    for _ in 0..3 {
+        new(&tool, &main, &["--for", "agent"]);
+    }
+    release(&scratch, 2);
+    release(&scratch, 3);
+    let root = tool.places.checkout_root("demo", "side-2");
+    std::fs::create_dir_all(&root).unwrap();
+    let mut sleeper = std::process::Command::new("sleep")
+        .arg("60")
+        .current_dir(&root)
+        .spawn()
+        .unwrap();
+
+    let result = retire_free(&tool, &tool.roots().unwrap(), Run::Real);
+    sleeper.kill().unwrap();
+    sleeper.wait().unwrap();
+    result.unwrap();
+    assert!(!side(&scratch, 2).exists(), "the busy one was not retired");
+    assert!(
+        !side(&scratch, 3).exists(),
+        "the cleanup stopped at the busy root"
+    );
+    assert!(root.is_dir(), "a root a process uses was deleted");
+}
+
 /// A retire that cannot unregister the worktree fails and leaves it as it
 /// was.
 #[test]
