@@ -1758,8 +1758,8 @@ STATUS, FIXES AND THE DASHBOARD
       current. The page shows each host's name and
       cores, load, sccache hit rate over the last hour, memory pressure,
       compressor size, swapping, free space and, for a host that keeps them,
-      the iOS simulator devices booted and waited for, in one band with the
-      title that never wraps; a Needs attention box, closed until the person opens
+      the iOS simulator devices booted and waited for, in one band with the title, side by side while
+      they fit; a Needs attention box, closed until the person opens
       it (work with commits waiting to land and no claim, and each held or
       kept worktree); the Jobs section, with each host's cores in use and one
       table of every job with its project; under a Worktrees heading, each
