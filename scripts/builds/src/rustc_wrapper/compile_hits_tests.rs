@@ -172,7 +172,14 @@ fn a_record_holds_only_the_sources_whose_bytes_the_key_lacks() {
     let out = folder.join("target/debug/deps");
     std::fs::write(out.join("libx-abc.rmeta"), "m").unwrap();
     std::fs::write(out.join("libx-abc.rlib"), "r").unwrap();
-    std::fs::write(out.join("x-abc.d"), "src/lib.rs:\nsrc/../shared.rs:\n").unwrap();
+    std::fs::write(
+        out.join("x-abc.d"),
+        format!(
+            "{}/x-abc.d: src/lib.rs src/../shared.rs\n\nsrc/lib.rs:\nsrc/../shared.rs:\n",
+            out.display()
+        ),
+    )
+    .unwrap();
     let key = Key {
         text: "lock".to_string(),
         sources: [folder.join("src/lib.rs")].into(),
@@ -475,23 +482,6 @@ fn a_crate_that_reads_its_folder_is_answered_only_in_its_own_checkout() {
     compile(&one).record(&Printed::default());
     assert!(compile(&one).place().is_some());
     assert_eq!(compile(&two).place(), None);
-}
-
-#[test]
-fn a_dep_info_file_names_its_sources_and_variables() {
-    let read = DepInfo::parse(
-        "/c/t/x.d: src/lib.rs /r/a\\ b.rs\n\n/c/t/libx.rlib: src/lib.rs /r/a\\ b.rs\n\n\
-         src/lib.rs:\n/r/a\\ b.rs:\n\n# env-dep:OUT_DIR=/c/t/out\n# env-dep:UNSET\n# checksum:x\n",
-    )
-    .unwrap();
-    assert_eq!(
-        read,
-        DepInfo {
-            sources: vec!["/r/a b.rs".into(), "src/lib.rs".into()],
-            env: vec!["OUT_DIR".into(), "UNSET".into()],
-        }
-    );
-    assert_eq!(DepInfo::parse("/r/a\\#b.rs:\n"), None);
 }
 
 #[test]

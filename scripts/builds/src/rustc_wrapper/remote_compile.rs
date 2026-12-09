@@ -204,7 +204,13 @@ pub fn inputs(
         return Ok(Err("it names no output folder".to_string()));
     };
     let named = match std::fs::read_to_string(&dep_info) {
-        Ok(text) => dep_info_files(&text),
+        Ok(text) => {
+            let info = super::dep_info::parse(&text);
+            info.targets
+                .into_iter()
+                .chain(info.read)
+                .collect::<Vec<_>>()
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Ok(Err(
                 "no dep-info of an earlier compile names the files it reads".to_string(),
@@ -268,38 +274,6 @@ pub fn inputs(
     found.sort();
     found.dedup();
     Ok(Ok(found))
-}
-
-/// The files that the dep-info <text> (make's format, as rustc writes it)
-/// names, its targets and prerequisites both; rustc's `# env-dep` lines name
-/// none.
-fn dep_info_files(text: &str) -> Vec<String> {
-    let mut files = Vec::new();
-    for line in text.lines().filter(|line| !line.starts_with('#')) {
-        let mut word = String::new();
-        let mut chars = line.chars().peekable();
-        while let Some(c) = chars.next() {
-            match c {
-                '\\' if chars.peek().is_some() => word.push(chars.next().expect("peeked")),
-                ' ' => {
-                    if !word.is_empty() {
-                        files.push(std::mem::take(&mut word));
-                    }
-                }
-                _ => word.push(c),
-            }
-        }
-        if !word.is_empty() {
-            files.push(word);
-        }
-    }
-    files
-        .into_iter()
-        .filter_map(|word| {
-            let word = word.strip_suffix(':').map(str::to_string).unwrap_or(word);
-            (!word.is_empty()).then_some(word)
-        })
-        .collect()
 }
 
 /// Why the Rust source <file> keeps its compile here: it names

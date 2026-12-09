@@ -78,6 +78,7 @@ pub mod compile_lock;
 pub mod compile_mirror;
 pub mod compile_place;
 pub mod compile_record;
+pub mod dep_info;
 pub mod remote_compile;
 pub mod roots;
 

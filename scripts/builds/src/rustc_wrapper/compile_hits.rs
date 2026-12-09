@@ -393,11 +393,9 @@ impl Compile {
         let file = self.out_dir.join(&self.dep_info);
         let text =
             std::fs::read_to_string(&file).context(|| format!("reading {}", file.display()))?;
-        let Some(read) = DepInfo::parse(&text) else {
-            fail!("{} names a path builds cannot read", file.display());
-        };
+        let read = super::dep_info::parse(&text);
         let mut sources = Vec::new();
-        for path in read.sources {
+        for path in read.read {
             let source = self.roots.folder().join(&path);
             if !self.keyed.contains(&source) {
                 sources.push((self.roots.marked(&path), clone_store::hash_file(&source)?));
@@ -492,42 +490,6 @@ fn identity(program: &Path) -> Result<Option<String>> {
         ));
     }
     Ok(Some(identity))
-}
-
-/// What a dep-info file names: the files the compile read and the
-/// variables it read (`# env-dep:`), each sorted once.
-#[derive(Debug, PartialEq, Eq)]
-struct DepInfo {
-    sources: Vec<String>,
-    env: Vec<String>,
-}
-
-impl DepInfo {
-    /// rustc lists each file it read on a line of its own that ends in `:`,
-    /// after the lines of its outputs, and escapes a space in a path as
-    /// `\ `. None when a path has another escape.
-    fn parse(text: &str) -> Option<DepInfo> {
-        let (mut sources, mut env) = (Vec::new(), Vec::new());
-        for line in text.lines() {
-            if let Some(read) = line.strip_prefix("# env-dep:") {
-                let name = read.split_once('=').map_or(read, |(name, _)| name);
-                env.push(name.to_string());
-            } else if line.starts_with('#') {
-                continue;
-            } else if let Some(path) = line.strip_suffix(':') {
-                let path = path.replace("\\ ", " ");
-                if path.contains('\\') {
-                    return None;
-                }
-                sources.push(path);
-            }
-        }
-        sources.sort();
-        sources.dedup();
-        env.sort();
-        env.dedup();
-        Some(DepInfo { sources, env })
-    }
 }
 
 /// Runs <command> with its stdout and stderr passed on as it prints them,

@@ -43,23 +43,6 @@ fn an_incremental_compile_stays() {
     assert!(only_a_library(&words("rustc --crate-type lib -C incremental=/t/i")).is_err());
 }
 
-/// The dep-info names each file, its spaces escaped, and its env-dep lines
-/// name none.
-#[test]
-fn the_dep_info_names_its_files() {
-    let text = "/t/out/libx.rmeta: src/lib.rs src/a\\ b.rs\n\nsrc/lib.rs:\nsrc/a\\ b.rs:\n\n# env-dep:CARGO_PKG_NAME=x\n";
-    assert_eq!(
-        dep_info_files(text),
-        [
-            "/t/out/libx.rmeta",
-            "src/lib.rs",
-            "src/a b.rs",
-            "src/lib.rs",
-            "src/a b.rs"
-        ]
-    );
-}
-
 /// A source that names its crate's folder keeps the compile here, unless it
 /// names it only to include a file.
 #[test]
