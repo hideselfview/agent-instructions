@@ -170,7 +170,7 @@ fn a_cleanup_deletes_a_free_worktrees_folders_whole_and_records_what_it_did() {
 fn a_worktree_whose_build_dirs_do_not_read_stops_no_cleanup() {
     let scratch = Scratch::new("cleanup-unreadable");
     let tool = scratch.tool(0);
-    idle_side(&scratch, &tool);
+    let pruned = idle_side(&scratch, &tool);
     let main = scratch.dir.join("demo");
     git(&main, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
     let old = scratch.dir.join("demo-worktrees/side-3");
@@ -203,6 +203,12 @@ fn a_worktree_whose_build_dirs_do_not_read_stops_no_cleanup() {
         "the cleanup did not finish"
     );
     assert!(kept.exists(), "the unreadable worktree's folder was pruned");
+    assert!(!pruned.exists(), "the readable worktree's folder was kept");
+    assert_eq!(
+        left_alone(&tool.places).unwrap(),
+        [checkout.build_root(&tool.places).display().to_string()]
+    );
+    assert!(state(&tool).contains("left the build folders of"));
 }
 
 #[test]

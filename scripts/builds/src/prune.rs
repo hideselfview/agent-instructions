@@ -826,7 +826,7 @@ pub fn clean(
     run: Run,
     (idle, warm): (u64, bool),
     options: &[String],
-) -> Result<usize> {
+) -> Result<Cleaned> {
     let before = tool.deleted.folders();
     // Before the roots are pruned: a worktree about to go has nothing to prune.
     retire_free(tool, &tool.roots()?, run)?;
@@ -884,7 +884,19 @@ pub fn clean(
         empty_trash(tool)?;
     }
     crate::sizes::forget_unrooted(&tool.places)?;
-    Ok(tool.deleted.folders() - before)
+    Ok(Cleaned {
+        folders: tool.deleted.folders() - before,
+        left_alone: unreadable,
+    })
+}
+
+/// What one cleanup (`clean`) did.
+pub struct Cleaned {
+    /// How many folders it deleted.
+    pub folders: usize,
+    /// The build roots whose checkout's `.build-dirs` did not read, whose
+    /// build folders it left alone (`unreadable_manifests`).
+    pub left_alone: Vec<PathBuf>,
 }
 
 /// Runs each recorded host's own `builds prune` with <options>, this

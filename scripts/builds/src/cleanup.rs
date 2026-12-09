@@ -230,12 +230,20 @@ pub fn state(tool: &Tool) -> String {
         Ok(None) => "no cleanup has finished".to_string(),
         Err(error) => error.text(),
     };
+    let alone = match left_alone(&tool.places) {
+        Ok(roots) if roots.is_empty() => String::new(),
+        Ok(roots) => format!(
+            "; it left the build folders of {} alone, since the .build-dirs of each one's checkout does not read, so neither the caps nor the floor delete them",
+            roots.join(", ")
+        ),
+        Err(error) => format!("; {}", error.text()),
+    };
     let running = match is_running(&tool.places) {
         Ok(true) => "; a cleanup runs now".to_string(),
         Ok(false) => String::new(),
         Err(error) => format!("; whether a cleanup runs is unknown: {}", error.text()),
     };
-    format!("{job}; {last}{running}")
+    format!("{job}; {last}{alone}{running}")
 }
 
 /// What `builds setup`, `builds cargo` and the other commands that need free
@@ -309,22 +317,47 @@ pub fn cmd_cleanup(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     };
     let started = Instant::now();
     let free_before_kib = tool.free_kib()?;
-    let folders = crate::prune::clean(
+    let cleaned = crate::prune::clean(
         tool,
         Run::Real,
         (request.idle, request.warm),
         &request.words(),
     )?;
+    record_left_alone(&tool.places, &cleaned.left_alone)?;
     record(
         &tool.places,
         &Last {
             at: crate::app_timing::now(),
             seconds: started.elapsed().as_secs(),
-            folders,
+            folders: cleaned.folders,
             free_before_kib,
             free_after_kib: tool.free_kib()?,
         },
     )
+}
+
+/// Records <roots>, the build roots a cleanup left alone, or that it left
+/// none.
+fn record_left_alone(places: &Places, roots: &[std::path::PathBuf]) -> Result<()> {
+    let file = places.cleanup_left_alone();
+    if roots.is_empty() {
+        return crate::whole_file::remove_if_present(&file).map(drop);
+    }
+    let text: String = roots
+        .iter()
+        .map(|root| format!("{}\n", root.display()))
+        .collect();
+    crate::whole_file::write(&file, text)
+}
+
+/// The build roots the last cleanup left alone (`record_left_alone`).
+pub fn left_alone(places: &Places) -> Result<Vec<String>> {
+    let file = places.cleanup_left_alone();
+    match std::fs::read_to_string(&file) {
+        Ok(text) => Ok(text.lines().map(str::to_string).collect()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => fail!("reading {}: {error}", file.display()),
+    }
 }
 
 /// `builds prune [--dry-run] [--idle <minutes> [--include-warm]]`: asks the

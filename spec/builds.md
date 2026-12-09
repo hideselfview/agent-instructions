@@ -1286,7 +1286,9 @@ The spec uses these words:
 - A checkout whose `.build-dirs` does not read, such as a worktree on a commit
   from before the file's format changed, stops no cleanup: the cleanup says so,
   leaves that checkout's build folders alone, and prunes every other folder and
-  store.
+  store. It records the folders it left alone, and the cleanup service's state,
+  which `builds prune` and a build stopped under the hard floor print, names
+  them until a cleanup leaves none alone.
 - Disk is never a question for the person: under the floor, the coordinator
   starts no new work until builds frees room.
 

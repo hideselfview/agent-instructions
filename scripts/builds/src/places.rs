@@ -359,6 +359,13 @@ impl Places {
         self.daemon_dir().join("cleanup-last")
     }
 
+    /// The build roots the last cleanup that finished left alone, one to a
+    /// line, because their checkouts' `.build-dirs` did not read
+    /// (cleanup.rs); no file when it left none.
+    pub fn cleanup_left_alone(&self) -> PathBuf {
+        self.daemon_dir().join("cleanup-left-alone")
+    }
+
     /// The file a running cleanup holds a lock on until it ends, so that one
     /// runs at a time on this host (cleanup.rs).
     pub fn cleanup_lock(&self) -> PathBuf {
