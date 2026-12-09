@@ -178,6 +178,28 @@ fn a_stored_line_names_inputs_outputs_env_or_deps() {
 }
 
 #[test]
+fn keeping_a_key_past_the_cap_deletes_the_least_recently_used_key_first() {
+    let scratch = Scratch::new("step-store-cap");
+    let root = scratch.dir.join("store");
+    let top = scratch.dir.join("one");
+    let (stored, command) = checkout(&top);
+    let first = key(&top, "bridge", &stored, &command).unwrap();
+    run_capped(&root, 20, &top, "bridge", &stored, &command, Lock::Take).unwrap();
+    std::fs::write(top.join("src/a.rs"), "two").unwrap();
+    git(&top, &["commit", "-q", "-am", "Two"]);
+    let second = key(&top, "bridge", &stored, &command).unwrap();
+    run_capped(&root, 20, &top, "bridge", &stored, &command, Lock::Take).unwrap();
+    let (Key::Of(first), Key::Of(second)) = (first, second) else {
+        panic!("the inputs match HEAD");
+    };
+    assert!(
+        !root.join("bridge").join(first).exists(),
+        "the older key stayed past the cap"
+    );
+    assert!(root.join("bridge").join(second).join(USED).is_file());
+}
+
+#[test]
 fn an_output_that_is_a_link_keeps_and_fills_the_folder_it_points_at() {
     let scratch = Scratch::new("step-store-link");
     let root = scratch.dir.join("store");

@@ -1003,7 +1003,8 @@ A repo's `.app-build` at its root says what its app builds run, one line each:
                     format, as cargo writes) names in the checkout, that git
                     does not ignore and that no input covers, fails the step.
                     The store is caches/steps on the build volume, which
-                    prune holds under 16 GB, least recently used out
+                    holds 16 GiB: keeping a key deletes the least recently
+                    used keys until it fits
   test-time <app>[:<program>] <time> [<step time>]
   test-time <app>[:<program>] <part of a test's name> <time>
                     how long each test of the test line may take, and
@@ -1627,18 +1628,20 @@ DISK
 
 builds keeps disk use bounded with one cleanup service on each host, which
 runs every 6 hours and whenever a builds command finds the volume under the
-floor, and deletes only whole folders that no build uses. No other builds
-command deletes.
+floor, and deletes only whole folders that no build uses. Besides it, only
+a capped store's writer deletes, to make room for what it adds (below).
 
 Each build folder has a cap (the smaller of its `.build-dirs` cap and 20 GiB):
 the cleanup deletes a folder over its cap whole while no build runs in it, and
 the next build fills it again, mostly from sccache. An app build makes room in
 its worktree's folders first (BUILD FOLDERS). The cleanup also deletes
 each build inside a folder, such as an Xcode tree or a SwiftPM build, that no
-build used for BUILDS_UNUSED_DAYS days. The shared download caches,
-DerivedData, the shots runs and pictures, the review texts and the web
-pictures each have a cap as well. A command that needs a deleted review
-text (`builds review audit`, `propose`) says so and goes on.
+build used for BUILDS_UNUSED_DAYS days. The shared download caches and
+DerivedData have caps as well, and so do the shots runs and pictures, which
+the cleanup holds to theirs. The stored steps, the review texts and the web
+pictures each stay under their cap as they grow: each add first deletes the
+store's least recently used units until it fits. A command that needs a deleted review text (`builds review audit`,
+`propose`) says so and goes on.
 
 Files of the same bytes share disk blocks through the clone store
 (caches/clones): each rustc output of at least 64 KiB when its compile ends,

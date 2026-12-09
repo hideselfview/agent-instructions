@@ -77,7 +77,18 @@ impl Texts {
         }
         let used = staging.dir().join(USED);
         std::fs::write(&used, "").context(|| format!("writing {}", used.display()))?;
-        staging.place()
+        let room = crate::store_room::Room {
+            root: &self.root,
+            group: &self.root,
+            cap_kib: CAP_KIB,
+        };
+        if !crate::store_room::place(staging, &room, || kept_runs(&self.root))? {
+            crate::output::note(format!(
+                "builds kept no texts of review run {run}: they take more than the {} that builds keeps of review texts",
+                crate::text::human(CAP_KIB)
+            ));
+        }
+        Ok(())
     }
 
     /// The text kept under <hash> for <run>; reading it marks the run used.
@@ -90,7 +101,7 @@ impl Texts {
         let text = match read_kept_text(&folder.join(hash))? {
             Some(text) => text,
             None => fail!(
-                "builds keeps no text {hash} of review run {run}: builds deletes the oldest runs' texts to keep {} under {} (`builds help`, DISK)",
+                "builds keeps no text {hash} of review run {run}: builds keeps the most recently used runs' texts in {} under {}, and a run's texts larger than that not at all (`builds help`, DISK)",
                 self.root.display(),
                 crate::text::human(CAP_KIB)
             ),
@@ -108,24 +119,49 @@ fn read_kept_text(file: &Path) -> Result<Option<String>> {
     }
 }
 
+/// Every project's run folders.
+fn run_folders(root: &Path) -> Result<Vec<PathBuf>> {
+    let mut folders = Vec::new();
+    for (_, project) in capped_store::tops_in(root)? {
+        folders.extend(folders_in(&project)?.into_iter().map(|(_, folder)| folder));
+    }
+    Ok(folders)
+}
+
+/// The run whose texts <folder> holds, last used at <at>.
+fn kept_run(folder: PathBuf, at: i64) -> Kept {
+    Kept::Folder {
+        folder: capped_store::Folder::unpinned(folder),
+        last_use: Use::At(at),
+        what: "a run's review texts",
+    }
+}
+
+/// Every run that holds its `used` file, which an add makes room among
+/// (store_room.rs). A reader opens a text by its path at once, so a run that
+/// an add deletes meanwhile reads as one the cap deleted.
+fn kept_runs(root: &Path) -> Result<Vec<Kept>> {
+    let mut kept = Vec::new();
+    for folder in run_folders(root)? {
+        if let Some(at) = capped_store::written_at(&folder.join(USED))? {
+            kept.push(kept_run(folder, at));
+        }
+    }
+    Ok(kept)
+}
+
 /// The review texts as the cap sees them: one group, every project's run
 /// folders.
 fn group(places: &Places) -> Result<Option<Group>> {
     let root = root(places);
     let mut kept = Vec::new();
-    for (_, project) in capped_store::tops_in(&root)? {
-        for (_, folder) in folders_in(&project)? {
-            let last_use = match capped_store::published_use(&root, &folder, USED, "review run")? {
-                capped_store::Published::Used(at) => at,
-                capped_store::Published::Gone => continue,
-                capped_store::Published::PlanLost => return Ok(None),
-            };
-            kept.push(Kept::Folder {
-                folder: capped_store::Folder::unpinned(folder),
-                last_use: Use::At(last_use),
-                what: "a run's review texts",
-            });
-        }
+    for folder in run_folders(&root)? {
+        let last_use = match capped_store::published_use(&root, &folder, USED, "review run")? {
+            capped_store::Published::Used(at) => at,
+            capped_store::Published::Gone => continue,
+            capped_store::Published::PlanLost => return Ok(None),
+        };
+        kept.push(kept_run(folder, last_use));
     }
     Ok(Some(Group { folder: root, kept }))
 }

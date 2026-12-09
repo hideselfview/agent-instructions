@@ -44,8 +44,10 @@
 //! and the prune deletes lock files that no run took for a day.
 //!
 //! The store is `caches/steps/<step>/<key>` on the build volume, a capped
-//! store (capped_store.rs) that `prune` holds under `CAP_KIB`, deleting the
-//! least recently used keys first.
+//! store (capped_store.rs) of one group, every step's keys, that a run which
+//! keeps a key holds under `CAP_KIB` as it keeps it (store_room.rs), deleting
+//! the least recently used keys first. A key is used when a run keeps it or
+//! puts its outputs in place.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -286,7 +288,17 @@ fn reuse(
 ) -> Result<Option<String>> {
     let entry = root.join(step).join(key);
     let _reading = capped_store::writing(root)?;
-    if !entry.join(USED).is_file() {
+    let used = entry.join(USED);
+    let file = match std::fs::File::open(&used) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => fail!("opening {}: {error}", used.display()),
+    };
+    // An add that makes room moves a key out of the store only while it
+    // holds this lock alone (store_room.rs), so once the lock is held the key
+    // stays where it is, or it is gone.
+    crate::flock::lock(&file, libc::LOCK_SH, &used)?;
+    if !used.is_file() {
         return Ok(None);
     }
     let changed = put_in_place(&entry.join(FILES), top, &stored.outputs)?;
@@ -334,6 +346,19 @@ pub fn run(
     command: &[String],
     lock: Lock,
 ) -> Result<i32> {
+    run_capped(root, CAP_KIB, top, step, stored, command, lock)
+}
+
+/// `run` in a store capped at <cap_kib>.
+fn run_capped(
+    root: &Path,
+    cap_kib: u64,
+    top: &Path,
+    step: &str,
+    stored: &Stored,
+    command: &[String],
+    lock: Lock,
+) -> Result<i32> {
     // The lock, if this run took it, lasts until the outputs are kept.
     let (key, _lock) = match look(root, top, step, stored, command, lock)? {
         Look::Reused(line) => {
@@ -369,6 +394,21 @@ pub fn run(
     }
     std::fs::write(staging.dir().join(USED), b"")
         .context(|| format!("writing {}", staging.dir().join(USED).display()))?;
+    let kib = crate::usage::measure_many(&[staging.dir().to_path_buf()])?[0].kib;
+    let room = crate::store_room::Room {
+        root,
+        group: root,
+        cap_kib,
+    };
+    if room.make_room(kib, || kept(root))? == crate::store_room::Made::NoRoom {
+        note(format!(
+            "builds kept nothing of step {step} ({short}): its outputs take {}, and the store's {} cap has no room for them",
+            crate::text::human(kib),
+            crate::text::human(cap_kib)
+        ));
+        staging.discard()?;
+        return Ok(0);
+    }
     let parent = entry
         .parent()
         .expect("a key's folder is in its step's folder");
@@ -926,16 +966,24 @@ pub fn prune_to(tool: &Tool, run: Run, cap_kib: u64) -> Result<()> {
         return Ok(());
     }
     capped_store::prune(tool, run, &root, cap_kib, || {
-        capped_store::tops_in(&root)?
-            .into_iter()
-            .map(|(_, step)| group(&step))
-            .collect::<Result<Vec<_>>>()
-            .map(Some)
+        Ok(Some(vec![Group {
+            folder: root.clone(),
+            kept: kept(&root)?,
+        }]))
     })
 }
 
-/// What a step's folder holds, as the cap sees it.
-fn group(step: &Path) -> Result<Group> {
+/// What the store holds, as its cap sees it: one group of every step's keys.
+fn kept(root: &Path) -> Result<Vec<Kept>> {
+    let mut kept = Vec::new();
+    for (_, step) in capped_store::tops_in(root)? {
+        kept.extend(kept_of_step(&step)?);
+    }
+    Ok(kept)
+}
+
+/// What a step's folder holds.
+fn kept_of_step(step: &Path) -> Result<Vec<Kept>> {
     let mut kept = Vec::new();
     for (name, path) in capped_store::entries_in(step)? {
         if !path.is_dir() || path.is_symlink() {
@@ -943,28 +991,31 @@ fn group(step: &Path) -> Result<Group> {
             continue;
         }
         let used = path.join(USED);
-        let last_use = match std::fs::metadata(&used).and_then(|meta| meta.modified()) {
-            Ok(time) => Use::At(
-                time.duration_since(std::time::UNIX_EPOCH)
-                    .map(|since| since.as_secs() as i64)
-                    .unwrap_or(0),
-            ),
-            Err(_) if name.starts_with('.') => {
-                kept.push(Kept::Staging { folder: path });
-                continue;
-            }
-            Err(_) => Use::NewestInside,
-        };
+        let (last_use, reader_lock) =
+            match std::fs::metadata(&used).and_then(|meta| meta.modified()) {
+                // A reader holds the key's USED file shared while it puts
+                // the outputs in place (`reuse`).
+                Ok(time) => (
+                    Use::At(
+                        time.duration_since(std::time::UNIX_EPOCH)
+                            .map(|since| since.as_secs() as i64)
+                            .unwrap_or(0),
+                    ),
+                    Some(used),
+                ),
+                Err(_) if name.starts_with('.') => {
+                    kept.push(Kept::Staging { folder: path });
+                    continue;
+                }
+                Err(_) => (Use::NewestInside, None),
+            };
         kept.push(Kept::Folder {
-            folder: capped_store::Folder::unpinned(path),
+            folder: capped_store::Folder { path, reader_lock },
             last_use,
             what: "a stored step's outputs",
         });
     }
-    Ok(Group {
-        folder: step.to_path_buf(),
-        kept,
-    })
+    Ok(kept)
 }
 
 #[cfg(test)]

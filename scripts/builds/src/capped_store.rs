@@ -48,6 +48,11 @@ const PLAN: &str = ".prune-plan";
 /// What a staging folder's name starts with after the dot that hides it.
 const STAGING: &str = ".staging-";
 
+/// A staging folder's name at the top of a root, named for <tag>.
+pub(crate) fn staging_name(tag: &str) -> String {
+    format!("{STAGING}{tag}-{}", crate::text::staged_suffix())
+}
+
 /// Whether <name>, a folder's name, is a staging folder's.
 fn is_staging(name: &str) -> bool {
     name.starts_with(STAGING)
@@ -78,7 +83,7 @@ pub fn writing(root: &Path) -> Result<std::fs::File> {
 /// (`Staging::dir`) before `Staging::place` puts it in place.
 pub fn stage(root: &Path, into: PathBuf, tag: &str) -> Result<Staging> {
     let writing = writing(root)?;
-    let dir = root.join(format!("{STAGING}{tag}-{}", crate::text::staged_suffix()));
+    let dir = root.join(staging_name(tag));
     remove_all(&dir)?;
     std::fs::create_dir_all(&dir).context(|| format!("creating {}", dir.display()))?;
     Ok(Staging {
@@ -280,8 +285,9 @@ pub struct Group {
     pub kept: Vec<Kept>,
 }
 
-/// What the cap deletes of a group.
-enum Unit {
+/// What the cap, or an add that makes room (store_room.rs), deletes of a
+/// group.
+pub(crate) enum Unit {
     Folder(Folder),
     Files(Vec<PathBuf>),
 }
@@ -836,18 +842,12 @@ fn measure_group(tool: &Tool, cap_kib: u64, group: Group) -> Result<MeasuredGrou
             } => {
                 let measured = measures.next().expect("the folder was measured");
                 let linked = shared.next().expect("the folder was searched for links");
-                let used = match last_use {
-                    Use::At(time) => time,
-                    Use::NewestInside => {
-                        let Some(newest) = measured.newest else {
-                            note(format!(
-                                "{} disappeared during prune planning",
-                                folder.path.display()
-                            ));
-                            continue;
-                        };
-                        newest
-                    }
+                let Some(used) = used_at(last_use, measured.newest) else {
+                    note(format!(
+                        "{} disappeared during prune planning",
+                        folder.path.display()
+                    ));
+                    continue;
                 };
                 units.push(MeasuredUnit {
                     used,
@@ -862,13 +862,9 @@ fn measure_group(tool: &Tool, cap_kib: u64, group: Group) -> Result<MeasuredGrou
                 last_use,
                 what,
             } => {
-                let mut kib = 0;
-                for file in &files {
-                    kib += file_kib(file)?;
-                }
                 units.push(MeasuredUnit {
                     used: last_use,
-                    kib,
+                    kib: files_kib(&files)?,
                     linked: Vec::new(),
                     what,
                     unit: Unit::Files(files),
@@ -966,8 +962,26 @@ pub(super) fn written_at(path: &Path) -> Result<Option<i64>> {
     }
 }
 
+/// When a unit whose use <last_use> says, and whose newest write is
+/// <newest>, was last used; None for a folder gone since it was listed.
+pub(crate) fn used_at(last_use: Use, newest: Option<i64>) -> Option<i64> {
+    match last_use {
+        Use::At(time) => Some(time),
+        Use::NewestInside => newest,
+    }
+}
+
+/// The KiB <files> take on disk.
+pub(crate) fn files_kib(files: &[PathBuf]) -> Result<u64> {
+    let mut kib = 0;
+    for file in files {
+        kib += file_kib(file)?;
+    }
+    Ok(kib)
+}
+
 /// The KiB the file <path> takes on disk; 0 when it is gone.
-fn file_kib(path: &Path) -> Result<u64> {
+pub(crate) fn file_kib(path: &Path) -> Result<u64> {
     use std::os::unix::fs::MetadataExt;
     match std::fs::metadata(path) {
         Ok(meta) => Ok(meta.blocks() * 512 / 1024),

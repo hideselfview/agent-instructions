@@ -118,7 +118,17 @@ pub fn keep(places: &Places, png: &[u8]) -> Result<PathBuf> {
     let staging = capped_store::stage(&root, folder.clone(), &id)?;
     let file = staging.dir().join(PICTURE);
     std::fs::write(&file, png).context(|| format!("writing {}", file.display()))?;
-    staging.place()?;
+    let room = crate::store_room::Room {
+        root: &root,
+        group: &root,
+        cap_kib: CAP_KIB,
+    };
+    if !crate::store_room::place(staging, &room, || kept_pictures(&root))? {
+        fail!(
+            "the picture takes more than the {} that builds keeps of web pictures",
+            crate::text::human(CAP_KIB)
+        );
+    }
     Ok(folder.join(PICTURE))
 }
 
@@ -151,6 +161,27 @@ pub fn cmd(places: &Places, system: &System, args: &Args) -> Result<()> {
     Ok(())
 }
 
+/// The picture that <folder> holds, last used at <at>.
+fn kept_picture(folder: PathBuf, at: i64) -> Kept {
+    Kept::Folder {
+        folder: capped_store::Folder::unpinned(folder),
+        last_use: Use::At(at),
+        what: "a web page's picture",
+    }
+}
+
+/// Each picture's folder that holds its picture, which an add makes room
+/// among (store_room.rs).
+fn kept_pictures(root: &Path) -> Result<Vec<Kept>> {
+    let mut kept = Vec::new();
+    for (_, folder) in capped_store::tops_in(root)? {
+        if let Some(at) = capped_store::written_at(&folder.join(PICTURE))? {
+            kept.push(kept_picture(folder, at));
+        }
+    }
+    Ok(kept)
+}
+
 /// The pictures as the cap sees them: one group, a folder for each picture.
 fn group(root: &Path) -> Result<Option<Group>> {
     let mut kept = Vec::new();
@@ -160,11 +191,7 @@ fn group(root: &Path) -> Result<Option<Group>> {
             capped_store::Published::Gone => continue,
             capped_store::Published::PlanLost => return Ok(None),
         };
-        kept.push(Kept::Folder {
-            folder: capped_store::Folder::unpinned(folder),
-            last_use: Use::At(last_use),
-            what: "a web page's picture",
-        });
+        kept.push(kept_picture(folder, last_use));
     }
     Ok(Some(Group {
         folder: root.to_path_buf(),

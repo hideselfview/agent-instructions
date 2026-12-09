@@ -876,8 +876,11 @@ The spec uses these words:
   and builds keeps nothing, since its key would not describe what it read. A
   step that read a file of the checkout that git does not ignore and that no
   input covers, as its declared dependency files say, fails, so a key never
-  leaves out a file the outputs depend on. The prune holds the store under 16 GB
-  on each host, deleting the least recently used keys first.
+  leaves out a file the outputs depend on. The store holds at most 16 GiB on
+  each host: a run that keeps a key first deletes the least recently used keys
+  of every step until the store and the new key fit (below). A key is used when
+  a run keeps it or puts its outputs in place, and a key whose outputs a run
+  puts in place now stays.
 - An app build is a job of the Mac it runs on, like any other job: each step
   asks the Mac's record for the things it uses, and the step's processes take
   their cores from the Mac's token pool as the job
@@ -1368,6 +1371,20 @@ The spec uses these words:
   store. It records the folders it left alone, and the cleanup service's state,
   which `builds prune` and a build stopped under the hard floor print, names
   them until a cleanup leaves none alone.
+- The step store, the review texts and the web pictures each stay under their
+  cap as they grow, with no cleanup: before a writer puts a unit in the store,
+  it deletes the store's least recently used units until the store and the new
+  unit fit, in the same operation. A unit that a reader holds stays, and the
+  next least recently used goes instead. A unit larger than the cap is not kept.
+- The shots runs and pictures of each repo keep their cap in the cleanup, which
+  deletes their least recently used runs, pictures and app source trees' shots
+  while the repo's folder is over its cap. A shots step reads earlier runs, such
+  as its base's, by path while it holds the folder's lock shared for the whole
+  step, so a run is safe to delete only while no step holds that lock, which a
+  step that adds a run never sees.
+- Besides those, the cleanup deletes the folders of worktrees that are gone,
+  idle folders, what the floor needs, what a writer left half made, and the
+  clone store's least recently used files while it is over its cap.
 - Disk is never a question for the person: under the floor, the coordinator
   starts no new work until builds frees room.
 

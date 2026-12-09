@@ -244,6 +244,7 @@ mod step_failure;
 mod step_meter;
 mod step_outcomes;
 mod step_store;
+mod store_room;
 mod swift_packages;
 mod system;
 mod temp_builds;
