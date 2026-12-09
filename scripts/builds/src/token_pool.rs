@@ -612,14 +612,23 @@ impl<P: Pipe> Pool<P> {
     /// at a look (`step`) when the job's turn comes. None when no such job
     /// is joined.
     pub fn ask(&mut self, age: Age) -> Option<Request> {
-        let job = self.jobs.get_mut(&age)?;
-        self.requested += 1;
-        let request = Request {
-            job: age,
-            id: self.requested,
-        };
+        let (job, request) = self.new_request(age)?;
         job.waiting.push_back(request);
         Some(request)
+    }
+
+    /// A new request of the joined job at <age>, with the job, which the
+    /// caller adds it to; None when no such job is joined.
+    fn new_request(&mut self, age: Age) -> Option<(&mut Job<P>, Request)> {
+        let job = self.jobs.get_mut(&age)?;
+        self.requested += 1;
+        Some((
+            job,
+            Request {
+                job: age,
+                id: self.requested,
+            },
+        ))
     }
 
     /// Adds a try of the job at <age> for a token: a request that the next
@@ -630,12 +639,7 @@ impl<P: Pipe> Pool<P> {
     /// as a test program's threads (token.rs), takes its extra tokens so.
     /// None when no such job is joined.
     pub fn try_ask(&mut self, age: Age) -> Option<Request> {
-        let job = self.jobs.get_mut(&age)?;
-        self.requested += 1;
-        let request = Request {
-            job: age,
-            id: self.requested,
-        };
+        let (job, request) = self.new_request(age)?;
         job.trying.push_back(request);
         Some(request)
     }
@@ -645,12 +649,7 @@ impl<P: Pipe> Pool<P> {
     /// no token is free, since its compile runs on it. None when no such job
     /// is joined.
     pub fn keep(&mut self, age: Age) -> Option<Request> {
-        let job = self.jobs.get_mut(&age)?;
-        self.requested += 1;
-        let request = Request {
-            job: age,
-            id: self.requested,
-        };
+        let (job, request) = self.new_request(age)?;
         job.granted.insert(request);
         Some(request)
     }
