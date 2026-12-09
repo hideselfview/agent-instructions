@@ -252,6 +252,7 @@ mod store_room;
 mod swift_packages;
 mod system;
 mod temp_builds;
+mod test_threads;
 mod test_times;
 #[cfg(test)]
 mod testing;

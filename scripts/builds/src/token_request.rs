@@ -179,6 +179,36 @@ pub fn take_unless_stopped(fifo: &Path, stop: &Stop) -> Result<Taken> {
     }
 }
 
+/// Takes one more token of the job whose FIFO is <fifo> only if the pool
+/// has one free for the job at its next look (`try_line`): None when the
+/// pool answers `busy`. Fails, saying why, when no pool answers the try or
+/// the pool refuses it.
+pub fn take_if_free(fifo: &Path) -> Result<Option<Held>> {
+    let Some(socket) = crate::token_pool::socket_of_fifo(fifo) else {
+        fail!("{} is in no token pool's folder", fifo.display());
+    };
+    let line = crate::token_pool_serve::try_line(fifo);
+    let answer = match crate::token_pool_link::ask(&socket, &line, Some(ANSWER_WITHIN))? {
+        Answer::Answered(stream, answer) if answer == "granted" => {
+            let keep = crate::token_pool_serve::keep_line(fifo);
+            let kept = Kept::new(stream, socket, "a tried token", move |socket| {
+                try_keep(socket, &keep)
+            })?;
+            return Ok(Some(Held { _connection: kept }));
+        }
+        Answer::Answered(_, answer) if answer == "busy" => return Ok(None),
+        Answer::Answered(_, answer) => answer,
+        Answer::Unreached(why) | Answer::Ended(why) => fail!(
+            "the token pool at {} did not answer the try: {why}",
+            socket.display()
+        ),
+    };
+    fail!(
+        "the token pool at {} answered {answer:?} to a try for a token",
+        socket.display()
+    )
+}
+
 /// Whether the pool's refusal <why> says that the request's job has not
 /// joined it, as when the pool started again and the job joins it again.
 fn not_joined_yet(why: &str) -> bool {

@@ -1,5 +1,6 @@
 //! The cargo setting that has each process a `builds cargo` run starts from
-//! the code it built take a core token (token.rs).
+//! the code it built take a core token (token.rs), and each test program
+//! that `cargo test` runs a token for each of its threads (test_threads.rs).
 //!
 //! cargo and cargo-nextest run every test, benchmark and `cargo run` binary
 //! through the target runner when one is set, and run no build script or
@@ -13,17 +14,25 @@
 //! pool.
 
 /// The `--config` words that give <subcommand>'s test processes a token,
-/// none for a subcommand that runs no program of the repo's.
+/// none for a subcommand that runs no program of the repo's. `cargo test`
+/// runs each test program once, with its tests on many threads, so its
+/// runner takes a token for each thread (`builds token --test-threads`);
+/// nextest runs each test in a process of its own, which takes one.
 pub fn config(subcommand: &[String], builds: &std::path::Path) -> Vec<String> {
     if !cfg!(target_os = "macos") || !runs_programs(subcommand) {
         return Vec::new();
     }
     // JSON strings are valid TOML strings.
     let quoted = |text: &str| serde_json::Value::from(text).to_string();
+    let threads = if matches!(subcommand, [one] if one == "test") {
+        format!(" {},", quoted(crate::test_threads::FLAG))
+    } else {
+        String::new()
+    };
     vec![
         "--config".to_string(),
         format!(
-            "target.'cfg(all())'.runner=[{}, \"token\", \"--\"]",
+            "target.'cfg(all())'.runner=[{}, \"token\",{threads} \"--\"]",
             quoted(&builds.to_string_lossy())
         ),
     ]
@@ -50,9 +59,17 @@ mod tests {
     #[test]
     fn only_a_subcommand_that_runs_the_repos_programs_gets_the_runner() {
         let builds = std::path::Path::new("/opt/builds");
+        if cfg!(target_os = "macos") {
+            assert_eq!(
+                config(&words(&["test"]), builds),
+                [
+                    "--config",
+                    r#"target.'cfg(all())'.runner=["/opt/builds", "token", "--test-threads", "--"]"#
+                ]
+            );
+        }
         for run in [
-            &["test"][..],
-            &["bench"],
+            &["bench"][..],
             &["run"],
             &["nextest", "run"],
             &["nextest", "list"],
@@ -86,7 +103,7 @@ mod tests {
     #[test]
     fn a_path_with_a_quote_stays_one_toml_string() {
         if cfg!(target_os = "macos") {
-            let config = config(&words(&["test"]), std::path::Path::new("/a\"b/builds"));
+            let config = config(&words(&["run"]), std::path::Path::new("/a\"b/builds"));
             assert!(config[1].contains(r#"["/a\"b/builds", "token", "--"]"#));
         }
     }

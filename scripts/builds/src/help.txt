@@ -662,7 +662,7 @@ step of an app build stands where its build started.
     connection when the compile ends, as the kernel does when the wrapper is
     killed. An older job's crates therefore get tokens before a younger job's,
     whatever the younger job's cargo has started. rustc takes its extra code
-    generation threads from the job's pipe. A compile that may go to another
+    generation threads from the job's pipe, also when sccache's server runs it. A compile that may go to another
     Mac (CARGO) also places itself in that Mac's pool, and ends the side it
     does not take. With BUILDS_TOKENS unset, or with
     no pool socket beside the job's pipe, the wrapper compiles with no token.
@@ -749,7 +749,8 @@ read MAKEFLAGS, and Gradle's tasks) take a token by reading a byte from it.
       the other, waiting until the pool grants each, runs the command with the
       same standard streams and environment, and holds the tokens until the
       command ends. It exits with the command's exit code, or with 128 plus
-      the signal that ended the command.
+      the signal that ended the command. With --test-threads it runs a test
+      program with a test thread for each token it holds (below).
 
 `builds token` holds each token as an open connection to the pool, which the
 kernel closes when `builds token` ends, however it ends, SIGKILL included, so
@@ -764,19 +765,29 @@ With BUILDS_TOKENS unset or empty, `builds token` takes no token and runs the
 command in its own place; with no pool beside the pipe it says so and runs
 the command with no token. It starts before anything else of builds does.
 
-`builds cargo test`, `bench` and `run`, and `builds cargo nextest run` and
-`list`, on a Mac, give cargo the target runner `builds token --` (a --config
-argument, so no repo changes). Each test process, benchmark and program that
-cargo runs from the code it built then holds one token while it runs. Build
-scripts and procedural macros, which run as part of a compile, do not go
-through the runner.
+`builds cargo bench` and `run`, and `builds cargo nextest run` and `list`, on
+a Mac, give cargo the target runner `builds token --` (a --config argument, so
+no repo changes). Each test process, benchmark and program that cargo runs from
+the code it built then holds one token while it runs; nextest runs each test in
+a process of its own. Build scripts and procedural macros, which run as part
+of a compile, do not go through the runner.
+
+`builds cargo test` gives cargo the runner `builds token --test-threads --`,
+which holds a token for each thread a test program runs its tests on. It takes
+one token as `builds token` does, then tries once for each further thread the
+program may run (its --test-threads argument, else RUST_TEST_THREADS, else
+the host's cores): the pool grants a try only when it has a token free for
+the job at its next look, and else answers busy, so the runner never waits for
+another job's token. The program then runs with RUST_TEST_THREADS, and its
+--test-threads argument, set to the tokens the runner holds. On a busy host a
+test program may run its tests on one thread.
 
 A `builds cargo` run that reserves its own place records the CPU time of every
 process cargo starts, the compiles that sccache's server runs for it
 included, how long cargo ran and the token time its job held meanwhile, which
 the token pool says. The CPU time beyond the token time shows the cores the
-run used outside its tokens, such as the code generation threads of each rustc
-that sccache's server runs. A run inside an app build's step records none:
+run used outside its tokens, such as the work a build script does in its own
+process. A run inside an app build's step records none:
 the step's figures count it. Nor does a run whose pool does not say what its
 job held, or whose pool started again while cargo ran: builds says why, and
 cargo runs all the same.
@@ -1402,9 +1413,10 @@ Each host's token pool hands out its cores (THE TOKEN POOL), and no job books
 cores or memory. Every `builds cargo` and `builds lake` run, every step of an
 app build, every `builds run` and every `builds simulator run` joins the pool
 of the host its commands run on, and its tools run with every core of that
-host: cargo's jobs and test threads, and `BUILDS_CORES` for a step's commands,
-which pass it to xcodebuild's `-jobs`, Gradle's `--max-workers` and the test
-threads. The job's pipe, which its commands get in BUILDS_TOKENS, and as
+host: cargo's jobs, and `BUILDS_CORES` for a step's commands, which pass it to
+xcodebuild's `-jobs`, Gradle's `--max-workers` and the test threads. A test
+program that `builds cargo test` runs gets one test thread for each token it
+holds (TAKING A CORE TOKEN FOR A COMMAND). The job's pipe, which its commands get in BUILDS_TOKENS, and as
 make's jobserver in MAKEFLAGS and CARGO_MAKEFLAGS for every command but cargo,
 limits how many of their processes run at once. cargo makes a jobserver of its
 own, of -j the host's cores, and the compiler wrapper of each crate takes the

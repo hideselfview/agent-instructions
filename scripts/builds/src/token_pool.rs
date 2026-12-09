@@ -24,7 +24,9 @@
 //! FIFO the pool left empty (`Pool::step`), the pool takes every token out of
 //! every FIFO, then hands the free tokens out again, the oldest job first
 //! (`Age`):
-//!   - A job's waiting requests (below) get a token each first.
+//!   - A job's waiting requests (below) get a token each first, then its
+//!     tries, each a request that takes a token only if the job's turn has
+//!     one free at this look (`Pool::try_ask`).
 //!   - A job whose processes took every token the pool last put in its FIFO
 //!     may have a process that waits for more: the job is hungry, and gets
 //!     every free token, so that no younger job gets one until it leaves
@@ -372,6 +374,9 @@ struct Job<P> {
     put: u32,
     /// The requests for a token that wait, oldest first.
     waiting: VecDeque<Request>,
+    /// The tries that came since the last look, oldest first, each of which
+    /// the next look grants or turns down (`Pool::try_ask`).
+    trying: VecDeque<Request>,
     /// The requests that hold a token.
     granted: std::collections::BTreeSet<Request>,
     /// Whether the pool could not take the tokens out of its FIFO at the
@@ -498,6 +503,8 @@ pub struct Pool<P> {
     recent: VecDeque<(Instant, Age, u32)>,
     /// The requests granted at the last look, which `granted` returns.
     newly_granted: Vec<Request>,
+    /// The tries the last look turned down, which `turned_down` returns.
+    newly_turned_down: Vec<Request>,
     requested: u64,
     minute: Minute,
     minute_started: Option<Instant>,
@@ -517,6 +524,7 @@ impl<P: Pipe> Pool<P> {
             last_step: None,
             recent: VecDeque::new(),
             newly_granted: Vec::new(),
+            newly_turned_down: Vec::new(),
             requested: 0,
             minute: Minute::default(),
             minute_started: None,
@@ -546,6 +554,7 @@ impl<P: Pipe> Pool<P> {
                 handed: 0,
                 put: 0,
                 waiting: VecDeque::new(),
+                trying: VecDeque::new(),
                 granted: std::collections::BTreeSet::new(),
                 unread: false,
                 demand: Demand::Hungry,
@@ -613,6 +622,24 @@ impl<P: Pipe> Pool<P> {
         Some(request)
     }
 
+    /// Adds a try of the job at <age> for a token: a request that the next
+    /// look (`step`) grants when the job's turn comes with a token free, after
+    /// the job's waiting requests, and else turns down, so that it never
+    /// waits for a token another job gives back. A process that can use as
+    /// many tokens as it gets, and must know how many before it starts, such
+    /// as a test program's threads (token.rs), takes its extra tokens so.
+    /// None when no such job is joined.
+    pub fn try_ask(&mut self, age: Age) -> Option<Request> {
+        let job = self.jobs.get_mut(&age)?;
+        self.requested += 1;
+        let request = Request {
+            job: age,
+            id: self.requested,
+        };
+        job.trying.push_back(request);
+        Some(request)
+    }
+
     /// Adds a request of the job at <age> that holds a token already, one
     /// an earlier pool granted (token_request.rs): granted at once, even when
     /// no token is free, since its compile runs on it. None when no such job
@@ -659,6 +686,7 @@ impl<P: Pipe> Pool<P> {
     pub fn end(&mut self, request: Request) {
         if let Some(job) = self.jobs.get_mut(&request.job) {
             job.waiting.retain(|waiting| *waiting != request);
+            job.trying.retain(|trying| *trying != request);
             job.granted.remove(&request);
         }
     }
@@ -666,6 +694,11 @@ impl<P: Pipe> Pool<P> {
     /// The requests granted since the last call.
     pub fn granted(&mut self) -> Vec<Request> {
         std::mem::take(&mut self.newly_granted)
+    }
+
+    /// The tries turned down since the last call, which hold no token.
+    pub fn turned_down(&mut self) -> Vec<Request> {
+        std::mem::take(&mut self.newly_turned_down)
     }
 
     /// Adds the placement <name> of the job <what> that started at
@@ -870,6 +903,11 @@ impl<P: Pipe> Pool<P> {
         if pressure == Pressure::Normal {
             self.hand_out(now);
         }
+        // A try waits for no later look: each this look did not grant is
+        // turned down.
+        for job in self.jobs.values_mut() {
+            self.newly_turned_down.extend(job.trying.drain(..));
+        }
         let seconds = elapsed.as_secs_f64();
         let mut held = 0;
         for (at, job) in self.jobs.values_mut().enumerate() {
@@ -929,7 +967,8 @@ impl<P: Pipe> Pool<P> {
     }
 
     /// Hands the free tokens out at <now>, the oldest job or placement
-    /// first: a job's waiting requests get a token each, then a hungry job
+    /// first: a job's waiting requests get a token each, then its tries,
+    /// then a hungry job
     /// gets every free token and another job one spare, unless it waits for
     /// its next (`Demand::Sated`); a placement that waits gets one.
     fn hand_out(&mut self, now: Instant) {
@@ -960,7 +999,7 @@ impl<P: Pipe> Pool<P> {
             }
             let job = self.jobs.get_mut(&age).expect("listed above");
             while free > 0
-                && let Some(request) = job.waiting.pop_front()
+                && let Some(request) = job.waiting.pop_front().or_else(|| job.trying.pop_front())
             {
                 job.granted.insert(request);
                 self.newly_granted.push(request);

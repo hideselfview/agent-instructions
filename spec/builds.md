@@ -469,10 +469,11 @@ The spec uses these words:
   out. Every `builds cargo` and `builds lake` run, each step of an app build,
   each `builds run` job and each `builds simulator run` joins the pool of the
   host its commands run on, and its tools run with every core of that host:
-  cargo's jobs and test threads, and `BUILDS_CORES` for a step's commands, which
-  pass it to xcodebuild's `-jobs`, Gradle's `--max-workers` and the test
-  threads. The job's pipe, which its commands get in `BUILDS_TOKENS`, and as
-  make's jobserver in `MAKEFLAGS=--jobserver-auth=fifo:<pipe>` and
+  cargo's jobs, and `BUILDS_CORES` for a step's commands, which pass it to
+  xcodebuild's `-jobs`, Gradle's `--max-workers` and the test threads. A test
+  program that `builds cargo test` runs gets as many test threads as it holds
+  tokens (below). The job's pipe, which its commands get in `BUILDS_TOKENS`, and
+  as make's jobserver in `MAKEFLAGS=--jobserver-auth=fifo:<pipe>` and
   `CARGO_MAKEFLAGS=-j --jobserver-auth=fifo:<pipe>` for every command but cargo,
   limits how many of their processes run at once. cargo gets no such jobserver:
   it makes one of its own, of `-j` the host's cores (plus those of the Macs that
@@ -481,8 +482,8 @@ The spec uses these words:
   as a request of the job (below), or compiles the crate on another Mac. The
   wrapper gives rustc the job's pipe as its jobserver, so the token it took is
   rustc's own, and rustc's extra code generation threads read tokens from the
-  pipe. In a cargo run, builds sets no limit on the code generation threads of
-  each rustc that sccache's server runs for it. In a step of an app build, the
+  pipe. sccache's server runs rustc with the wrapper's `MAKEFLAGS`, so a rustc
+  that the server runs takes its threads' tokens from the pipe too. In a step of an app build, the
   step's hold takes a token for each core that the step's processes keep busy
   beyond the tokens they hold (below). `.app-build` lists no `cores` line, and
   builds refuses one.
@@ -563,8 +564,8 @@ The spec uses these words:
   meanwhile, which the host's token pool says (`builds_cargo_run_cores`). The
   CPU time over the wall time is the cores the run used, and the token time over
   the wall time the tokens it held, so the cores that a run uses beyond its
-  tokens, such as the code generation threads of each rustc that sccache's
-  server runs, show beside them. A run on another host measures cargo there and
+  tokens, such as the work a build script does in its own process, show beside
+  them. A run on another host measures cargo there and
   passes the figures back to the run here. A run inside a step's or a job's
   reservation records none, since that job's own figures count its cargo, and
   neither does a run that a stop signal ended. A run whose pool does not say
@@ -615,8 +616,8 @@ The spec uses these words:
     nothing of what the command used. builds never places a `builds run` job on
     another host unless `--host` names it, since it cannot tell which files and
     programs the command needs there.
-- `builds token [--count N] -- <command>...` runs a command while it holds N
-  core tokens (1 without `--count`) of the job whose pipe is in `BUILDS_TOKENS`.
+- `builds token [--count N | --test-threads] -- <command>...` runs a command
+  while it holds N core tokens (1 without `--count`) of the job whose pipe is in `BUILDS_TOKENS`.
   It asks the job's pool for each token over the pool's socket, as a request of
   the job, one after the other, as a compile's wrapper does (below), and waits
   until the pool grants each. It then runs the command with the same standard
@@ -632,11 +633,26 @@ The spec uses these words:
   own place, and with no pool socket beside the job's pipe it says so and runs
   the command with no token. It is the one way wrappers, scripts and helper
   programs take tokens, and it starts before anything else of builds does.
-  - On a Mac, `builds cargo test`, `bench` and `run` and
-    `builds cargo nextest run` and `list` pass cargo the `--config` argument
+  - On a Mac, `builds cargo bench` and `run` and `builds cargo nextest run` and
+    `list` pass cargo the `--config` argument
     `target.'cfg(all())'.runner=["<builds>", "token", "--"]`, so each test
     process, benchmark and program cargo runs from the code it built holds one
-    token while it runs. Build scripts and procedural macros run as part of a
+    token while it runs. nextest runs each test in a process of its own.
+  - On a Mac, `builds cargo test` passes cargo the runner
+    `["<builds>", "token", "--test-threads", "--"]`, so each test program holds
+    one token for each thread it runs tests on. Rust's test harness runs a
+    program's tests on as many threads as its `--test-threads` argument says,
+    else `RUST_TEST_THREADS`, else the host's cores, and that count is the most
+    tokens the program may hold. `builds token --test-threads` takes its first
+    token as `builds token` does, then asks the job's pool once for each further
+    token with a try: the pool grants a try at its next look when the job's turn
+    has a token free, after the job's waiting requests, and else answers `busy`,
+    so a try never waits for a token that another job gives back. The program
+    then runs with `RUST_TEST_THREADS` set to the tokens it holds, and with that
+    count in place of the value of its `--test-threads` argument. A try that
+    fails, as when the pool stops, holds no token, and `builds token` says why
+    on stderr. With no pool beside the job's pipe the program runs with the
+    threads it asks for. Build scripts and procedural macros run as part of a
     compile and do not go through the runner. cargo refuses a second runner for
     the target, so builds sets this runner on macOS only, leaving bae's Linux
     runner alone.
@@ -783,6 +799,12 @@ The spec uses these words:
       Mac waits for that Mac's token at the same time, as a placement in its
       pool, and ends its request here when it goes, or its placement there when
       it stays.
+    - A try (`try <protocol> <pipe>`) asks for a token that the pool grants only
+      at its next look: it grants a job's tries after the job's waiting requests
+      and before it hands the job's pipe any token, while tokens are free for
+      the job, and answers every other try `busy` at that look. A granted try
+      holds its token as a request does. `builds token --test-threads` takes a
+      test program's extra tokens so.
   - A job whose pool starts again, as when `builds install` starts a pool of new
     code, carries on and fails nothing. The old pool, which the service manager
     stops with SIGTERM, writes the tokens it handed each joined job (in its pipe

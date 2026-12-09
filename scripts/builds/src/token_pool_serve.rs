@@ -12,6 +12,10 @@
 //! the job's turn comes, or `refused <why>`, and the process keeps the
 //! connection open while it uses the token. The token is free again once the
 //! connection closes.
+//! A process of a joined job that can use as many tokens as it gets asks for
+//! each extra one with `try <protocol> <fifo>` (`try_line`); the pool answers
+//! `granted` at its next look when the job's turn has a token free, and else
+//! `busy`, and closes the connection (`Pool::try_ask`).
 //! A process that holds a token an earlier pool granted, as a compile does
 //! when the pool starts again, says so with `keep <protocol> <fifo>`
 //! (`keep_line`); the pool counts the token as the job's and answers
@@ -72,6 +76,13 @@ pub fn join_line(started_ms: i64, pid: u32, fifo: &Path, what: &str) -> String {
 /// <protocol> <fifo>`, naming the FIFO of its job.
 pub fn take_line(fifo: &Path) -> String {
     format!("take {PROTOCOL} {}\n", fifo.display())
+}
+
+/// What a process of a joined job asks the pool for one token that the
+/// pool grants only if it is free for the job at its next look: `try
+/// <protocol> <fifo>`, naming the FIFO of its job.
+pub fn try_line(fifo: &Path) -> String {
+    format!("try {PROTOCOL} {}\n", fifo.display())
 }
 
 /// What a process that holds a token an earlier pool granted tells the
@@ -264,28 +275,32 @@ pub fn release(socket: &Path, name: &str) -> Result<()> {
     }
 }
 
-/// Whether a process asks for a token or keeps one it holds.
+/// Whether a process asks for a token, tries for one, or keeps one it
+/// holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ask {
     Take,
+    Try,
     Keep,
 }
 
-/// Reads a line `take_line` or `keep_line` wrote, and returns what it asks
+/// Reads a line `take_line`, `try_line` or `keep_line` wrote, and returns what it asks
 /// and the FIFO it names; fails, saying why, for any other line.
 pub fn parse_ask(line: &str) -> Result<(Ask, PathBuf)> {
     let line = line.trim_end_matches('\n');
     let (ask, rest) = if let Some(rest) = line.strip_prefix("take ") {
         (Ask::Take, rest)
+    } else if let Some(rest) = line.strip_prefix("try ") {
+        (Ask::Try, rest)
     } else if let Some(rest) = line.strip_prefix("keep ") {
         (Ask::Keep, rest)
     } else {
         fail!(
-            "the pool takes `join`, `take`, `keep`, `held`, `place`, `release`, `jobs` or `hello`, not {line:?}"
+            "the pool takes `join`, `take`, `try`, `keep`, `held`, `place`, `release`, `jobs` or `hello`, not {line:?}"
         );
     };
     let Some((protocol, fifo)) = rest.split_once(' ') else {
-        fail!("a take or a keep is `<word> <protocol> <fifo>`: {line:?}");
+        fail!("a take, a try or a keep is `<word> <protocol> <fifo>`: {line:?}");
     };
     if protocol != PROTOCOL.to_string() {
         fail!("the process speaks protocol {protocol} and this pool speaks {PROTOCOL}");
@@ -307,7 +322,7 @@ pub fn parse_join(line: &str) -> Result<JoinAsk> {
     let line = line.trim_end_matches('\n');
     let Some(rest) = line.strip_prefix("join ") else {
         fail!(
-            "the pool takes `join`, `take`, `keep`, `held`, `place`, `release`, `jobs` or `hello`, not {line:?}"
+            "the pool takes `join`, `take`, `try`, `keep`, `held`, `place`, `release`, `jobs` or `hello`, not {line:?}"
         );
     };
     let Some((head, what)) = rest.split_once('\t') else {
@@ -734,6 +749,16 @@ pub fn run(
                 one.stream.shutdown(std::net::Shutdown::Both).ok();
             }
         }
+        let turned_down = pool.turned_down();
+        asked.retain_mut(|one| {
+            if !turned_down.contains(&one.request) {
+                return true;
+            }
+            // The process learns from the answer, or from the closed
+            // connection when the answer does not reach it.
+            one.stream.write_all(b"busy\n").ok();
+            false
+        });
         for age in pool.placed() {
             // The pool ends each placement whose connection closes, so a
             // placement it granted has its connection.
@@ -844,7 +869,7 @@ fn welcome(
         }
         return Ok(Welcomed::Neither);
     }
-    if line.starts_with("take ") || line.starts_with("keep ") {
+    if line.starts_with("take ") || line.starts_with("try ") || line.starts_with("keep ") {
         return take(pool, clients, stream, &line, log);
     }
     if line.starts_with("held ") {
@@ -937,7 +962,8 @@ fn welcome(
 /// Adds the request for a token that <line> makes, for the joined job whose
 /// FIFO it names, and keeps its connection <stream>. The pool answers
 /// `granted` when the request's turn comes (`run`), or at once for a keep,
-/// whose process holds its token already.
+/// whose process holds its token already; a try it answers `granted` or
+/// `busy` at its next look.
 fn take(
     pool: &mut Pool<Fifo>,
     clients: &[Client],
@@ -951,6 +977,7 @@ fn take(
         };
         let request = match ask {
             Ask::Take => pool.ask(client.age),
+            Ask::Try => pool.try_ask(client.age),
             Ask::Keep => pool.keep(client.age),
         };
         match request {
@@ -961,7 +988,7 @@ fn take(
     match request {
         Ok((ask, request)) => {
             let kept = match ask {
-                Ask::Take => Ok(()),
+                Ask::Take | Ask::Try => Ok(()),
                 Ask::Keep => stream.write_all(b"granted\n"),
             }
             .and_then(|()| stream.set_nonblocking(true));

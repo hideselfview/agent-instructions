@@ -1,5 +1,7 @@
-//! `builds token [--count N] -- <command> [<args>...]`: runs a command while
-//! it holds N core tokens of its job (the token pool's contract).
+//! `builds token [--count N | --test-threads] -- <command> [<args>...]`:
+//! runs a command while it holds N core tokens of its job (the token pool's
+//! contract), or a test program while it holds a token for each of its
+//! threads (test_threads.rs).
 //!
 //! The job is the one whose FIFO is in `BUILDS_TOKENS`. This process asks
 //! the job's pool for each token over the pool's socket, as a request of the
@@ -48,11 +50,21 @@ static STOP: OnceLock<Stop> = OnceLock::new();
 
 const STOP_SIGNALS: [i32; 3] = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP];
 
-const USAGE: &str = "usage: builds token [--count N] -- <command> [<args>...]";
+const USAGE: &str = "usage: builds token [--count N | --test-threads] -- <command> [<args>...]";
+
+/// How many tokens a run takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tokens {
+    /// This many, waiting for each.
+    Count(usize),
+    /// One, waiting for it, and one more for each further thread of the
+    /// test program that the pool has free at once (test_threads.rs).
+    TestThreads,
+}
 
 /// Runs `builds token` with the words after it; returns the exit code.
 pub fn run(words: &[OsString]) -> i32 {
-    let (count, command) = match parse(words) {
+    let (tokens, command) = match parse(words) {
         Ok(parsed) => parsed,
         Err(message) => {
             crate::output::warn(format!("builds token: {message}"));
@@ -71,12 +83,21 @@ pub fn run(words: &[OsString]) -> i32 {
         }
     };
     install_handlers();
+    let count = match tokens {
+        Tokens::Count(count) => count,
+        Tokens::TestThreads => 1,
+    };
     let held = match take(&fifo, count, stop) {
         Err(error) => {
             crate::output::warn(format!("builds token: taking a token: {}", error.text()));
             return 1;
         }
         Ok(Took::Stopped) => return 128 + STOPPED_BY.load(Ordering::SeqCst),
+        Ok(Took::Held(held)) if tokens == Tokens::TestThreads => {
+            let code = run_test_program(&fifo, command);
+            drop(held);
+            return code;
+        }
         Ok(Took::Held(held)) => held,
         Ok(Took::NoPool) => {
             crate::output::warn(format!(
@@ -87,7 +108,7 @@ pub fn run(words: &[OsString]) -> i32 {
             Vec::new()
         }
     };
-    let code = run_command(command);
+    let code = run_command(command, None);
     drop(held);
     code
 }
@@ -117,9 +138,9 @@ fn take(fifo: &Path, count: usize, stop: &Stop) -> crate::fail::Result<Took> {
     Ok(Took::Held(held))
 }
 
-/// The number of tokens and the command that <words> name.
-fn parse(words: &[OsString]) -> Result<(usize, &[OsString]), String> {
-    let mut count = 1;
+/// The tokens and the command that <words> name.
+fn parse(words: &[OsString]) -> Result<(Tokens, &[OsString]), String> {
+    let mut tokens = Tokens::Count(1);
     let mut at = 0;
     while at < words.len() {
         let word = words[at].as_bytes();
@@ -129,22 +150,27 @@ fn parse(words: &[OsString]) -> Result<(usize, &[OsString]), String> {
                 if command.is_empty() {
                     return Err(format!("no command after --\n{USAGE}"));
                 }
-                return Ok((count, command));
+                return Ok((tokens, command));
             }
             b"--count" => {
                 let value = words
                     .get(at + 1)
                     .ok_or(format!("--count needs a number\n{USAGE}"))?;
-                count = number(value)?;
+                tokens = Tokens::Count(number(value)?);
                 at += 2;
             }
             _ if word.starts_with(b"--count=") => {
-                count = number(std::ffi::OsStr::from_bytes(&word[8..]))?;
+                tokens = Tokens::Count(number(std::ffi::OsStr::from_bytes(&word[8..]))?);
+                at += 1;
+            }
+            _ if word == crate::test_threads::FLAG.as_bytes() => {
+                tokens = Tokens::TestThreads;
                 at += 1;
             }
             _ => {
                 return Err(format!(
-                    "expected --count or -- before {}\n{USAGE}",
+                    "expected --count, {} or -- before {}\n{USAGE}",
+                    crate::test_threads::FLAG,
                     words[at].to_string_lossy()
                 ));
             }
@@ -187,9 +213,31 @@ fn install_handlers() {
     }
 }
 
-/// Runs the command to its end; returns the code this process exits with.
-fn run_command(command: &[OsString]) -> i32 {
-    let mut child = match Command::new(&command[0]).args(&command[1..]).spawn() {
+/// Runs the test program <command> of the job whose FIFO is <fifo>, which
+/// holds the run's first token, with a thread for that token and for each
+/// more token the pool has free for the job now (test_threads.rs).
+pub fn run_test_program(fifo: &Path, command: &[OsString]) -> i32 {
+    let set = std::env::var_os(crate::test_threads::VARIABLE);
+    let limit = crate::test_threads::limit(&command[1..], set.as_deref(), crate::procs::cores());
+    let extra = crate::test_threads::try_extra(fifo, limit - 1);
+    let threads = 1 + extra.len();
+    let code = run_command(
+        &crate::test_threads::with_threads(command, threads),
+        Some(threads),
+    );
+    drop(extra);
+    code
+}
+
+/// Runs the command to its end, with `RUST_TEST_THREADS` set to <threads>
+/// when given; returns the code this process exits with.
+fn run_command(command: &[OsString], threads: Option<usize>) -> i32 {
+    let mut program = Command::new(&command[0]);
+    program.args(&command[1..]);
+    if let Some(threads) = threads {
+        program.env(crate::test_threads::VARIABLE, threads.to_string());
+    }
+    let mut child = match program.spawn() {
         Ok(child) => child,
         Err(error) => return spawn_failed(&command[0], &error),
     };

@@ -134,7 +134,7 @@ declare! {
         Run => [["run"]], [
             "builds run [--host <name>] [--name NAME] -- <command> [<args>...]",
         ];
-        Token => [["token"]], ["builds token [--count N] -- <command> [<args>...]"];
+        Token => [["token"]], ["builds token [--count N | --test-threads] -- <command> [<args>...]"];
         BuildApp => [["build-app"]], ["builds build-app <repo> <app> [<ref>]"];
         Programs => [["programs"]], [
             "builds programs hold -- <command> [<args>...]",

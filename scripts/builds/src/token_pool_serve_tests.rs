@@ -115,14 +115,18 @@ fn a_join_reads_back_what_a_job_sent() {
     );
 }
 
-/// A take and a keep name the FIFO of their job, and read back as they
-/// were written.
+/// A take, a try and a keep name the FIFO of their job, and read back as
+/// they were written.
 #[test]
-fn a_take_and_a_keep_read_back_the_fifo_they_named() {
+fn a_take_a_try_and_a_keep_read_back_the_fifo_they_named() {
     let fifo = Path::new("/v/.token-pool/jobs/77.0");
     assert_eq!(
         parse_ask(&take_line(fifo)).unwrap(),
         (Ask::Take, fifo.to_path_buf())
+    );
+    assert_eq!(
+        parse_ask(&try_line(fifo)).unwrap(),
+        (Ask::Try, fifo.to_path_buf())
     );
     assert_eq!(
         parse_ask(&keep_line(fifo)).unwrap(),
@@ -263,6 +267,27 @@ fn a_closed_request_gives_its_token_to_the_oldest_jobs_waiting_request() {
         assert_eq!(order.recv().unwrap(), "old");
         assert_eq!(order.recv().unwrap(), "young");
     });
+}
+
+/// A try gets the job's free token at once, and the next try, with no
+/// token free, comes back busy instead of waiting; the tried token counts as
+/// the job's until it drops.
+#[test]
+fn a_try_gets_a_free_token_or_comes_back_busy() {
+    let pool = running("tp-try", 2);
+    let job = Joined::join(&pool.dir, 1_000, "job").unwrap();
+    let _first = crate::token_request::take(job.fifo()).unwrap().unwrap();
+    let tried = crate::token_request::take_if_free(job.fifo()).unwrap();
+    assert!(tried.is_some(), "the pool's second token is free");
+    job_holds(&pool, "job", 2);
+    assert!(
+        crate::token_request::take_if_free(job.fifo())
+            .unwrap()
+            .is_none(),
+        "no token is free"
+    );
+    drop(tried);
+    job_holds(&pool, "job", 1);
 }
 
 /// `jobs` asks the pool for its tokens and joined jobs, the oldest first.

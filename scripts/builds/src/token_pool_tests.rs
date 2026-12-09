@@ -445,6 +445,60 @@ fn an_ended_request_gives_its_token_back() {
     assert_eq!(pool.free(), 2);
 }
 
+/// A job's tries take the tokens free for it at the next look, after its
+/// waiting requests, and the look turns down every other try at once, so no
+/// try waits for a token to come back.
+#[test]
+fn a_try_takes_a_free_token_at_the_next_look_or_is_turned_down() {
+    let start = Instant::now();
+    let mut pool: Pool<Fake> = Pool::new(3);
+    let (age, _) = pool.join(1_000, "job", Fake::default(), start);
+    let asked = pool.ask(age).unwrap();
+    let tries: Vec<Request> = (0..3).map(|_| pool.try_ask(age).unwrap()).collect();
+    pool.step(start, Pressure::Normal);
+    assert_eq!(
+        pool.granted(),
+        [asked, tries[0], tries[1]],
+        "three tokens: the request first, then two tries"
+    );
+    assert_eq!(pool.turned_down(), [tries[2]]);
+    assert_eq!(pool.free(), 0);
+    let late = pool.try_ask(age).unwrap();
+    pool.end(tries[0]);
+    pool.step(after(start, 20), Pressure::Normal);
+    assert_eq!(
+        pool.granted(),
+        [late],
+        "the token the try gave back is free"
+    );
+    assert!(pool.turned_down().is_empty());
+}
+
+/// An older job that wants every free token takes them before a younger
+/// job's try, which the look then turns down, and a try waits through no
+/// look while the memory pressure is not normal.
+#[test]
+fn a_try_gets_no_token_an_older_job_wants_or_while_the_pressure_is_high() {
+    let start = Instant::now();
+    let mut pool: Pool<Fake> = Pool::new(2);
+    let (young_pipe, old_pipe) = (Fake::default(), Fake::default());
+    let (young, _) = pool.join(2_000, "young", young_pipe, start);
+    pool.join(1_000, "old", old_pipe.clone(), start);
+    let tried = pool.try_ask(young).unwrap();
+    pool.step(start, Pressure::Normal);
+    assert!(pool.granted().is_empty());
+    assert_eq!(pool.turned_down(), [tried]);
+    assert_eq!(old_pipe.0.get(), 2, "the hungry old job got both tokens");
+    assert!(old_pipe.read() && old_pipe.read());
+    old_pipe.write();
+    old_pipe.write();
+    let second = pool.try_ask(young).unwrap();
+    pool.step(after(start, 20), Pressure::Warning);
+    assert_eq!(pool.free(), 2, "the old job gave both tokens back");
+    assert!(pool.granted().is_empty());
+    assert_eq!(pool.turned_down(), [second]);
+}
+
 /// No request is granted while the memory pressure is not normal, and the
 /// waiting request is granted once it is.
 #[test]
