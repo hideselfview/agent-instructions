@@ -1,0 +1,108 @@
+use super::*;
+use crate::testing::Scratch;
+use std::fs::FileTimes;
+
+const HOUR: Duration = Duration::from_secs(3600);
+
+/// Writes <bytes> zeros to <dir>/<name>, last used <age> before <now>.
+fn file(dir: &Path, name: &str, bytes: usize, age: Duration, now: SystemTime) {
+    let path = dir.join(name);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, vec![0; bytes]).unwrap();
+    let used = now - age;
+    let times = FileTimes::new().set_accessed(used).set_modified(used);
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_times(times)
+        .unwrap();
+}
+
+fn record() -> Record {
+    Record {
+        host: "m1".to_string(),
+        address: "10.77.0.2".parse().unwrap(),
+    }
+}
+
+#[test]
+fn the_record_round_trips_and_none_removes_it() {
+    let scratch = Scratch::new("shared-cache-record");
+    let places = scratch.places();
+    assert_eq!(read(&places).unwrap(), None);
+    write(&places, Some(&record())).unwrap();
+    assert_eq!(read(&places).unwrap(), Some(record()));
+    write(&places, None).unwrap();
+    assert_eq!(read(&places).unwrap(), None);
+}
+
+#[test]
+fn only_the_recorded_mac_serves_and_a_linux_host_takes_no_part() {
+    let record = record();
+    let role = |name, os| Role::of(Some(&record), name, os);
+    assert!(role("m1", Os::Mac).unwrap().serves);
+    assert!(!role("local", Os::Mac).unwrap().serves);
+    assert_eq!(role("box", Os::Linux), None);
+    assert_eq!(Role::of(None, "m1", Os::Mac), None);
+    assert_eq!(
+        role("m1", Os::Mac).unwrap().words(),
+        " --cache 10.77.0.2 --serve"
+    );
+    assert_eq!(
+        role("local", Os::Mac).unwrap().endpoint(),
+        "http://10.77.0.2:4227"
+    );
+}
+
+#[test]
+fn the_server_listens_only_on_the_cables_address() {
+    let text = httpd_conf(
+        "10.77.0.2".parse().unwrap(),
+        Path::new("/v/caches/sccache-shared"),
+        Path::new("/v/.sccache-shared"),
+        Path::new("/h/log"),
+    );
+    assert!(text.contains("\nListen 10.77.0.2:4227\n"));
+    assert!(text.contains("DocumentRoot \"/v/caches/sccache-shared\""));
+    assert!(!text.contains("0.0.0.0"));
+}
+
+#[test]
+fn the_prune_deletes_what_a_day_idle_then_the_least_recently_used_over_the_cap() {
+    let scratch = Scratch::new("shared-cache-prune");
+    let dir = scratch.dir.join("data");
+    let now = SystemTime::now();
+    file(&dir, "a/old", 100, 30 * HOUR, now);
+    file(&dir, "b/older-of-the-rest", 100, 5 * HOUR, now);
+    file(&dir, "c/newer", 100, 2 * HOUR, now);
+    file(&dir, "d/newest", 100, HOUR, now);
+    let pruned = prune_dir(&dir, 200, 24 * HOUR, now, Run::Dry).unwrap();
+    assert_eq!((pruned.files, pruned.bytes), (2, 200));
+    assert!(dir.join("a/old").exists(), "a dry run deletes nothing");
+    let pruned = prune_dir(&dir, 200, 24 * HOUR, now, Run::Real).unwrap();
+    assert_eq!((pruned.files, pruned.bytes), (2, 200));
+    assert!(!dir.join("a/old").exists());
+    assert!(!dir.join("b/older-of-the-rest").exists());
+    assert!(dir.join("c/newer").exists() && dir.join("d/newest").exists());
+    assert_eq!(
+        epoch(pruned.newest_used.unwrap()) / 60,
+        epoch(now - 5 * HOUR) / 60,
+        "the newest deleted file was used 5 hours ago"
+    );
+}
+
+#[test]
+fn the_usage_counts_the_bytes_idle_for_an_hour_six_and_twelve() {
+    let scratch = Scratch::new("shared-cache-usage");
+    let dir = scratch.dir.join("data");
+    let now = SystemTime::now();
+    file(&dir, "a", 10, Duration::from_secs(60), now);
+    file(&dir, "b", 20, 2 * HOUR, now);
+    file(&dir, "c", 40, 7 * HOUR, now);
+    file(&dir, "d", 80, 13 * HOUR, now);
+    let usage = usage(&dir, now).unwrap();
+    assert_eq!(usage.files, 4);
+    assert_eq!(usage.bytes, 150);
+    assert_eq!(usage.idle_bytes, [140, 120, 80]);
+}

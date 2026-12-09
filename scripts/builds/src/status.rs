@@ -416,7 +416,13 @@ fn caches_lines(tool: &Tool, out: &mut Vec<String>) -> Result<()> {
     }
     for name in glob_names(&caches)? {
         let name = name.to_string_lossy();
-        if !SHARED_CACHES.iter().any(|cache| cache.name == name) {
+        if name == crate::shared_cache::DIR {
+            if let Some(line) =
+                crate::shared_cache::usage_line(&tool.places, std::time::SystemTime::now())?
+            {
+                out.push(format!("    {line}"));
+            }
+        } else if !SHARED_CACHES.iter().any(|cache| cache.name == name) {
             out.push(unknown_line(tool, &caches.join(name.as_ref()))?);
         }
     }

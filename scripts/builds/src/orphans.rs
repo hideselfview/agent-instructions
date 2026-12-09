@@ -327,6 +327,7 @@ impl crate::command::Command {
                 | host::Cache
                 | host::Remove
                 | host::ClearXcode
+                | host::CacheServer
                 | host::Simulators
                 | host::AlertsEnd,
             )

@@ -224,7 +224,7 @@ pub fn sccache_cap_kib() -> u64 {
 
 /// The last five lines of the file at <path> that hold text, read from its
 /// last 16 KiB, or what kept builds from reading it.
-fn last_lines(path: &Path) -> String {
+pub(crate) fn last_lines(path: &Path) -> String {
     match crate::text::file_end(path, 16 * 1024) {
         Ok((text, _)) => {
             let lines: Vec<&str> = text
@@ -311,7 +311,11 @@ const START_LIMIT: Duration = Duration::from_secs(10);
 /// manager runs it or a client started it, starts the manager's, and checks
 /// that the manager's server is the one listening. It fails, with what the
 /// manager and the server's log say, when it is not.
-pub fn run_sccache_server(places: &Places, system: &crate::system::System) -> Result<()> {
+pub fn run_sccache_server(
+    places: &Places,
+    system: &crate::system::System,
+    shared: Option<&crate::shared_cache::Role>,
+) -> Result<()> {
     let (home, uid) = (places.home.as_path(), places.uid);
     let manager = Manager::here();
     let sccache_cap = sccache_cap_kib();
@@ -325,6 +329,9 @@ pub fn run_sccache_server(places: &Places, system: &crate::system::System) -> Re
         std::fs::create_dir_all(dir).context(|| format!("creating {}", dir.display()))?;
     }
     let mut changed = false;
+    if let Some(role) = shared.filter(|role| role.serves) {
+        crate::shared_cache::serve(places, system, role.address)?;
+    }
     if write_if_changed(&config, &sccache_config(sccache_cap))? {
         note(format!(
             "wrote {} ({} cache)",
@@ -335,7 +342,12 @@ pub fn run_sccache_server(places: &Places, system: &crate::system::System) -> Re
     }
     if write_if_changed(
         &job_path,
-        &manager.job_text(&sccache, home, &places.sccache_tmp()),
+        &manager.job_text(
+            &sccache,
+            home,
+            &places.sccache_tmp(),
+            shared.map(|role| role.endpoint()).as_deref(),
+        ),
     )? {
         note(format!("wrote {}", job_path.display()));
         changed = true;
@@ -611,7 +623,11 @@ fn install_the_rest(tool: &Tool) -> Result<()> {
         }
     }
     crate::cargo_program::install_all(home)?;
-    run_sccache_server(&tool.places, &tool.system)?;
+    run_sccache_server(
+        &tool.places,
+        &tool.system,
+        this_mac_role(&tool.places)?.as_ref(),
+    )?;
     crate::cleanup_service::install(&tool.places, &tool.system)?;
     crate::programs::remove_others(home, &[])?;
     // xcodebuild runs without -derivedDataPath, and the Xcode app, write
@@ -650,6 +666,28 @@ fn install_the_rest(tool: &Tool) -> Result<()> {
             }
         ));
     }
+    install_on_hosts(&tool.places, &tool.ssh(), &tool.program)
+}
+
+/// This Mac's role in the shared compile cache (shared_cache.rs).
+fn this_mac_role(places: &Places) -> Result<Option<crate::shared_cache::Role>> {
+    let record = crate::shared_cache::read(places)?;
+    Ok(crate::shared_cache::Role::of(
+        record.as_ref(),
+        crate::host::LOCAL,
+        crate::host_platform::Os::here(),
+    ))
+}
+
+/// Gives this Mac's sccache server and each host's the roles that the
+/// shared cache's record names, as `builds install` does: runs this Mac's
+/// server and puts this builds on every host, which runs theirs.
+pub fn set_up_sccache(tool: &Tool) -> Result<()> {
+    run_sccache_server(
+        &tool.places,
+        &tool.system,
+        this_mac_role(&tool.places)?.as_ref(),
+    )?;
     install_on_hosts(&tool.places, &tool.ssh(), &tool.program)
 }
 

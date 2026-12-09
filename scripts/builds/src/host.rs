@@ -1358,13 +1358,16 @@ pub fn cmd_setup(tool: &Tool, ssh: &Ssh, args: &crate::args::Args) -> Result<()>
 }
 
 /// `builds host setup-here`, which `host setup` runs on the host with the
-/// versions of the programs it keeps.
-pub fn cmd_setup_here(tool: &Tool, kept: &[String]) -> Result<()> {
+/// versions of the programs it keeps and the host's role in the shared
+/// compile cache (shared_cache.rs).
+pub fn cmd_setup_here(tool: &Tool, args: &crate::args::Args) -> Result<()> {
+    let kept = args.positional();
+    let role = crate::shared_cache::Role::of_args(args)?;
     crate::install::move_host_state(&tool.places, &mut |line| crate::output::note(line))?;
     tool.places.mark_host()?;
     crate::programs::remove_others(&tool.places.home, kept)?;
     crate::cargo_program::install_all(&tool.places.home)?;
-    crate::install::run_sccache_server(&tool.places, &tool.system)?;
+    crate::install::run_sccache_server(&tool.places, &tool.system, role.as_ref())?;
     crate::cleanup_service::install(&tool.places, &tool.system)
 }
 

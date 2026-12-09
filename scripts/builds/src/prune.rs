@@ -348,6 +348,7 @@ fn prune_caches(
 /// Prunes caches and temporary output both setup and explicit prune own.
 pub fn prune_shared(tool: &Tool, run: Run) -> Result<()> {
     prune_caches(tool, run, SHARED_CACHES, copy_preserving)?;
+    crate::shared_cache::prune(tool, run)?;
     crate::shots_cache::prune(tool, run)?;
     crate::step_store::prune(tool, run)?;
     crate::rustc_wrapper::clone_store::prune(tool, run)?;

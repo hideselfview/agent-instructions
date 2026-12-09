@@ -231,6 +231,7 @@ mod schema_adds;
 mod scratch_board;
 mod service_manager;
 mod setup;
+mod shared_cache;
 mod shells;
 mod shot_causes;
 mod shot_findings;
@@ -849,13 +850,14 @@ fn run(
         Host(host::Setup) => with_ssh(session, &|tool, ssh| {
             crate::host::cmd_setup(tool, ssh, args)
         }),
-        Host(host::SetupHere) => crate::host::cmd_setup_here(&tool(session)?, args.positional()),
+        Host(host::SetupHere) => crate::host::cmd_setup_here(&tool(session)?, args),
         Host(host::MemoryHere) => crate::host_room::cmd_memory_here(&Places::from_env()?),
         Host(host::List) => with_ssh(session, &|tool, ssh| crate::host::cmd_list(tool, ssh)),
         Host(host::Cache) => crate::host::cmd_cache(&tool(session)?),
         Host(host::Remove) => crate::host::cmd_remove(&tool(session)?, args),
         Host(host::Simulators) => crate::host::cmd_simulators(&tool(session)?, args),
         Host(host::ClearXcode) => crate::host::cmd_clear_xcode(&tool(session)?, args),
+        Host(host::CacheServer) => crate::shared_cache::cmd_cache_server(&tool(session)?, args),
         Host(host::AlertsEnd) => {
             with_ssh(session, &|tool, ssh| host_alerts::cmd_end(tool, ssh, args))
         }

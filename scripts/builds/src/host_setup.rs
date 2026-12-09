@@ -107,6 +107,10 @@ pub fn install_on_host(
     // Mac keeps, which a build here holds or install just installed
     // (programs.rs), since a lane of that build may run a step there next.
     let mut setup = "host setup-here".to_string();
+    let record = crate::shared_cache::read(places)?;
+    if let Some(role) = crate::shared_cache::Role::of(record.as_ref(), &host.name, os) {
+        setup.push_str(&role.words());
+    }
     for version in crate::programs::versions(&places.home)? {
         setup.push(' ');
         setup.push_str(&version);

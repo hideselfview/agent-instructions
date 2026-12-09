@@ -67,11 +67,14 @@ impl Manager {
     }
 
     /// What the job's file holds for the server at <sccache>, in <home>,
-    /// whose scratch files go to <tmp>, a folder of the build volume.
-    pub fn job_text(self, sccache: &Path, home: &Path, tmp: &Path) -> String {
+    /// whose scratch files go to <tmp>, a folder of the build volume. With
+    /// <shared>, the URL of the shared cache's WebDAV server
+    /// (shared_cache.rs), the server uses it as the second level of its
+    /// cache; a Linux host has none.
+    pub fn job_text(self, sccache: &Path, home: &Path, tmp: &Path, shared: Option<&str>) -> String {
         let log = home.join(self.log_file());
         match self.os {
-            Os::Mac => plist(sccache, &log, tmp),
+            Os::Mac => plist(sccache, &log, tmp, shared),
             Os::Linux => unit(sccache, &log, tmp),
         }
     }
@@ -241,7 +244,17 @@ pub(crate) fn run(system: &System, program: Program, args: &[&str]) -> Result<()
 
 /// launchd's job for the server at <sccache>, writing its errors to <log> and
 /// its scratch files to <tmp>.
-fn plist(sccache: &Path, log: &Path, tmp: &Path) -> String {
+fn plist(sccache: &Path, log: &Path, tmp: &Path, shared: Option<&str>) -> String {
+    // With a shared cache, the server keeps its own disk cache as the first
+    // level and reads and writes the WebDAV server as the second, so a
+    // server that cannot reach it still compiles and caches on its disk.
+    let shared = shared
+        .map(|endpoint| {
+            format!(
+                "\n    <key>SCCACHE_MULTILEVEL_CHAIN</key>\n    <string>disk,webdav</string>\n    <key>SCCACHE_WEBDAV_ENDPOINT</key>\n    <string>{endpoint}</string>"
+            )
+        })
+        .unwrap_or_default();
     // One server on sccache's default TCP port, started with a TMPDIR of its
     // own on the build volume, where fseventsd keeps no history of its
     // writes: a server inherits the TMPDIR of whichever client starts it, and
@@ -278,7 +291,7 @@ fn plist(sccache: &Path, log: &Path, tmp: &Path) -> String {
     <key>SCCACHE_IDLE_TIMEOUT</key>
     <string>0</string>
     <key>SCCACHE_ERROR_LOG</key>
-    <string>{log}</string>
+    <string>{log}</string>{shared}
   </dict>
   <key>SoftResourceLimits</key>
   <dict>
@@ -299,7 +312,7 @@ fn plist(sccache: &Path, log: &Path, tmp: &Path) -> String {
 "#,
         sccache = sccache.display(),
         log = log.display(),
-        tmp = tmp.display()
+        tmp = tmp.display(),
     )
 }
 
@@ -325,6 +338,28 @@ mod tests {
     use super::*;
     use std::process::Command;
 
+    /// A Mac told of the shared cache runs its server with the shared
+    /// cache's WebDAV server as the second level of its cache.
+    #[test]
+    fn the_launchd_job_names_the_shared_cache_only_when_given_one() {
+        let job = |shared| {
+            Manager::sccache(Os::Mac).job_text(
+                Path::new("/bin/sccache"),
+                Path::new("/h"),
+                Path::new("/v/.sccache-tmp"),
+                shared,
+            )
+        };
+        assert!(!job(None).contains("SCCACHE_WEBDAV_ENDPOINT"));
+        let text = job(Some("http://10.77.0.2:4227"));
+        assert!(
+            text.contains("<key>SCCACHE_MULTILEVEL_CHAIN</key>\n    <string>disk,webdav</string>")
+        );
+        assert!(text.contains(
+            "<key>SCCACHE_WEBDAV_ENDPOINT</key>\n    <string>http://10.77.0.2:4227</string>"
+        ));
+    }
+
     /// The launchd job runs the server with TMPDIR on the build volume: the
     /// shell command it names makes the folder and starts the server there.
     #[test]
@@ -342,7 +377,7 @@ mod tests {
         .unwrap();
         std::fs::set_permissions(&server, std::os::unix::fs::PermissionsExt::from_mode(0o755))
             .unwrap();
-        let text = Manager::sccache(Os::Mac).job_text(&server, &dir, &tmp);
+        let text = Manager::sccache(Os::Mac).job_text(&server, &dir, &tmp, None);
         let (_, after) = text.split_once("<string>-c</string>").unwrap();
         let command = after
             .split_once("<string>")
@@ -371,6 +406,7 @@ mod tests {
             Path::new("/usr/bin/sccache"),
             Path::new("/home/u"),
             Path::new("/home/u/builds-root/.sccache-tmp"),
+            None,
         );
         assert!(text.contains("Environment=TMPDIR=/home/u/builds-root/.sccache-tmp\n"));
         assert!(text.contains("ExecStartPre=/bin/mkdir -p /home/u/builds-root/.sccache-tmp\n"));

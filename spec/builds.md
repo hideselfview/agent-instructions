@@ -1206,6 +1206,33 @@ The spec uses these words:
   cores". A job that has not looked yet reads "waits 0m for its first look at m1
   or local". Its buttons that change state work only from this Mac.
 
+## Shared compile cache
+
+- Each Mac runs one sccache server, whose disk cache holds the crates that Mac
+  compiled. When the person records a cache server
+  (`builds host cache-server <name> <address>`), every Mac's sccache server also
+  reads and writes that host's cache as a second level, so a crate that either
+  Mac compiled is a cache hit on both. The address is the one the Macs have on
+  the cable between them.
+- The cache server is a WebDAV server on one Mac: Apple's httpd with mod_dav,
+  run by a launchd job that `builds install` and `builds host setup` write and
+  load there. It listens only on the recorded address and stores each entry as a
+  file in `caches/sccache-shared` of the host's build root. `builds install` and
+  `builds host setup` give each Mac's sccache server the cache's address.
+- A compile never waits on the shared cache. When the server is stopped or the
+  cable is unplugged, sccache compiles and keeps the result in the Mac's own
+  disk cache.
+- `builds prune` and the cleanup job on the host that serves the cache delete
+  each file that no compile read or wrote for 24 hours, then the files that
+  compiles read least recently until the cache is under 100 GiB, and say how
+  many files they deleted and when a compile last used the newest of them. A
+  file's access time says when a compile last read it. `builds status` on that
+  host and `builds host cache-server` show the cache's size, its number of files
+  and the bytes last used over 1, 6 and 12 hours ago.
+- builds reaches a host at the target recorded with `builds host add`; for the
+  host that the cable joins, the target holds the cable's address. A Linux host
+  takes no part in the shared cache.
+
 ## Disk
 
 - builds keeps the build volume above a free-space floor of 30 GiB by deleting

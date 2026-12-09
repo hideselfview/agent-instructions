@@ -1493,6 +1493,7 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
   {host remove}
   {host simulators}
   {host clear-xcode}
+  {host cache-server}
   {host alerts end}
       Manage the hosts. `add` records a host, asking it over ssh for its
       cores. `setup` installs on the host what builds needs (on Linux the
@@ -1518,7 +1519,22 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
       system alert on the host (UserNotificationCenter, SecurityAgent and
       CoreServicesUIAgent), first saying what each one is, and repeats until
       none runs; it ends an alert that asks the person for an answer, a
-      password prompt among them, without that answer.
+      password prompt among them, without that answer. `cache-server <name>
+      <address>` records that the Mac <name> (`local` or a recorded host)
+      serves the compile cache that both Macs share, on <address>, the
+      address that the cable between the Macs gives it: builds then runs a
+      WebDAV server there (Apple's httpd) that stores the cache in the
+      host's build root under `caches/sccache-shared`, and gives each Mac's
+      sccache server that address as the second level of its cache, so a crate
+      that either Mac compiled is a hit on both. With the server stopped or
+      the cable unplugged, a compile still succeeds from the Mac's own disk
+      cache. `prune` deletes each cache file that no compile used for 24
+      hours, then the least recently used ones while the cache is over 100
+      GiB, and says how many it deleted and when a compile last used the
+      newest of them. With no words, `cache-server` says which host serves and
+      how the cache is used: its size, its files, and the bytes last used over
+      1, 6 and 12 hours ago; `none` stops the sharing, and `--here` prints that
+      use for this host only, which builds runs on the host.
   {remote run}
       Runs the command on a host, in a worktree there with the commit <ref>
       names checked out, passes its output back as it arrives, and exits with

@@ -266,13 +266,19 @@ declare! {
                 "builds host setup <name>",
                 "builds host setup local",
             ];
-            SetupHere => [["host", "setup-here"]], ["builds host setup-here [<version>...]"];
+            SetupHere => [["host", "setup-here"]], ["builds host setup-here [--cache <address>] [--serve] [<version>...]"];
             MemoryHere => [["host", "memory-here"]], ["builds host memory-here"];
             List => [["host", "list"]], ["builds host list"];
             Cache => [["host", "cache"]], ["builds host cache"];
             Remove => [["host", "remove"]], ["builds host remove <name>"];
             Simulators => [["host", "simulators"]], ["builds host simulators <name> keep|none"];
             ClearXcode => [["host", "clear-xcode"]], ["builds host clear-xcode <name>"];
+            CacheServer => [["host", "cache-server"]], [
+                "builds host cache-server",
+                "builds host cache-server <name> <address>",
+                "builds host cache-server none",
+                "builds host cache-server --here",
+            ];
             AlertsEnd => [["host", "alerts", "end"]], ["builds host alerts end <name>"];
         }
         Remote(remote::Remote) {
