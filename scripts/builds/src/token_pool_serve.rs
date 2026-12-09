@@ -1107,10 +1107,7 @@ fn remove_ended_fifos(jobs: &Path) -> Result<()> {
     for entry in entries {
         let entry = entry.context(|| format!("listing {}", jobs.display()))?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        let pid = name
-            .split('.')
-            .next()
-            .and_then(|pid| pid.parse::<i32>().ok());
+        let pid = crate::token_pool_job::pid_of_fifo(&name);
         if pid.is_none_or(|pid| !crate::procs::runs(pid)) {
             crate::whole_file::remove_if_present(&entry.path())?;
         }

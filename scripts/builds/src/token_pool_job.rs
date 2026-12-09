@@ -151,6 +151,12 @@ impl Drop for Joined {
     }
 }
 
+/// The process that made the job FIFO named <name>, `<pid>.<number>`
+/// (`Joined::join`); None for a name of another form.
+pub fn pid_of_fifo(name: &str) -> Option<i32> {
+    name.split_once('.').and_then(|(pid, _)| pid.parse().ok())
+}
+
 /// The processes that joined the pool whose folder is <pool> as jobs, read
 /// from the names of their FIFOs, `<pid>.<number>` (`Joined::join`). Fails
 /// when the folder does not read or holds a file of another name.
@@ -162,11 +168,7 @@ pub fn joined_pids(pool: &Path) -> Result<std::collections::HashSet<i32>> {
         let name = entry
             .context(|| format!("listing {}", jobs.display()))?
             .file_name();
-        let pid = name
-            .to_str()
-            .and_then(|name| name.split_once('.'))
-            .and_then(|(pid, _)| pid.parse().ok());
-        match pid {
+        match name.to_str().and_then(pid_of_fifo) {
             Some(pid) => pids.insert(pid),
             None => fail!("{} holds {name:?}, which is no job's FIFO", jobs.display()),
         };
