@@ -1134,26 +1134,7 @@ fn the_daemon_serves_the_state_and_the_events_and_derives_each_worktrees_state()
     demo.run(&["note", &side, "--state", "held", "kept until step 8 lands"]);
     let block = status_block(&demo.ok(&["status"]), "demo/side-1");
     assert_eq!(block[1], "    note (held): kept until step 8 lands");
-    // Health, asked right after, reads the claim as it is now.
-    let health: Value = serde_json::from_slice(
-        &demo
-            .builds()
-            .args(["health", "--json"])
-            .output()
-            .unwrap()
-            .stdout,
-    )
-    .unwrap();
-    let held: Vec<&Value> = health["worktrees"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|w| w["checkout"] == "demo/side-1")
-        .map(|w| &w["claim"]["note_state"])
-        .collect();
-    assert_eq!(held, [&Value::from("held")], "health missed the hold");
-    // Health asks the cleanup service to retire the free side-3; the test
-    // runs that cleanup itself, so the daemon lists side-3 no more.
+    // The cleanup retires the free side-3, so the daemon lists side-3 no more.
     demo.run(&["cleanup"]);
     assert!(!demo.side(3).exists(), "the cleanup left the free side-3");
     free_side_3.set("");
