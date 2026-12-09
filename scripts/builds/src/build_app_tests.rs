@@ -255,6 +255,12 @@ fn only_a_stop_signal_gives_the_status_the_dashboard_reads_as_stopped() {
 fn assert_the_build_runs_in_its_steps_reservation(lane: Lane) {
     let scratch = Scratch::new("build-app-cores");
     let places = scratch.places();
+    // A test run inside a builds job inherits that job's FIFO, which the
+    // build would then use in place of joining the scratch pool. nextest runs
+    // each test in a process of its own, so clearing it affects no other test.
+    // SAFETY: this test's process is single-threaded here, before it starts
+    // the pool or any build.
+    unsafe { std::env::remove_var(crate::token_pool_job::VARIABLE) };
     scratch.run_token_pool();
     std::fs::create_dir_all(places.root.join("demo")).unwrap();
     std::fs::write(places.app_checkouts_file("demo", lane), "app-1\n").unwrap();
