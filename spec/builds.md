@@ -619,22 +619,23 @@ The spec uses these words:
     another host unless `--host` names it, since it cannot tell which files and
     programs the command needs there.
 - `builds token [--count N | --test-threads] -- <command>...` runs a command
-  while it holds N core tokens (1 without `--count`) of the job whose pipe is in `BUILDS_TOKENS`.
-  It asks the job's pool for each token over the pool's socket, as a request of
-  the job, one after the other, as a compile's wrapper does (below), and waits
-  until the pool grants each. It then runs the command with the same standard
-  streams and environment, and holds each request's connection open until the
-  command ends. The kernel closes those connections when `builds token` ends,
-  however it ends, SIGKILL included, so the pool counts its tokens as free again
-  at once: no token that `builds token` took stays out after it ended, so the
-  job's next tool never waits for one. It exits with the command's code, or 128
-  plus the signal that ended the command. A SIGINT, SIGTERM or SIGHUP that
-  reaches it goes to the command first; one that arrives while it waits gives
-  back the tokens it got, runs nothing and exits with 128 plus the signal. With
-  `BUILDS_TOKENS` unset or empty it takes no token and runs the command in its
-  own place, and with no pool socket beside the job's pipe it says so and runs
-  the command with no token. It is the one way wrappers, scripts and helper
-  programs take tokens, and it starts before anything else of builds does.
+  while it holds N core tokens (1 without `--count`) of the job whose pipe is in
+  `BUILDS_TOKENS`. It asks the job's pool for each token over the pool's socket,
+  as a request of the job, one after the other, as a compile's wrapper does
+  (below), and waits until the pool grants each. It then runs the command with
+  the same standard streams and environment, and holds each request's connection
+  open until the command ends. The kernel closes those connections when
+  `builds token` ends, however it ends, SIGKILL included, so the pool counts its
+  tokens as free again at once: no token that `builds token` took stays out
+  after it ended, so the job's next tool never waits for one. It exits with the
+  command's code, or 128 plus the signal that ended the command. A SIGINT,
+  SIGTERM or SIGHUP that reaches it goes to the command first; one that arrives
+  while it waits gives back the tokens it got, runs nothing and exits with 128
+  plus the signal. With `BUILDS_TOKENS` unset or empty it takes no token and
+  runs the command in its own place, and with no pool socket beside the job's
+  pipe it says so and runs the command with no token. It is the one way
+  wrappers, scripts and helper programs take tokens, and it starts before
+  anything else of builds does.
   - On a Mac, `builds cargo bench` and `run` and `builds cargo nextest run` and
     `list` pass cargo the `--config` argument
     `target.'cfg(all())'.runner=["<builds>", "token", "--"]`, so each test
