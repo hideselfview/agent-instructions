@@ -130,6 +130,9 @@ pub struct Places {
     /// the build root, whose name starts with a dot so that it is none of
     /// the volume's repos.
     pub token_pool: PathBuf,
+    /// The builds program that starts helper programs under `builds token`
+    /// (shots_check_program.rs): this program.
+    pub builds: PathBuf,
 }
 
 impl Places {
@@ -178,6 +181,7 @@ impl Places {
         };
         Ok(Places {
             token_pool: root.join(".token-pool"),
+            builds: crate::this_program()?,
             root,
             home,
             cargo_home,

@@ -85,6 +85,13 @@ impl Scratch {
         for dir in [&root, &private_tmp] {
             std::fs::create_dir_all(dir).expect("creatable");
         }
+        // The test binary is no builds, so a test's builds program is a
+        // script that runs the command after `token --`, taking no token.
+        let builds = self.dir.join("token-builds");
+        executable(
+            &builds,
+            "#!/bin/sh\n[ \"$1 $2\" = 'token --' ] || { echo \"wrong arguments: $*\" >&2; exit 2; }\nshift 2\nexec \"$@\"\n",
+        );
         Places {
             root,
             home: self.dir.join("home"),
@@ -98,6 +105,7 @@ impl Scratch {
             fonts: None,
             preparing: None,
             token_pool: self.token_pool(),
+            builds,
         }
     }
 
