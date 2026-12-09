@@ -151,6 +151,84 @@ private struct AlertRaising: NSViewRepresentable {
     func updateNSView(_ view: Raiser, context: Context) {}
 }
 
+/// An alert an app hangs from a sheet over its window: a borderless panel,
+/// a child of the sheet, that takes the key without making the app active,
+/// and takes it back whenever the sheet becomes key, as an app keeps the
+/// keyboard on its alert.
+@MainActor
+private final class AlertOverSheet {
+    private final class Panel: NSPanel {
+        override var canBecomeKey: Bool { true }
+    }
+
+    private(set) var panel: NSPanel?
+    private var keepingKey: NSObjectProtocol?
+
+    /// Hangs the alert from `sheet` and makes it key.
+    func raise(over sheet: NSWindow) {
+        let panel = Panel(
+            contentRect: NSRect(x: 0, y: 0, width: 200, height: 100),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isReleasedWhenClosed = false
+        panel.animationBehavior = .none
+        panel.contentView = NSHostingView(rootView: Text("Alert words"))
+        keepingKey = NotificationCenter.default.addObserver(
+            forName: NSWindow.didBecomeKeyNotification,
+            object: sheet,
+            queue: .main
+        ) { [weak panel] _ in
+            MainActor.assumeIsolated {
+                if let panel, panel.isVisible { panel.makeKey() }
+            }
+        }
+        panel.setFrameOrigin(
+            NSPoint(
+                x: sheet.frame.midX - panel.frame.width / 2,
+                y: sheet.frame.maxY - panel.frame.height
+            )
+        )
+        sheet.addChildWindow(panel, ordered: .above)
+        panel.makeKeyAndOrderFront(nil)
+        self.panel = panel
+    }
+
+    /// Takes the alert down.
+    func takeDown() {
+        keepingKey.map(NotificationCenter.default.removeObserver)
+        keepingKey = nil
+        guard let panel else { return }
+        panel.parent?.removeChildWindow(panel)
+        panel.orderOut(nil)
+        panel.close()
+        self.panel = nil
+    }
+}
+
+/// A look whose one overlay is an alert hung from a sheet.
+private struct AlertOverSheetLook: ShotLook {
+    let alert: AlertOverSheet
+
+    func dress(_ view: AnyView, framedAs frame: ShotFrame) -> any ShotDressing {
+        AlertOverSheetDressing(rootView: view, alert: alert)
+    }
+}
+
+private struct AlertOverSheetDressing: ShotDressing {
+    let rootView: AnyView
+    let alert: AlertOverSheet
+
+    var overlays: [ShotOverlay] {
+        alert.panel.map { [ShotOverlay(panel: $0, reading: .last)] } ?? []
+    }
+
+    func dress(_ window: NSWindow) {}
+
+    func undress() { alert.takeDown() }
+}
+
 /// The view a test's sheet holds, which the test keeps past the scene.
 @MainActor
 private final class HeldView {
@@ -376,6 +454,47 @@ struct ShotDisplayTests {
             $0.isVisible && !before.contains($0.windowNumber)
         }
         #expect(left.isEmpty, "\(left.map(\.className))")
+    }
+
+    /// An alert hung from a sheet over the scene's window is shot key, over
+    /// the window main, as the app's front window draws it in use, even
+    /// when another app took the focus as the alert came up, which takes
+    /// main from the window. Keying the window hands the key to its sheet,
+    /// which hands it on to the alert, and leaves the window without main.
+    @Test
+    func anAlertOverASheetIsShotKeyOverItsMainWindow() async throws {
+        let display = try await TestDisplay.get()
+        let alert = AlertOverSheet()
+        let scene = ShotScene(
+            id: "an alert over a sheet",
+            size: CGSize(width: 600, height: 400),
+            frame: .window(title: "Shot")
+        ) {
+            ShotStage(
+                Color.clear.sheet(isPresented: .constant(true)) {
+                    Text("Sheet words").frame(width: 300, height: 120)
+                },
+                isDrawn: { host in
+                    guard let sheet = host.window?.attachedSheet else {
+                        return false
+                    }
+                    if alert.panel == nil {
+                        alert.raise(over: sheet)
+                        // Another app takes the focus as the alert comes up.
+                        NSApplication.shared.deactivate()
+                    }
+                    return true
+                }
+            )
+        }
+        let capture = try await render(
+            scene,
+            in: AlertOverSheetLook(alert: alert),
+            on: display
+        )
+        #expect(
+            capture.elements.elements.contains { $0.label == "Alert words" }
+        )
     }
 
     /// A sheet's content leaves its window as the scene is torn down: work
@@ -795,10 +914,11 @@ struct ShotDisplayTests {
         }
     }
 
-    /// `scene` captured in the plain look on `display`. No scene here is a
-    /// component, so the boards' sizes list none.
+    /// `scene` captured in `look`, the plain one unless given, on `display`.
+    /// No scene here is a component, so the boards' sizes list none.
     private func render(
         _ scene: ShotScene,
+        in look: some ShotLook = PlainLook(),
         on display: ShotDisplay
     ) async throws -> ShotRenderer.Capture {
         let sizes = FileManager.default.temporaryDirectory
@@ -810,7 +930,7 @@ struct ShotDisplayTests {
         }
         return try await ShotRenderer.render(
             scene,
-            in: PlainLook(),
+            in: look,
             boardSizes: ShotBoardSizes(contentsOf: sizes),
             on: display
         )

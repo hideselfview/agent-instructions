@@ -144,16 +144,16 @@ extension ShotRenderer {
             try await Wait.until(notices: changes, by: deadline) {
                 if isInUse(window, dressing: dressing) { return true }
                 let keyed = keyHolder(of: window, dressing: dressing)
-                // A sheet that holds the key leaves its window main. When
-                // AppKit has lost that, keying the window itself gives main
-                // back to it, and the next pass gives the key to the sheet.
-                if !window.isMainWindow, keyed !== window {
-                    window.makeKeyAndOrderFront(nil)
-                }
-                else if !keyed.isKeyWindow {
+                // The key holder is keyed itself, never through the window:
+                // keying a window with a sheet keys the sheet, and an alert
+                // hung from the sheet takes the key back as the sheet
+                // becomes key.
+                if !keyed.isKeyWindow {
                     keyed.makeKeyAndOrderFront(nil)
                 }
-                if !window.isMainWindow, keyed === window { window.makeMain() }
+                else if !window.isMainWindow {
+                    giveMain(to: window)
+                }
                 return false
             }
         }
@@ -164,6 +164,25 @@ extension ShotRenderer {
         // Draw the frame as active and hand it to the window server.
         window.displayIfNeeded()
         CATransaction.flush()
+    }
+
+    /// Makes `window` main once its key holder is key. When another app
+    /// takes the focus, AppKit takes main from the window. When the focus
+    /// comes back to a sheet or a panel over the window, AppKit names the
+    /// window the app's main window again but leaves it not main, and
+    /// `makeMain` then changes nothing. A window that takes main for a
+    /// moment, and never shows, moves main off the window, so that
+    /// `makeMain` moves it back.
+    private static func giveMain(to window: NSWindow) {
+        if NSApplication.shared.mainWindow === window {
+            let standIn = MainStandIn()
+            standIn.makeMain()
+            window.makeMain()
+            standIn.close()
+        }
+        else {
+            window.makeMain()
+        }
     }
 
     /// The window that holds the key while `window` is shown in use. An
@@ -468,6 +487,22 @@ extension ShotRenderer {
             throw ShotError.pngEncodingFailed(sceneId)
         }
         return data
+    }
+}
+
+/// A window that can be main and never shows, which `giveMain` makes main
+/// for a moment. Like the scene's window, it does not activate the app.
+private final class MainStandIn: NSPanel {
+    override var canBecomeMain: Bool { true }
+
+    convenience init() {
+        self.init(
+            contentRect: NSRect(x: 0, y: 0, width: 1, height: 1),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        isReleasedWhenClosed = false
     }
 }
 
