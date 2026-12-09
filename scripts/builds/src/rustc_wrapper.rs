@@ -69,6 +69,7 @@ pub mod compile_mirror;
 pub mod compile_place;
 pub mod compile_record;
 pub mod remote_compile;
+pub mod roots;
 
 use crate::fail;
 use crate::fail::{Context, Result};
@@ -364,7 +365,9 @@ fn compile_locked(
 ) -> Result<u8> {
     let manifest = process.var("CARGO_MANIFEST_DIR").map(PathBuf::from);
     let _lock = locks.and_then(|root| {
-        let key = compile_lock::key(args, folder, manifest.as_deref())?;
+        let checkout = process.var(roots::VARIABLE).map(PathBuf::from);
+        let roots = roots::Roots::of(folder, checkout.as_deref());
+        let key = compile_lock::key(args, &roots, manifest.as_deref())?;
         compile_lock::take(root, &key)
     });
     let crate_key = compiles(args)
@@ -883,7 +886,7 @@ mod tests {
             "both started before either ended: {lines:?}"
         );
         let args = |words: &[&str]| -> Vec<OsString> { words.iter().map(OsString::from).collect() };
-        let folder = Path::new("/f");
+        let folder = &roots::Roots::of(Path::new("/f"), None);
         for kind in ["dylib", "cdylib", "proc-macro", "bin"] {
             assert_eq!(key(&args(&["--crate-type", kind]), folder, None), None);
         }
@@ -897,6 +900,29 @@ mod tests {
             None
         );
         assert!(key(&args(&["--crate-type", "lib"]), folder, None).is_some());
+    }
+
+    #[test]
+    fn a_dependencys_key_is_the_same_in_every_checkout() {
+        let scratch = Scratch::new("rustc-wrapper-lock-dependency");
+        let source = scratch.dir.join("registry/x-1.0");
+        std::fs::create_dir_all(source.join("src")).unwrap();
+        std::fs::write(source.join("src/lib.rs"), "").unwrap();
+        let keyed = |checkout: &str| {
+            let checkout = scratch.dir.join(checkout);
+            let out = checkout.join("target/debug/build/x/1/out");
+            let args: Vec<OsString> = ["--crate-type", "lib", "--out-dir", out.to_str().unwrap()]
+                .iter()
+                .map(OsString::from)
+                .collect();
+            key(
+                &args,
+                &roots::Roots::of(&source, Some(&checkout)),
+                Some(&source),
+            )
+            .unwrap()
+        };
+        assert_eq!(keyed("one"), keyed("two"));
     }
 
     #[test]
@@ -919,7 +945,7 @@ mod tests {
         };
         let keyed = |name: &str, source: &str, dep: &str| {
             let (folder, args) = make(name, source, dep);
-            key(&args, &folder, Some(&folder)).unwrap()
+            key(&args, &roots::Roots::of(&folder, None), Some(&folder)).unwrap()
         };
         let one = keyed("one", "a", "d1");
         assert_eq!(one, keyed("two", "a", "d1"), "the path is not in the key");

@@ -5,8 +5,8 @@
 //! gets the cache hit.
 //!
 //! A compile's key is the SHA-256 of what decides its output: the command's
-//! words with the folder rustc runs in replaced by `.` (as the path remap
-//! does), the bytes of each file an `--extern` names, which exist before the
+//! words with the folder rustc runs in and the checkout as marks (roots.rs),
+//! the bytes of each file an `--extern` names, which exist before the
 //! compile, and the path and bytes of each file under the crate's source folder
 //! (`CARGO_MANIFEST_DIR`) that is not in a folder whose name starts with
 //! `target`. A part that cannot be read is left out of the key. The lock is an
@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
+use super::roots::Roots;
 use crate::places::Places;
 
 /// The lock folder in the build volume's `caches`.
@@ -37,9 +38,10 @@ pub fn root(places: &Places) -> PathBuf {
 /// The crate types sccache does not cache.
 const UNCACHED: [&str; 4] = ["bin", "dylib", "cdylib", "proc-macro"];
 
-/// The key of the compile of rustc's arguments <args> in <folder>, whose crate
-/// is in <manifest_dir>; None for a compile that takes no lock.
-pub fn key(args: &[OsString], folder: &Path, manifest_dir: Option<&Path>) -> Option<String> {
+/// The key of the compile of rustc's arguments <args> with the roots
+/// <roots>, whose crate is in <manifest_dir>; None for a compile that takes
+/// no lock.
+pub fn key(args: &[OsString], roots: &Roots, manifest_dir: Option<&Path>) -> Option<String> {
     let words: Vec<String> = args
         .iter()
         .map(|arg| arg.to_string_lossy().into_owned())
@@ -60,12 +62,11 @@ pub fn key(args: &[OsString], folder: &Path, manifest_dir: Option<&Path>) -> Opt
         hash.update((bytes.len() as u64).to_le_bytes());
         hash.update(bytes);
     };
-    let folder_text = folder.to_string_lossy();
     for word in &words {
-        part("word", word.replace(folder_text.as_ref(), ".").as_bytes());
+        part("word", roots.marked(word).as_bytes());
     }
     for path in externs {
-        let path = folder.join(path);
+        let path = roots.folder().join(path);
         if let Ok(bytes) = std::fs::read(&path) {
             part("extern", &bytes);
         }

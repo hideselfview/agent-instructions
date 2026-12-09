@@ -1420,6 +1420,9 @@ struct CargoSetup {
     linker: Vec<String>,
     wrapper: Option<std::path::PathBuf>,
     workspace_wrapper: Option<std::path::PathBuf>,
+    /// The top of the checkout the run builds, which the compiler wrapper
+    /// reads (`rustc_wrapper::roots`).
+    checkout: Option<std::path::PathBuf>,
     /// `CC_<target>` and `CXX_<target>` for each target the run builds,
     /// naming the scripts that run the compilers through `builds-cc`
     /// (`cc_wrapper::cargo_env`).
@@ -1461,6 +1464,7 @@ impl CargoSetup {
             linker: crate::linker::cargo_config(&places.home),
             wrapper: crate::rustc_wrapper::cargo_env(env("RUSTC_WRAPPER").as_deref(), &places.home),
             workspace_wrapper,
+            checkout: checkout.map(|checkout| checkout.top.clone()),
             compilers: {
                 let host = crate::host_platform::rust_target_here();
                 let targets = crate::cc_wrapper::targets(args, &host);
@@ -1521,6 +1525,11 @@ impl CargoSetup {
                 self.workspace_wrapper
                     .iter()
                     .map(|wrapper| ("RUSTC_WORKSPACE_WRAPPER", wrapper)),
+            )
+            .chain(
+                self.checkout
+                    .iter()
+                    .map(|top| (crate::rustc_wrapper::roots::VARIABLE, top)),
             )
             .chain(
                 self.compilers
@@ -1814,6 +1823,7 @@ mod tests {
                 linker: Vec::new(),
                 wrapper: None,
                 workspace_wrapper: None,
+                checkout: None,
                 compilers: Vec::new(),
                 runner: None,
                 variables: Vec::new(),
@@ -1864,6 +1874,7 @@ mod tests {
             linker: Vec::new(),
             wrapper: None,
             workspace_wrapper: None,
+            checkout: None,
             compilers: Vec::new(),
             runner: None,
             variables: Vec::new(),

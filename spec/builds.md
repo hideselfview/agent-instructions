@@ -334,13 +334,17 @@ The spec uses these words:
 - Two checkouts that compile one crate at once compile it once. Before the
   compiler wrapper runs sccache, it takes an exclusive file lock named for the
   compile's key (`caches/compile-locks` on the build volume): the SHA-256 of the
-  command's words with the compile folder replaced by `.`, the bytes of each
-  `--extern` file, and the bytes of each file of the crate's source folder
-  outside folders named `target*`. The second checkout waits, then runs sccache
-  and gets the cache hit. A compile that sccache does not cache (crate types
-  bin, dylib, cdylib and proc-macro, and incremental compiles) takes no lock,
-  and a lock that cannot be taken never fails the compile. The prune deletes
-  lock files that no compile took for a day.
+  command's words, with the compile folder and the top of the checkout that
+  `builds cargo` builds each written as a mark, the bytes of each `--extern`
+  file, and the bytes of each file of the crate's source folder outside folders
+  named `target*`. cargo compiles a dependency in its source folder in the cargo
+  home and writes its outputs in the checkout's target, so without the
+  checkout's mark its words would name each checkout. `builds cargo` names the
+  checkout to the wrapper in `BUILDS_CARGO_CHECKOUT`. The second checkout waits,
+  then runs sccache and gets the cache hit. A compile that sccache does not
+  cache (crate types bin, dylib, cdylib and proc-macro, and incremental
+  compiles) takes no lock, and a lock that cannot be taken never fails the
+  compile. The prune deletes lock files that no compile took for a day.
 - Files that `builds cargo` has rustc write share disk blocks with every file of
   the same bytes that it wrote before on the host. builds' compiler wrapper runs
   sccache, and after a successful compile it hashes each output file of the
