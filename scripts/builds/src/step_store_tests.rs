@@ -181,3 +181,30 @@ fn an_output_that_is_a_link_keeps_and_fills_the_folder_it_points_at() {
         "one"
     );
 }
+
+#[test]
+fn a_change_to_the_outputs_makes_a_new_key() {
+    let scratch = Scratch::new("step-store-outputs-key");
+    let top = scratch.dir.join("one");
+    let (mut stored, command) = checkout(&top);
+    let first = key(&top, "bridge", &stored, &command).unwrap();
+    stored.outputs.push("gen/extra".into());
+    assert_ne!(first, key(&top, "bridge", &stored, &command).unwrap());
+}
+
+#[test]
+fn putting_outputs_in_place_makes_the_folder_of_a_link_above_them() {
+    let scratch = Scratch::new("step-store-dangling");
+    let root = scratch.dir.join("store");
+    let (one, two) = (scratch.dir.join("one"), scratch.dir.join("two"));
+    let (stored, command) = checkout(&one);
+    checkout(&two);
+    run(&root, &one, "bridge", &stored, &command).unwrap();
+    std::os::unix::fs::symlink(scratch.dir.join("emptied-volume/out"), two.join("out")).unwrap();
+    run(&root, &two, "bridge", &stored, &command).unwrap();
+    assert_eq!(runs(&two), 0);
+    assert_eq!(
+        std::fs::read_to_string(scratch.dir.join("emptied-volume/out/lib")).unwrap(),
+        "one"
+    );
+}

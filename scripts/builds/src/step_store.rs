@@ -51,6 +51,11 @@ use crate::tool::Tool;
 /// The hidden command that runs a stored step (main.rs).
 pub const COMMAND: &str = "__stored-step";
 
+/// What the line a step prints when it put kept outputs in place and ran
+/// nothing says, by which app_build.rs records the run as reused work, so
+/// that it never counts toward the bookings of the step's runs.
+pub const REUSED: &str = "put in place the outputs builds kept for its inputs";
+
 /// The size the store holds on each host, in KiB: an Android bridge's
 /// outputs take about 1 GB, so it keeps about 16 of them.
 pub const CAP_KIB: u64 = 16 * 1024 * 1024;
@@ -175,7 +180,7 @@ pub fn run(
             let changed = put_in_place(&entry.join(FILES), top, &stored.outputs)?;
             capped_store::mark_used(&entry.join(USED))?;
             note(format!(
-                "step {step} put in place the outputs builds kept for its inputs ({short}), {changed} files changed, and ran nothing"
+                "step {step} {REUSED} ({short}), {changed} files changed, and ran nothing"
             ));
             return Ok(0);
         }
@@ -268,6 +273,9 @@ pub fn key(top: &Path, step: &str, stored: &Stored, command: &[String]) -> Resul
         part("word", word.as_bytes());
     }
     part("inputs", tree.as_bytes());
+    for output in &stored.outputs {
+        part("output", output.as_bytes());
+    }
     for name in &stored.env {
         let value = std::env::var(name).unwrap_or_default();
         part("env", format!("{name}={value}").as_bytes());
@@ -542,26 +550,29 @@ pub fn put_in_place(kept: &Path, top: &Path, outputs: &[String]) -> Result<usize
             fail!("the kept outputs in {} lack {output}", kept.display());
         }
         for path in stored {
-            changed += mirror(&kept.join(&path), &through_link(&top.join(&path))?)?;
+            changed += mirror(&kept.join(&path), &through_link(top, &path)?)?;
         }
     }
     Ok(changed)
 }
 
-/// Where an output at <path> goes: the folder a link there points at, made
-/// when missing, since a checkout links some build folders to the build
-/// volume; else <path>.
-fn through_link(path: &Path) -> Result<PathBuf> {
-    if !path.is_symlink() {
-        return Ok(path.to_path_buf());
+/// Where the output <path> of the checkout <top> goes: <path>, after making
+/// the folder that each link on its way points at when that folder is gone,
+/// since a checkout links some build folders to the build volume, which a
+/// cleanup may empty; a link at <path> itself gives the folder it points at.
+fn through_link(top: &Path, path: &str) -> Result<PathBuf> {
+    let mut at = top.to_path_buf();
+    for part in path.split('/').filter(|part| !part.is_empty()) {
+        at.push(part);
+        if at.is_symlink() {
+            let target = std::fs::read_link(&at).context(|| format!("reading {}", at.display()))?;
+            let target = at.parent().expect("a link is in a folder").join(target);
+            std::fs::create_dir_all(&target)
+                .context(|| format!("creating {}", target.display()))?;
+            at = target;
+        }
     }
-    let target = std::fs::read_link(path).context(|| format!("reading {}", path.display()))?;
-    let target = path
-        .parent()
-        .expect("an output is in the checkout")
-        .join(target);
-    std::fs::create_dir_all(&target).context(|| format!("creating {}", target.display()))?;
-    Ok(target)
+    Ok(at)
 }
 
 /// Makes <to> hold what <from> holds, writing only files whose bytes differ,
