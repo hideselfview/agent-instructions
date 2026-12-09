@@ -236,50 +236,49 @@ fn set_times(path: &Path, modified: libc::timespec) -> Result<()> {
 
 /// Deletes each stored file that APFS counts no clone of (module doc), and
 /// says what that freed. While no writer holds the store (`share` and
-/// step_clones.rs hold its `.writing` lock shared), it also deletes each
-/// temporary file, named with a dot, that a writer which ended left. A file
-/// whose clones the volume does not report stays, and so does one whose
-/// clones cannot be read, which the prune names.
+/// step_clones.rs hold its `.writing` lock shared), it first deletes each
+/// temporary file, named with a dot, that a writer which ended left; it walks
+/// the stored files with the lock released, so no compile waits for the
+/// walk. A file whose clones the volume does not report stays, and so does
+/// one whose clones cannot be read, which the prune names.
 pub fn prune(tool: &Tool, run: Run) -> Result<()> {
     let root = root(&tool.places);
     if !root.is_dir() {
         return Ok(());
     }
-    let alone = capped_store::alone(&root)?;
-    let (mut files, mut freed) = (0usize, 0u64);
+    let mut freed = Freed::default();
+    if let Some(_alone) = capped_store::alone(&root)? {
+        for (_, prefix) in capped_store::tops_in(&root)? {
+            for (name, file) in capped_store::entries_in(&prefix)? {
+                if name.starts_with('.') {
+                    freed.delete(run, &file, capped_store::file_kib(&file)? * 1024)?;
+                }
+            }
+        }
+    }
     let mut unread = Vec::new();
     for (_, prefix) in capped_store::tops_in(&root)? {
         for (name, file) in capped_store::entries_in(&prefix)? {
-            let bytes = if name.starts_with('.') {
-                if alone.is_none() {
-                    continue;
-                }
-                capped_store::file_kib(&file)? * 1024
-            } else {
-                match crate::usage::clones_of(&file) {
-                    Ok(Some(clones)) if clones.count <= 1 => clones.private,
-                    Ok(_) => continue,
-                    Err(fail) => {
-                        unread.push(fail.text());
-                        continue;
-                    }
-                }
-            };
-            if !run.dry() {
-                crate::whole_file::remove_if_present(&file)?;
+            if name.starts_with('.') {
+                continue;
             }
-            files += 1;
-            freed += bytes;
+            match crate::usage::clones_of(&file) {
+                Ok(Some(clones)) if clones.count <= 1 => {
+                    freed.delete(run, &file, clones.private)?
+                }
+                Ok(_) => {}
+                Err(fail) => unread.push(fail.text()),
+            }
         }
     }
-    if files > 0 {
+    if freed.files > 0 {
         crate::output::note(format!(
-            "{} {} in {} that no other file is a clone of, which {} {}",
+            "{} {} in {} that no other file is a clone of or that a writer which ended left, which {} {}",
             run.deleted(),
-            crate::text::counted(files, "file", "files"),
+            crate::text::counted(freed.files, "file", "files"),
             root.display(),
             if run.dry() { "would free" } else { "freed" },
-            crate::text::human(freed / 1024)
+            crate::text::human(freed.bytes / 1024)
         ));
     }
     if let Some(first) = unread.first() {
@@ -290,6 +289,24 @@ pub fn prune(tool: &Tool, run: Run) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+/// What `prune` deleted.
+#[derive(Default)]
+struct Freed {
+    files: usize,
+    bytes: u64,
+}
+
+impl Freed {
+    fn delete(&mut self, run: Run, file: &Path, bytes: u64) -> Result<()> {
+        if !run.dry() {
+            crate::whole_file::remove_if_present(file)?;
+        }
+        self.files += 1;
+        self.bytes += bytes;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
