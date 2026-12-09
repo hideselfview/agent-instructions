@@ -134,10 +134,11 @@ pub fn take_or_send(
         }
         Ok(sent) => {
             note(format!(
-                "builds-rustc: the compile of {} failed on host {} (exit {}); builds compiles it here",
+                "builds-rustc: the compile of {} failed on host {} (exit {}: {}); builds compiles it here",
                 key.text(),
                 host.name,
-                sent.ran.code
+                sent.ran.code,
+                first_error(&sent.ran.stderr, json_errors(args))
             ));
             here()
         }
@@ -198,7 +199,59 @@ fn arrived(
     Ok(())
 }
 
+/// Whether rustc's arguments <args> have it print its errors as JSON, as
+/// cargo has it do (`--error-format=json`).
+fn json_errors(args: &[OsString]) -> bool {
+    super::flag_value(args, "--error-format").as_deref() == Some("json")
+}
+
+/// The first error in <stderr>, what rustc printed: with <json>, the message
+/// of its first diagnostic of level `error`, else its first line that is not
+/// empty.
+fn first_error(stderr: &str, json: bool) -> String {
+    let mut lines = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty());
+    let found = if json {
+        lines
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .find(|diagnostic| diagnostic["level"] == "error")
+            .and_then(|diagnostic| diagnostic["message"].as_str().map(str::to_string))
+    } else {
+        lines.next().map(str::to_string)
+    };
+    found.unwrap_or_else(|| "rustc printed no error".to_string())
+}
+
 /// <bytes> in megabytes, for the line that says where a compile ran.
 fn megabytes(bytes: u64) -> String {
     format!("{:.1} MB", bytes as f64 / 1e6)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::first_error;
+
+    /// The line names rustc's first error, from its JSON diagnostics or its
+    /// plain text.
+    #[test]
+    fn a_failed_compile_names_rustcs_first_error() {
+        let json = concat!(
+            r#"{"$message_type":"diagnostic","message":"unused import","level":"warning"}"#,
+            "\n",
+            r#"{"$message_type":"diagnostic","message":"cannot find crate `d`","level":"error"}"#,
+            "\n",
+        );
+        assert_eq!(first_error(json, true), "cannot find crate `d`");
+        assert_eq!(
+            first_error(json.lines().next().unwrap(), true),
+            "rustc printed no error"
+        );
+        assert_eq!(
+            first_error("\nerror: linker not found\nmore\n", false),
+            "error: linker not found"
+        );
+        assert_eq!(first_error("", false), "rustc printed no error");
+    }
 }

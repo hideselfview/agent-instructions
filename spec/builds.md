@@ -304,8 +304,8 @@ The spec uses these words:
     sends nothing. One line on stderr names the crate, the Mac, the time and the
     bytes sent and brought back.
   - A compile that the other Mac did not take, or that failed there, compiles
-    here, and one line on stderr says why: a file that the crate's last dep-info
-    did not name is missing there.
+    here, and one line on stderr says why, naming rustc's first error there: a
+    file that the crate's last dep-info did not name is missing there.
   - The prune on each Mac deletes each mirror file that no compile read for a
     day.
 - builds records each crate's compiles on each host. After every compile of a
