@@ -416,7 +416,7 @@ The spec uses these words:
 - Live builds runs under one rule, named by the first line of the file
   `live-rule` beside the lists' folder, or by the default name when the file
   does not exist:
-  `apps-local+cargo-m1+devices-3+never-shut+idle-512m+checkouts-mac-2+checkouts-ios-2+checkouts-android-1`.
+  `apps-local+cargo-m1+devices-3+never-shut+idle-512m+checkouts-mac-2+checkouts-ios-2+checkouts-android-1+mem-50+job-max-4g`.
   The replay (below) takes the same words, so a rule that a replay ranks first
   goes live by changing that one line. Each operation, such as taking an app
   checkout, booking a step or a simulator round, reads the file when its ask
@@ -427,14 +427,19 @@ The spec uses these words:
   idle device shuts down for a waiting job's memory (`never-shut`,
   `shut-for-memory`); what a booted device that no job runs in books
   (`idle-<N>m`, in MiB, or `idle-measured`); how many app checkouts a lane of a
-  platform has (`checkouts-<platform>-N`); and the booking and line settings the
-  replay's other words name. A file that names no rule fails every job that
-  reads it, naming the file. `before-2026-12-08` names the rule builds ran under
-  before 2026-12-08. The person decided the live rule's settings that day, and
-  that exact accounting of an idle device's memory is not the point: an idle
-  device books 0.5 GB, and memory must never get badly overcommitted, so no job
-  starts on a host whose memory pressure is not normal, until it is normal
-  again, except the person's own job and a job that takes back its own cores.
+  platform has (`checkouts-<platform>-N`); what share of the memory a job, a
+  running device or the Gradle daemons use each books (`mem-<N>`, in percent,
+  where the live rule's `mem-50` books half); the most one job books after that
+  share (`job-max-<N>g`, in GiB, or `job-max-none`), which the devices and the
+  Gradle daemons, booked once for every job on a host, never take; and the
+  booking and line settings the replay's other words name. A file that names no
+  rule fails every job that reads it, naming the file. `before-2026-12-08` names
+  the rule builds ran under before 2026-12-08. The person decided the live
+  rule's settings that day, and that exact accounting of an idle device's memory
+  is not the point: an idle device books 0.5 GB, and memory must never get badly
+  overcommitted, so no job starts on a host whose memory pressure is not normal,
+  until it is normal again, except the person's own job and a job that takes
+  back its own cores.
 - `builds replay` runs the jobs that every project's store recorded over a span
   of local time through builds' own admission code, on simulated hosts, under
   the live rule or each other rule that it names, all on one reading of the

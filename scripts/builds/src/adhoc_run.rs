@@ -180,7 +180,7 @@ fn run_here(tool: &Tool, ssh: &Ssh, job: &Local) -> Result<()> {
     say(format!(
         "booked {} and {} from {}",
         crate::text::counted(reservation.cores() as usize, "core", "cores"),
-        crate::text::human_bytes(job.rule.memory_booking(job.weight.memory)),
+        crate::text::human_bytes(job.rule.job_booking(job.weight.memory)),
         job.weight.booking.from
     ));
     reservation.suspended().wait_until_running()?;

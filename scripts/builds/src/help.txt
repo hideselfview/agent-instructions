@@ -1351,7 +1351,7 @@ and what waits.
 THE LIVE RULE. Live builds runs under one rule, the first line of the file
 `live-rule` beside the lists' folder, or this one when the file does not exist:
 
-  apps-local+cargo-m1+devices-3+never-shut+idle-512m+checkouts-mac-2+checkouts-ios-2+checkouts-android-1
+  apps-local+cargo-m1+devices-3+never-shut+idle-512m+checkouts-mac-2+checkouts-ios-2+checkouts-android-1+mem-50+job-max-4g
 
 `builds replay` (REPLAY) takes the same words, so the rule that a replay ranks
 first goes live by changing that one line. Each word sets one setting: where
@@ -1360,8 +1360,11 @@ app builds run (`apps-local`, or `apps-anywhere`), where a cargo run prefers
 booted (`devices-N`), whether an idle device shuts down for a waiting job's
 memory (`never-shut` or `shut-for-memory`), what an idle device books
 (`idle-<N>m` or `idle-measured`), how many app checkouts a lane of a platform
-has (`checkouts-<mac|ios|android|web>-N`), and the booking levels and the line's
-rules that the replay's words set (p50 to p90, line, short and the rest).
+has (`checkouts-<mac|ios|android|web>-N`), what share in percent of what a
+job, a running device or the Gradle daemons use each books (`mem-<N>`), the
+most one job books after that share (`job-max-<N>g` in GiB, or
+`job-max-none`; devices and Gradle have no cap), and the booking levels and the
+line's rules that the replay's words set (p50 to p90, line, short and the rest).
 `before-2026-12-08` names the rule builds ran under before 2026-12-08.
 
 `builds app-build ... --person` and `builds cargo --person ...` mark one command
@@ -1821,8 +1824,9 @@ record.
       alone. live is the rule live builds runs under (CORES, "The live
       rule"). Any other rule names changes to it, joined with +, as the
       live rule's name does (`before-2026-12-08` is the rule before 2026-12-08;
-      devices-N, never-shut, shut-for-memory, idle-<N>m, idle-measured and
-      checkouts-<platform>-N set the settings CORES lists): p50 to p90 books that percentile of each kind's
+      devices-N, never-shut, shut-for-memory, idle-<N>m, idle-measured,
+      checkouts-<platform>-N, mem-<N>, job-max-<N>g and job-max-none set
+      the settings CORES lists): p50 to p90 books that percentile of each kind's
       measured runs; line keeps a job off a host that a job ahead of it
       waits for, and no-line lets it take one; short starts a job whose
       tools take a core count on 2 or more free cores, up to its booking,

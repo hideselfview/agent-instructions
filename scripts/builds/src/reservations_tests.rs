@@ -66,7 +66,7 @@ fn ask<'a>(job: Job, hosts: &'a [Capacity], preferred: Option<&'a str>) -> Ask<'
         worktree: None,
         shows_windows_alone: None,
         memory_of: &roomy,
-        rule: Rule::named(&format!("{}+mem-100", Rule::DEFAULT_NAME)).unwrap(),
+        rule: Rule::named(&format!("{}+mem-100+job-max-none", Rule::DEFAULT_NAME)).unwrap(),
         stopper: &|_| Recording::standing_by(),
         shut_down: &|shut| crate::fail!("the test shuts down no device: {shut:?}"),
     }
@@ -2912,4 +2912,27 @@ fn an_unseen_booted_device_books_the_fixed_share() {
     now.unseen_memory = 9 * GB;
     now.unseen_devices = 2;
     assert_eq!(now.booked(&[]), GB, "two devices book 0.5 GB each");
+}
+
+#[test]
+fn job_max_caps_each_jobs_booking_after_its_share() {
+    let rule = Rule::named("mem-50+job-max-4g").unwrap();
+    assert_eq!(rule.job_booking(6 * GB), 3 * GB);
+    assert_eq!(rule.job_booking(20 * GB), 4 * (1 << 30));
+    assert_eq!(
+        rule.memory_booking(20 * GB),
+        10 * GB,
+        "a device or Gradle has no cap"
+    );
+    assert!(Rule::named("job-max-0g").is_err());
+    assert_eq!(
+        Rule::named(Rule::DEFAULT_NAME).unwrap().job_memory_cap,
+        Some(4 * (1 << 30))
+    );
+    assert_eq!(
+        Rule::named("job-max-4g+before-2026-12-08")
+            .unwrap()
+            .job_memory_cap,
+        None
+    );
 }

@@ -555,6 +555,9 @@ pub struct Rule {
     /// idle device uses and what the Gradle daemons use that each books
     /// (`memory_booking`).
     pub memory_percent: u64,
+    /// The most memory one job books, after `memory_percent`
+    /// (`job_booking`); None books what the job's processes use.
+    pub job_memory_cap: Option<u64>,
 }
 
 /// The most app checkouts a lane has, those that agents own included
@@ -666,6 +669,7 @@ impl Rule {
         shuts_idle_devices: true,
         idle_device: IdleDevice::Measured,
         memory_percent: 100,
+        job_memory_cap: None,
         // On 2026-11-16, the busiest day recorded (85 android and 101 mac
         // runs), 4 builds at once, waiting or building, covered 97% of the
         // minutes the mac lane had any and 90% of the android lane's.
@@ -680,9 +684,9 @@ impl Rule {
     /// The name of the rule live builds runs under when the file
     /// `Places::live_rule_file` does not exist: every app build on this Mac,
     /// a cargo run on m1 whenever it has room, the 3 devices booted and
-    /// never shut down, an idle device booking 0.5 GB, and every memory
-    /// booking halved.
-    pub const DEFAULT_NAME: &'static str = "apps-local+cargo-m1+devices-3+never-shut+idle-512m+checkouts-mac-2+checkouts-ios-2+checkouts-android-1+mem-50";
+    /// never shut down, an idle device booking 0.5 GB, every memory booking
+    /// halved, and no job booking more than 4 GiB.
+    pub const DEFAULT_NAME: &'static str = "apps-local+cargo-m1+devices-3+never-shut+idle-512m+checkouts-mac-2+checkouts-ios-2+checkouts-android-1+mem-50+job-max-4g";
 
     /// The rule that <name> names: `BASE` with each word of the name, joined
     /// with `+`, applied in order (`change`).
@@ -755,6 +759,7 @@ impl Rule {
             "never-shut" => self.shuts_idle_devices = false,
             "shut-for-memory" => self.shuts_idle_devices = true,
             "idle-measured" => self.idle_device = IdleDevice::Measured,
+            "job-max-none" => self.job_memory_cap = None,
             "before-2026-12-08" => {
                 self.apps_on_this_mac = Rule::BASE.apps_on_this_mac;
                 self.cargo_off_this_mac = Rule::BASE.cargo_off_this_mac;
@@ -762,6 +767,7 @@ impl Rule {
                 self.shuts_idle_devices = Rule::BASE.shuts_idle_devices;
                 self.idle_device = Rule::BASE.idle_device;
                 self.memory_percent = Rule::BASE.memory_percent;
+                self.job_memory_cap = Rule::BASE.job_memory_cap;
                 self.lane_checkouts = Rule::BASE.lane_checkouts;
             }
             _ => {
@@ -778,6 +784,13 @@ impl Rule {
                     .filter(|percent| (1..=100).contains(percent))
                 {
                     self.memory_percent = percent as u64;
+                } else if let Some(gib) = word
+                    .strip_prefix("job-max-")
+                    .and_then(|rest| rest.strip_suffix('g'))
+                    .and_then(number)
+                    .filter(|gib| *gib > 0)
+                {
+                    self.job_memory_cap = Some(gib as u64 * (1 << 30));
                 } else if let Some(count) = word.strip_prefix("devices-").and_then(number) {
                     self.devices_booted = count;
                 } else if let Some(mib) = word
@@ -810,6 +823,14 @@ impl Rule {
     /// the live rule does.
     pub(crate) fn memory_booking(&self, used: u64) -> u64 {
         (u128::from(used) * u128::from(self.memory_percent) / 100) as u64
+    }
+
+    /// The memory one job books when its processes use <used>: its
+    /// `memory_booking`, at most `job_memory_cap`. The devices and the
+    /// Gradle daemons, which a host books once for every job, have no cap.
+    pub(crate) fn job_booking(&self, used: u64) -> u64 {
+        let booked = self.memory_booking(used);
+        self.job_memory_cap.map_or(booked, |cap| booked.min(cap))
     }
 
     /// The fewest cores a job that asks for <need> and <asked> cores of a
@@ -2650,14 +2671,17 @@ impl<'a> HostNow<'a> {
             .collect();
         let users = loads.iter().filter(|load| load.gradle).count() as u64;
         let warm = &self.memory.warm;
-        let own = loads.iter().map(|load| load.memory).sum::<u64>()
-            + warm.device_running * running.len() as u64
+        let jobs = loads
+            .iter()
+            .map(|load| self.rule.job_booking(load.memory))
+            .sum::<u64>();
+        let shared = warm.device_running * running.len() as u64
             + if users > 0 || self.memory.measured.gradle_running {
                 warm.gradle
             } else {
                 0
             };
-        self.rule.memory_booking(own) + self.idle_memory(&running)
+        jobs + self.rule.memory_booking(shared) + self.idle_memory(&running)
     }
 
     /// The memory that the devices no job runs in, all but <running>, book,
@@ -4237,7 +4261,7 @@ fn reserve_stopping_within<C: Claim>(
                                     rule,
                                     &now.iter().map(Shown::of).collect::<Vec<_>>()
                                 ),
-                                crate::text::human_bytes(rule.memory_booking(request.memory)),
+                                crate::text::human_bytes(rule.job_booking(request.memory)),
                                 things_words(request.things)
                             ));
                         }
@@ -4361,7 +4385,7 @@ fn hold_to_shut_down(
     let bookable = now.memory.measured.bookable();
     let why = format!(
         "the job waits for memory: it books {}, {} has {} of its {} of bookable memory unbooked, no waiting simulator step can run on {}, and {idle}",
-        crate::text::human_bytes(now.rule.memory_booking(ask.request.memory)),
+        crate::text::human_bytes(now.rule.job_booking(ask.request.memory)),
         now.host.host,
         crate::text::human_bytes(bookable.saturating_sub(now.booked(&[]))),
         crate::text::human_bytes(bookable),
@@ -4668,7 +4692,7 @@ fn describe(ledger: &Ledger, rule: Rule, shown: &[Shown]) -> String {
                                 "{} from {}, {}",
                                 crate::text::counted(held.cores as usize, "core", "cores"),
                                 held.from,
-                                crate::text::human_bytes(rule.memory_booking(memory))
+                                crate::text::human_bytes(rule.job_booking(memory))
                             ),
                             Use::Upkeep => "no cores".to_string(),
                         },
