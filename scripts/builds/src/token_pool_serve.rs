@@ -16,6 +16,16 @@
 //! when the pool starts again, says so with `keep <protocol> <fifo>`
 //! (`keep_line`); the pool counts the token as the job's and answers
 //! `granted` at once.
+//! A job that may start on several hosts asks each host's pool for a token
+//! to start with: `place <protocol> <started_ms> <name>\t<what>`
+//! (`place_line`). The pool answers `placed <free> <waiting>` at once, what it
+//! had to give then (host_spare.rs `Spare`), with ` granted` after it when a
+//! token was free for the placement then, else `granted` on a line of its own
+//! when the placement's turn comes; or `refused <why>`. The placement holds
+//! its token until its connection closes. The job's join on the host it starts on then
+//! ends the placement with `release <protocol> <name>` (`release_line`) on a
+//! connection of its own, which the pool answers `released`, closing the
+//! placement's connection (token_place.rs).
 //! `hello` asks the pool who it is (`Hello`), which `builds install` asks
 //! before it decides whether to start the pool again. `jobs` asks for its
 //! tokens and joined jobs (`PoolNow`), which the pool answers as one line of
@@ -63,6 +73,122 @@ pub fn keep_line(fifo: &Path) -> String {
     format!("keep {PROTOCOL} {}\n", fifo.display())
 }
 
+/// What a job that may start here asks the pool: `place <protocol>
+/// <started_ms> <name>\t<what>`, naming its placement <name>.
+pub fn place_line(started_ms: i64, name: &str, what: &str) -> String {
+    format!(
+        "place {PROTOCOL} {started_ms} {name}\t{}\n",
+        crate::text::one_line(what).replace('\t', " ")
+    )
+}
+
+/// What a job's join tells the pool of the host it joined, to end its
+/// placement <name> there: `release <protocol> <name>`.
+pub fn release_line(name: &str) -> String {
+    format!("release {PROTOCOL} {name}\n")
+}
+
+/// A placement, as the pool reads it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct PlaceAsk {
+    pub started_ms: i64,
+    pub name: String,
+    pub what: String,
+}
+
+/// Reads a line `place_line` wrote; fails, saying why, for any other line.
+pub fn parse_place(line: &str) -> Result<PlaceAsk> {
+    let line = line.trim_end_matches('\n');
+    let Some((head, what)) = line
+        .strip_prefix("place ")
+        .and_then(|rest| rest.split_once('\t'))
+    else {
+        fail!("a placement is `place <protocol> <started_ms> <name>\\t<what>`: {line:?}");
+    };
+    let words: Vec<&str> = head.split(' ').collect();
+    let [protocol, started, name] = words[..] else {
+        fail!("a placement is `place <protocol> <started_ms> <name>\\t<what>`: {line:?}");
+    };
+    if protocol != PROTOCOL.to_string() {
+        fail!("the job speaks protocol {protocol} and this pool speaks {PROTOCOL}");
+    }
+    let Ok(started_ms) = started.parse() else {
+        fail!("a placement's start is a number: {line:?}");
+    };
+    if name.is_empty() {
+        fail!("a placement names itself: {line:?}");
+    }
+    Ok(PlaceAsk {
+        started_ms,
+        name: name.to_string(),
+        what: what.to_string(),
+    })
+}
+
+/// Reads a line `release_line` wrote, and returns the placement it names.
+pub fn parse_release(line: &str) -> Result<String> {
+    let line = line.trim_end_matches('\n');
+    let Some((protocol, name)) = line
+        .strip_prefix("release ")
+        .and_then(|rest| rest.split_once(' '))
+    else {
+        fail!("a release is `release <protocol> <name>`: {line:?}");
+    };
+    if protocol != PROTOCOL.to_string() {
+        fail!("the job speaks protocol {protocol} and this pool speaks {PROTOCOL}");
+    }
+    Ok(name.to_string())
+}
+
+/// What the pool answers a placement at once: what it had to give before
+/// it, and `granted` after when it granted the placement its token then
+/// (<at_once>), as `placed <free> <waiting> [granted]`.
+pub fn placed_answer(spare: crate::host_spare::Spare, at_once: bool) -> String {
+    format!(
+        "placed {} {}{}\n",
+        spare.free,
+        spare.waiting,
+        if at_once { " granted" } else { "" }
+    )
+}
+
+/// Reads the answer `placed_answer` wrote: what the pool had to give, and
+/// whether it granted the placement its token at once.
+pub fn parse_placed(answer: &str) -> Option<(crate::host_spare::Spare, bool)> {
+    let words: Vec<&str> = answer.split_whitespace().collect();
+    let (free, waiting, at_once) = match words[..] {
+        ["placed", free, waiting] => (free, waiting, false),
+        ["placed", free, waiting, "granted"] => (free, waiting, true),
+        _ => return None,
+    };
+    Some((
+        crate::host_spare::Spare {
+            free: free.parse().ok()?,
+            waiting: waiting.parse().ok()?,
+        },
+        at_once,
+    ))
+}
+
+/// Ends the placement <name> in the pool at <socket>, whose job has joined
+/// the pool: the placement's token is free again, and the pool closes the
+/// placement's connection. A pool that knows no such placement, as one that
+/// started again since, has nothing to end.
+pub fn release(socket: &Path, name: &str) -> Result<()> {
+    let line = release_line(name);
+    match crate::token_pool_link::ask(socket, &line, Some(Duration::from_secs(5)))? {
+        crate::token_pool_link::Answer::Answered(_, answer) if answer == "released" => Ok(()),
+        crate::token_pool_link::Answer::Answered(_, answer) => fail!(
+            "the token pool at {} answered {answer:?} to the release of a placement",
+            socket.display()
+        ),
+        // A pool that is away holds no placement of the job.
+        crate::token_pool_link::Answer::Unreached(_) | crate::token_pool_link::Answer::Ended(_) => {
+            Ok(())
+        }
+    }
+}
+
 /// Whether a process asks for a token or keeps one it holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ask {
@@ -79,7 +205,9 @@ pub fn parse_ask(line: &str) -> Result<(Ask, PathBuf)> {
     } else if let Some(rest) = line.strip_prefix("keep ") {
         (Ask::Keep, rest)
     } else {
-        fail!("the pool takes `join`, `take`, `keep`, `jobs` or `hello`, not {line:?}");
+        fail!(
+            "the pool takes `join`, `take`, `keep`, `place`, `release`, `jobs` or `hello`, not {line:?}"
+        );
     };
     let Some((protocol, fifo)) = rest.split_once(' ') else {
         fail!("a take or a keep is `<word> <protocol> <fifo>`: {line:?}");
@@ -103,7 +231,9 @@ pub struct JoinAsk {
 pub fn parse_join(line: &str) -> Result<JoinAsk> {
     let line = line.trim_end_matches('\n');
     let Some(rest) = line.strip_prefix("join ") else {
-        fail!("the pool takes `join`, `take`, `keep`, `jobs` or `hello`, not {line:?}");
+        fail!(
+            "the pool takes `join`, `take`, `keep`, `place`, `release`, `jobs` or `hello`, not {line:?}"
+        );
     };
     let Some((head, what)) = rest.split_once('\t') else {
         fail!("a join names its job after a tab: {line:?}");
@@ -251,10 +381,21 @@ struct Asked {
     request: Request,
 }
 
+/// A job's placement, and its connection, which it closes to give up its
+/// place, and which the pool closes when the job's join ends it.
+struct Placement {
+    stream: UnixStream,
+    age: Age,
+}
+
 /// What a new connection turned out to be.
 enum Welcomed {
     Job(Client),
     Asked(Asked),
+    Placed(Placement),
+    /// A join's release of a placement, which names it, on a connection that
+    /// waits for the answer.
+    Release(UnixStream, String),
     Neither,
 }
 
@@ -385,6 +526,7 @@ pub fn run(
     let mut pool: Pool<Fifo> = Pool::new(total);
     let mut clients: Vec<Client> = Vec::new();
     let mut asked: Vec<Asked> = Vec::new();
+    let mut placements: Vec<Placement> = Vec::new();
     let mut pressure_failed = false;
     let mut adopted = match take_handoff(dir) {
         Ok(handed) => handed.unwrap_or_default(),
@@ -400,6 +542,7 @@ pub fn run(
         let mut fds: Vec<libc::pollfd> = std::iter::once(listener.as_raw_fd())
             .chain(clients.iter().map(|client| client.stream.as_raw_fd()))
             .chain(asked.iter().map(|asked| asked.stream.as_raw_fd()))
+            .chain(placements.iter().map(|placed| placed.stream.as_raw_fd()))
             .chain(pool.drained())
             .map(|fd| libc::pollfd {
                 fd,
@@ -423,6 +566,10 @@ pub fn run(
                     match welcome(&mut pool, (&clients, &mut adopted), stream, jobs, now, log)? {
                         Welcomed::Job(client) => clients.push(client),
                         Welcomed::Asked(one) => asked.push(one),
+                        Welcomed::Placed(placed) => placements.push(placed),
+                        Welcomed::Release(stream, name) => {
+                            release_named(&mut pool, &mut placements, stream, &name, now, log)?
+                        }
                         Welcomed::Neither => {}
                     }
                 }
@@ -463,6 +610,23 @@ pub fn run(
             }
             !ended
         });
+        let mut gone = Vec::new();
+        placements.retain(|placed| {
+            let fd = placed.stream.as_raw_fd();
+            let ended = fds
+                .iter()
+                .any(|polled| polled.fd == fd && polled.revents != 0)
+                && closed(&placed.stream);
+            if ended {
+                gone.push(placed.age);
+            }
+            !ended
+        });
+        for age in gone {
+            if let Some(line) = pool.unplace(age, now) {
+                log(&line)?;
+            }
+        }
         let level = match pressure() {
             Ok(level) => {
                 pressure_failed = false;
@@ -492,6 +656,18 @@ pub fn run(
                 log(&format!("granting a token failed: {error}"))?;
                 pool.end(request);
                 one.stream.shutdown(std::net::Shutdown::Both).ok();
+            }
+        }
+        for age in pool.placed() {
+            let Some(at) = placements.iter().position(|placed| placed.age == age) else {
+                continue;
+            };
+            if let Err(error) = placements[at].stream.write_all(b"granted\n") {
+                log(&format!("granting a placement its token failed: {error}"))?;
+                placements.remove(at);
+                if let Some(line) = pool.unplace(age, now) {
+                    log(&line)?;
+                }
             }
         }
     }
@@ -585,6 +761,18 @@ fn welcome(
     }
     if line.starts_with("take ") || line.starts_with("keep ") {
         return take(pool, clients, stream, &line, log);
+    }
+    if line.starts_with("place ") {
+        return place(pool, stream, &line, now, log);
+    }
+    if line.starts_with("release ") {
+        return Ok(match parse_release(&line) {
+            Ok(name) => Welcomed::Release(stream, name),
+            Err(error) => {
+                refuse(stream, &error.text(), log)?;
+                Welcomed::Neither
+            }
+        });
     }
     let asked = parse_join(&line).and_then(|ask| {
         if ask.fifo.parent() != Some(jobs) {
@@ -687,6 +875,92 @@ fn take(
             Ok(Welcomed::Neither)
         }
     }
+}
+
+/// Adds the placement that <line> makes, answers what the pool had to give
+/// before it, and keeps its connection <stream>. The pool answers `granted`
+/// when the placement's turn comes (`run`).
+fn place(
+    pool: &mut Pool<Fifo>,
+    mut stream: UnixStream,
+    line: &str,
+    now: Instant,
+    log: &mut dyn FnMut(&str) -> Result<()>,
+) -> Result<Welcomed> {
+    let ask = match parse_place(line) {
+        Ok(ask) => ask,
+        Err(error) => {
+            refuse(stream, &error.text(), log)?;
+            return Ok(Welcomed::Neither);
+        }
+    };
+    let spare = crate::host_spare::Spare::of(&pool.now(now));
+    let Some((age, at_once, said)) = pool.place(ask.started_ms, &ask.name, &ask.what, now) else {
+        refuse(
+            stream,
+            &format!("a placement named {} waits already", ask.name),
+            log,
+        )?;
+        return Ok(Welcomed::Neither);
+    };
+    log(&said)?;
+    let answered = stream
+        .write_all(placed_answer(spare, at_once).as_bytes())
+        .and_then(|()| stream.set_nonblocking(true));
+    if let Err(error) = answered {
+        log(&format!(
+            "answering the placement of {} failed: {error}",
+            ask.what
+        ))?;
+        if let Some(line) = pool.unplace(age, now) {
+            log(&line)?;
+        }
+        return Ok(Welcomed::Neither);
+    }
+    Ok(Welcomed::Placed(Placement { stream, age }))
+}
+
+/// Ends the placement <name>, whose job has joined this pool, closes its
+/// connection, and answers `released` on <stream>. A placement this pool
+/// does not hold, as one its job gave up, has nothing to end.
+fn release_named(
+    pool: &mut Pool<Fifo>,
+    placements: &mut Vec<Placement>,
+    mut stream: UnixStream,
+    name: &str,
+    now: Instant,
+    log: &mut dyn FnMut(&str) -> Result<()>,
+) -> Result<()> {
+    if let Some(age) = pool.placing_named(name) {
+        if let Some(at) = placements.iter().position(|placed| placed.age == age) {
+            placements
+                .remove(at)
+                .stream
+                .shutdown(std::net::Shutdown::Both)
+                .ok();
+        }
+        if let Some(line) = pool.unplace(age, now) {
+            log(&format!("{line}; its job joined"))?;
+        }
+    }
+    if let Err(error) = stream.write_all(b"released\n") {
+        log(&format!(
+            "answering the release of a placement failed: {error}"
+        ))?;
+    }
+    Ok(())
+}
+
+/// Answers `refused <why>` on <stream>, and logs a failure to.
+fn refuse(
+    mut stream: UnixStream,
+    why: &str,
+    log: &mut dyn FnMut(&str) -> Result<()>,
+) -> Result<()> {
+    if let Err(error) = stream.write_all(format!("refused {why}\n").as_bytes()) {
+        log(&format!("telling a process it was refused failed: {error}"))?;
+    }
+    Ok(())
 }
 
 /// Deletes the FIFO of each job whose process has ended, which a job that

@@ -249,6 +249,7 @@ mod test_times;
 mod testing;
 mod text;
 mod token;
+mod token_place;
 mod token_pool;
 mod token_pool_job;
 mod token_pool_link;
@@ -693,6 +694,7 @@ fn run(
         }
         TokenPool(pool::Join) => token_pool_job::cmd_join(&Places::from_env()?, args),
         TokenPool(pool::Jobs) => token_pool_serve::cmd_jobs(&Places::from_env()?),
+        TokenPool(pool::Place) => token_place::cmd_place(&Places::from_env()?, args),
         Checks(checks::Run) => checks_run::cmd_run(
             crate::checks::Machine {
                 places: &Places::from_env()?,

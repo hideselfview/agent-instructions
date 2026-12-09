@@ -62,7 +62,7 @@ fn a_host_runs_builds_lake_as_local_in_the_callers_folder() {
             &side,
             &side.top.join("proofs"),
             &none,
-            (1_700_000_000_000, "builds lake in side")
+            (1_700_000_000_000, "builds lake in side", None)
         ),
         args(&[
             "sh",
@@ -86,7 +86,13 @@ fn a_host_runs_builds_lake_as_local_in_the_callers_folder() {
         ])
     );
     assert_eq!(
-        host_command(&args(&["build"]), &side, &side.top, &none, (1, "lake")),
+        host_command(
+            &args(&["build"]),
+            &side,
+            &side.top,
+            &none,
+            (1, "lake", None)
+        ),
         args(&[
             "env",
             "BUILDS_CARGO_HOST=local",
@@ -142,6 +148,7 @@ fn here_lake_runs_in_the_folder_with_elans_home_and_its_status_comes_back() {
         &reserved,
         &inside,
         (1, "builds lake"),
+        None,
     )
     .unwrap_err()
     .text();
@@ -159,6 +166,7 @@ fn here_lake_runs_in_the_folder_with_elans_home_and_its_status_comes_back() {
         &reserved,
         &inside,
         (1, "builds lake"),
+        None,
     )
     .unwrap();
     assert_eq!(code, 0);
@@ -177,6 +185,7 @@ fn here_lake_runs_in_the_folder_with_elans_home_and_its_status_comes_back() {
         &reserved,
         &inside,
         (1, "builds lake"),
+        None,
     );
     assert_eq!(failed.unwrap(), 3);
 }
@@ -275,7 +284,7 @@ fn a_host_gets_the_runner_variable_and_builds_the_runner_itself() {
             &side,
             &side.top,
             &env,
-            (&cores(4), 1, "builds cargo test")
+            (&cores(4), 1, "builds cargo test", None)
         ),
         args(&[
             "env",

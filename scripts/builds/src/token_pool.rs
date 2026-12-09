@@ -56,6 +56,16 @@
 //! tokens in the same way, through the wrapper `builds cargo` names in the
 //! variables the cc crate reads (cc_wrapper.rs).
 //!
+//! A job that may start on several hosts waits for a token on each of them
+//! before it joins any (token_place.rs). On each host it is a placement
+//! (`Pool::place`): it stands in the pool's line at its start, as a job
+//! does, and the pool grants it one token when its turn comes and a token is
+//! free. The job starts on the host whose pool granted it first, and ends
+//! its placements on the others. The granted token stays the placement's
+//! until the job has joined the pool there, which then ends the placement
+//! (`Pool::release`), or until the job gives up, so no younger job takes the
+//! core the job starts on while it sets up.
+//!
 //! The pool hands out no token while the host's memory pressure
 //! (host_memory.rs) is not normal, and takes back each token that comes
 //! back into a FIFO meanwhile; a process keeps the token it holds until it
@@ -142,10 +152,14 @@ pub struct JobNow {
     /// How long it has waited for a token, while it waits; else how long it
     /// waited for its first.
     pub waited_ms: u64,
+    /// Whether it is a placement of a job that waits to start here, and may
+    /// start on another host instead (`Pool::place`): its token, once
+    /// granted, holds the core the job starts on.
+    pub placing: bool,
 }
 
-/// A pool's tokens and joined jobs, the oldest job first, which a pool says
-/// to `jobs` (token_pool_serve.rs).
+/// A pool's tokens, and its joined jobs and placements, the oldest first,
+/// which a pool says to `jobs` (token_pool_serve.rs).
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PoolNow {
     /// The pool's tokens.
@@ -404,6 +418,18 @@ impl<P: Pipe> Job<P> {
     }
 }
 
+/// A job that waits to start on this host, and may start on another host
+/// instead (`Pool::place`).
+struct Placing {
+    what: String,
+    /// The name its job gave it, by which the job's join on this host ends
+    /// it (`Pool::release`).
+    name: String,
+    placed_at: Instant,
+    /// When the pool granted it its token: None while it waits.
+    granted_at: Option<Instant>,
+}
+
 /// What the pool adds up over a minute for its summary line.
 #[derive(Default)]
 struct Minute {
@@ -421,6 +447,10 @@ struct Minute {
 pub struct Pool<P> {
     total: u32,
     jobs: BTreeMap<Age, Job<P>>,
+    /// The jobs that wait to start here, in the same line as the jobs.
+    placings: BTreeMap<Age, Placing>,
+    /// The placements granted at the last look, which `placed` returns.
+    newly_placed: Vec<Age>,
     joined: u64,
     pressure: Pressure,
     pressure_left_at: Option<Instant>,
@@ -441,6 +471,8 @@ impl<P: Pipe> Pool<P> {
         Pool {
             total,
             jobs: BTreeMap::new(),
+            placings: BTreeMap::new(),
+            newly_placed: Vec::new(),
             joined: 0,
             pressure: Pressure::Normal,
             pressure_left_at: None,
@@ -589,7 +621,95 @@ impl<P: Pipe> Pool<P> {
         std::mem::take(&mut self.newly_granted)
     }
 
-    /// The pool's tokens and its joined jobs, the oldest first, as of <now>.
+    /// Adds the placement <name> of the job <what> that started at
+    /// <started_ms>, at <now>: the job waits to start here and may start on
+    /// another host instead. It stands in line by its start, and the pool
+    /// grants it one token when its turn comes: at once, when a token is free
+    /// for it now, else at a later look (`step`). Returns its place in line,
+    /// whether the pool granted it its token at once, and the line to log;
+    /// None when a placement of that name waits already.
+    pub fn place(
+        &mut self,
+        started_ms: i64,
+        name: &str,
+        what: &str,
+        now: Instant,
+    ) -> Option<(Age, bool, String)> {
+        if self.placings.values().any(|placing| placing.name == name) {
+            return None;
+        }
+        self.joined += 1;
+        let age = Age {
+            started_ms,
+            joined: self.joined,
+        };
+        self.placings.insert(
+            age,
+            Placing {
+                what: what.to_string(),
+                name: name.to_string(),
+                placed_at: now,
+                granted_at: None,
+            },
+        );
+        let older = self.jobs.range(..age).count() + self.placings.range(..age).count();
+        // The hand-out the next look makes, made now for the placement, so
+        // that the job learns at once whether a token is free for it here.
+        if self.pressure == Pressure::Normal {
+            self.hand_out(now);
+        }
+        let at_once = match self.newly_placed.iter().position(|placed| *placed == age) {
+            Some(at) => {
+                self.newly_placed.remove(at);
+                true
+            }
+            None => false,
+        };
+        Some((
+            age,
+            at_once,
+            format!(
+                "placed: {what} (started {}) waits to start here, {older} older jobs and placements",
+                crate::text::local_second(started_ms.div_euclid(1000)),
+            ),
+        ))
+    }
+
+    /// The placements granted since the last call.
+    pub fn placed(&mut self) -> Vec<Age> {
+        std::mem::take(&mut self.newly_placed)
+    }
+
+    /// Ends the placement at <age>, whose token, when it was granted one, is
+    /// free again, at <now>, and returns the line to log.
+    pub fn unplace(&mut self, age: Age, now: Instant) -> Option<String> {
+        let placing = self.placings.remove(&age)?;
+        let waited = placing.granted_at.unwrap_or(now);
+        Some(format!(
+            "placement ended: {} after {}, {}",
+            placing.what,
+            seconds(now.saturating_duration_since(placing.placed_at)),
+            match placing.granted_at {
+                Some(_) => format!(
+                    "granted a token after {}",
+                    seconds(waited.saturating_duration_since(placing.placed_at))
+                ),
+                None => "never granted a token".to_string(),
+            }
+        ))
+    }
+
+    /// The place in line of the placement named <name>, which its job's join
+    /// on this host ends (`unplace`); None when no such placement waits.
+    pub fn placing_named(&self, name: &str) -> Option<Age> {
+        self.placings
+            .iter()
+            .find(|(_, placing)| placing.name == name)
+            .map(|(age, _)| *age)
+    }
+
+    /// The pool's tokens, and its joined jobs and placements, the oldest
+    /// first, as of <now>.
     pub fn now(&self, now: Instant) -> PoolNow {
         PoolNow {
             total: self.total,
@@ -606,15 +726,37 @@ impl<P: Pipe> Pool<P> {
                     } else {
                         job.first_held_at.unwrap_or(job.joined_at)
                     };
-                    JobNow {
-                        what: job.what.clone(),
-                        started_ms: age.started_ms,
-                        tokens: held,
-                        waiting,
-                        waited_ms: until.saturating_duration_since(job.joined_at).as_millis()
-                            as u64,
-                    }
+                    (
+                        *age,
+                        JobNow {
+                            what: job.what.clone(),
+                            started_ms: age.started_ms,
+                            tokens: held,
+                            waiting,
+                            waited_ms: until.saturating_duration_since(job.joined_at).as_millis()
+                                as u64,
+                            placing: false,
+                        },
+                    )
                 })
+                .chain(self.placings.iter().map(|(age, placing)| {
+                    let until = placing.granted_at.unwrap_or(now);
+                    (
+                        *age,
+                        JobNow {
+                            what: placing.what.clone(),
+                            started_ms: age.started_ms,
+                            tokens: u32::from(placing.granted_at.is_some()),
+                            waiting: placing.granted_at.is_none(),
+                            waited_ms: until
+                                .saturating_duration_since(placing.placed_at)
+                                .as_millis() as u64,
+                            placing: true,
+                        },
+                    )
+                }))
+                .collect::<BTreeMap<Age, JobNow>>()
+                .into_values()
                 .collect(),
         }
     }
@@ -626,7 +768,12 @@ impl<P: Pipe> Pool<P> {
             .values()
             .map(|job| job.handed + job.granted.len() as u32)
             .sum();
-        self.total.saturating_sub(handed)
+        let placed = self
+            .placings
+            .values()
+            .filter(|placing| placing.granted_at.is_some())
+            .count() as u32;
+        self.total.saturating_sub(handed + placed)
     }
 
     /// The descriptors of the FIFOs that the pool left empty at the last
@@ -674,37 +821,7 @@ impl<P: Pipe> Pool<P> {
             lines.push(line);
         }
         if pressure == Pressure::Normal {
-            let mut free = self.free();
-            for (age, job) in self.jobs.iter_mut() {
-                if free == 0 {
-                    break;
-                }
-                while free > 0
-                    && let Some(request) = job.waiting.pop_front()
-                {
-                    job.granted.insert(request);
-                    self.newly_granted.push(request);
-                    self.recent.push_back((now, *age, 1));
-                    free -= 1;
-                }
-                if free == 0 {
-                    break;
-                }
-                if job.unread {
-                    continue;
-                }
-                let offer = match job.demand {
-                    Demand::Hungry => free,
-                    Demand::Sated { next_offer, .. } if now >= next_offer => 1,
-                    Demand::Sated { .. } => 0,
-                };
-                if offer == 0 {
-                    continue;
-                }
-                job.put = job.pipe.give(offer);
-                job.handed += job.put;
-                free -= job.put;
-            }
+            self.hand_out(now);
         }
         let seconds = elapsed.as_secs_f64();
         let mut held = 0;
@@ -762,6 +879,65 @@ impl<P: Pipe> Pool<P> {
             self.minute_started = Some(now);
         }
         lines
+    }
+
+    /// Hands the free tokens out at <now>, the oldest job or placement
+    /// first: a job's waiting requests get a token each, then a hungry job
+    /// gets every free token and another job one spare, unless it waits for
+    /// its next (`Demand::Sated`); a placement that waits gets one.
+    fn hand_out(&mut self, now: Instant) {
+        let mut free = self.free();
+        // The jobs and the placements that wait, in one line by age.
+        let mut line: Vec<(Age, bool)> = self
+            .jobs
+            .keys()
+            .map(|age| (*age, false))
+            .chain(
+                self.placings
+                    .iter()
+                    .filter(|(_, placing)| placing.granted_at.is_none())
+                    .map(|(age, _)| (*age, true)),
+            )
+            .collect();
+        line.sort();
+        for (age, placing) in line {
+            if free == 0 {
+                break;
+            }
+            if placing {
+                let placing = self.placings.get_mut(&age).expect("listed above");
+                placing.granted_at = Some(now);
+                self.newly_placed.push(age);
+                free -= 1;
+                continue;
+            }
+            let job = self.jobs.get_mut(&age).expect("listed above");
+            while free > 0
+                && let Some(request) = job.waiting.pop_front()
+            {
+                job.granted.insert(request);
+                self.newly_granted.push(request);
+                self.recent.push_back((now, age, 1));
+                free -= 1;
+            }
+            if free == 0 {
+                break;
+            }
+            if job.unread {
+                continue;
+            }
+            let offer = match job.demand {
+                Demand::Hungry => free,
+                Demand::Sated { next_offer, .. } if now >= next_offer => 1,
+                Demand::Sated { .. } => 0,
+            };
+            if offer == 0 {
+                continue;
+            }
+            job.put = job.pipe.give(offer);
+            job.handed += job.put;
+            free -= job.put;
+        }
     }
 
     /// The line to log when the pressure changes to <pressure> at <now>:

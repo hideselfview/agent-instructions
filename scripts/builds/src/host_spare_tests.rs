@@ -11,6 +11,7 @@ fn job(tokens: u32, waiting: bool) -> crate::token_pool::JobNow {
         tokens,
         waiting,
         waited_ms: 0,
+        placing: false,
     }
 }
 

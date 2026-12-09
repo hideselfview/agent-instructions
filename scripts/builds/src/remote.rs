@@ -1539,7 +1539,7 @@ pub fn run_picked(
 ) -> Result<i32> {
     let reservation = &picked.reservation;
     let command = reservation.niced(crate::app_build::with_variables(
-        crate::token_pool_job::joined_there(picked.started_ms, &picked.what, request.command),
+        crate::token_pool_job::joined_there(picked.started_ms, &picked.what, None, request.command),
         &reservation.variables(),
     ));
     // A stop during the send or the claim stops the command once it starts.

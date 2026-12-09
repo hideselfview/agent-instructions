@@ -1,20 +1,17 @@
-//! How many core tokens a host's token pool has to give a new job, which
-//! decides where a job that may run on more than one Mac starts: a cargo run
-//! of a side worktree (cargo_place.rs) and the steps of an app build that
-//! any Mac can run (app_place.rs).
-//!
-//! A job goes to the Mac with the most spare tokens when it starts: the
-//! tokens its pool holds free, less the tokens that hungry jobs there already
-//! wait for (`Spare::score`), so that a Mac with waiting jobs counts as fuller
-//! than one with the same free tokens and none waiting. A Mac whose memory
-//! pressure is not normal comes last, since its pool hands out no token. On a
-//! tie the caller picks, by its own rule: the host whose build folder is warm
-//! for a cargo run, then this Mac.
+//! How many core tokens a host's token pool has to give a new job: the
+//! tokens it holds free, less the tokens that hungry jobs there already wait
+//! for (`Spare::score`), so that a host with waiting jobs counts as fuller
+//! than one with the same free tokens and none waiting. A pool answers a
+//! placement with it (token_pool_serve.rs), and a job placed on several
+//! hosts that would finish as soon on each goes to the one with the most
+//! (token_place.rs). The steps of an app build that any Mac can run go to
+//! the Mac whose pool has the most (app_place.rs): a Mac whose memory
+//! pressure is not normal comes last, since its pool hands out no token, and
+//! a Mac whose pool does not answer `jobs` ranks after every Mac whose pool
+//! does, among the Macs of the same pressure (`Rank`).
 //!
 //! The pool of this Mac answers `jobs` over its socket; the pool of another
-//! host answers `builds token-pool jobs` run there over ssh (`on`). A host
-//! whose pool does not answer ranks after every host whose pool does, among
-//! the hosts of the same pressure.
+//! host answers `builds token-pool jobs` run there over ssh (`on`).
 
 use crate::host::{Host, Ssh};
 use crate::places::Places;
@@ -101,16 +98,6 @@ pub fn on(places: &Places, ssh: &Ssh, host: &Host) -> std::result::Result<Spare,
         }
     };
     Ok(Spare::of(&now))
-}
-
-/// Asks each of <hosts> at the same time what its pool has to give, in the
-/// order of <hosts>.
-pub fn on_each(
-    places: &Places,
-    ssh: &Ssh,
-    hosts: &[Host],
-) -> Vec<std::result::Result<Spare, String>> {
-    crate::checkout::parallel_map(hosts, |host| on(places, ssh, host))
 }
 
 #[cfg(test)]

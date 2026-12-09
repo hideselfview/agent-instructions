@@ -247,8 +247,15 @@ impl Tokens {
 /// The words that run <command> on a host joined to that host's pool, as
 /// the job <what> that started at <started_ms> (`cmd_join`): a job whose
 /// commands run on another host joins there, where they take their tokens.
-pub fn joined_there(started_ms: i64, what: &str, command: Vec<String>) -> Vec<String> {
-    [
+/// The join ends the job's placement <placed> there, when it has one, whose
+/// token held the core the job starts on (token_place.rs).
+pub fn joined_there(
+    started_ms: i64,
+    what: &str,
+    placed: Option<&str>,
+    command: Vec<String>,
+) -> Vec<String> {
+    let mut words: Vec<String> = [
         "builds",
         "token-pool",
         "join",
@@ -256,19 +263,23 @@ pub fn joined_there(started_ms: i64, what: &str, command: Vec<String>) -> Vec<St
         &started_ms.to_string(),
         "--what",
         &crate::text::one_line(what),
-        "--",
     ]
     .map(String::from)
-    .into_iter()
-    .chain(command)
-    .collect()
+    .into();
+    if let Some(name) = placed {
+        words.extend(["--placed".to_string(), name.to_string()]);
+    }
+    words.push("--".to_string());
+    words.extend(command);
+    words
 }
 
-/// `builds token-pool join --started <ms> --what <text> -- <command>...`:
-/// joins this host's pool as the job <text> that started at <ms>, runs the
-/// command in its process group with the job's FIFO in its environment, and
-/// exits with the command's status. The job leaves the pool when this
-/// process ends.
+/// `builds token-pool join --started <ms> --what <text> [--placed <name>]
+/// -- <command>...`: joins this host's pool as the job <text> that started
+/// at <ms>, ends the job's placement <name> in the pool once it has joined,
+/// runs the command in its process group with the job's FIFO in its
+/// environment, and exits with the command's status. The job leaves the pool
+/// when this process ends.
 pub fn cmd_join(places: &crate::places::Places, args: &crate::args::Args) -> Result<()> {
     let usage = || {
         crate::fail::Fail::Message(
@@ -291,6 +302,9 @@ pub fn cmd_join(places: &crate::places::Places, args: &crate::args::Args) -> Res
     };
     crate::group_run::end_on_stop_signals();
     let joined = Joined::join(&places.token_pool, started_ms, args.require("what")?)?;
+    if let Some(name) = args.value("placed")? {
+        crate::token_pool_serve::release(&crate::token_pool::socket(&places.token_pool), name)?;
+    }
     let mut start = std::process::Command::new(&command[0]);
     start.args(&command[1..]).envs(joined.variables());
     let ran = crate::group_run::run_in_group(start, &command[0]);

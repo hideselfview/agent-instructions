@@ -348,8 +348,15 @@ pub fn cmd_cargo(
     let started_ms = crate::token_pool_job::now_ms();
     let watch = crate::cargo_run_outcome::Watch::default();
     // The choice, the reservation and, for a run that may leave this Mac,
-    // the arguments a host runs.
-    let pick = || -> Result<(Choice, Reserved, Option<cargo_place::HostArgs>)> {
+    // the arguments a host runs and the placement whose token holds the core
+    // the run starts on (token_place.rs).
+    #[allow(clippy::type_complexity)]
+    let pick = || -> Result<(
+        Choice,
+        Reserved,
+        Option<cargo_place::HostArgs>,
+        Option<crate::token_place::Placed>,
+    )> {
         Ok(
             match (
                 &inherited,
@@ -358,6 +365,7 @@ pub fn cmd_cargo(
                 (Some(fifo), _) => (
                     Choice::Here("the run is inside the job that started it".to_string()),
                     Reserved::Inherited(fifo.clone()),
+                    None,
                     None,
                 ),
                 (None, Err(why)) => {
@@ -374,6 +382,7 @@ pub fn cmd_cargo(
                             None,
                         ),
                         None,
+                        None,
                     )
                 }
                 (None, Ok(host_args)) => {
@@ -389,14 +398,17 @@ pub fn cmd_cargo(
                         }
                         None => {
                             warm = warm_host(&places, checkout, key, project.as_deref());
-                            match warm.as_deref() {
-                                Some(host) => cargo_place::Wanted::Warm(cargo_place::Warm { host }),
+                            match &warm {
+                                Some((host, cold)) => cargo_place::Wanted::Warm(cargo_place::Warm {
+                                    host,
+                                    cold: *cold,
+                                }),
                                 None => cargo_place::Wanted::Room,
                             }
                         }
                     };
                     let macos = crate::cargo_needs::macos_package(args, checkout, &dir)?;
-                    let (choice, reserved) = cargo_place::choose(
+                    let (choice, reserved, placed) = cargo_place::choose(
                         &places,
                         &ssh,
                         Rules::from_env()?.floor_kib,
@@ -409,6 +421,7 @@ pub fn cmd_cargo(
                             what: &what,
                             worktree: worktree.as_deref(),
                             rule,
+                            started_ms,
                         },
                         &say,
                     )?;
@@ -416,6 +429,7 @@ pub fn cmd_cargo(
                         choice,
                         Reserved::Held(Box::new(reserved), None),
                         Some(host_args),
+                        placed,
                     )
                 }
             },
@@ -432,7 +446,7 @@ pub fn cmd_cargo(
     };
     // A run of its own takes its build folder first, so that a run that
     // waits for another's compile holds no token meanwhile.
-    let (choice, mut reservation, host_args) = match (&inherited, &checkout) {
+    let (choice, mut reservation, host_args, placed) = match (&inherited, &checkout) {
         (None, Some(checkout)) if tool != cargo_place::CargoTool::Mutants => {
             crate::build_folder::before(&places, checkout, &say, &watch, pick)?
         }
@@ -469,7 +483,12 @@ pub fn cmd_cargo(
                 checkout,
                 &dir,
                 &env,
-                (&reservation.variables(), started_ms, &what),
+                (
+                    &reservation.variables(),
+                    started_ms,
+                    &what,
+                    placed.as_ref().map(|placed| placed.name.as_str()),
+                ),
             )),
             &env,
         )?,
@@ -499,6 +518,13 @@ pub fn cmd_cargo(
             started_ms,
             &what,
         )?);
+        // The run's join ends its placement here; a placement on a host that
+        // refused the job ends as it drops.
+        if picked.is_none()
+            && let Some(placed) = placed
+        {
+            placed.joined(&crate::token_pool::socket(&places.token_pool))?;
+        }
     }
     let cores = reservation.cores();
     let (host, load) = match (&job, picked) {
@@ -676,33 +702,69 @@ impl RunKey {
 }
 
 /// The host that ran the last recorded run of <key> in <checkout>, whose
-/// build folder for the checkout holds that build, from the store of its
-/// project; None for a repo in no project or a checkout with no such run.
-/// When the store cannot be read, builds says so on stderr and places the
-/// run by room alone.
+/// build folder for the checkout holds that build, and how much longer a
+/// run of the key's subcommand takes in a cold folder (`cold_extra`), from
+/// the store of its project; None for a repo in no project or a checkout with
+/// no such run. When the store cannot be read, builds says so on stderr and
+/// places the run with no warm host.
 fn warm_host(
     places: &Places,
     checkout: &Checkout,
     key: &RunKey,
     project: Option<&str>,
-) -> Option<String> {
-    let read = || -> Result<Option<String>> {
+) -> Option<(String, std::time::Duration)> {
+    let read = || -> Result<Option<(String, std::time::Duration)>> {
         let Some(path) = crate::lists::store::database_of(places, checkout, project)? else {
             return Ok(None);
         };
         let Some(conn) = crate::db::open_reader(&path)? else {
             return Ok(None);
         };
-        last_host(&conn, key, &path)
+        let Some(host) = last_host(&conn, key, &path)? else {
+            return Ok(None);
+        };
+        Ok(Some((host, cold_extra(&conn, &key.subcommand, &path)?)))
     };
     read().unwrap_or_else(|error| {
         crate::output::note(format!(
-            "builds could not read where this checkout's last cargo {} ran, so it places the run by room alone: {}",
+            "builds could not read where this checkout's last cargo {} ran, so it places the run with no warm host: {}",
             key.subcommand,
             error.text()
         ));
         None
     })
+}
+
+/// How many recent runs `cold_extra` reads.
+const COLD_RUNS: u32 = 500;
+
+/// How much longer a run of cargo's <subcommand> takes in a build folder that
+/// is cold for it, by the last `COLD_RUNS` runs of it that the database at
+/// <path> records that no hook check started: the average time of a run
+/// whose checkout's run of the same subcommand before it ran on another
+/// host, less that of one whose run before it ran on the same host. Zero
+/// while either kind has no run, or the cold ones took no longer.
+pub fn cold_extra(conn: &Connection, subcommand: &str, path: &Path) -> Result<std::time::Duration> {
+    let (cold, warm): (Option<f64>, Option<f64>) = conn
+        .query_row(
+            "WITH recent AS (
+                 SELECT ms, host, LAG(host) OVER (
+                     PARTITION BY worktree ORDER BY started_at, id) AS before
+                 FROM builds_cargo_runs
+                 WHERE subcommand = ?1 AND hook_started_at IS NULL
+                 ORDER BY started_at DESC, id DESC LIMIT ?2)
+             SELECT AVG(CASE WHEN before <> host THEN ms END),
+                    AVG(CASE WHEN before = host THEN ms END)
+             FROM recent",
+            params![subcommand, COLD_RUNS],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .context(|| format!("reading {}", path.display()))?;
+    let extra = match (cold, warm) {
+        (Some(cold), Some(warm)) if cold > warm => cold - warm,
+        _ => 0.0,
+    };
+    Ok(std::time::Duration::from_millis(extra as u64))
 }
 
 /// The host of the newest run of <key> that the database at <path> records,

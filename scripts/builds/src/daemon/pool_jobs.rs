@@ -2,7 +2,10 @@
 //! host (token_pool.rs), this Mac's and each other host's, with the tokens
 //! it holds now and how long it waited for one, grouped by project, and the
 //! jobs of the core ledger (reservations.rs) that wait for a host before
-//! they join a pool. The daemon asks each pool on its clock of the hosts
+//! they join a pool. A job that waits for a core on several hosts at once
+//! (token_place.rs) has a placement in each of their pools, which the table
+//! shows as one row that names every host it waits on, then, once a pool
+//! granted it its token, as a row of that host that starts. The daemon asks each pool on its clock of the hosts
 //! (`read`): this Mac's over the pool's socket, another host's through
 //! `builds token-pool jobs` over ssh.
 
@@ -83,6 +86,9 @@ pub struct JobRow {
     /// How long a waiting job has waited so far; for a running job, how long
     /// it waited before its first token.
     pub waited_ms: u64,
+    /// Whether the job has not joined a pool yet: it waits for a core on the
+    /// hosts the row names, or, granted one, starts on the one it names.
+    pub placing: bool,
 }
 
 /// The rows of one project, in the pool's order: the oldest job first.
@@ -190,6 +196,8 @@ pub fn page(
             },
         ));
     };
+    // The placements of each pool: (the job's start, its words, its row).
+    let mut placings: Vec<(i64, String, JobRow)> = Vec::new();
     for pool in pools {
         match &pool.pool {
             Err(error) => page.errors.push(format!("{}: {error}", pool.host)),
@@ -200,21 +208,26 @@ pub fn page(
                     total: now.total,
                 });
                 for job in &now.jobs {
-                    place(
-                        job.started_ms,
-                        &job.what,
-                        JobRow {
-                            host: pool.host.clone(),
-                            agent: String::new(),
-                            job: String::new(),
-                            tokens: job.tokens,
-                            waiting: job.waiting,
-                            waited_ms: job.waited_ms,
-                        },
-                    );
+                    let row = JobRow {
+                        host: pool.host.clone(),
+                        agent: String::new(),
+                        job: String::new(),
+                        tokens: job.tokens,
+                        waiting: job.waiting,
+                        waited_ms: job.waited_ms,
+                        placing: job.placing,
+                    };
+                    if job.placing {
+                        placings.push((job.started_ms, job.what.clone(), row));
+                    } else {
+                        place(job.started_ms, &job.what, row);
+                    }
                 }
             }
         }
+    }
+    for (started_ms, what, row) in placements_of(placings) {
+        place(started_ms, &what, row);
     }
     let now_ms = (crate::job_claim::now_nanos() / 1_000_000) as i64;
     for waiter in waiting {
@@ -229,6 +242,7 @@ pub fn page(
                 tokens: 0,
                 waiting: true,
                 waited_ms: now_ms.saturating_sub(joined_ms).max(0) as u64,
+                placing: false,
             },
         );
     }
@@ -248,6 +262,29 @@ pub fn page(
     page.projects
         .sort_by(|a, b| (a.project == OTHER, &a.project).cmp(&(b.project == OTHER, &b.project)));
     page
+}
+
+/// One row for each job among the placements <placings> (each with its
+/// job's start and words, by host): the row of the host whose pool granted
+/// the job its token, which starts there, else one row that waits on every
+/// host, named `a or b`, for as long as the longest wait.
+fn placements_of(placings: Vec<(i64, String, JobRow)>) -> Vec<(i64, String, JobRow)> {
+    let mut rows: Vec<(i64, String, JobRow)> = Vec::new();
+    for (started_ms, what, row) in placings {
+        match rows
+            .iter_mut()
+            .find(|(start, words, _)| *start == started_ms && *words == what)
+        {
+            None => rows.push((started_ms, what, row)),
+            Some((_, _, kept)) if !kept.waiting => {}
+            Some((_, _, kept)) if !row.waiting => *kept = row,
+            Some((_, _, kept)) => {
+                kept.host = format!("{} or {}", kept.host, row.host);
+                kept.waited_ms = kept.waited_ms.max(row.waited_ms);
+            }
+        }
+    }
+    rows
 }
 
 #[cfg(test)]

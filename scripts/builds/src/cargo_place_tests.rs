@@ -372,7 +372,7 @@ fn a_host_command_runs_the_arguments_the_host_reads() {
         &checkout,
         &folder,
         &no_env,
-        (&cores(4), 1, "a run"),
+        (&cores(4), 1, "a run", None),
     );
     assert!(
         words.ends_with(&args(&["check", "--manifest-path", "Cargo.toml"])),
@@ -400,7 +400,7 @@ fn a_host_gets_the_forwarded_environment_and_runs_builds_as_local() {
             &side,
             &side.top,
             &env,
-            (&cores(4), 1, "a run")
+            (&cores(4), 1, "a run", None)
         ),
         args(&[
             "env",
@@ -441,7 +441,7 @@ fn a_hook_checks_run_tells_the_host_it_runs_for_a_hook() {
         &side,
         &side.top,
         &env,
-        (&cores(4), 1, "a run"),
+        (&cores(4), 1, "a run", None),
     );
     assert_eq!(&words[..2], &args(&["sh", "-c"]));
     assert!(
@@ -517,7 +517,7 @@ fn run_in(
             checkout,
             dir,
             env,
-            (&cores(4), 1, "a run"),
+            (&cores(4), 1, "a run", None),
         ),
         env,
     )? {
@@ -564,7 +564,8 @@ fn host_builds(home: &Path, body: &str) {
     crate::testing::host_builds(home, &format!("[ \"$1\" = setup ] && exit 0\n{body}"));
 }
 
-const RECORDING_BUILDS: &str = r#"[ "$1" = token-pool ] && { echo '{"total":8,"jobs":[]}'; exit 0; }
+const RECORDING_BUILDS: &str = r#"[ "$1 $2" = "token-pool place" ] && { echo 'placed 8 0 granted'; cat > /dev/null; exit 0; }
+[ "$1" = token-pool ] && { echo '{"total":8,"jobs":[]}'; exit 0; }
 echo "host=$BUILDS_CARGO_HOST args=$* flags=$RUSTFLAGS" > ../ran.txt
 pwd >> ../ran.txt
 cat marker.txt >> ../ran.txt 2>/dev/null
@@ -574,7 +575,7 @@ exit ${EXIT:-0}
 /// `choose` for the repo `demo` with no priority, which drops the
 /// reservation at once.
 fn chosen(places: &Places, ssh: &Ssh, wanted: Wanted, runs: Runs) -> Result<Choice> {
-    chosen_with(places, ssh, wanted, runs).map(|(choice, _held)| choice)
+    chosen_with(places, ssh, wanted, runs).map(|(choice, _held, _placed)| choice)
 }
 
 /// `chosen`, with the reservation kept.
@@ -583,7 +584,11 @@ fn chosen_with(
     ssh: &Ssh,
     wanted: Wanted,
     runs: Runs,
-) -> Result<(Choice, crate::reservations::Reservation)> {
+) -> Result<(
+    Choice,
+    crate::reservations::Reservation,
+    Option<crate::token_place::Placed>,
+)> {
     choose(
         places,
         ssh,
@@ -597,6 +602,7 @@ fn chosen_with(
             what: "a test",
             worktree: None,
             rule: crate::testing::live_rule(places),
+            started_ms: 1_000,
         },
         &|_| {},
     )
@@ -691,7 +697,12 @@ fn the_host_of_the_checkouts_last_run_takes_the_run() {
     // m1 whenever it can take it.
     std::fs::write(places.live_rule_file(), "before-2026-12-08\n").unwrap();
     two_hosts(&places);
-    let warm = |host| Wanted::Warm(Warm { host });
+    let warm = |host| {
+        Wanted::Warm(Warm {
+            host,
+            cold: std::time::Duration::ZERO,
+        })
+    };
     assert!(matches!(
         chosen(&places, &r.ssh, warm("local"), Runs::Cargo).unwrap(),
         Choice::Here(_)
@@ -839,7 +850,7 @@ fn a_command_run_in_a_folder_of_the_checkout_runs_in_the_same_folder_on_the_host
         &side,
         &folder,
         &env,
-        (&cores(4), 1, "a run"),
+        (&cores(4), 1, "a run", None),
     );
     assert!(
         words[2].starts_with(
@@ -884,7 +895,7 @@ fn a_lake_job_runs_builds_lake_in_the_callers_folder_on_the_host() {
         &side,
         &folder,
         &no_env,
-        (1, "a run"),
+        (1, "a run", None),
     );
     let job = start(
         &places,
@@ -943,7 +954,7 @@ fn a_wrapper_and_a_before_program_inside_the_checkout_run_from_the_hosts_worktre
         &side,
         &side.top,
         &env,
-        (&cores(4), 1, "a run"),
+        (&cores(4), 1, "a run", None),
     );
     assert_eq!(&words[..2], ["sh", "-c"]);
     assert!(
@@ -1107,111 +1118,8 @@ fn a_host_job_gets_the_cores_reserved_for_it() {
         &side,
         &side.top,
         &no_env,
-        (&cores(3), 1, "a run"),
+        (&cores(3), 1, "a run", None),
     );
     let reserved = format!("{}=3", crate::reservations::VARIABLE);
     assert!(words.contains(&reserved), "{words:?}");
-}
-
-/// A host's name, its memory pressure, and its pool's free and waiting tokens
-/// when it answers.
-type SpareHost<'a> = (&'a str, crate::host_memory::Pressure, Option<(u32, u32)>);
-
-/// The names of <hosts> in the order `order_by_spare` puts them, given each
-/// host's memory pressure and what its pool says, with <warm> the host of
-/// the checkout's last run.
-fn spare_order(hosts: &[SpareHost], warm: Option<&str>) -> Vec<String> {
-    let mut entries: Vec<_> = hosts
-        .iter()
-        .map(|(name, pressure, spare)| {
-            let target = (*name != "local").then_some("user@host");
-            (
-                host(name, target),
-                Some(probe_at(*pressure, Some(10))),
-                spare.map(|(free, waiting)| host_spare::Spare { free, waiting }),
-            )
-        })
-        .collect();
-    order_by_spare(&mut entries, warm);
-    entries.into_iter().map(|(host, _, _)| host.name).collect()
-}
-
-/// The host with the most free tokens takes the run, however warm or
-/// near the other is.
-#[test]
-fn the_host_with_the_most_free_tokens_takes_the_run() {
-    use crate::host_memory::Pressure::Normal;
-    assert_eq!(
-        spare_order(
-            &[
-                ("local", Normal, Some((2, 0))),
-                ("m1", Normal, Some((9, 0)))
-            ],
-            Some("local")
-        ),
-        ["m1", "local"]
-    );
-    assert_eq!(
-        spare_order(
-            &[
-                ("local", Normal, Some((9, 0))),
-                ("m1", Normal, Some((2, 0)))
-            ],
-            Some("m1")
-        ),
-        ["local", "m1"]
-    );
-}
-
-/// Tokens that hungry jobs wait for count against a host's free tokens.
-#[test]
-fn hungry_jobs_count_against_a_hosts_free_tokens() {
-    use crate::host_memory::Pressure::Normal;
-    assert_eq!(
-        spare_order(
-            &[
-                ("local", Normal, Some((6, 5))),
-                ("m1", Normal, Some((3, 0)))
-            ],
-            None
-        ),
-        ["m1", "local"]
-    );
-}
-
-/// A host whose memory pressure is not normal comes last, and a host whose
-/// pool does not answer comes after one whose does.
-#[test]
-fn a_pressed_host_comes_last_and_a_silent_pool_after_an_answering_one() {
-    use crate::host_memory::Pressure::{Normal, Warning};
-    assert_eq!(
-        spare_order(
-            &[
-                ("local", Warning, Some((14, 0))),
-                ("m1", Normal, Some((0, 4)))
-            ],
-            None
-        ),
-        ["m1", "local"]
-    );
-    assert_eq!(
-        spare_order(
-            &[("local", Normal, None), ("m1", Normal, Some((0, 4)))],
-            None
-        ),
-        ["m1", "local"]
-    );
-}
-
-/// On a tie the warm host takes the run, else this Mac.
-#[test]
-fn a_tie_goes_to_the_warm_host_then_to_this_mac() {
-    use crate::host_memory::Pressure::Normal;
-    let both = [
-        ("m1", Normal, Some((4, 1))),
-        ("local", Normal, Some((4, 1))),
-    ];
-    assert_eq!(spare_order(&both, Some("m1")), ["m1", "local"]);
-    assert_eq!(spare_order(&both, Some("local")), ["local", "m1"]);
-    assert_eq!(spare_order(&both, None), ["local", "m1"]);
 }

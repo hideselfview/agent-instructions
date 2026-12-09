@@ -269,7 +269,7 @@ fn run_build(job: &AppJob, site: &mut Site, step: &Step) -> Result<Within> {
         }
         Site::Remote(remote) => {
             let started = reservation.niced(crate::app_build::with_variables(
-                crate::token_pool_job::joined_there(started_ms, &what, command.clone()),
+                crate::token_pool_job::joined_there(started_ms, &what, None, command.clone()),
                 &variables,
             ));
             remote.run_step(&started, &command[0], None, group_run::Keep::default())

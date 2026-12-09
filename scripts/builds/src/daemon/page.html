@@ -533,8 +533,9 @@ function worktreeCard(c) {
     commitBox(g && !g.error ? g.ahead : []),
     cardFoot(c));
 }
-// The jobs table: each job joined to a host's token pool (state.jobs), in one
-// table with its project in a column, each project's rows together in the pool's order, with one line above it that
+// The jobs table: each job joined to a host's token pool (state.jobs), and
+// each job that waits for a core on several hosts at once, with the hosts it
+// waits on, then the one it starts on, in one table with its project in a column, each project's rows together in the pool's order, with one line above it that
 // shows each host's cores, one cell per core, filled for each core a job holds.
 function waitedWords(ms) {
   return ms < 1000 ? "\u2014" : span(ms);
@@ -551,7 +552,7 @@ function jobsView() {
   const row = (project, job) => h("tr", {},
     h("td", {}, project), h("td", {}, job.host), h("td", {}, job.agent), h("td", {title: job.job}, job.job),
     h("td", {class: "num"}, String(job.tokens)),
-    h("td", {}, h("span", {class: "st " + (job.waiting ? "wait" : "run")}, job.waiting ? "waiting" : "running")),
+    h("td", {}, h("span", {class: "st " + (job.waiting ? "wait" : "run")}, job.waiting ? "waiting" : job.placing ? "starting" : "running")),
     h("td", {class: "num", title: job.waiting ? "How long the job has waited for a core" : "How long the job waited for its first core"}, waitedWords(job.waited_ms)));
   const table = shown ? h("div", {class: "jobs-card"}, h("table", {class: "jobs"},
     h("tr", {}, h("th", {}, "project"), h("th", {}, "host"), h("th", {}, "agent"), h("th", {}, "job"), h("th", {class: "num"}, "cores"), h("th", {}, "status"), h("th", {class: "num"}, "waiting")),

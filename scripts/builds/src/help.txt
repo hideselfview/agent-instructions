@@ -512,15 +512,21 @@ incremental on in a profile, set profile.dev.incremental in Cargo.toml, never
 CARGO_INCREMENTAL=1.
 
 In a side worktree, `builds cargo` runs test, clippy, check, doc and nextest
-run|list on the host where it finishes first. A host whose memory pressure is
-not normal comes after every host whose pressure is, since its token pool
-hands out no token. Among the others, it goes to the host whose token pool has
-the most free tokens when the run starts, less the tokens that hungry jobs
-there already wait for (`builds token-pool jobs`), so a host with waiting jobs
-counts as fuller. On a tie it goes to the host that ran the checkout's last run
-of the same subcommand, whose build folder is warm, then to this Mac. A host
-whose pool does not answer comes after the hosts whose pools do. One stderr
-line names each host's free and waiting tokens. Its processes take their cores from
+run|list on the host where it finishes first. The run waits for a core token
+on every host that can take it at once (a placement in each pool, THE TOKEN
+POOL), oldest job first across the hosts, and starts on the host where it
+would finish first: the moment that host's pool grants it a token, plus, on a
+host other than the one that ran the checkout's last run of the same
+subcommand, the time a cold build folder adds. builds reads that time from the
+runs it recorded: the average of the last 500 runs of the subcommand whose run
+before in the same checkout ran on another host, less that of those whose run
+before ran on the same host. While a host that has not granted a token could
+still finish the run sooner, the run waits for it, holding the best token it
+has. On a tie it goes to the host with the most free tokens less those that
+hungry jobs wait for, then the warm host, then this Mac. A host whose memory
+pressure is not normal grants no token, and a host whose pool takes no
+placement takes no part. One stderr line names each host's free and waiting
+tokens. Its processes take their cores from
 that host's token pool. It
 sends the checkout's HEAD plus its
 working tree (staged and unstaged edits, deletions and untracked files),
@@ -650,6 +656,17 @@ until it ends. On Linux the pool reads the level from the memory available, as
 builds' host probe does. When a job's builds process ends, however it ends, the
 pool counts every token it handed the job as free again.
 
+A job that may start on several hosts places itself in each of their pools
+before it joins any (`token-pool place` on another host). A placement stands
+in the pool's line at its job's start, and the pool grants it one token, in
+its answer when a token is free for it then, else when its turn comes. The
+job starts on one host and ends its other placements, which frees any token
+they were granted. Its placement there keeps its token until the job has
+joined that pool (`token-pool join --placed`), so no younger job takes the
+core while the job sets up. The Jobs table of the dashboard shows the
+placements of a job as one row that waits on every host it names, then as the
+row of the host that granted it a token, which starts.
+
 A job whose pool starts again carries on: it joins the new pool with its pipe
 and its start and keeps its place in line, a compile that holds a token tells
 the new pool that it holds it, and a request that waited asks the new pool
@@ -673,14 +690,21 @@ on average.
       it.
   {token-pool join}
       Joins this host's pool as the job <text> that started at <ms>
-      (milliseconds since 1970), runs the command with the job's pipe, and
-      exits with the command's status. builds runs it on a host for a job
-      whose commands run there.
+      (milliseconds since 1970), ends the job's placement <name> there once it
+      has joined (--placed), runs the command with the job's pipe, and exits
+      with the command's status. builds runs it on a host for a job whose
+      commands run there.
+  {token-pool place}
+      Places the job <text> that started at <ms> in this host's pool as
+      <name>, prints `placed <free> <waiting>`, with ` granted` after it when
+      the pool granted the placement a token at once, else `granted` once it
+      does, and holds the placement until its stdin closes or the job's join
+      ends it. builds runs it on a host for a job that may start there.
   {token-pool jobs}
-      Prints this host's pool's tokens and joined jobs, the oldest first, as
-      one line of JSON: for each job its words, its start, the tokens its
-      processes hold, whether it waits and how long it waited. The dashboard
-      runs it on the other hosts.
+      Prints this host's pool's tokens, joined jobs and placements, the oldest
+      first, as one line of JSON: for each its words, its start, the tokens its
+      processes hold, whether it waits, how long it waited and whether it is a
+      placement. The dashboard runs it on the other hosts.
 
 
 TAKING A CORE TOKEN FOR A COMMAND

@@ -58,7 +58,7 @@ pub fn cmd_lake(system: &crate::system::System, args: &[String], changed: &Chang
         checkout.as_ref(),
     )?);
     let say = |words: String| crate::output::note(words);
-    let (choice, mut reservation) = match stays_here(args, checkout.as_ref()) {
+    let (choice, mut reservation, placed) = match stays_here(args, checkout.as_ref()) {
         Some(why) => {
             cargo_place::note_runs_here(named.as_deref(), &why);
             let held = crate::cargo_run::reserve_here(
@@ -67,7 +67,7 @@ pub fn cmd_lake(system: &crate::system::System, args: &[String], changed: &Chang
                 (&what, worktree.as_deref()),
                 &say,
             )?;
-            (Choice::Here(why), held)
+            (Choice::Here(why), held, None)
         }
         None => cargo_place::choose(
             &places,
@@ -85,6 +85,7 @@ pub fn cmd_lake(system: &crate::system::System, args: &[String], changed: &Chang
                 what: &what,
                 worktree: worktree.as_deref(),
                 rule,
+                started_ms,
             },
             &say,
         )?,
@@ -102,7 +103,11 @@ pub fn cmd_lake(system: &crate::system::System, args: &[String], changed: &Chang
                 checkout,
                 &dir,
                 &env,
-                (started_ms, &what),
+                (
+                    started_ms,
+                    &what,
+                    placed.as_ref().map(|placed| placed.name.as_str()),
+                ),
             )),
             &env,
         )?,
@@ -110,6 +115,8 @@ pub fn cmd_lake(system: &crate::system::System, args: &[String], changed: &Chang
     };
     // A host that refused the job leaves it to this Mac, which reserves its
     // place here in place of the host's.
+    // A placement on a host that refused the job ends as it drops.
+    let placed = placed.filter(|_| !remote);
     if job.is_none() && remote {
         drop(reservation);
         reservation = crate::cargo_run::reserve_here(
@@ -128,6 +135,7 @@ pub fn cmd_lake(system: &crate::system::System, args: &[String], changed: &Chang
             &reservation,
             &env,
             (started_ms, &what),
+            placed,
         )?,
     };
     drop(reservation);
@@ -152,17 +160,19 @@ pub fn stays_here(args: &[String], checkout: Option<&Checkout>) -> Option<String
 
 /// The words a host runs for `builds lake <args>` (`cargo_place::job_words`),
 /// joined to the host's token pool as the job <what> that started at
-/// <started_ms> (token_pool_job.rs `joined_there`).
+/// <started_ms> (token_pool_job.rs `joined_there`), which ends the job's
+/// placement <placed> there.
 pub fn host_command(
     args: &[String],
     checkout: &Checkout,
     dir: &Path,
     env: &dyn Fn(&str) -> Option<OsString>,
-    (started_ms, what): (i64, &str),
+    (started_ms, what, placed): (i64, &str, Option<&str>),
 ) -> Vec<String> {
     let joined = crate::token_pool_job::joined_there(
         started_ms,
         what,
+        placed,
         ["builds", "lake"]
             .map(String::from)
             .into_iter()
@@ -219,7 +229,8 @@ impl Lake {
 /// marked as the job of <reservation> (`reservations::ID_VARIABLE`) and
 /// taking their cores from the FIFO of the job that started this process, or
 /// else from one joined to this Mac's token pool as the job <what> that
-/// started at <started_ms>, and returns its exit status.
+/// started at <started_ms>, whose join ends the job's placement <placed>
+/// here, and returns its exit status.
 pub fn run_here(
     places: &Places,
     (checkout, dir): (Option<&Checkout>, &Path),
@@ -227,8 +238,12 @@ pub fn run_here(
     reservation: &crate::reservations::Reservation,
     env: &dyn Fn(&str) -> Option<OsString>,
     (started_ms, what): (i64, &str),
+    placed: Option<crate::token_place::Placed>,
 ) -> Result<i32> {
     let tokens = crate::token_pool_job::Tokens::of_env(&places.token_pool, env, started_ms, what)?;
+    if let Some(placed) = placed {
+        placed.joined(&crate::token_pool::socket(&places.token_pool))?;
+    }
     let mut lake = Lake::prepare(places, checkout, dir, env)?;
     let status = lake
         .command

@@ -2092,7 +2092,7 @@ fn run_remote_step(
         uses_gradle(step, kind),
     ));
     let held = reservation.niced(with_variables(
-        crate::token_pool_job::joined_there(job.0, job.1, held),
+        crate::token_pool_job::joined_there(job.0, job.1, None, held),
         &variables,
     ));
     let kept = group_run::Captured::default();

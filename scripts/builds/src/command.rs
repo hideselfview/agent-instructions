@@ -263,7 +263,10 @@ declare! {
         TokenPool(pool::TokenPool) {
             Serve => [["token-pool", "serve"]], ["builds token-pool serve"];
             Join => [["token-pool", "join"]], [
-                "builds token-pool join --started <ms> --what <text> -- <command> [<args>...]",
+                "builds token-pool join --started <ms> --what <text> [--placed <name>] -- <command> [<args>...]",
+            ];
+            Place => [["token-pool", "place"]], [
+                "builds token-pool place --started <ms> --name <name> --what <text>",
             ];
             Jobs => [["token-pool", "jobs"]], ["builds token-pool jobs"];
         }

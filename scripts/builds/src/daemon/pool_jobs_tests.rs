@@ -8,6 +8,7 @@ fn job(what: &str, started_ms: i64, tokens: u32, waiting: bool, waited_ms: u64) 
         tokens,
         waiting,
         waited_ms,
+        placing: false,
     }
 }
 
@@ -240,4 +241,84 @@ fn a_claimed_worktree_gives_its_jobs_project_and_a_shared_repo_gives_none() {
         names,
         vec![("builds", vec!["side-10"]), (OTHER, vec!["main"])]
     );
+}
+
+/// A placement of <what>, which waits when <waiting>, else holds its token.
+fn placing(what: &str, started_ms: i64, waiting: bool, waited_ms: u64) -> JobNow {
+    JobNow {
+        placing: true,
+        ..job(what, started_ms, u32::from(!waiting), waiting, waited_ms)
+    }
+}
+
+/// The rows of <page> as `host: agent / job / status`.
+fn statuses(page: &JobsPage) -> Vec<String> {
+    page.projects
+        .iter()
+        .flat_map(|p| p.jobs.iter())
+        .map(|row| {
+            let status = match (row.waiting, row.placing) {
+                (true, _) => "waits",
+                (false, true) => "starts",
+                (false, false) => "runs",
+            };
+            format!("{}: {} / {} / {status}", row.host, row.agent, row.job)
+        })
+        .collect()
+}
+
+/// A job that waits for a core on two hosts shows as one row that names
+/// both, and once one pool granted it a token, as that host's row.
+#[test]
+fn a_job_placed_on_two_hosts_shows_where_it_waits_then_where_it_starts() {
+    let (paths, projects) = maps();
+    let projects = Projects {
+        of_path: &HashMap::new(),
+        of_repo: &projects,
+    };
+    let waits = page(
+        &[
+            pool(
+                "local",
+                14,
+                vec![placing("bae's side-1, step ios-bridge", 1_000, true, 2_000)],
+            ),
+            pool(
+                "m1",
+                10,
+                vec![placing("bae's side-1, step ios-bridge", 1_000, true, 3_000)],
+            ),
+        ],
+        &[],
+        &paths,
+        &projects,
+    );
+    assert_eq!(
+        statuses(&waits),
+        ["local or m1: side-1 / ios-bridge step / waits"]
+    );
+    assert_eq!(waits.projects[0].jobs[0].waited_ms, 3_000);
+    let starts = page(
+        &[
+            pool(
+                "local",
+                14,
+                vec![placing("bae's side-1, step ios-bridge", 1_000, true, 2_000)],
+            ),
+            pool(
+                "m1",
+                10,
+                vec![placing(
+                    "bae's side-1, step ios-bridge",
+                    1_000,
+                    false,
+                    3_000,
+                )],
+            ),
+        ],
+        &[],
+        &paths,
+        &projects,
+    );
+    assert_eq!(statuses(&starts), ["m1: side-1 / ios-bridge step / starts"]);
 }

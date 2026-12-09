@@ -232,15 +232,24 @@ The spec uses these words:
 
 - Every cargo command runs through `builds cargo`. Tests, lints and checks run
   on the host where they finish first, which may be another Mac or a Linux host,
-  with the same output and exit status as on this Mac. A host whose memory
-  pressure is not normal comes after every host whose pressure is, since its
-  token pool hands out no token (below). Among the others, a run goes to the
-  host whose token pool has the most free tokens when the run starts, less the
-  tokens that hungry jobs there already wait for, so a host with waiting jobs
-  counts as fuller. On a tie it goes to the host that ran the checkout's last
-  run of the same subcommand, whose build folder is warm, then to this Mac. A
-  host whose pool does not answer comes after the hosts whose pools do. A run
-  that has started stays where it is. A command that needs this Mac stays here.
+  with the same output and exit status as on this Mac. Such a run waits for a
+  core token on every host that can take it at once (a placement in each host's
+  token pool, below), oldest job first across the hosts, and starts on the host
+  where it would finish first: the moment that host's pool grants it a token,
+  plus the time a cold build folder adds on a host other than the one that ran
+  the checkout's last run of the same subcommand. builds reads that time from
+  the runs it recorded: the average time of the last 500 runs of the subcommand
+  whose checkout's run before ran on another host, less that of those whose run
+  before ran on the same host. While a host that has not granted a token could
+  still finish the run sooner, were it to grant one then, the run waits for it,
+  holding the best token it has; once none could, it starts on the best. On a
+  tie it goes to the host whose pool had the most free tokens less those that
+  hungry jobs waited for, then the warm host, then this Mac. A host whose memory
+  pressure is not normal grants no token (below), and a host whose pool takes no
+  placement takes no part; when no pool takes one, the run goes to the warm
+  host, else this Mac. While builds is paused, a run waits in line for the first
+  of those hosts that takes it, and places nothing. A run that has started stays
+  where it is. A command that needs this Mac stays here.
 - A crate compiled through `builds cargo` writes the same bytes in every
   checkout: builds' compiler wrapper has rustc write the folder it compiles in
   as `.`, and a build script's output folder as `/OUT_DIR`. sccache strips that
@@ -541,11 +550,26 @@ The spec uses these words:
   ends, however it ends, the pool counts every token it handed the job as free
   again. A job on another host joins there through `builds token-pool join`,
   which runs the job's command with the pipe and exits with its status.
-  - The pool answers `jobs` over its socket with its tokens and each joined job,
-    the oldest first: the tokens its processes hold, whether it holds none and
-    wants one (it waits), and how long it waited (until now while it waits, else
-    until its first token). `builds token-pool jobs` prints that answer for this
-    host's pool, which the dashboard runs on the other hosts over ssh.
+  - A job that may start on several hosts places itself in each of their pools
+    before it joins any: `builds token-pool place` on another host, over ssh. A
+    placement stands in the pool's line at its job's start, as a job does. The
+    pool answers it at once with its free tokens and the jobs that wait for one,
+    and grants it one token in that answer when a token is free for it then,
+    else when its turn comes. The job starts on one host and ends its placements
+    on the others, which frees any token they were granted. Its placement there
+    keeps its token until the job has joined that pool, whose join ends the
+    placement (`builds token-pool join --placed`), so no younger job takes the
+    core the job starts on while it sets up. A placement whose pool starts again
+    before it was granted asks the new pool again; a granted one holds nothing
+    more.
+  - The pool answers `jobs` over its socket with its tokens and each joined job
+    and placement, the oldest first: the tokens its processes hold, whether it
+    holds none and wants one (it waits), how long it waited (until now while it
+    waits, else until its first token), and whether it is a placement.
+    `builds token-pool jobs` prints that answer for this host's pool, which the
+    dashboard runs on the other hosts over ssh. The dashboard's Jobs table shows
+    a job's placements as one row that waits on every host it names, and, once a
+    pool granted it a token, as that host's row, which starts.
   - The pool cannot see a process that waits for a token, and a job's processes
     give tokens back into the job's own pipe. So 50 times a second, and as soon
     as a process gives a token back into a pipe the pool left empty, the pool

@@ -1235,7 +1235,7 @@ impl crate::command::Command {
             | Agent(agent::Start)
             | Host(host::SetupHere)
             | Dashboard(dashboard::Serve | dashboard::Stage)
-            | TokenPool(pool::Serve | pool::Join | pool::Jobs)
+            | TokenPool(pool::Serve | pool::Join | pool::Jobs | pool::Place)
             | Shots(shots::Checker)
             | Web(web::Picture) => Stores::Storeless,
             // A hook run records its run once its checks end (hook_stats.rs).
