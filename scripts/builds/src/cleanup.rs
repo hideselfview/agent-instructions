@@ -295,7 +295,9 @@ pub fn require_room(tool: &Tool) -> Result<()> {
 }
 
 /// `builds cleanup`: the service's run. Reads what `builds prune` asked for,
-/// takes the cleanup lock, cleans (prune.rs `clean`) and records what it did.
+/// takes the cleanup lock, cleans (prune.rs `clean`) while it holds tokens
+/// of the host's pool for the cores it uses (work_tokens.rs), and records
+/// what it did.
 /// It takes the lock without waiting: another run on this host does what this
 /// one would, so this one exits.
 pub fn cmd_cleanup(tool: &Tool, args: &crate::args::Args) -> Result<()> {
@@ -322,12 +324,22 @@ pub fn cmd_cleanup(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     };
     let started = Instant::now();
     let free_before_kib = tool.free_kib()?;
+    let tokens = crate::work_tokens::Hold::start(
+        tool.places.token_pool.clone(),
+        crate::token_pool_job::now_ms(),
+        "builds cleanup".to_string(),
+        crate::work_tokens::this_process(tool.places.token_pool.clone()),
+    );
     let cleaned = crate::prune::clean(
         tool,
         Run::Real,
         (request.idle, request.warm),
         &request.words(),
-    )?;
+    );
+    for why in tokens.finish() {
+        note(why);
+    }
+    let cleaned = cleaned?;
     record_left_alone(&tool.places, &cleaned.left_alone)?;
     record(
         &tool.places,

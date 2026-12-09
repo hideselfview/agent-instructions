@@ -151,6 +151,29 @@ impl Drop for Joined {
     }
 }
 
+/// The processes that joined the pool whose folder is <pool> as jobs, read
+/// from the names of their FIFOs, `<pid>.<number>` (`Joined::join`). Fails
+/// when the folder does not read or holds a file of another name.
+pub fn joined_pids(pool: &Path) -> Result<std::collections::HashSet<i32>> {
+    let jobs = crate::token_pool::jobs_dir(pool);
+    let entries = std::fs::read_dir(&jobs).context(|| format!("listing {}", jobs.display()))?;
+    let mut pids = std::collections::HashSet::new();
+    for entry in entries {
+        let name = entry
+            .context(|| format!("listing {}", jobs.display()))?
+            .file_name();
+        let pid = name
+            .to_str()
+            .and_then(|name| name.split_once('.'))
+            .and_then(|(pid, _)| pid.parse().ok());
+        match pid {
+            Some(pid) => pids.insert(pid),
+            None => fail!("{} holds {name:?}, which is no job's FIFO", jobs.display()),
+        };
+    }
+    Ok(pids)
+}
+
 /// Makes a FIFO at <path>, which only this user reads and writes.
 fn make_fifo(path: &Path) -> Result<()> {
     use std::os::unix::ffi::OsStrExt;

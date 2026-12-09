@@ -18,6 +18,9 @@
 //!
 //! The figures the hold prints (`TokenTime`) give the token time the job's
 //! processes held while the step ran and the part of it the hold took.
+//!
+//! The cleanup, whose work takes no token either, holds its tokens with the
+//! same keeper (work_tokens.rs).
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -104,8 +107,8 @@ struct Waiting {
     thread: std::thread::JoinHandle<()>,
 }
 
-/// What holds the tokens of a step's work outside the tokens, from the
-/// first look of its meter to `finish`.
+/// What holds the tokens of a job's work outside the tokens, such as a
+/// step's or the cleanup's, from its first look to `finish`.
 pub struct Keeper {
     fifo: PathBuf,
     socket: PathBuf,
@@ -143,8 +146,8 @@ impl Keeper {
         })
     }
 
-    /// Takes in the look at <now>, when the step's processes had used
-    /// <cpu_ms> in all, and holds the tokens that the work outside the
+    /// Takes in the look at <now>, when the job's work had used <cpu_ms> in
+    /// all, and holds the tokens that the work outside the
     /// tokens used over the last `WINDOW`.
     pub fn look(&mut self, now: Instant, cpu_ms: u64) {
         let answered = match crate::token_pool_serve::held(&self.socket, &self.fifo) {
@@ -239,7 +242,7 @@ impl Keeper {
         let stop = Arc::new(Stop::new().map_err(|error| error.text())?);
         let (fifo, own, stopped) = (self.fifo.clone(), Arc::clone(&self.own), Arc::clone(&stop));
         let thread = std::thread::Builder::new()
-            .name("step token".to_string())
+            .name("held token".to_string())
             .spawn(
                 move || match crate::token_request::take_unless_stopped(&fifo, &stopped) {
                     Ok(Taken::Held(token)) => own
@@ -267,8 +270,8 @@ impl Keeper {
     }
 
     /// Gives back every token at <now>, stops every request, and returns
-    /// the token time of the step's job, with why the figures may miss some
-    /// of it.
+    /// the token time of the job, with why the figures may miss some of
+    /// it.
     pub fn finish(mut self, now: Instant) -> (TokenTime, Vec<String>) {
         for waiting in &self.waiting {
             waiting.stop.stop();
@@ -277,16 +280,18 @@ impl Keeper {
             // A request's thread ends once its stop or its grant came; a
             // thread that panicked held nothing.
             if waiting.thread.join().is_err() {
-                crate::output::note("a request for a step's token panicked");
+                crate::output::note("a request for a held token panicked");
             }
         }
         let mut own = self.own.lock().expect("no panic holding it");
         let taken_ms = own.ms(now).round() as u64;
         own.held.clear();
         let mut why = Vec::new();
-        why.extend(self.unanswered.take().map(|why| {
-            format!("the pool did not say what the step's job held at every look: {why}")
-        }));
+        why.extend(
+            self.unanswered
+                .take()
+                .map(|why| format!("the pool did not say what the job held at every look: {why}")),
+        );
         why.extend(
             own.failed
                 .take()

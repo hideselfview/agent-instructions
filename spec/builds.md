@@ -509,6 +509,17 @@ The spec uses these words:
     The hold's tokens come after the cores were used, one look later, and they
     keep the next younger job's work from starting while the step's work runs
     outside its tokens.
+  - The cleanup (below) walks folders on threads of its own process and deletes
+    them with `rm`, and none of these takes a token. While it runs, it joins its
+    host's pool as the job `builds cleanup`, which started when the cleanup did,
+    and holds tokens as a step's hold does. Once a second it reads the CPU time
+    of its own threads and of each process below it, apart from each process
+    that joined the pool as a job of its own and the processes below that, which
+    hold that job's tokens; a process that ended counts what the last look read
+    of it. Over the last 5 seconds it holds a token for each core that time kept
+    busy. It starts its work at once and never waits for the pool or a token,
+    and it gives its tokens back and leaves the pool when its work ends. A
+    cleanup on a host where no pool answers holds no tokens and says so.
   - Each C and C++ compile that a build script starts takes a token from the
     pool as a request of the job, as a crate's compile does. builds gives cargo
     `CC_<target>` and `CXX_<target>` for this host's target and each target that

@@ -278,6 +278,7 @@ mod warm;
 mod web_picture;
 mod whole_file;
 mod window_lock;
+mod work_tokens;
 mod worktree;
 mod worktree_movement;
 mod worktree_removal;

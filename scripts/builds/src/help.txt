@@ -1686,6 +1686,13 @@ in a worktree's folders after each `builds cargo` run and before an app build
 (BUILD FOLDERS), and a capped store's writer deletes the store's least
 recently used units (below).
 
+The cleanup walks folders on its own threads and deletes them with `rm`, and
+none of these takes a core token, so while it runs it joins the host's token
+pool as the job `builds cleanup` and, as a step's hold does (APP BUILDS),
+holds a token for each core its threads and processes kept busy over the last
+5 seconds. It starts at once, never waits for a token, and gives its tokens
+back when it ends.
+
 Each build folder has a cap (the smaller of its `.build-dirs` cap and 20 GiB):
 the cleanup deletes a folder over its cap whole while no build runs in it, and
 the next build fills it again, mostly with clones of the compiles that
