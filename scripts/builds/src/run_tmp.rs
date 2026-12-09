@@ -293,7 +293,7 @@ impl crate::command::Command {
             )
             | Units(units::GitCheckouts | units::Room)
             | Dashboard(dashboard::Stage | dashboard::Serve)
-            | TokenPool(pool::Serve | pool::Join | pool::Jobs | pool::Place)
+            | TokenPool(pool::Serve | pool::Join | pool::Jobs | pool::Place | pool::Size)
             | Checks(
                 checks::Run
                 | checks::Whole

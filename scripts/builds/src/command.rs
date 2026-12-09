@@ -269,6 +269,7 @@ declare! {
                 "builds token-pool place --started <ms> --name <name> --what <text>",
             ];
             Jobs => [["token-pool", "jobs"]], ["builds token-pool jobs"];
+            Size => [["token-pool", "size"]], ["builds token-pool size [<count>|cores]"];
         }
         Remote(remote::Remote) {
             Run => [["remote", "run"]], [

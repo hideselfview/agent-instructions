@@ -175,6 +175,55 @@ pub fn install(places: &crate::places::Places, system: &System) -> Result<()> {
     }
 }
 
+/// `builds token-pool size [<count>|cores]`: with no argument, says how many
+/// tokens this host's pool hands out and what sets it. With a count from 1 to
+/// the host's cores, writes it to the pool's size file; with `cores`, removes
+/// the file, so the pool has one token per core. Either way the pool then
+/// starts again with that size, and the jobs it had join the new pool with
+/// the tokens they held (token_pool_job.rs).
+pub fn cmd_size(places: &crate::places::Places, system: &System, args: &[String]) -> Result<()> {
+    let dir = &places.token_pool;
+    let cores = crate::procs::cores() as u32;
+    let path = crate::token_pool::size_file(dir);
+    match args {
+        [] => {
+            let size = crate::token_pool::size(dir, cores)?;
+            let set_by = if path.exists() {
+                format!("set in {}", path.display())
+            } else {
+                "one per core".to_string()
+            };
+            let running = match crate::token_pool_serve::hello(&crate::token_pool::socket(dir))? {
+                Some(hello) => format!("the running pool has {}", hello.tokens),
+                None => "no pool runs".to_string(),
+            };
+            crate::output::answer_line(format!(
+                "this host's pool hands out {size} of {cores} cores' tokens ({set_by}); {running}"
+            ));
+            return Ok(());
+        }
+        [word] if word == "cores" => match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => fail!("removing {}: {error}", path.display()),
+        },
+        [count] => match count.parse::<u32>() {
+            Ok(count) if (1..=cores).contains(&count) => {
+                std::fs::create_dir_all(dir).context(|| format!("creating {}", dir.display()))?;
+                std::fs::write(&path, format!("{count}\n"))
+                    .context(|| format!("writing {}", path.display()))?;
+            }
+            _ => fail!("give a token count from 1 to {cores}, or `cores`, not {count:?}"),
+        },
+        _ => fail!("usage: builds token-pool size [<count>|cores]"),
+    }
+    let manager = manager(Os::here());
+    if manager.read_job(system, places.uid)?.is_some() {
+        manager.stop(system, places.uid)?;
+    }
+    install(places, system)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

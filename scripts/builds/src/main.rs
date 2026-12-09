@@ -697,6 +697,9 @@ fn run(
         }
         TokenPool(pool::Join) => token_pool_job::cmd_join(&Places::from_env()?, args),
         TokenPool(pool::Jobs) => token_pool_serve::cmd_jobs(&Places::from_env()?),
+        TokenPool(pool::Size) => {
+            token_pool_service::cmd_size(&Places::from_env()?, system, args.positional())
+        }
         TokenPool(pool::Place) => token_place::cmd_place(&Places::from_env()?, args),
         Checks(checks::Run) => checks_run::cmd_run(
             crate::checks::Machine {

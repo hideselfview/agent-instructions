@@ -173,6 +173,32 @@ pub fn socket(dir: &Path) -> PathBuf {
     dir.join("pool.sock")
 }
 
+/// The file in the pool folder <dir> that sets how many tokens the pool of
+/// this host hands out (`builds token-pool size`). Without it the pool has
+/// one token per core.
+pub fn size_file(dir: &Path) -> PathBuf {
+    dir.join("size")
+}
+
+/// The tokens the pool whose folder is <dir> hands out on a host of <cores>:
+/// the count in `size_file`, from 1 to <cores>, else <cores>. A file that
+/// holds anything else is an error.
+pub fn size(dir: &Path, cores: u32) -> crate::fail::Result<u32> {
+    let path = size_file(dir);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => match text.trim().parse::<u32>() {
+            Ok(count) if (1..=cores).contains(&count) => Ok(count),
+            _ => crate::fail!(
+                "{} holds {:?}, not a token count from 1 to {cores}",
+                path.display(),
+                text.trim()
+            ),
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(cores),
+        Err(error) => crate::fail!("reading {}: {error}", path.display()),
+    }
+}
+
 /// The folder of the jobs' FIFOs of the pool whose folder is <dir>, each
 /// named `<pid>.<n>` by the process that made it.
 pub fn jobs_dir(dir: &Path) -> PathBuf {

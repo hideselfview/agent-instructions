@@ -403,13 +403,14 @@ enum Welcomed {
 /// beside it as `<log>.old`.
 const LOG_CAP: u64 = 16 << 20;
 
-/// `builds token-pool serve`: runs the pool of this host, with one token per
-/// core, until it is stopped, writing its log lines to <log>.
+/// `builds token-pool serve`: runs the pool of this host, with the tokens
+/// its size file sets (token_pool.rs `size`), one per core without one,
+/// until it is stopped, writing its log lines to <log>.
 pub fn serve(places: &crate::places::Places, log: &Path) -> Result<()> {
     crate::output::keep_every_line();
     places.require_volume()?;
     let mut log = Log::open(log)?;
-    let total = crate::procs::cores() as u32;
+    let total = crate::token_pool::size(&places.token_pool, crate::procs::cores() as u32)?;
     let jobs = crate::token_pool::jobs_dir(&places.token_pool);
     std::fs::create_dir_all(&jobs).context(|| format!("creating {}", jobs.display()))?;
     remove_ended_fifos(&jobs)?;

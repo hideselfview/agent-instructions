@@ -559,13 +559,16 @@ The spec uses these words:
     task at a time, so two such tasks that each hold part of their tokens never
     wait on each other.
 - Each build host runs one token pool, which hands the host's cores out to jobs
-  as tokens, one token for each core. `builds install` starts it on this Mac and
-  `builds host setup` on each other host, as a launchd job (a systemd unit on
-  Linux) that starts the pool at login and again whenever it exits; an install
-  starts the pool again only when the pool's code changed, and the jobs that
-  were joined join the new pool at their old places in line. A job joins the
-  pool of the host its commands run on with a named pipe of its own in the
-  pool's folder (`.token-pool/jobs` on the build volume), over the pool's
+  as tokens, one token for each core unless `builds token-pool size <count>` set
+  fewer on that host (`cores` goes back to one for each core), which starts the
+  pool again with that count; jobs that hold more than the new count keep their
+  tokens and get no more until they hold fewer. `builds install` starts it on
+  this Mac and `builds host setup` on each other host, as a launchd job (a
+  systemd unit on Linux) that starts the pool at login and again whenever it
+  exits; an install starts the pool again only when the pool's code changed, and
+  the jobs that were joined join the new pool at their old places in line. A job
+  joins the pool of the host its commands run on with a named pipe of its own in
+  the pool's folder (`.token-pool/jobs` on the build volume), over the pool's
   socket, and stays joined while its builds process runs: when that process
   ends, however it ends, the pool counts every token it handed the job as free
   again. A job on another host joins there through `builds token-pool join`,
