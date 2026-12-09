@@ -83,9 +83,6 @@ pub const CAP_KIB: u64 = 16 * 1024 * 1024;
 /// The file of a record that holds what it is, and whose time is its use.
 const RECORD: &str = "compile.json";
 
-/// Goes into every key, so that a record of another shape answers nothing.
-const VERSION: &str = "compile-hits 1";
-
 /// The variables a record holds with the folder left in: a crate that reads
 /// them compiles in its checkout's path.
 const VERBATIM: [&str; 2] = ["CARGO_MANIFEST_DIR", "CARGO_MANIFEST_PATH"];
@@ -204,7 +201,6 @@ impl Compile {
             hash.update((bytes.len() as u64).to_le_bytes());
             hash.update(bytes);
         };
-        part("version", VERSION.as_bytes());
         part("lock", lock_key.text.as_bytes());
         part("compiler", identity.as_bytes());
         if let Some(added) = added {
