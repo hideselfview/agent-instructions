@@ -247,13 +247,13 @@ The spec uses these words:
 - A crate compiled through `builds cargo` writes the same bytes in every
   checkout: builds' compiler wrapper has rustc write the folder it compiles in
   as `.`, and a build script's output folder as `/OUT_DIR`. sccache strips that
-  folder, and the cargo home that holds the registry sources, before it hashes a
-  compile, so a crate one checkout compiled is a cache hit in every other
-  checkout on the host, and in the shared compile cache on the other Mac, whose
-  home folder has another name. A crate that compiles in its own folder's path
-  as text (`env!("CARGO_MANIFEST_DIR")`) is the exception: it holds its
-  checkout's path, so sccache hashes that path and the crate comes only from its
-  own checkout's compiles.
+  folder, the cargo home and the home folder, before it hashes a compile, so a
+  crate one checkout compiled is a cache hit in every other checkout on the
+  host, and in the shared compile cache on the other Mac, whose home folder has
+  another name. A crate that compiles in its own folder's path as text
+  (`env!("CARGO_MANIFEST_DIR")`) is the exception: it holds its checkout's path,
+  so sccache hashes that path and the crate comes only from its own checkout's
+  compiles.
 - Two checkouts that compile one crate at once compile it once. Before the
   compiler wrapper runs sccache, it takes an exclusive file lock named for the
   compile's key (`caches/compile-locks` on the build volume): the SHA-256 of the
