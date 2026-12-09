@@ -1328,15 +1328,6 @@ impl Job<'_> {
         ))
     }
 
-    /// Removes the job's ref and claim without running its command, for a
-    /// job that ends before its command starts; a failure of the removal is
-    /// said, beside the caller's own failure.
-    pub fn end_unrun(self) {
-        if let Err(error) = self.release() {
-            note(error.text());
-        }
-    }
-
     /// Removes the job's ref and claim on its host.
     fn release(&self) -> Result<String> {
         Transport {
@@ -1527,13 +1518,12 @@ pub fn pick_host_for(
 /// Sends the commit to the host <picked> reserved, runs <request>'s command
 /// there and cleans up, and returns the command's exit status, inside the
 /// reservation as a `builds cargo` run's command runs in its own
-/// (cargo_place.rs `host_command`): the send waits while a person's job has
-/// the cores, and so does the command, which starts once the send and the
+/// (cargo_place.rs `host_command`): the command starts once the send and the
 /// claim are done; it runs under `nice` unless it is the person's
 /// (reservations.rs `Reservation::niced`), and carries the reservation's
 /// variables (`Reservation::variables`), by which the host counts its
 /// processes, and the Gradle daemons they start, as builds' own
-/// (host_room.rs), and a person's job stops them (job_signal.rs).
+/// (host_room.rs).
 pub fn run_picked(
     places: &Places,
     ssh: &Ssh,
@@ -1542,8 +1532,6 @@ pub fn run_picked(
     request: Request,
 ) -> Result<i32> {
     let reservation = &picked.reservation;
-    let suspended = reservation.suspended();
-    suspended.wait_until_running()?;
     let command = reservation.niced(crate::app_build::with_variables(
         request.command,
         &reservation.variables(),
@@ -1552,15 +1540,7 @@ pub fn run_picked(
     stop_on_signals();
     let request = Request { command, ..request };
     match start_job(places, ssh, &picked.host, source, &request)? {
-        // A person's job that took the cores during the send stops no
-        // process of this one, which had none yet.
-        Start::Started(job) => match suspended.wait_until_running() {
-            Ok(()) => job.run(),
-            Err(error) => {
-                job.end_unrun();
-                Err(error)
-            }
-        },
+        Start::Started(job) => job.run(),
         // A host that refuses the job fails it, saying what the host said.
         Start::Refused(said) => fail!("{said}"),
     }

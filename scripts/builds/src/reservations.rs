@@ -27,7 +27,7 @@
 //! (`HostNow::pressure_normal`). A host where no job holds cores takes a job
 //! whatever its memory, while its pressure is normal: a job that waited
 //! there would wait while the host runs nothing. Each job's commands carry its
-//! reservation's id, by which the host finds its processes (job_signal.rs).
+//! reservation's id (`ID_VARIABLE`), by which the host finds its processes.
 //!
 //! The line's rule is one function, `decide`: it weighs what a job asks for
 //! (`Request`) against the ledger and what each of its hosts has now
@@ -77,27 +77,10 @@
 //! only a replay tries (`Rule::line_keeps_hosts`) keeps a later job off every
 //! host that a job ahead of it waits for, unless that job waits there only
 //! for a thing the later job does not use and keeps its cores and memory
-//! there with the later job running. A running job keeps what it got, unless
-//! a person's job (`Ask::person`) needs its cores.
-//!
-//! A person's job starts at once, with the cores its booking says, even when
-//! no host has them free, whatever the memory, and while builds is paused. It
-//! takes the free cores
-//! of the host that needs the fewest other jobs stopped, and for the rest it
-//! marks as suspended the fewest running jobs of other priorities whose cores
-//! cover them, the lowest priority and newest first (`Suspension`). Each marked
-//! job's own process says in its record that it starts no command from then on
-//! (`Suspended::wait_until_running`), and the person's job then stops the
-//! processes of each marked job once, on the job's host, the tree's root first
-//! (job_signal.rs), and starts once every one has stopped. A person's job
-//! waits for a thing another job holds, as any job does.
-//! A suspended job's cores stay counted as its own, and the person's job
-//! counts only the cores it took from the free ones (`Ledger::reserved_on`), so
-//! the reservations of a host never pass its cores. The job resumes when the
-//! reservation that suspended it ends or its process exits, since a mark counts
-//! only while that reservation is in the ledger (`read_locked`); the time a
-//! job spent suspended does not count against its step's limit
-//! (`Suspended::quiet_since`).
+//! there with the later job running. A running job keeps what it got: no job
+//! pauses or takes the cores of another. A person's job (`--person`, and the
+//! builds of a main checkout) goes first in line (`Priority::Person`) and
+//! waits for room as any job does, and runs while builds is paused.
 //! A waiting job sleeps in a kqueue that watches the folder and the processes
 //! that hold reservations (lock_wake.rs `Change`), and reads the ledger again
 //! when an entry is added or removed or a holder exits. A thing whose lock a
@@ -109,15 +92,12 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::fail;
 use crate::fail::{Context, Result};
 use crate::host_lock::Access;
 use crate::host_room::Measured;
-use crate::job_signal::{Action, Stopper};
 use crate::output::note;
 use crate::places::Places;
 
@@ -240,6 +220,11 @@ fn lower_priority() {
 /// the number of test threads.
 pub const VARIABLE: &str = "BUILDS_CORES";
 
+/// The variable that names a job's reservation to the job's commands, which
+/// pass it on to each process they start: the processes whose environment
+/// carries a reservation's id are that job's.
+pub const ID_VARIABLE: &str = "BUILDS_RESERVATION";
+
 /// How often a waiting job says that it still waits. A step's time limit
 /// counts from its last output, so a job in line is not a stuck one.
 const SAY_EVERY_SECONDS: i64 = 60;
@@ -261,18 +246,6 @@ pub enum Job {
 }
 
 impl Job {
-    /// The cores a job of this kind that books <booked> cores asks for: its
-    /// booking, or for a job of the person's (<person>) in the simulator
-    /// one, since the device and the app under test run outside the step's
-    /// processes, so no other job can suspend them for the cores.
-    pub fn asked_cores(self, person: bool, booked: u32) -> u32 {
-        if self == Job::Simulator && person {
-            1
-        } else {
-            booked
-        }
-    }
-
     /// Whether the tools of a job of this kind take a core count: cargo's
     /// `-j`, xcodebuild's `-jobs` and Gradle's `--max-workers`, so that the
     /// job runs on fewer cores more slowly. A step in the simulator runs as
@@ -320,9 +293,8 @@ impl Job {
 }
 
 /// Which jobs take cores that free up first, the way Kubernetes priority
-/// classes order pending pods, and which running jobs a person's job
-/// suspends first: the priority decides which waiting job takes the cores that
-/// free up, and a person's job never suspends a job of the person's priority.
+/// classes order pending pods: the priority decides which waiting job takes
+/// the cores that free up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Priority {
     /// The person's own builds: those with no owner, run from a main checkout,
@@ -398,7 +370,7 @@ pub fn priority_in(places: &Places, worktree: &str) -> Result<Priority> {
 }
 
 /// Where a job stands in line, and whether it is a person's (`--person`),
-/// which takes the cores of other jobs it needs.
+/// which runs while builds is paused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Standing {
     pub priority: Priority,
@@ -491,9 +463,9 @@ pub struct Need {
 
 impl Need {
     /// What a job of <job> that books <booked> cores and <memory> and uses
-    /// <things> asks a host for, as a waiting job (`Job::asked_cores`).
+    /// <things> asks a host for, as a waiting job.
     pub fn of(job: Job, booked: u32, memory: u64, things: Things) -> Need {
-        Need::of_cores(job, job.asked_cores(false, booked), memory, things)
+        Need::of_cores(job, booked, memory, things)
     }
 
     /// What a job of <job> that asks for <cores> asks a host for.
@@ -878,9 +850,8 @@ pub type ShowsWindowsAlone<'a> = &'a (dyn Fn(&str, bool) -> Result<bool> + Sync)
 #[derive(Clone, Copy)]
 pub struct Request<'a> {
     pub job: Job,
-    /// Where the job stands in line, and whether it takes other jobs' cores
-    /// (`--person`): such a job runs while builds is paused and suspends the
-    /// fewest jobs that free the cores of its booking.
+    /// Where the job stands in line, and whether it is the person's
+    /// (`--person`): such a job runs while builds is paused.
     pub standing: Standing,
     /// The cores the job books.
     pub booking: &'a Booking,
@@ -929,9 +900,6 @@ pub struct Ask<'a> {
     /// The live rule the job read when its ask started, which it keeps while
     /// it waits.
     pub rule: Rule,
-    /// What stops and continues the processes of a job on the host of each
-    /// name in <hosts>.
-    pub stopper: &'a (dyn Fn(&str) -> Arc<dyn Stopper> + Sync),
     /// What shuts down an idle simulator device of a host of <hosts> that
     /// the job has shut down to make room for itself
     /// (`HostNow::devices_to_shut_down`), writing that to the host's
@@ -953,10 +921,9 @@ pub struct ShutDown {
 }
 
 impl Request<'_> {
-    /// The cores the job asks for (`Job::asked_cores`).
+    /// The cores the job asks for.
     fn cores(&self) -> u32 {
-        self.job
-            .asked_cores(self.standing.person, self.booking.cores)
+        self.booking.cores
     }
 
     /// What the job asks a host for.
@@ -1021,17 +988,9 @@ pub struct Reservation {
     waits: Vec<Waited>,
     /// The locks of its things.
     holds: Holds,
-    /// When the job's commands stood still while a person's job had its
-    /// cores.
-    suspended: Arc<Suspended>,
     /// Whether the job runs `NICE` below its starter (`lower_priority`): every job but the
     /// person's.
     lowered: bool,
-    /// Set when the job ends, which tells `watch` to end.
-    ending: Arc<AtomicBool>,
-    /// The thread that stops and continues the job's commands as the ledger
-    /// says (`watch`); None for a reservation a test wrote.
-    watcher: Option<std::thread::JoinHandle<()>>,
 }
 
 /// When a job asked for its reservation and got it, in milliseconds since
@@ -1282,7 +1241,6 @@ pub fn reserve_here_as(
             shows_windows_alone: None,
             memory_of: &|_| HostMemory::of(places, ssh, &local),
             rule,
-            stopper: &|_| crate::job_signal::Over::on(places, ssh, &local),
             shut_down: &|shut| crate::simulator_lock::shut_down_idle(places, ssh, &local, shut),
         },
         say,
@@ -1295,7 +1253,7 @@ pub fn reserve_here_as(
 
 impl Reservation {
     /// The id that marks the job's processes in their environment
-    /// (job_signal.rs).
+    /// (`ID_VARIABLE`).
     pub fn id(&self) -> String {
         id_of(&self.path)
     }
@@ -1306,19 +1264,12 @@ impl Reservation {
     }
 
     /// The variables that give the job's commands the cores its tools run
-    /// with (`VARIABLE`) and mark its processes as the job's (job_signal.rs
-    /// `VARIABLE`).
+    /// with (`VARIABLE`) and mark its processes as the job's (`ID_VARIABLE`).
     pub fn variables(&self) -> [(&'static str, String); 2] {
         [
             (VARIABLE, self.grant.tools.to_string()),
-            (crate::job_signal::VARIABLE, self.id()),
+            (ID_VARIABLE, self.id()),
         ]
-    }
-
-    /// What says when the job's commands stand still, for the time limits that
-    /// count only while they run.
-    pub fn suspended(&self) -> Arc<Suspended> {
-        self.suspended.clone()
     }
 
     /// The name of the simulator device the job leased, when it asked for
@@ -1367,7 +1318,7 @@ impl Reservation {
         ));
         std::fs::write(
             &path,
-            format!("{host}\t{cores}\t0\trun\t\t\t\ta test\t\ta test\tnormal\t\t0\t\t\t\n"),
+            format!("{host}\t{cores}\t0\trun\t\t\t\ta test\t\ta test\tnormal\t\t0\t\t\n"),
         )
         .unwrap();
         Reservation::for_test(path, host, cores)
@@ -1409,9 +1360,6 @@ impl Reservation {
             waits: Vec::new(),
             holds: Holds::default(),
             lowered: false,
-            suspended: Arc::new(Suspended::default()),
-            ending: Arc::new(AtomicBool::new(false)),
-            watcher: None,
         }
     }
 }
@@ -1419,10 +1367,9 @@ impl Reservation {
 impl Drop for Reservation {
     /// A file that stays counts the cores until its process ends, which makes
     /// the jobs behind it wait, so a failure to remove it says so. The removal
-    /// takes the ledger's lock, so that no job marks this one as suspended
-    /// between its look at the record and its write.
+    /// takes the ledger's lock, so that no job reads the ledger between its
+    /// look at the record and its removal.
     fn drop(&mut self) {
-        self.ending.store(true, Ordering::SeqCst);
         // The things go first, so a job that the removal wakes finds them free.
         self.holds = Holds::default();
         let removed = lock_dir(&dir_of_record(&self.path)).and_then(|_lock| {
@@ -1441,15 +1388,6 @@ impl Drop for Reservation {
                 error.text()
             ));
         }
-        // The removal changed the ledger's folder, which wakes the watcher.
-        if let Some(watcher) = self.watcher.take()
-            && watcher.join().is_err()
-        {
-            note(format!(
-                "builds' watcher of the reservation {} panicked: its commands may stay stopped",
-                self.path.display()
-            ));
-        }
     }
 }
 
@@ -1463,88 +1401,6 @@ fn dir_of_record(path: &Path) -> PathBuf {
     path.parent()
         .expect("each record is in the ledger's folder")
         .to_path_buf()
-}
-
-/// When a job's commands stood still: from a stop to the next continue. The
-/// job's own process shares it with `watch`.
-#[derive(Debug, Default)]
-pub struct Suspended {
-    state: Mutex<Stillness>,
-}
-
-#[derive(Debug, Default)]
-struct Stillness {
-    /// When the commands stopped, while they stand still.
-    since: Option<Instant>,
-    /// Each time they stood still and then went on.
-    spans: Vec<(Instant, Instant)>,
-    /// What wakes each command that waits for the job to go on.
-    waiters: Vec<libc::c_int>,
-}
-
-impl Suspended {
-    pub(crate) fn stop(&self) {
-        let mut state = self.state.lock().expect("no thread panicked holding it");
-        state.since.get_or_insert_with(Instant::now);
-    }
-
-    /// Returns once the job's commands may start, which a job's own process
-    /// waits for before it starts one: a command that starts while the job
-    /// stands still would run on the cores a person's job took. Fails when a
-    /// stop signal comes meanwhile. The wait sleeps in a kqueue that counts
-    /// the stop signals, which `go_on` wakes through a descriptor.
-    pub fn wait_until_running(&self) -> Result<()> {
-        loop {
-            let wake;
-            {
-                let mut state = self.state.lock().expect("no thread panicked holding it");
-                if state.since.is_none() {
-                    return Ok(());
-                }
-                wake = crate::lock_wake::Wake::new(libc::SIGUSR2)?;
-                state.waiters.push(wake.notifier()?);
-            }
-            wake.wait()?;
-            crate::lock::refuse_when_stopped("waited while a person's job has this job's cores")?;
-        }
-    }
-
-    fn go_on(&self) {
-        let mut state = self.state.lock().expect("no thread panicked holding it");
-        if let Some(since) = state.since.take() {
-            state.spans.push((since, Instant::now()));
-        }
-        for waiter in state.waiters.drain(..) {
-            // SAFETY: <waiter> is a descriptor this job made for its waiter,
-            // which reads the byte from the other end.
-            let sent = unsafe { libc::write(waiter, [0u8].as_ptr().cast(), 1) };
-            let error = std::io::Error::last_os_error();
-            // SAFETY: <waiter> is this job's own descriptor.
-            unsafe { libc::close(waiter) };
-            // A waiter whose end is closed has stopped waiting; any other
-            // failure leaves it asleep.
-            if sent != 1 && error.raw_os_error() != Some(libc::EPIPE) {
-                note(format!(
-                    "builds could not wake a command that waits for its job to go on: {error}"
-                ));
-            }
-        }
-    }
-
-    /// How long the job's commands have run since <at>: the time since then
-    /// less the time they stood still.
-    pub fn quiet_since(&self, at: Instant) -> Duration {
-        let state = self.state.lock().expect("no thread panicked holding it");
-        let now = Instant::now();
-        let still: Duration = state
-            .spans
-            .iter()
-            .copied()
-            .chain(state.since.map(|since| (since, now)))
-            .map(|(from, to)| to.saturating_duration_since(from.max(at)))
-            .sum();
-        now.saturating_duration_since(at).saturating_sub(still)
-    }
 }
 
 /// A job's record while it waits; dropping it deletes the file.
@@ -1602,46 +1458,6 @@ impl Drop for Waiting {
                 "builds could not remove {}, which keeps other jobs waiting behind this one until this process ends: {error}",
                 self.path.display()
             ));
-        }
-    }
-}
-
-/// Why a job's commands stand still: the person's job whose reservation has
-/// the id `by` took its cores.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Suspension {
-    /// The person's job marked the job; its commands run until its own process
-    /// stops them.
-    Asked { by: String },
-    /// The job's own process starts no command now.
-    Stopped { by: String },
-}
-
-impl Suspension {
-    pub fn by(&self) -> &str {
-        match self {
-            Suspension::Asked { by } | Suspension::Stopped { by } => by,
-        }
-    }
-
-    fn text(suspension: &Option<Suspension>) -> String {
-        match suspension {
-            None => String::new(),
-            Some(Suspension::Asked { by }) => format!("asked:{by}"),
-            Some(Suspension::Stopped { by }) => format!("stopped:{by}"),
-        }
-    }
-
-    fn parse(text: &str) -> Option<Option<Suspension>> {
-        if text.is_empty() {
-            return Some(None);
-        }
-        let (word, by) = text.split_once(':')?;
-        let by = by.to_string();
-        match word {
-            "asked" => Some(Some(Suspension::Asked { by })),
-            "stopped" => Some(Some(Suspension::Stopped { by })),
-            _ => None,
         }
     }
 }
@@ -1788,9 +1604,6 @@ pub struct Held {
     /// (`Lent::take_back`), by host and reason, which the job records with
     /// its waits before its grant (`Given::of`).
     pub back: Vec<Waited>,
-    /// Why its commands stand still; None while they run, and when the job
-    /// that marked it is gone (`read_locked`).
-    pub suspension: Option<Suspension>,
 }
 
 impl Held {
@@ -1800,12 +1613,11 @@ impl Held {
         if self.lent.is_empty() { self.cores } else { 0 }
     }
 
-    /// The text of its record in the ledger, whose last field is the
-    /// suspension (`suspension_in`).
+    /// The text of its record in the ledger.
     pub(crate) fn record(&self) -> String {
         let (uses, memory) = self.uses.fields();
         format!(
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
             self.host,
             self.cores,
             memory,
@@ -1828,8 +1640,7 @@ impl Held {
                 .iter()
                 .map(|waited| format!("{}:{}:{}", waited.host, waited.reason.word(), waited.ms))
                 .collect::<Vec<_>>()
-                .join(","),
-            Suspension::text(&self.suspension)
+                .join(",")
         )
     }
 }
@@ -1939,32 +1750,13 @@ impl Ledger {
             .collect()
     }
 
-    /// The cores reserved on each host that has a reservation. A
-    /// suspended job keeps its cores, and the person's job that suspended it
-    /// counts only the cores of its own that the suspended jobs' cores leave
-    /// uncovered, so the cores of a host never count past its own.
+    /// The cores reserved on each host that has a reservation.
     pub fn reserved_on(&self) -> HashMap<String, u32> {
         let mut reserved: HashMap<String, u32> = HashMap::new();
         for held in &self.reserved {
-            let taken = self.covered_for(&held.id);
-            *reserved.entry(held.host.clone()).or_default() +=
-                held.reserves() - held.reserves().min(taken);
+            *reserved.entry(held.host.clone()).or_default() += held.reserves();
         }
         reserved
-    }
-
-    /// The cores that the jobs the person's job of the reservation <id>
-    /// suspended hold for it: they count them as their own.
-    pub fn covered_for(&self, id: &str) -> u32 {
-        self.reserved
-            .iter()
-            .filter(|held| {
-                held.suspension
-                    .as_ref()
-                    .is_some_and(|suspension| suspension.by() == id)
-            })
-            .map(Held::reserves)
-            .sum()
     }
 }
 
@@ -2033,7 +1825,7 @@ pub fn live_runs<T>(
 }
 
 /// The id of the reservation whose record is <path>, which marks its job's
-/// processes (job_signal.rs): the record's name after `reserved.`.
+/// processes (`ID_VARIABLE`): the record's name after `reserved.`.
 fn id_of(path: &Path) -> String {
     crate::checkout::file_name(path)
         .strip_prefix("reserved.")
@@ -2125,8 +1917,8 @@ impl Lent {
     /// another process of the job took them back or the job has ended, and
     /// else in line on the job's host, as `reserve` admits a job, for all the
     /// cores its tools run with. It stands where the job stood when its
-    /// reservation started, waits through a pause, since the job runs
-    /// already, and takes the cores of other jobs when it is the person's.
+    /// reservation started, and waits through a pause, since the job runs
+    /// already.
     /// <ssh> reaches the job's host, and <say> says that it waits.
     pub fn take_back(
         self,
@@ -2145,21 +1937,18 @@ impl Lent {
             say,
             capacity,
             &|_| HostMemory::of(places, ssh, &host),
-            &|_| crate::job_signal::Over::on(places, ssh, &host),
             &|shut| crate::simulator_lock::shut_down_idle(places, ssh, &host, shut),
         )
     }
 
-    /// `take_back` on <host>, whose memory <memory_of> reads, whose jobs'
-    /// processes <stopper> stops and continues, and whose idle simulator
-    /// devices <shut_down> shuts down (`Ask`).
+    /// `take_back` on <host>, whose memory <memory_of> reads and whose idle
+    /// simulator devices <shut_down> shuts down (`Ask`).
     fn take_back_on(
         self,
         (places, rule): (&Places, Rule),
         say: &dyn Fn(String),
         host: Capacity,
         memory_of: &(dyn Fn(&str) -> Result<HostMemory> + Sync),
-        stopper: &(dyn Fn(&str) -> Arc<dyn Stopper> + Sync),
         shut_down: &(dyn Fn(&ShutDown) -> Result<()> + Sync),
     ) -> Result<()> {
         let held = &self.held;
@@ -2186,20 +1975,13 @@ impl Lent {
             shows_windows_alone: None,
             memory_of,
             rule,
-            stopper,
             shut_down,
         };
         let back = Back {
             id: held.id.clone(),
             started: held.started,
         };
-        match reserve_stopping_within(
-            places,
-            &ask,
-            say,
-            (&crate::lock::takeover_stopped, STOP_WITHIN),
-            back,
-        )? {
+        match reserve_claim(places, &ask, say, &crate::lock::takeover_stopped, back)? {
             Some(()) => Ok(()),
             None => fail!(
                 "{} stopped while it waited to take its cores back",
@@ -2248,7 +2030,6 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
                     started,
                     lent,
                     back,
-                    suspension,
                 ],
             ) => {
                 let (Ok(cores), Ok(started), Ok(lent), Some(back)) = (
@@ -2273,9 +2054,8 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
                     "" => false,
                     _ => fail!("{} is not a reservation: {text:?}", path.display()),
                 };
-                let (Some(priority), Some(suspension), Some(uses), Some(window)) = (
+                let (Some(priority), Some(uses), Some(window)) = (
                     Priority::parse(priority),
-                    Suspension::parse(suspension),
                     Use::parse(uses, memory),
                     parse_access(window),
                 ) else {
@@ -2304,7 +2084,6 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
                     started,
                     lent,
                     back,
-                    suspension,
                 });
             }
             (
@@ -2356,19 +2135,6 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
         }
     }
     ledger.waiting.sort_by_key(Waiter::order);
-    // A mark counts while the reservation that made it is in the ledger: once
-    // that job ends or its process exits, the jobs it suspended run again,
-    // whatever their records say.
-    let ids: Vec<String> = ledger.reserved.iter().map(|held| held.id.clone()).collect();
-    for held in &mut ledger.reserved {
-        if held
-            .suspension
-            .as_ref()
-            .is_some_and(|suspension| !ids.iter().any(|id| id == suspension.by()))
-        {
-            held.suspension = None;
-        }
-    }
     Ok(ledger)
 }
 
@@ -3119,13 +2885,12 @@ pub(crate) trait Taker {
     ) -> Result<Taken<Self::Holds>>;
 }
 
-/// Where a job goes: its host, the cores it reserves there, the things it
-/// got and the running jobs it suspends (a person's job only).
+/// Where a job goes: its host, the cores it reserves there and the things it
+/// got.
 pub(crate) struct Placed<H> {
     pub(crate) host: String,
     pub(crate) cores: u32,
     pub(crate) holds: H,
-    pub(crate) victims: Vec<Held>,
 }
 
 /// Where a job stands in line: its priority, when it began to wait, and the
@@ -3223,10 +2988,9 @@ pub(crate) enum Decision<'n, 'a, H> {
 /// <ledger>'s line, given what each of its hosts has now (<now>, in the order
 /// of `Request::hosts`) and <around> them, taking things with <taker>: a job
 /// takes no host that a job ahead of it keeps it off (`HostNow::kept_by`),
-/// and starts where `place` puts it; a person's job starts where `bump`
-/// puts it, whatever the line; while builds is paused, only a person's job
-/// starts. A job that waits may have an idle device shut down for its
-/// memory, unless builds is paused or it is a person's job.
+/// and starts where `place` puts it; while builds is paused, only a person's
+/// job starts. A job that waits may have an idle device shut down for its
+/// memory, unless builds is paused.
 pub(crate) fn decide<'n, 'a, T: Taker>(
     request: &Request,
     mine: Order,
@@ -3247,12 +3011,6 @@ pub(crate) fn decide<'n, 'a, T: Taker>(
         .collect();
     let chosen = if around.paused && !request.standing.person {
         Err(Vec::new())
-    } else if request.standing.person {
-        let hosts: Vec<&HostNow> = now.iter().collect();
-        match bump(request, ledger, &hosts, around.left_free, taker)? {
-            Some(placed) => placed,
-            None => Err(Vec::new()),
-        }
     } else {
         let wanted: HashMap<String, u32> = now
             .iter()
@@ -3283,13 +3041,12 @@ pub(crate) fn decide<'n, 'a, T: Taker>(
             looks: now
                 .iter()
                 .map(|host| {
-                    let kept = !request.standing.person
-                        && !open.iter().any(|open| std::ptr::eq(*open, host));
+                    let kept = !open.iter().any(|open| std::ptr::eq(*open, host));
                     let paused = around.paused && !request.standing.person;
                     host.look(need, host.why_waits(need, paused, kept))
                 })
                 .collect(),
-            shut_down: if around.paused || request.standing.person {
+            shut_down: if around.paused {
                 Vec::new()
             } else {
                 open.iter()
@@ -3447,7 +3204,6 @@ fn place<T: Taker>(
                     host: now.host.host.clone(),
                     cores: start_cores(now, request, wanted[&now.host.host]),
                     holds,
-                    victims: Vec::new(),
                 }));
             }
             Taken::Waits(files) => unrecorded.extend(files),
@@ -3471,375 +3227,19 @@ fn start_cores(now: &HostNow, request: &Request, wanted: u32) -> u32 {
     asked + spare.min(most.saturating_sub(asked))
 }
 
-/// Where a person's <request> goes, and which running jobs it suspends to
-/// start there at once, whatever the memory: for each of <hosts>, the jobs
-/// that free the cores the job's booking lacks (`fewest`), and the host that
-/// needs the fewest of them, one other than <left_free> (`host_left_free`),
-/// the preferred one, then the one with the most free cores. The job reserves
-/// the cores it asks for, or the host's cores with
-/// the suspended jobs' counted as free when they are fewer. It gets the
-/// host's things as any job does (`Taker::take`), and when it cannot, it
-/// suspends no job and waits for them: the lock files of the things that
-/// processes outside the ledger hold. None when no host has the cores the
-/// other jobs could free.
-fn bump<T: Taker>(
-    request: &Request,
-    ledger: &Ledger,
-    hosts: &[&HostNow],
-    left_free: Option<&str>,
-    taker: &mut T,
-) -> Result<Option<std::result::Result<Placed<T::Holds>, Unrecorded>>> {
-    type Key = (usize, bool, bool, std::cmp::Reverse<u32>);
-    let mut best: Option<(&HostNow, Vec<&Held>, Key)> = None;
-    for now in hosts {
-        let want = now.host.request(request.cores());
-        let deficit = want.saturating_sub(now.free);
-        let victims = if deficit == 0 {
-            Vec::new()
-        } else {
-            match fewest(ledger, &now.host.host, deficit) {
-                Some(victims) => victims,
-                None => continue,
-            }
-        };
-        let key = (
-            victims.len(),
-            left_free == Some(now.host.host.as_str()),
-            Some(now.host.host.as_str()) != request.preferred,
-            std::cmp::Reverse(now.free),
-        );
-        if best.as_ref().is_none_or(|(_, _, at)| key < *at) {
-            best = Some((now, victims, key));
-        }
-    }
-    let Some((now, victims, _)) = best else {
-        return Ok(None);
-    };
-    let gained: u32 = victims.iter().map(|held| held.reserves()).sum();
-    let cores = now.host.request(request.cores()).min(now.free + gained);
-    Ok(Some(match taker.take(request, now, false)? {
-        Taken::All(holds) => Ok(Placed {
-            host: now.host.host.clone(),
-            cores,
-            holds,
-            victims: victims.into_iter().cloned().collect(),
-        }),
-        Taken::Waits(files) => Err(files),
-    }))
-}
-
-/// The fewest running jobs on <host> whose cores cover <deficit>, among those
-/// of another priority than the person's that no job suspended already, and
-/// of the sets of that size the one of the lowest priority and newest jobs:
-/// each job in that order joins the set when the set can still reach
-/// <deficit>. None when all of them together fall short.
-fn fewest<'a>(ledger: &'a Ledger, host: &str, deficit: u32) -> Option<Vec<&'a Held>> {
-    let mut candidates: Vec<&Held> = ledger
-        .reserved
-        .iter()
-        .filter(|held| {
-            held.host == host
-                && held.reserves() > 0
-                && held.standing.priority != Priority::Person
-                && held.suspension.is_none()
-        })
-        .collect();
-    candidates.sort_by_key(|held| {
-        (
-            std::cmp::Reverse(held.standing.priority),
-            std::cmp::Reverse(held.started),
-        )
-    });
-    let mut sizes: Vec<u32> = candidates.iter().map(|held| held.reserves()).collect();
-    sizes.sort_unstable_by(|a, b| b.cmp(a));
-    let (mut count, mut covered) = (0, 0);
-    for size in &sizes {
-        if covered >= deficit {
-            break;
-        }
-        covered += size;
-        count += 1;
-    }
-    if covered < deficit {
-        return None;
-    }
-    let mut chosen: Vec<&Held> = Vec::new();
-    let mut have = 0;
-    for (at, held) in candidates.iter().enumerate() {
-        if chosen.len() == count {
-            break;
-        }
-        let mut later: Vec<u32> = candidates[at + 1..]
-            .iter()
-            .map(|held| held.reserves())
-            .collect();
-        later.sort_unstable_by(|a, b| b.cmp(a));
-        let still = count - chosen.len() - 1;
-        let reach = have + held.reserves() + later.iter().take(still).sum::<u32>();
-        if reach >= deficit {
-            chosen.push(held);
-            have += held.reserves();
-        }
-    }
-    Some(chosen)
-}
-
-/// How long a person's job waits for the jobs it suspended to stop their
-/// commands before it fails, which drops its reservation and so lets them go
-/// on.
-const STOP_WITHIN: Duration = Duration::from_secs(30);
-
-/// Waits until each of the <victims> that the person's job whose reservation
-/// has the id <me> suspended has said that its commands stand still, or has
-/// ended. Returns false when <stopped> says a takeover stopped this build
-/// meanwhile. Fails when a job has not stopped within `STOP_WITHIN`.
-fn await_stopped(
-    dir: &Path,
-    what: &str,
-    me: &str,
-    victims: &[Held],
-    (within, stopped): (Duration, &dyn Fn() -> bool),
-) -> Result<bool> {
-    let deadline = Instant::now() + within;
-    loop {
-        let change = crate::lock_wake::Change::start(dir)?;
-        let mut waiting: Vec<&Held> = Vec::new();
-        for victim in victims {
-            if !crate::procs::runs(victim.pid) {
-                continue;
-            }
-            let record = dir.join(format!("reserved.{}", victim.id));
-            let text = match std::fs::read_to_string(&record) {
-                Ok(text) => text,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(error) => fail!("reading {}: {error}", record.display()),
-            };
-            if suspension_in(&text, &record)? != Some(Suspension::Stopped { by: me.to_string() }) {
-                waiting.push(victim);
-            }
-        }
-        if waiting.is_empty() {
-            return Ok(true);
-        }
-        if Instant::now() >= deadline {
-            fail!(
-                "{} did not stop within {}s, so {what} did not start; its reservation ended, and the jobs it suspended go on",
-                waiting
-                    .iter()
-                    .map(|held| held.what.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                within.as_secs_f32(),
-            );
-        }
-        let exits: Vec<i32> = waiting.iter().map(|held| held.pid).collect();
-        if !change.wait(&exits, "jobs to stand still", stopped, Some(deadline))? {
-            return Ok(false);
-        }
-    }
-}
-
-/// The suspension that the text of the record <path> says, as the record
-/// holds it.
-fn suspension_in(text: &str, path: &Path) -> Result<Option<Suspension>> {
-    let last = text
-        .trim_end_matches('\n')
-        .rsplit('\t')
-        .next()
-        .unwrap_or("");
-    match Suspension::parse(last) {
-        Some(suspension) => Ok(suspension),
-        None => fail!("{} is not a reservation: {text:?}", path.display()),
-    }
-}
-
-/// The record text <text> with <suspension> in place of its own.
-fn with_suspension(text: &str, suspension: &Option<Suspension>, path: &Path) -> Result<String> {
-    let body = text.trim_end_matches('\n');
-    match body.rfind('\t') {
-        Some(at) => Ok(format!(
-            "{}\t{}\n",
-            &body[..at],
-            Suspension::text(suspension)
-        )),
-        None => fail!("{} is not a reservation: {text:?}", path.display()),
-    }
-}
-
-/// Whether the job whose reservation has the id <by> still runs: its record
-/// is in the ledger and its process exists.
-fn suspender_runs(dir: &Path, by: &str) -> bool {
-    dir.join(format!("reserved.{by}")).exists()
-        && by
-            .split('.')
-            .next()
-            .and_then(|pid| pid.parse().ok())
-            .is_some_and(crate::procs::runs)
-}
-
-/// What a job's own process needs to stop and continue its commands.
-struct Watch {
-    dir: PathBuf,
-    path: PathBuf,
-    id: String,
-    stopper: Arc<dyn Stopper>,
-    suspended: Arc<Suspended>,
-    ending: Arc<AtomicBool>,
-    what: String,
-}
-
-impl Watch {
-    /// The suspension of this job's record whose job still runs.
-    fn marked(&self) -> Result<Option<Suspension>> {
-        let text = match std::fs::read_to_string(&self.path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => fail!("reading {}: {error}", self.path.display()),
-        };
-        Ok(suspension_in(&text, &self.path)?
-            .filter(|suspension| suspender_runs(&self.dir, suspension.by())))
-    }
-
-    /// Replaces the suspension of the record with what <change> makes of it,
-    /// under the ledger's lock. A record that is gone stays gone.
-    fn rewrite(
-        &self,
-        change: impl Fn(Option<Suspension>, bool) -> Option<Option<Suspension>>,
-    ) -> Result<()> {
-        let _lock = lock_dir(&self.dir)?;
-        let text = match std::fs::read_to_string(&self.path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => fail!("reading {}: {error}", self.path.display()),
-        };
-        let current = suspension_in(&text, &self.path)?;
-        let runs = current
-            .as_ref()
-            .is_some_and(|suspension| suspender_runs(&self.dir, suspension.by()));
-        if let Some(next) = change(current, runs) {
-            crate::whole_file::write(&self.path, with_suspension(&text, &next, &self.path)?)?;
-        }
-        Ok(())
-    }
-
-    /// Says that this job's commands stand still for the job <by>.
-    fn say_stopped(&self, by: &str) -> Result<()> {
-        self.rewrite(|current, runs| match current {
-            Some(suspension) if runs && suspension.by() == by => {
-                Some(Some(Suspension::Stopped { by: by.to_string() }))
-            }
-            _ => None,
-        })
-    }
-
-    /// Clears a suspension whose job is gone.
-    fn clear(&self) -> Result<()> {
-        self.rewrite(|current, runs| (current.is_some() && !runs).then_some(None))
-    }
-
-    /// Closes the job's gate (`Suspended`) when a running job marked it and
-    /// says so in the record, and continues the job's processes and opens the
-    /// gate when no running job has: each time the ledger changes, or a job
-    /// that marked this one exits. Ends when the job does, continuing what
-    /// it left stopped, and reports a failure after it has done so.
-    fn run(&self) -> Result<()> {
-        let closed = AtomicBool::new(false);
-        let ran = self.watch(&closed);
-        if closed.load(Ordering::SeqCst) {
-            self.suspended.go_on();
-            let continued = self.stopper.signal(&self.id, Action::Continue);
-            return match (ran, continued) {
-                (Err(error), Err(also)) => fail!(
-                    "{}; and the commands of {} stay stopped: {}",
-                    error.text(),
-                    self.what,
-                    also.text()
-                ),
-                (ran, Ok(())) => ran,
-                (Ok(()), Err(also)) => Err(also),
-            };
-        }
-        ran
-    }
-
-    /// The loop of `run`, which says in <closed> whether it left the gate
-    /// closed.
-    fn watch(&self, closed: &AtomicBool) -> Result<()> {
-        let ending = || self.ending.load(Ordering::SeqCst);
-        loop {
-            let change = crate::lock_wake::Change::start(&self.dir)?;
-            let asked = self.marked()?;
-            if ending() {
-                return Ok(());
-            }
-            let is_closed = closed.load(Ordering::SeqCst);
-            match (&asked, is_closed) {
-                (Some(suspension), false) => {
-                    closed.store(true, Ordering::SeqCst);
-                    self.suspended.stop();
-                    self.say_stopped(suspension.by())?;
-                }
-                (Some(Suspension::Asked { by }), true) => self.say_stopped(by)?,
-                (None, true) => {
-                    self.stopper.signal(&self.id, Action::Continue)?;
-                    closed.store(false, Ordering::SeqCst);
-                    self.suspended.go_on();
-                    self.clear()?;
-                }
-                (Some(Suspension::Stopped { .. }), true) | (None, false) => {}
-            }
-            let exits: Vec<i32> = asked
-                .iter()
-                .filter_map(|suspension| suspension.by().split('.').next()?.parse().ok())
-                .collect();
-            if !change.wait(&exits, &self.what, &ending, None)? {
-                return Ok(());
-            }
-        }
-    }
-}
-
 impl Reservation {
     /// The reservation of <held>, whose record is <path> in the ledger's
-    /// folder <dir>, with the locks of its things (<holds>), which its job
-    /// asked for at <asked> (nanoseconds since 1970), and its watcher on the
-    /// thread that stops and continues its commands with <stopper>.
+    /// folder, with the locks of its things (<holds>), which its job asked for
+    /// at <asked> (nanoseconds since 1970).
     fn start(
-        dir: &Path,
         path: PathBuf,
         (held, holds, asked, waits): (&Held, Holds, u128, Vec<Waited>),
-        stopper: Arc<dyn Stopper>,
-        what: &str,
     ) -> Reservation {
         // The person's own jobs keep the priority they have.
         let lowered = held.standing.priority != Priority::Person;
         if lowered {
             lower_priority();
         }
-        let suspended = Arc::new(Suspended::default());
-        let ending = Arc::new(AtomicBool::new(false));
-        let watch = Watch {
-            dir: dir.to_path_buf(),
-            path: path.clone(),
-            id: held.id.clone(),
-            stopper,
-            suspended: suspended.clone(),
-            ending: ending.clone(),
-            what: what.to_string(),
-        };
-        let watcher = std::thread::spawn(move || {
-            // A stop signal ends the job and its watcher together, which
-            // needs no word.
-            if let Err(error) = watch.run()
-                && crate::lock::refuse_when_stopped("watched").is_ok()
-            {
-                note(format!(
-                    "builds stopped watching whether {} stands still: {}",
-                    watch.what,
-                    error.text()
-                ));
-            }
-        });
         Reservation {
             path,
             host: held.host.clone(),
@@ -3851,9 +3251,6 @@ impl Reservation {
             waits,
             holds,
             lowered,
-            suspended,
-            ending,
-            watcher: Some(watcher),
         }
     }
 }
@@ -3878,11 +3275,11 @@ pub fn reserve(
     say: &dyn Fn(String),
     stopped: &dyn Fn() -> bool,
 ) -> Result<Option<Reservation>> {
-    reserve_stopping_within(
+    reserve_claim(
         places,
         ask,
         say,
-        (stopped, STOP_WITHIN),
+        stopped,
         New {
             joined: crate::job_claim::now_nanos(),
         },
@@ -3900,7 +3297,7 @@ trait Claim {
     fn joined(&self) -> u128;
 
     /// The id of the reservation the job holds once it has room, which marks
-    /// the jobs it suspends.
+    /// its processes.
     fn id(&self, pid: u32, number: u64) -> String;
 
     /// Whether the job waits while builds is paused: a job that runs already
@@ -3909,9 +3306,6 @@ trait Claim {
 
     /// What the job has already in <ledger>, with no room of its own.
     fn had(&self, ledger: &Ledger) -> Option<Self::Got>;
-
-    /// The cores the job asks for in <ledger>, out of the <asked> ones.
-    fn asks(&self, ledger: &Ledger, asked: &Booking) -> Booking;
 
     /// Writes the job's record to the ledger's folder <dir>, whose lock the
     /// caller holds, once <ledger> has room for it: the reservation <id> of
@@ -3951,10 +3345,6 @@ impl Claim for New {
         None
     }
 
-    fn asks(&self, _: &Ledger, asked: &Booking) -> Booking {
-        asked.clone()
-    }
-
     fn start(
         &mut self,
         (dir, _): (&Path, &Ledger),
@@ -3980,16 +3370,9 @@ impl Claim for New {
             started: crate::job_claim::now_nanos(),
             lent: Vec::new(),
             back: Vec::new(),
-            suspension: None,
         };
         crate::whole_file::write(&path, held.record())?;
-        Ok(Reservation::start(
-            dir,
-            path,
-            (&held, holds, self.joined, waits),
-            (ask.stopper)(host),
-            ask.what,
-        ))
+        Ok(Reservation::start(path, (&held, holds, self.joined, waits)))
     }
 }
 
@@ -4023,16 +3406,6 @@ impl Claim for Back {
         match ledger.reserved.iter().find(|held| held.id == self.id) {
             Some(held) if !held.lent.is_empty() => None,
             _ => Some(()),
-        }
-    }
-
-    /// The cores that the jobs this person's job suspended do not hold for
-    /// it, since they count theirs while it lends its own
-    /// (`Ledger::reserved_on`): all of them for a job that suspended none.
-    fn asks(&self, ledger: &Ledger, asked: &Booking) -> Booking {
-        Booking {
-            cores: asked.cores.saturating_sub(ledger.covered_for(&self.id)),
-            from: asked.from.clone(),
         }
     }
 
@@ -4086,13 +3459,12 @@ pub(crate) fn host_left_free<'h>(
     Ok(None)
 }
 
-/// `reserve` for the job that <claim> says what it takes, giving up on a
-/// suspended job that has not stopped within <stop_within>.
-fn reserve_stopping_within<C: Claim>(
+/// `reserve` for the job that <claim> says what it takes.
+fn reserve_claim<C: Claim>(
     places: &Places,
     ask: &Ask,
     say: &dyn Fn(String),
-    (stopped, stop_within): (&dyn Fn() -> bool, Duration),
+    stopped: &dyn Fn() -> bool,
     mut claim: C,
 ) -> Result<Option<C::Got>> {
     let request = &ask.request;
@@ -4151,7 +3523,7 @@ fn reserve_stopping_within<C: Claim>(
         };
         let exits: Vec<i32>;
         let unrecorded: Unrecorded;
-        let booked: Option<(C::Got, Vec<Held>, String)>;
+        let booked: Option<C::Got>;
         // The device the job has shut down, held while it shuts down.
         let mut shutting: Option<(Reservation, ShutDown)> = None;
         {
@@ -4160,11 +3532,6 @@ fn reserve_stopping_within<C: Claim>(
             if let Some(got) = claim.had(&ledger) {
                 return Ok(Some(got));
             }
-            let booking = claim.asks(&ledger, request.booking);
-            let request = &Request {
-                booking: &booking,
-                ..*request
-            };
             // The window job may have started since `host_left_free` read.
             let left_free = alone.filter(|host| !ledger.window_draws_waiting_for(host).is_empty());
             let mine = (request.standing.priority, joined, pid as i32, number);
@@ -4206,25 +3573,8 @@ fn reserve_stopping_within<C: Claim>(
             )?;
             let looked_ms = millis(crate::job_claim::now_nanos());
             match decision {
-                Decision::Starts(Placed {
-                    host,
-                    cores,
-                    holds,
-                    victims,
-                }) => {
+                Decision::Starts(Placed { host, cores, holds }) => {
                     let id = claim.id(pid, number);
-                    // The suspended jobs first: a failure on the way leaves
-                    // marks that name no reservation, which count for nothing.
-                    for victim in &victims {
-                        let marked = Held {
-                            suspension: Some(Suspension::Asked { by: id.clone() }),
-                            ..victim.clone()
-                        };
-                        crate::whole_file::write(
-                            &dir.join(format!("reserved.{}", victim.id)),
-                            marked.record(),
-                        )?;
-                    }
                     clock.look(looked_ms, &[]);
                     let got = claim.start(
                         (&dir, &ledger),
@@ -4232,7 +3582,7 @@ fn reserve_stopping_within<C: Claim>(
                         ask,
                         std::mem::take(&mut clock).waits(),
                     )?;
-                    booked = Some((got, victims, id));
+                    booked = Some(got);
                     exits = Vec::new();
                     unrecorded = Vec::new();
                 }
@@ -4289,23 +3639,8 @@ fn reserve_stopping_within<C: Claim>(
             drop(hold);
             continue;
         }
-        if let Some((got, victims, id)) = booked {
+        if let Some(got) = booked {
             drop(pending);
-            // The job starts once each job it suspended stands still.
-            if !await_stopped(&dir, ask.what, &id, &victims, (stop_within, stopped))? {
-                return Ok(None);
-            }
-            // Each marked job starts no command now, so one stop of its
-            // processes leaves none running. A failure ends the reservation,
-            // which lets the marked jobs go on.
-            for victim in victims
-                .iter()
-                .filter(|victim| crate::procs::runs(victim.pid))
-            {
-                if let Err(error) = (ask.stopper)(&victim.host).signal(&victim.id, Action::Stop) {
-                    fail!("{} could not be stopped: {}", victim.what, error.text());
-                }
-            }
             return Ok(Some(got));
         }
         for (file, mode) in &unrecorded {
@@ -4541,7 +3876,6 @@ fn upkeep_hold(dir: &Path, host: &str, what: &str, holds: Holds) -> Result<Reser
         started: crate::job_claim::now_nanos(),
         lent: Vec::new(),
         back: Vec::new(),
-        suspension: None,
     };
     crate::whole_file::write(&path, held.record())?;
     Ok(Reservation {
@@ -4555,10 +3889,7 @@ fn upkeep_hold(dir: &Path, host: &str, what: &str, holds: Holds) -> Result<Reser
         },
         waits: Vec::new(),
         holds,
-        suspended: Arc::new(Suspended::default()),
         lowered: false,
-        ending: Arc::new(AtomicBool::new(false)),
-        watcher: None,
     })
 }
 
@@ -4687,7 +4018,7 @@ fn describe(ledger: &Ledger, rule: Rule, shown: &[Shown]) -> String {
                         .chain(held.named.window.map(|_| "the windows".to_string()))
                         .collect();
                     format!(
-                        "{}: {}{}{}{}",
+                        "{}: {}{}{}",
                         held.what,
                         match held.uses {
                             Use::Run { memory } => format!(
@@ -4708,18 +4039,6 @@ fn describe(ledger: &Ledger, rule: Rule, shown: &[Shown]) -> String {
                         } else {
                             ", given back while it waits for another builds job"
                         },
-                        match &held.suspension {
-                            Some(suspension) => format!(
-                                ", suspended until {} ends",
-                                ledger
-                                    .reserved
-                                    .iter()
-                                    .find(|other| other.id == suspension.by())
-                                    .map(|other| other.what.as_str())
-                                    .expect("a suspension names a reservation of the ledger")
-                            ),
-                            None => String::new(),
-                        }
                     )
                 })
                 .chain(shown.memory.iter().flat_map(|memory| {

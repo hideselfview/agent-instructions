@@ -7,7 +7,7 @@
 //! The hold reads every process once a second (`EVERY`). The step's processes
 //! are the hold's own tree, and the processes of this user that launchd or
 //! sccache's server started for the step, with everything below them: those
-//! whose environment carries the step's reservation (job_signal.rs), such as
+//! whose environment carries the step's reservation (`reservations::ID_VARIABLE`), such as
 //! the compiles the server runs for the step's sccache clients, and those
 //! that run a program from the step's checkout, such as a Mac app under test
 //! and its test runner. The simulator device the step leases (`BUILDS_SIMULATOR`)
@@ -130,7 +130,7 @@ impl Measured {
 pub struct StepId {
     /// The user whose processes the step's are.
     pub uid: u32,
-    /// The step's reservation id (job_signal.rs).
+    /// The step's reservation id (`reservations::ID_VARIABLE`).
     pub reservation: String,
     /// The step's checkout, as given and with its links resolved.
     pub checkout: Vec<PathBuf>,
@@ -193,7 +193,10 @@ impl StepId {
                 Ok(Some(args)) => {
                     let environment = reader.environment(process.pid);
                     let reservation = environment.as_deref().and_then(|environment| {
-                        crate::procs::environment_value(environment, crate::job_signal::VARIABLE)
+                        crate::procs::environment_value(
+                            environment,
+                            crate::reservations::ID_VARIABLE,
+                        )
                     });
                     if self.owns(reservation, &args) {
                         roots.push(process.pid);
@@ -240,7 +243,7 @@ impl Watch {
                 },
             }
         };
-        let Some(reservation) = text(crate::job_signal::VARIABLE)? else {
+        let Some(reservation) = text(crate::reservations::ID_VARIABLE)? else {
             return Ok(None);
         };
         // A step that leases no simulator device has no such variable.
@@ -395,7 +398,7 @@ impl Meter {
         // carry no reservation then.
         let environment = reader.environment(process.pid);
         let reservation = environment.as_deref().and_then(|environment| {
-            crate::procs::environment_value(environment, crate::job_signal::VARIABLE)
+            crate::procs::environment_value(environment, crate::reservations::ID_VARIABLE)
         });
         if self.watch.gradle && DAEMON_WORDS.iter().any(|word| names(word)) && reservation.is_some()
         {

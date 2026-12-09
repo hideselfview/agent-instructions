@@ -133,8 +133,9 @@ pub const STATE_VARIABLE: &str = "BUILDS_STATE_USE";
 /// job runs the person's way and which of its job's processes gave its cores
 /// back while they wait for another job (reservations.rs `lend`), and format
 /// 13 adds to each waiting job's record what its latest look found on each of
-/// its hosts (reservations.rs `Look`).
-pub const FORMAT: u32 = 13;
+/// its hosts (reservations.rs `Look`), and format 14 takes from each
+/// reservation the mark that said a person's job had suspended it.
+pub const FORMAT: u32 = 14;
 
 /// Runs the program at this program's path with this process's arguments in
 /// its place; returns only when it cannot, with the error that says why.

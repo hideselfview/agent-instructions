@@ -166,7 +166,6 @@ mod install_gate;
 mod install_hook;
 mod install_pending;
 mod job_claim;
-mod job_signal;
 mod job_wait;
 mod kept;
 #[cfg(target_os = "macos")]
@@ -340,14 +339,6 @@ fn run_program() -> ExitCode {
         return match step_store::run_command(rest) {
             Ok(code) => ExitCode::from(code.clamp(0, 255) as u8),
             Err(error) => exit_code_after(step_store::COMMAND, error),
-        };
-    }
-    if let [word, action, id] = args.as_slice()
-        && word == job_signal::COMMAND
-    {
-        return match job_signal::cmd_signal(&action.to_string_lossy(), &id.to_string_lossy()) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => exit_code_after(job_signal::COMMAND, error),
         };
     }
     if let [word, worktree] = args.as_slice()

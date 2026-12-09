@@ -4,7 +4,7 @@
 //! builds' Gradle daemons run there.
 //!
 //! The reserve is the memory in use less what builds' own processes use: the
-//! processes whose environment carries a reservation (job_signal.rs), which
+//! processes whose environment carries a reservation (`reservations::ID_VARIABLE`), which
 //! include the Gradle and Kotlin daemons a step started, and each
 //! `launchd_sim` of one of builds' simulator devices, a device whose data is
 //! in the builds root (simulator.rs `DATA_FOLDER`), with every process below
@@ -143,7 +143,8 @@ pub fn here(places: &Places) -> Result<Measured> {
     let mut gradle_running = false;
     for process in processes.list.iter().filter(|process| process.uid == uid) {
         let builds_job = crate::procs::environment(process.pid).is_some_and(|environment| {
-            crate::procs::environment_value(&environment, crate::job_signal::VARIABLE).is_some()
+            crate::procs::environment_value(&environment, crate::reservations::ID_VARIABLE)
+                .is_some()
         });
         if !builds_job && process.name != "launchd_sim" {
             continue;

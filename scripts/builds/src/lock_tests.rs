@@ -321,7 +321,6 @@ fn a_capturing_run_keeps_what_the_command_printed_on_both_streams() {
                 all: Some(&kept),
                 line_with: None,
                 each_line: None,
-                suspended: None,
                 overrun: None,
             }
         ),
@@ -347,7 +346,6 @@ fn a_watching_run_keeps_the_first_line_that_holds_the_text() {
                 all: None,
                 line_with: Some((&["plugin failed"], &found)),
                 each_line: None,
-                suspended: None,
                 overrun: None,
             },
         );
@@ -385,7 +383,6 @@ fn a_reading_run_gives_each_line_to_its_reader() {
             all: None,
             line_with: None,
             each_line: Some(&each),
-            suspended: None,
             overrun: None,
         },
     )
@@ -736,7 +733,6 @@ fn a_command_that_keeps_printing_runs_past_its_limit_and_one_gone_quiet_does_not
         all: None,
         line_with: None,
         each_line: Some(&each),
-        suspended: None,
         overrun: None,
     };
     let mut printing = Command::new("sh");
@@ -1347,34 +1343,6 @@ fn a_place_names_the_host_a_build_chose_and_this_mac_is_here() {
     assert_eq!(Where::on_host(crate::host::LOCAL), Where::Here);
 }
 
-/// A command whose job stands still makes no progress and is not stuck: its
-/// quiet time stops while the job stands still. The job stands still once the
-/// command has started, since a job that stands still starts no command.
-#[test]
-fn a_command_whose_job_stands_still_does_not_pass_its_limit() {
-    let suspended = Arc::new(crate::reservations::Suspended::default());
-    let mut start = Command::new("sh");
-    start.args(["-c", "echo started; sleep 0.6"]);
-    let stands_still = suspended.clone();
-    let each: EachLine = Arc::new(move |line: &str| {
-        if line == "started" {
-            stands_still.stop();
-        }
-    });
-    let within = run_in_group_keeping(
-        start,
-        "sh",
-        Some(Duration::from_millis(200)),
-        Keep {
-            each_line: Some(&each),
-            suspended: Some(suspended),
-            ..Keep::default()
-        },
-    )
-    .unwrap();
-    assert!(matches!(within, Within::Ran(Ran::Finished)));
-}
-
 /// The stop script kills the daemons that carry a job's reservation id, not
 /// the person's, and fails when `ps` fails.
 #[test]
@@ -1497,13 +1465,13 @@ fn a_step_with_measured_runs_books_what_they_kept_busy() {
         .unwrap();
     assert_eq!(
         (in_simulator.booking.cores, in_simulator.need.cores),
-        (7, 1)
+        (7, 7)
     );
 }
 
 /// A step of the person's run books the run's `--cores`, but one in the
-/// simulator, which books for its device and asks for 1 core; any other
-/// run's step asks for its own booking.
+/// simulator, which books for its device; any other run's step asks for its
+/// own booking.
 #[test]
 fn a_step_of_the_persons_run_asks_for_the_runs_cores() {
     let scratch = Scratch::new("lock-step-ask");
@@ -1532,7 +1500,7 @@ fn a_step_of_the_persons_run_asks_for_the_runs_cores() {
     use crate::reservations::Job;
     assert_eq!(cores(Job::Xcodebuild, None), (4, 4));
     assert_eq!(cores(Job::Xcodebuild, person), (8, 8));
-    assert_eq!(cores(Job::Simulator, person), (4, 1));
+    assert_eq!(cores(Job::Simulator, person), (4, 4));
 }
 
 /// A build that drives the UI takes a host whose Automation Mode needs no

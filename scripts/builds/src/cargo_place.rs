@@ -617,7 +617,7 @@ impl Before {
 /// Gives <command>, a program builds starts before cargo (a prepare program,
 /// a tool's build, the `Before` program, the Lean runner's lake), the
 /// variables of the run in <run>: its reservation's cores and the mark of its
-/// processes (job_signal.rs), so a `builds cargo` the program runs, as a
+/// processes (`reservations::ID_VARIABLE`), so a `builds cargo` the program runs, as a
 /// tool's build does, runs inside the reservation, and the run's patches
 /// (cargo_patches.rs), so it builds against the same Cargo.lock. <run> is
 /// empty for a command that reserved nothing, such as a prepare program that
@@ -656,7 +656,7 @@ pub fn for_cargo(command: &mut std::process::Command) -> &mut std::process::Comm
 
 /// The words a host runs for <args>: `builds cargo` with the forwarded
 /// environment, the variables of the run's <reservation> (its cores and the
-/// mark of its processes, job_signal.rs), `MEASURE_VARIABLE`, which asks it
+/// mark of its processes, `reservations::ID_VARIABLE`), `MEASURE_VARIABLE`, which asks it
 /// for what cargo used, `ASK_VARIABLE`, which asks it for the units cargo
 /// compiled, and `BUILDS_CARGO_HOST=local`, so
 /// the host's own `builds` runs it there, in the folder of the host's
@@ -949,7 +949,6 @@ pub fn reserve_among(
             shows_windows_alone,
             memory_of: &|name| reservations::HostMemory::of(places, ssh, asked_host(name)),
             rule,
-            stopper: &|name| crate::job_signal::Over::on(places, ssh, asked_host(name)),
             shut_down: &|shut| {
                 crate::simulator_lock::shut_down_idle(places, ssh, asked_host(&shut.host), shut)
             },

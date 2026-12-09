@@ -489,7 +489,6 @@ impl Sim<'_> {
                         started: nanos(holding.started_ms),
                         lent: Vec::new(),
                         back: Vec::new(),
-                        suspension: None,
                     }
                 })
                 .collect(),
@@ -512,7 +511,7 @@ impl Sim<'_> {
                     job: job.kind,
                     what: job.what.clone(),
                     worktree: None,
-                    cores: job.kind.asked_cores(false, job.booking.cores),
+                    cores: job.booking.cores,
                     memory: job.memory,
                     things: job.things,
                     hosts: self.hosts_of(in_line.job),

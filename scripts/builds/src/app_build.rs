@@ -916,7 +916,6 @@ fn keep_for<'a>(
     all: &'a lock::Captured,
     fault: Option<&'a Found>,
     read: &'a lock::EachLine,
-    reservation: &crate::reservations::Reservation,
     overrun: &lock::OverrunWatch,
     sample: impl Fn() -> String + Send + Sync + 'static,
 ) -> Keep<'a> {
@@ -924,7 +923,6 @@ fn keep_for<'a>(
         all: (kind == StepKind::Shots).then_some(all),
         line_with: fault.map(|found| (HOST_FAULT_TEXTS, found)),
         each_line: Some(read),
-        suspended: Some(reservation.suspended()),
         overrun: Some(Arc::new(lock::Overrun::new(overrun, sample))),
     }
 }
@@ -1073,7 +1071,7 @@ trait StepRunner {
     /// <simulator> when given, watching for a line of `HOST_FAULTS` when
     /// given where to keep it, and giving each line of its output to the
     /// reader. The step runs with the cores of its <reservation> in `BUILDS_CORES` and the
-    /// reservation's id, which marks its processes (job_signal.rs). With
+    /// reservation's id, which marks its processes (`reservations::ID_VARIABLE`). With
     /// <overrun>, the run stops the step once the watch names an overrun,
     /// after it has kept a sample of the step's processes.
     #[allow(clippy::too_many_arguments)]
@@ -1142,7 +1140,7 @@ fn job_of(step: &Step, kind: StepKind) -> crate::reservations::Job {
 /// (xcodebuild's `-jobs`, Gradle's `--max-workers`, the test threads), and
 /// within which the step's `builds cargo` runs compile. The device goes in
 /// `BUILDS_SIMULATOR`. With the reservation's id, they tell the host which
-/// processes are the step's (job_signal.rs), and with
+/// processes are the step's (`reservations::ID_VARIABLE`), and with
 /// `step_meter::GRADLE_VARIABLE` for a step that <uses_gradle>, which warm
 /// things the step's hold measures (step_meter.rs).
 fn step_variables(
@@ -1309,7 +1307,7 @@ impl StepRunner for LocalSteps<'_> {
                 )
             }
         };
-        let keep = keep_for(kind, &kept, fault, read, reservation, overrun, sampler);
+        let keep = keep_for(kind, &kept, fault, read, overrun, sampler);
         let (mut command, _writing) = if takes_pictures(step) {
             (shots.local_command(step), Some(shots.writing()?))
         } else {
@@ -2117,7 +2115,7 @@ fn run_remote_step(
     let held = reservation.niced(with_variables(held, &variables));
     let kept = lock::Captured::default();
     let sampler = remote.sampler(with.programs, &reservation.id())?;
-    let keep = keep_for(kind, &kept, fault, read, reservation, overrun, sampler);
+    let keep = keep_for(kind, &kept, fault, read, overrun, sampler);
     let ran = remote.run_step(&held, &command[0], Some(limit), keep);
     let taken = with
         .project

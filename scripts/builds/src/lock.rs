@@ -389,7 +389,7 @@ impl StepAsk<'_> {
     /// simulator, which books for its device, and otherwise the cores its
     /// work's measured runs kept busy (bookings.rs `busy`), or its line's
     /// number when they have none; and what it asks for (`Need`): the cores
-    /// `reserve` asks for (`Job::asked_cores`), the memory the step books
+    /// `reserve` asks for (`Booking::cores`), the memory the step books
     /// (bookings.rs `step`) and its things.
     pub fn need(
         &self,
@@ -406,7 +406,7 @@ impl StepAsk<'_> {
             (_, None) => self.booking.clone(),
         };
         let need = crate::reservations::Need {
-            cores: self.job.asked_cores(person.is_some(), booking.cores),
+            cores: booking.cores,
             takes_core_count: self.job.takes_core_count(),
             memory: crate::bookings::step(places, repo, self.work, self.job)?,
             things: self.things,
@@ -756,7 +756,6 @@ impl Held {
             need,
             busy_at_most,
         } = ask.need((&self.places, &self.takes.rule), &self.repo, self.person)?;
-        let stopper = crate::job_signal::Over::on(&self.places, &self.ssh, host);
         crate::reservations::reserve(
             &self.places,
             &crate::reservations::Ask {
@@ -779,7 +778,6 @@ impl Held {
                 shows_windows_alone: None,
                 memory_of: &|_| crate::reservations::HostMemory::of(&self.places, &self.ssh, host),
                 rule: self.takes.rule,
-                stopper: &|_| stopper.clone(),
                 shut_down: &|shut| {
                     crate::simulator_lock::shut_down_idle(&self.places, &self.ssh, host, shut)
                 },
@@ -2355,9 +2353,6 @@ pub struct Keep<'a> {
     pub line_with: Option<(&'static [&'static str], &'a Found)>,
     /// Each line, given to the reader.
     pub each_line: Option<&'a EachLine>,
-    /// When the job's commands stood still, which the command's time limit
-    /// leaves out of its quiet time.
-    pub suspended: Option<Arc<crate::reservations::Suspended>>,
     /// What stops the command while it still prints.
     pub overrun: Option<Arc<Overrun>>,
 }
@@ -2583,9 +2578,6 @@ fn run_group(
     }
     // Taken back on every way out of here, a failed spawn included.
     let _terminal = TerminalReturn(foreground);
-    if let Some(suspended) = &keep.suspended {
-        suspended.wait_until_running()?;
-    }
     let mut child = start.spawn().context(|| format!("running {command}"))?;
     let group = child.id() as i32;
     GROUP.store(group, Ordering::SeqCst);
@@ -2642,21 +2634,16 @@ fn run_group(
     // leaves an index.lock that fails every later build in the checkout.
     let (ended, over) = channel::<()>();
     let timed_out = Arc::new(AtomicBool::new(false));
-    let suspended = keep.suspended.clone();
     let overrun = keep.overrun.clone();
     let watcher = limit.map(|limit| {
         let timed_out = timed_out.clone();
         let last_output = last_output.clone();
         std::thread::spawn(move || {
             // Each output moves the end of the wait on, so the command stops
-            // only once it has been quiet for <limit>. The time the job
-            // stood still while a person's job had its cores is not quiet.
+            // only once it has been quiet for <limit>.
             loop {
                 let last = *last_output.lock().expect("no thread panicked holding it");
-                let quiet = match &suspended {
-                    Some(suspended) => suspended.quiet_since(last),
-                    None => last.elapsed(),
-                };
+                let quiet = last.elapsed();
                 let Some(left) = limit.checked_sub(quiet).filter(|left| !left.is_zero()) else {
                     if let Some(overrun) = &overrun {
                         overrun.watch.stop(Stopped::Quiet((overrun.sample)()));
@@ -2717,7 +2704,7 @@ fn run_group(
 fn daemons_script() -> String {
     format!(
         "list=$(ps axeww -o pid=,command=) || exit 1\nprintf '%s\\n' \"$list\" | awk '/[G]radleDaemon|[K]otlinCompileDaemon/ && /{}=/ {{print $1}}'",
-        crate::job_signal::VARIABLE
+        crate::reservations::ID_VARIABLE
     )
 }
 

@@ -545,11 +545,10 @@ The spec uses these words:
   cores back before it goes on: at once when they are free or another process of
   the job took them back first, and else in line, for all of them, ahead of each
   job that asked for cores after the job started. It takes them through a pause,
-  since the job runs already, and a person's job takes them as it took them at
-  its start, from the jobs it suspends. The job keeps its memory and its things
-  meanwhile. When the process ends before it takes them back, the job's other
-  processes hold the cores again. A job's process on another host keeps its
-  cores while it waits, since only this Mac keeps the record.
+  since the job runs already. The job keeps its memory and its things meanwhile.
+  When the process ends before it takes them back, the job's other processes
+  hold the cores again. A job's process on another host keeps its cores while it
+  waits, since only this Mac keeps the record.
 - builds keeps one record for each host of its cores, its memory, each of its
   simulator devices by name, its Gradle daemons and its windows, and of who
   holds each. A job asks the record once for everything it needs (its cores, its
@@ -590,24 +589,14 @@ The spec uses these words:
   naming the pause. `builds host list`, `builds health` and the dashboard show
   the pause on their first line, and health prints no line for items that wait
   for an agent.
-- The person's own job starts at once when other jobs can free its cores.
-  `builds app-build ... --person` and `builds cargo --person ...` mark one
-  command as the person's, for each step it runs, until it ends; the dashboard's
-  shots runs pass it too. The job books what its kind books (above), or with
-  `--cores N` any number up to its host's cores, and a simulator or shots step
-  asks for 1 core. It takes the cores its host has free, and for the rest builds
-  suspends the process trees of the fewest other jobs whose cores cover them,
-  those of the lowest priority and the newest first, never a job of the person's
-  own. The person's job starts once each of them stands still, and fails, naming
-  the job, when one has not stopped starting commands within 30 seconds or its
-  processes cannot be stopped. It waits in line as any job does when the jobs it
-  may suspend do not cover its cores. When it ends, builds continues them where
-  they stopped; the time a job stood still does not count against its step's
-  time limit, and no agent sees a failure or retries. A simulator or app under
-  test that launchd started is outside the step's tree and keeps running. A
-  person's job runs while builds is paused, since the pause holds the agents'
-  work and never the person's live build. `builds host list` and the dashboard
-  show each suspended job and the job it waits for.
+- The person's own job goes first in the waiting line and waits for room as any
+  job does: builds never stops or pauses a running job, for the person's job or
+  any other. `builds app-build ... --person` and `builds cargo --person ...`
+  mark one command as the person's, for each step it runs, until it ends; the
+  dashboard's shots runs pass it too. The job books what its kind books (above),
+  or with `--cores N` any number up to its host's cores. A person's job runs
+  while builds is paused, since the pause holds the agents' work and never the
+  person's live build.
 - Each job books memory, and a host admits a job only when its memory not yet
   booked covers the job's booking. A step of an app build books the most its own
   processes used in the last 20 measured runs of steps that did its work, less

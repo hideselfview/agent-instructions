@@ -102,7 +102,6 @@ pub fn cmd_lake(
         )?,
     };
     let remote = matches!(choice, Choice::On(..));
-    reservation.suspended().wait_until_running()?;
     let job = match &checkout {
         Some(checkout) => cargo_place::start(
             &places,
@@ -128,7 +127,6 @@ pub fn cmd_lake(
             &say,
         )?;
     }
-    reservation.suspended().wait_until_running()?;
     let code = match job {
         Some(job) => cargo_place::finish_untimed(job)?,
         None => run_here(&places, checkout.as_ref(), &dir, args, &reservation, &env)?,
@@ -207,7 +205,7 @@ impl Lake {
 }
 
 /// Runs `lake <args>` on this Mac in <dir> (`Lake::prepare`), its processes
-/// marked as the job of <reservation> (job_signal.rs), and returns its exit
+/// marked as the job of <reservation> (`reservations::ID_VARIABLE`), and returns its exit
 /// status.
 pub fn run_here(
     places: &Places,

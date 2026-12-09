@@ -1287,8 +1287,7 @@ them,
 and the process says so. Once the process has the lock, it takes the cores
 back before it goes on: when they are not free, it waits in line for all of
 them, ahead of each job that asked for cores after the job started, through a
-pause, and a person's job suspends other jobs for them as at its start. `builds
-host list` shows such a job's cores as given back.
+pause. `builds host list` shows such a job's cores as given back.
 builds keeps one record on this Mac for each host, of its cores, its memory,
 each of its simulator devices by name, its Gradle daemons and its windows, and
 of who holds each. A job asks the record once for everything it needs: its cores,
@@ -1384,18 +1383,11 @@ line's rules that the replay's words set (p50 to p90, line, short and the rest).
 
 `builds app-build ... --person` and `builds cargo --person ...` mark one command
 as the person's, for each step it runs, until it ends; the dashboard's shots
-runs pass it. The job starts at once when other jobs can free its cores: it books what its kind books (above), or
-with `--cores N` any number up to its host's cores (more than 4 only with
-`--person`), and a simulator or shots step asks for 1 core. It
-takes the cores its host has free, and for the rest builds suspends the
-process trees of the fewest other jobs whose cores cover them, those of the
-lowest priority and the newest first, never a job of the person's own. The job
-starts once each of them stands still. When it ends, builds continues them where they stopped; the time
-a job stood still does not count against its step's time limit, and no agent
-sees a failure or retries. A simulator or app under test that launchd started
-is outside the step's tree and keeps running. The person's job runs while
-builds is paused (below). `builds host list`, `builds health` and the dashboard show each
-suspended job and the job it waits for.
+runs pass it. The job books what its kind books (above), or with `--cores N`
+any number up to its host's cores (more than 4 only with `--person`). It goes
+first in the waiting line and waits for room as any job does: builds never
+stops or pauses a running job for it. The person's job runs while builds is
+paused (below).
 
 While builds is paused, no job starts and none fails: each job that asks for
 cores waits before it reserves them, on every host, and says each minute that

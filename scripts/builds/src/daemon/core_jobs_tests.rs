@@ -36,7 +36,6 @@ fn a_waiting_job_and_a_running_job_name_their_builder_and_their_step() {
         started: 100,
         lent: Vec::new(),
         back: Vec::new(),
-        suspension: None,
     };
     std::fs::write(dir.join(format!("reserved.{}", held.id)), held.record()).unwrap();
     let ledger = crate::reservations::read(&places).unwrap();

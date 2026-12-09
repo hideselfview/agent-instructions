@@ -258,7 +258,7 @@ pub fn remove_others(home: &Path, also: &[String]) -> Result<()> {
 /// process it starts that keeps the lock's file open end. This process stays
 /// the root of the step's processes, which the job's environment marks: the
 /// host reads the environment of a builds program, unlike that of the Apple
-/// programs a step's script runs (job_signal.rs). A lane runs each step this
+/// programs a step's script runs (`reservations::ID_VARIABLE`). A lane runs each step this
 /// way, with Xcode's settings for <system>'s Xcode. For a step of a job, whose
 /// environment names its reservation, this process measures what the step
 /// uses while it runs and prints the figures once the command ends

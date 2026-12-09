@@ -183,7 +183,6 @@ fn run_here(tool: &Tool, ssh: &Ssh, job: &Local) -> Result<()> {
         crate::text::human_bytes(job.rule.job_booking(job.weight.memory)),
         job.weight.booking.from
     ));
-    reservation.suspended().wait_until_running()?;
     let started_at = crate::app_timing::now();
     let metered = Metered::start(crate::step_meter::Watch {
         root: std::process::id() as i32,

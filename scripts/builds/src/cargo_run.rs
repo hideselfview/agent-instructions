@@ -468,7 +468,6 @@ pub fn cmd_cargo(
         cargo_place::CargoTool::Mutants => host_args.mutants_capped(cores),
         _ => host_args,
     });
-    reservation.wait_until_running()?;
     let job = match (checkout.as_ref(), host_args) {
         (Some(checkout), Some(host_args)) => cargo_place::start(
             &places,
@@ -513,7 +512,6 @@ pub fn cmd_cargo(
         let top = checkout.top.clone();
         std::thread::spawn(move || crate::tree_state::read(&top))
     });
-    reservation.wait_until_running()?;
     let mut variables = reservation.variables();
     if let Some(checkout) = &checkout {
         variables.extend(crate::cargo_patches::variable(
@@ -742,11 +740,12 @@ fn usage_watch(
             {
                 return Ok(None);
             }
-            let Some(id) = cargo_place::text_variable(env, crate::job_signal::VARIABLE)? else {
+            let Some(id) = cargo_place::text_variable(env, crate::reservations::ID_VARIABLE)?
+            else {
                 fail!(
                     "{} is set, and {} is not: the run that started this one on a host passes both",
                     crate::cargo_run_usage::MEASURE_VARIABLE,
-                    crate::job_signal::VARIABLE
+                    crate::reservations::ID_VARIABLE
                 );
             };
             Ok(Some(crate::step_meter::Watch {
@@ -1394,8 +1393,7 @@ fn cores_of(
 /// in any folder, runs inside them: the cores a `builds cargo build` in
 /// <checkout> would get (`cores_of`), since such a program builds with
 /// `cargo build`, with <env> as its environment,
-/// reserved on this Mac under <what> when it books its own. Returns once the
-/// program may start (`Reserved::wait_until_running`).
+/// reserved on this Mac under <what> when it books its own.
 pub fn reserve_for_program(
     places: &Places,
     ssh: &Ssh,
@@ -1421,7 +1419,6 @@ pub fn reserve_for_program(
             )?))
         }
     };
-    reserved.wait_until_running()?;
     Ok(reserved)
 }
 
@@ -1439,15 +1436,6 @@ pub enum Reserved {
 }
 
 impl Reserved {
-    /// Returns once the run's commands may start: not while a person's job
-    /// has the run's cores (reservations.rs `Suspended`).
-    fn wait_until_running(&self) -> Result<()> {
-        match self {
-            Reserved::Inherited(_) => Ok(()),
-            Reserved::Held(held) => held.suspended().wait_until_running(),
-        }
-    }
-
     fn cores(&self) -> u32 {
         match self {
             Reserved::Inherited(cores) => *cores,
@@ -1457,7 +1445,7 @@ impl Reserved {
 
     /// The variables of a run: the cores in `BUILDS_CORES`, and for a run
     /// that holds its reservation the mark of its processes as the job's
-    /// (job_signal.rs). A run that inherited its cores has no mark of its
+    /// (`reservations::ID_VARIABLE`). A run that inherited its cores has no mark of its
     /// own: its processes carry the mark of the job that reserved them.
     pub fn variables(&self) -> Vec<(&'static str, String)> {
         match self {
@@ -1754,7 +1742,6 @@ mod tests {
                         &crate::host::Host::local(),
                     )
                 },
-                stopper: &|_| crate::job_signal::Recording::standing_by(),
                 shut_down: &|shut| crate::fail!("the test shuts down no device: {shut:?}"),
             },
             &|_| {},
@@ -2049,10 +2036,10 @@ mod tests {
         let said = usage_watch(&inherited, Some(&checkout), &asked)
             .unwrap_err()
             .text();
-        assert!(said.contains(crate::job_signal::VARIABLE), "{said}");
+        assert!(said.contains(crate::reservations::ID_VARIABLE), "{said}");
         let both = |name: &str| match name {
             crate::cargo_run_usage::MEASURE_VARIABLE => Some("1".into()),
-            crate::job_signal::VARIABLE => Some("7.0".into()),
+            crate::reservations::ID_VARIABLE => Some("7.0".into()),
             _ => None,
         };
         let watch = usage_watch(&inherited, Some(&checkout), &both)
