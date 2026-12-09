@@ -156,12 +156,11 @@ pub struct CargoRun {
     /// The hook check that started it, when one did: its run's start and its
     /// position.
     pub hook_check: Option<(i64, u32)>,
-    /// What cargo used on its host, for a run that booked its own cores and
+    /// What cargo used on its host, for a run that reserved its own place and
     /// that cargo's exit, not a signal, ended.
     pub usage: Option<crate::cargo_run_usage::RunUsage>,
-    /// What the reservation of the cores it booked gave it
-    /// (cargo_run_reservation.rs); None for a run inside a step's or a job's
-    /// booking.
+    /// What its own reservation gave it (cargo_run_reservation.rs); None for
+    /// a run inside a step's or a job's reservation.
     pub granted: Option<crate::reservations::Given>,
 }
 
@@ -283,7 +282,6 @@ pub fn cmd_cargo(
     system: &crate::system::System,
     args: &[String],
     person: bool,
-    flagged: Option<crate::reservations::Booking>,
     changed: &Changed,
 ) -> Result<()> {
     let dir = std::env::current_dir().context(|| "reading the working directory".to_string())?;
@@ -354,43 +352,45 @@ pub fn cmd_cargo(
     );
     let say = |words: String| crate::output::note(words);
     let rule = crate::reservations::Rule::live(&places)?;
-    let own = cores_of(
-        (&places, &rule),
-        checkout.as_ref(),
-        &subcommand[0],
-        flagged,
+    let inherited = inherited_tokens(
+        &places,
+        &crate::procs::Processes::read()?,
+        std::process::id() as i32,
         &env,
     )?;
+    // The run's place in its host's token pool.
+    let started_ms = crate::token_pool_job::now_ms();
     let watch = crate::cargo_run_outcome::Watch::default();
     // The choice, the reservation and, for a run that may leave this Mac,
     // the arguments a host runs.
     let pick = || -> Result<(Choice, Reserved, Option<cargo_place::HostArgs>)> {
         Ok(
             match (
-                &own,
+                &inherited,
                 cargo_place::may_leave(args, tool, checkout.as_ref(), &dir, &env)?,
             ) {
-                (Cores::Inherited(cores), _) => (
-                    Choice::Here("the cores are reserved already".to_string()),
-                    Reserved::Inherited(*cores),
+                (Some(fifo), _) => (
+                    Choice::Here("the run is inside the job that started it".to_string()),
+                    Reserved::Inherited(fifo.clone()),
                     None,
                 ),
-                (Cores::Books(booking), Err(why)) => {
+                (None, Err(why)) => {
                     cargo_place::note_runs_here(named.as_deref(), &why);
                     (
                         Choice::Here(why),
-                        Reserved::Held(Box::new(reserve_here(
-                            (&places, rule),
-                            &ssh,
-                            standing,
-                            (&what, worktree.as_deref()),
-                            booking,
-                            &say,
-                        )?)),
+                        Reserved::Held(
+                            Box::new(reserve_here(
+                                (&places, rule),
+                                standing,
+                                (&what, worktree.as_deref()),
+                                &say,
+                            )?),
+                            None,
+                        ),
                         None,
                     )
                 }
-                (Cores::Books(booking), Ok(host_args)) => {
+                (None, Ok(host_args)) => {
                     let checkout = checkout.as_ref().expect("a checkout was found");
                     let key = key.as_ref().expect("a checkout was found");
                     let warm;
@@ -422,29 +422,32 @@ pub fn cmd_cargo(
                             standing,
                             what: &what,
                             worktree: worktree.as_deref(),
-                            booking,
                             rule,
                         },
                         &say,
                     )?;
-                    (choice, Reserved::Held(Box::new(reserved)), Some(host_args))
+                    (
+                        choice,
+                        Reserved::Held(Box::new(reserved), None),
+                        Some(host_args),
+                    )
                 }
             },
         )
     };
-    // A run that books cores prepares its checkout first, so that it waits
-    // for the toolchain's locks and a tool's build holding no cores.
-    let prepared = match (&own, &checkout) {
-        (Cores::Books(_), Some(checkout)) => {
-            prepare_before_booking(&places, &ssh, checkout, &dir, &env)?;
+    // A run of its own prepares its checkout first, so that it waits for the
+    // toolchain's locks and a tool's build holding no place and no token.
+    let prepared = match (&inherited, &checkout) {
+        (None, Some(checkout)) => {
+            prepare_before_reserving(&places, &ssh, checkout, &dir, &env)?;
             true
         }
         _ => false,
     };
-    // A run that books cores takes its build folder first, so that a run that
-    // waits for another's compile books nothing meanwhile.
-    let (choice, mut reservation, host_args) = match (&own, &checkout) {
-        (Cores::Books(_), Some(checkout)) if tool != cargo_place::CargoTool::Mutants => {
+    // A run of its own takes its build folder first, so that a run that
+    // waits for another's compile holds no token meanwhile.
+    let (choice, mut reservation, host_args) = match (&inherited, &checkout) {
+        (None, Some(checkout)) if tool != cargo_place::CargoTool::Mutants => {
             crate::build_folder::before(&places, checkout, &say, &watch, pick)?
         }
         _ => pick()?,
@@ -480,27 +483,36 @@ pub fn cmd_cargo(
                 checkout,
                 &dir,
                 &env,
-                &reservation.variables(),
+                (&reservation.variables(), started_ms, &what),
             )),
             &env,
         )?,
         _ => None,
     };
-    // A host that refused the job leaves it to this Mac, which reserves the
-    // cores the host's reservation held.
-    if let (Cores::Books(booking), None, Some(_)) = (&own, &job, &picked) {
-        drop(std::mem::replace(
-            &mut reservation,
-            Reserved::Inherited(cores),
-        ));
-        reservation = Reserved::Held(Box::new(reserve_here(
+    // A host that refused the job leaves it to this Mac, where the run
+    // reserves its place again.
+    if let (None, None, Some(_)) = (&inherited, &job, &picked) {
+        let Reserved::Held(held, _) = &mut reservation else {
+            unreachable!("a run of its own holds its reservation");
+        };
+        let here = reserve_here(
             (&places, rule),
-            &ssh,
             standing,
             (&what, worktree.as_deref()),
-            booking,
             &say,
-        )?));
+        )?;
+        drop(std::mem::replace(held, Box::new(here)));
+    }
+    // A run whose cargo runs here joins this Mac's token pool, and its
+    // commands take their cores from its FIFO.
+    if job.is_none()
+        && let Reserved::Held(_, joined @ None) = &mut reservation
+    {
+        *joined = Some(crate::token_pool_job::Joined::join(
+            &places.token_pool,
+            started_ms,
+            &what,
+        )?);
     }
     let cores = reservation.cores();
     let (host, load) = match (&job, picked) {
@@ -534,6 +546,7 @@ pub fn cmd_cargo(
         .and_then(|()| {
             let args = mutants_args(given, cores);
             let measure = usage_watch(&reservation, checkout.as_ref(), &env)?;
+            let _implicit = reservation.implicit_token()?;
             run_mutants_here(
                 &places,
                 checkout.as_ref(),
@@ -564,6 +577,7 @@ pub fn cmd_cargo(
                     .with_runner(runner)
                     .with_reservation(&reservation, &env);
                 let measure = usage_watch(&reservation, checkout.as_ref(), &env)?;
+                let _implicit = reservation.implicit_token()?;
                 run_here(
                     &places,
                     checkout.as_ref(),
@@ -579,11 +593,11 @@ pub fn cmd_cargo(
     };
     // A host's `builds cargo` that a run here started tells that run what
     // cargo used.
-    if let (Cores::Inherited(_), Some(used)) = (&own, &exited.used) {
+    if let (Reserved::Inherited(_), Some(used)) = (&reservation, &exited.used) {
         crate::output::answer_line_on_stderr(used.line());
     }
     // So does it tell what cargo's output said of the units it compiled.
-    if let (Cores::Inherited(_), Some(units)) = (&own, &exited.units)
+    if let (Reserved::Inherited(_), Some(units)) = (&reservation, &exited.units)
         && cargo_place::text_variable(&env, crate::cargo_run_unit::ASK_VARIABLE)?.as_deref()
             == Some("1")
     {
@@ -609,8 +623,8 @@ pub fn cmd_cargo(
                 lock_wait: exited.lock_wait,
                 took: began.elapsed(),
                 hook_check,
-                usage: match (&own, exited.used) {
-                    (Cores::Books(_), Some(used))
+                usage: match (&reservation, exited.used) {
+                    (Reserved::Held(..), Some(used))
                         if RunEnd::of_code(exited.code) != RunEnd::Stopped =>
                     {
                         Some(crate::cargo_run_usage::RunUsage {
@@ -622,7 +636,7 @@ pub fn cmd_cargo(
                     _ => None,
                 },
                 granted: match &reservation {
-                    Reserved::Held(held) => Some(crate::reservations::Given::of(held)?),
+                    Reserved::Held(held, _) => Some(crate::reservations::Given::of(held)),
                     Reserved::Inherited(_) => None,
                 },
             };
@@ -671,48 +685,15 @@ pub fn cmd_cargo(
     }
 }
 
-/// The kind of the `cores` line of a run of cargo's <subcommand>: `cargo test`.
+/// The kind of a run of cargo's <subcommand>, by which builds records what
+/// the runs of each kind used: `cargo test`.
 fn run_kind(subcommand: &str) -> String {
     format!("cargo {subcommand}")
 }
 
-/// The booking of a `builds cargo` run of <subcommand> that books its own
-/// cores in <checkout>: the cores <flagged> gives; else the cores that the
-/// run's kind kept busy in its latest measured runs (bookings.rs
-/// `cargo_busy`), with the tools of the kind's `cores` line; else that line's
-/// booking.
-fn booking_of(
-    (places, rule): (&Places, &crate::reservations::Rule),
-    checkout: Option<&Checkout>,
-    subcommand: &str,
-    flagged: Option<crate::reservations::Booking>,
-) -> Result<crate::reservations::Booking> {
-    let flag_given = flagged.is_some();
-    let line = crate::app_config::booking_in(
-        checkout.map(|checkout| checkout.top.as_path()),
-        "cargo",
-        subcommand,
-        flagged,
-    )?;
-    let Some(checkout) = checkout.filter(|_| !flag_given) else {
-        return Ok(line);
-    };
-    Ok(
-        match crate::bookings::cargo_busy(
-            places,
-            &checkout.repo(),
-            &run_kind(subcommand),
-            rule.booking_percentile,
-        )? {
-            Some(busy) => crate::reservations::Booking::measured(&busy),
-            None => line,
-        },
-    )
-}
-
 /// What measures the cargo this process runs in <checkout> for the run
 /// <reservation> holds: the processes of the run's reservation. None for a
-/// run inside a step's or a job's booking, whose own meter counts its cargo,
+/// run inside a step's or a job's reservation, whose own meter counts its cargo,
 /// unless a run on this Mac started this one on a host
 /// (`MEASURE_VARIABLE`), whose processes carry the reservation the run here
 /// made. Fails when a host's run lacks that reservation.
@@ -727,7 +708,7 @@ fn usage_watch(
     let root = std::process::id() as i32;
     let since = crate::app_timing::now();
     match reservation {
-        Reserved::Held(held) => Ok(Some(crate::step_meter::Watch {
+        Reserved::Held(held, _) => Ok(Some(crate::step_meter::Watch {
             root,
             step: crate::step_meter::StepId::new(held.id(), &checkout.top)?,
             simulator: None,
@@ -934,8 +915,8 @@ fn prepare_here(
     let Some(checkout) = checkout else {
         return Ok(());
     };
-    // The step that started this run prepared the checkout before it booked
-    // its cores (`PREPARED_VARIABLE`), so this run waits for no prepare lock
+    // The step that started this run prepared the checkout before it took
+    // its things (`PREPARED_VARIABLE`), so this run waits for no prepare lock
     // while it holds them.
     if prepared_by_caller(checkout, env) {
         return Ok(());
@@ -951,12 +932,12 @@ fn prepare_here(
     )
 }
 
-/// `prepare_here` for a run that books its own cores, before it books them,
-/// so that its waits for the toolchain's locks and for a tool's build hold no
-/// cores. A tool's build books the cores a `builds cargo build` in
-/// <checkout> would get (`built_tools::Cores::Own`). `builds app-build` runs
+/// `prepare_here` for a run of its own, before it reserves its place, so
+/// that its waits for the toolchain's locks and for a tool's build hold no
+/// place and no core token. A tool's build takes its place as a `builds cargo
+/// build` in <checkout> would (`built_tools::Cores::Own`). `builds app-build` runs
 /// it for a checkout before the first step it admits (app_build.rs).
-pub fn prepare_before_booking(
+pub fn prepare_before_reserving(
     places: &Places,
     ssh: &Ssh,
     checkout: &Checkout,
@@ -975,7 +956,7 @@ pub fn prepare_before_booking(
 }
 
 /// The variable by which a step of an app build tells the `builds cargo` runs
-/// it starts that it prepared the checkout it names (`prepare_before_booking`):
+/// it starts that it prepared the checkout it names (`prepare_before_reserving`):
 /// they install, prepare and build nothing there.
 pub const PREPARED_VARIABLE: &str = "BUILDS_PREPARED_CHECKOUT";
 
@@ -1002,7 +983,7 @@ fn prepare_with(
     if in_hook(env) {
         return Ok(());
     }
-    crate::setup::prepare(places, ssh, &checkout.top, run)?;
+    crate::setup::prepare(places, &checkout.top, run)?;
     if env(crate::built_tools::WORK_VARIABLE).is_none() {
         crate::built_tools::ensure_all(places, ssh, &checkout.top, cores)?;
     }
@@ -1010,7 +991,7 @@ fn prepare_with(
 }
 
 /// `prepare_here`, unless the run prepared its checkout (<prepared>) before it
-/// booked its cores.
+/// reserved its place.
 fn prepared_here(
     prepared: bool,
     places: &Places,
@@ -1325,169 +1306,154 @@ fn forget_unused_copies(
     }
 }
 
-/// The cores a run inherits from the step or the host's job that started it,
-/// when it was started in one: the cores the tools of the reservation that a
-/// process the process <pid> descends from holds run with
-/// (`reservations::held_by_ancestor`, `Held::tools`), which
-/// `reservations::VARIABLE` must name too. Fails when only one of the
-/// two says the run is inside a job, or they disagree, since a script between
-/// the job and the run dropped or changed the variable and the run would
-/// reserve a second set of cores. A run with neither is no job's.
-fn inherited_cores(
+/// The FIFO a run takes its core tokens from when the step or the host's job
+/// that started it gave it one (token_pool_job.rs `inherited`): the run is
+/// inside that job, and reserves nothing and joins nothing itself. Fails when
+/// the run descends from a reservation (`reservations::held_by_ancestor`) and
+/// has no FIFO, since a script between the job and the run dropped the
+/// variable and the run would join the pool a second time. A run with
+/// neither is no job's.
+fn inherited_tokens(
     places: &Places,
     processes: &crate::procs::Processes,
     pid: i32,
     env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
-) -> Result<Option<u32>> {
-    let variable = crate::reservations::VARIABLE;
-    let named = match cargo_place::text_variable(env, variable)? {
-        None => None,
-        Some(value) => match value.parse::<u32>() {
-            Ok(cores) if cores > 0 => Some(cores),
-            _ => fail!("{variable} is {value:?}, not a number of cores"),
-        },
-    };
-    let held = crate::reservations::held_by_ancestor(places, processes, pid)?;
-    match (named, held) {
-        (Some(cores), None) => Ok(Some(cores)),
-        (None, None) => Ok(None),
-        (Some(cores), Some(held)) if held.cores == cores => Ok(Some(cores)),
-        (Some(cores), Some(held)) => fail!(
-            "{variable} is {cores}, but this run descends from reservation {} ({}), whose tools run with {}: a script between them changed the variable",
+) -> Result<Option<std::path::PathBuf>> {
+    let fifo = crate::token_pool_job::inherited(env)?;
+    if fifo.is_some() {
+        return Ok(fifo);
+    }
+    match crate::reservations::held_by_ancestor(places, processes, pid)? {
+        None => Ok(None),
+        Some(held) => fail!(
+            "this run descends from reservation {} ({}), and {} is not set: a script between them removed the variable, so pass it on to this command",
             held.id,
             held.what,
-            crate::text::counted(held.cores as usize, "core", "cores")
-        ),
-        (None, Some(held)) => fail!(
-            "this run descends from reservation {} ({}), whose tools run with {}, and {variable} is not set: a script between them removed the variable, so pass it on to this command",
-            held.id,
-            held.what,
-            crate::text::counted(held.cores as usize, "core", "cores")
+            crate::token_pool_job::VARIABLE
         ),
     }
 }
 
-/// Where the cores of a run of `cargo <subcommand>` in <checkout> come from.
-/// A run that a step of an app build or a host's job started runs inside the
-/// cores that were reserved for it, and reserves none itself. A run that
-/// books cores of its own needs a number for them (`booking_of`), and is
-/// refused before it books anything when it has none.
-fn cores_of(
-    (places, rule): (&Places, &crate::reservations::Rule),
-    checkout: Option<&Checkout>,
-    subcommand: &str,
-    flagged: Option<crate::reservations::Booking>,
+/// The place of a program that builds starts in <checkout> outside any
+/// `builds cargo` run, such as the build of a repo's tool that `builds tool`
+/// or `builds setup` puts in place, so that a `builds cargo` the program runs,
+/// in any folder, runs inside it: the FIFO of the job that started this
+/// process, with <env> as its environment, or else a reservation of its own
+/// on this Mac under <what> and a FIFO joined to this Mac's token pool.
+pub fn reserve_for_program(
+    places: &Places,
+    checkout: &Checkout,
+    what: &str,
     env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
-) -> Result<Cores> {
-    let inherited = inherited_cores(
+) -> Result<Reserved> {
+    let inherited = inherited_tokens(
         places,
         &crate::procs::Processes::read()?,
         std::process::id() as i32,
         env,
     )?;
-    Ok(match inherited {
-        Some(cores) => Cores::Inherited(cores),
-        None => Cores::Books(booking_of((places, rule), checkout, subcommand, flagged)?),
-    })
-}
-
-/// The cores of a program that builds starts in <checkout> outside any
-/// `builds cargo` run, such as the build of a repo's tool that `builds tool`
-/// or `builds setup` puts in place, so that a `builds cargo` the program runs,
-/// in any folder, runs inside them: the cores a `builds cargo build` in
-/// <checkout> would get (`cores_of`), since such a program builds with
-/// `cargo build`, with <env> as its environment,
-/// reserved on this Mac under <what> when it books its own.
-pub fn reserve_for_program(
-    places: &Places,
-    ssh: &Ssh,
-    checkout: &Checkout,
-    what: &str,
-    env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
-) -> Result<Reserved> {
+    if let Some(fifo) = inherited {
+        return Ok(Reserved::Inherited(fifo));
+    }
     let rule = crate::reservations::Rule::live(places)?;
-    let reserved = match cores_of((places, &rule), Some(checkout), "build", None, env)? {
-        Cores::Inherited(cores) => Reserved::Inherited(cores),
-        Cores::Books(booking) => {
-            let standing = crate::reservations::Standing::of(
-                crate::reservations::priority_of(places, Some(checkout))?,
-                false,
-            );
-            Reserved::Held(Box::new(reserve_here(
-                (places, rule),
-                ssh,
-                standing,
-                (what, Some(&checkout.top.display().to_string())),
-                &booking,
-                &|words| crate::output::note(words),
-            )?))
-        }
-    };
-    Ok(reserved)
+    let standing = crate::reservations::Standing::of(
+        crate::reservations::priority_of(places, Some(checkout))?,
+        false,
+    );
+    let held = reserve_here(
+        (places, rule),
+        standing,
+        (what, Some(&checkout.top.display().to_string())),
+        &|words| crate::output::note(words),
+    )?;
+    let joined = crate::token_pool_job::Joined::join(
+        &places.token_pool,
+        crate::token_pool_job::now_ms(),
+        what,
+    )?;
+    Ok(Reserved::Held(Box::new(held), Some(joined)))
 }
 
-/// Where a run's cores come from: the reservation it runs inside, or the
-/// booking it reserves its own by.
-enum Cores {
-    Inherited(u32),
-    Books(crate::reservations::Booking),
-}
-
-/// The cores a run holds: the ones it reserved, or the ones it inherited.
+/// What a run holds: nothing of its own inside the job that started it, whose
+/// FIFO it takes its tokens from, or a reservation of its own, with the FIFO
+/// it joined to this host's token pool once its cargo runs here.
 pub enum Reserved {
-    Inherited(u32),
-    Held(Box<crate::reservations::Reservation>),
+    Inherited(std::path::PathBuf),
+    Held(
+        Box<crate::reservations::Reservation>,
+        Option<crate::token_pool_job::Joined>,
+    ),
 }
 
 impl Reserved {
+    /// The cores of the run's host, which its tools run with.
     fn cores(&self) -> u32 {
         match self {
-            Reserved::Inherited(cores) => *cores,
-            Reserved::Held(held) => held.cores(),
+            Reserved::Inherited(_) => crate::procs::cores() as u32,
+            Reserved::Held(held, _) => held.cores(),
         }
     }
 
-    /// The variables of a run: the cores in `BUILDS_CORES`, and for a run
-    /// that holds its reservation the mark of its processes as the job's
-    /// (`reservations::ID_VARIABLE`). A run that inherited its cores has no mark of its
-    /// own: its processes carry the mark of the job that reserved them.
-    pub fn variables(&self) -> Vec<(&'static str, String)> {
+    /// The FIFO the run's commands take their core tokens from; None for a
+    /// run whose cargo runs on another host, which joins that host's pool.
+    fn fifo(&self) -> Option<&Path> {
         match self {
-            Reserved::Inherited(cores) => vec![(crate::reservations::VARIABLE, cores.to_string())],
-            Reserved::Held(held) => held.variables().to_vec(),
+            Reserved::Inherited(fifo) => Some(fifo),
+            Reserved::Held(_, joined) => joined.as_ref().map(crate::token_pool_job::Joined::fifo),
         }
+    }
+
+    /// The token that cargo's first compile runs on, held from the run's
+    /// FIFO until the value drops: make's protocol gives cargo one token it
+    /// never reads, and the pool counts it only when this process takes it
+    /// for cargo (token_pool.rs).
+    fn implicit_token(&self) -> Result<Option<crate::token_pool_job::Implicit>> {
+        self.fifo()
+            .map(crate::token_pool_job::Implicit::take)
+            .transpose()
+    }
+
+    /// The variables of a run: its host's cores in `BUILDS_CORES`, its FIFO
+    /// (token_pool_job.rs `variables_of`), and for a run that holds its
+    /// reservation the mark of its processes as the job's
+    /// (`reservations::ID_VARIABLE`). A run inside a job has no mark of its
+    /// own: its processes carry the mark of the job.
+    pub fn variables(&self) -> Vec<(&'static str, String)> {
+        let mut variables = match self {
+            Reserved::Inherited(_) => {
+                vec![(crate::reservations::VARIABLE, self.cores().to_string())]
+            }
+            Reserved::Held(held, _) => held.variables().to_vec(),
+        };
+        if let Some(fifo) = self.fifo() {
+            variables.extend(crate::token_pool_job::variables_of(fifo));
+        }
+        variables
     }
 
     /// <command> under the priority of the run's job (`Reservation::niced`);
-    /// a run that inherited its cores starts no command on a host.
+    /// a run inside a job starts no command on a host.
     fn niced(&self, command: Vec<String>) -> Vec<String> {
         match self {
             Reserved::Inherited(_) => command,
-            Reserved::Held(held) => held.niced(command),
+            Reserved::Held(held, _) => held.niced(command),
         }
     }
 }
 
-/// Reserves the cores and memory of a cargo run on this Mac, waiting in line
-/// while it has too few cores unreserved or too little memory unbooked.
+/// Reserves the place of a cargo run on this Mac: it uses none of the host's
+/// things, so it starts at once unless builds is paused.
 pub fn reserve_here(
     (places, rule): (&Places, crate::reservations::Rule),
-    ssh: &crate::host::Ssh,
     standing: crate::reservations::Standing,
     (what, worktree): (&str, Option<&str>),
-    booking: &crate::reservations::Booking,
     say: &dyn Fn(String),
 ) -> Result<crate::reservations::Reservation> {
     crate::reservations::reserve_here_as(
         (places, rule),
-        ssh,
-        (
-            crate::reservations::Job::Cargo,
-            crate::bookings::by_hand(crate::reservations::Job::Cargo),
-        ),
+        crate::reservations::Job::Cargo,
         standing,
         (what, worktree),
-        booking,
         say,
     )
 }
@@ -1504,8 +1470,9 @@ struct CargoSetup {
     /// (`build_runner_here`).
     runner: Option<(String, std::path::PathBuf)>,
     /// The variables cargo gets from the run's reservation: the test threads
-    /// of its test programs, one for each reserved core unless the caller set
-    /// them, and the id that marks the run's processes (`Reserved::mark`).
+    /// of its test programs, one for each core of its host unless the caller
+    /// set them, the id that marks the run's processes, and its FIFO
+    /// (`Reserved::variables`).
     variables: Vec<(&'static str, String)>,
 }
 
@@ -1538,8 +1505,9 @@ impl CargoSetup {
         })
     }
 
-    /// This setup with the run capped to the cores of <reservation>, and its
-    /// processes marked as the reservation's job.
+    /// This setup with the run's jobs and test threads set to the cores of
+    /// its host, its processes marked as the reservation's job, and its FIFO
+    /// as cargo's jobserver, which limits how many compiles run at once.
     fn with_reservation(
         mut self,
         reservation: &Reserved,
@@ -1699,59 +1667,22 @@ mod tests {
     }
 
     /// A step-like parent holds a reservation, and the run below it has no
-    /// `BUILDS_CORES` or another number than the cores the step holds: the
-    /// run fails naming the reservation and the variable, and reserves
-    /// nothing of its own.
+    /// `BUILDS_TOKENS`: the run fails naming the reservation and the
+    /// variable, and reserves nothing of its own. With the variable it takes
+    /// its tokens from the FIFO the variable names.
     #[test]
-    fn a_run_below_a_reservation_that_lost_the_variable_fails_naming_both() {
+    fn a_run_below_a_reservation_that_lost_the_fifo_variable_fails_naming_both() {
         use crate::procs::{Process, Processes};
         let scratch = Scratch::new("cargo-run-ancestor");
         let places = scratch.places();
         let parent = std::process::id() as i32;
-        let hosts = [crate::reservations::Capacity {
-            host: "mac".to_string(),
-            cores: 8,
-        }];
-        // A step whose measured runs kept 6 cores busy.
-        let booking = crate::reservations::Booking::measured(&crate::bookings::Busy {
-            work: "step a-step".to_string(),
-            high: 6,
-            most: 6,
-            runs: 1,
-        });
-        let held = crate::reservations::reserve(
-            &places,
-            &crate::reservations::Ask {
-                request: crate::reservations::Request {
-                    job: crate::reservations::Job::Xcodebuild,
-                    booking: &booking,
-                    busy_at_most: None,
-                    memory: 0,
-                    things: crate::reservations::Things::default(),
-                    standing: crate::reservations::Standing::waits(
-                        crate::reservations::Priority::Normal,
-                    ),
-                    hosts: &hosts,
-                    preferred: None,
-                    steps: &[],
-                },
-                what: "a step",
-                worktree: None,
-                shows_windows_alone: None,
-                rule: crate::reservations::Rule::live(&places).unwrap(),
-                memory_of: &|_| {
-                    crate::reservations::HostMemory::of(
-                        &places,
-                        &scratch.ssh(),
-                        &crate::host::Host::local(),
-                    )
-                },
-                shut_down: &|shut| crate::fail!("the test shuts down no device: {shut:?}"),
-            },
+        let _held = crate::reservations::reserve_here_as(
+            (&places, crate::testing::live_rule(&places)),
+            crate::reservations::Job::Xcodebuild,
+            crate::reservations::Standing::waits(crate::reservations::Priority::Normal),
+            ("a step", None),
             &|_| {},
-            &|| false,
         )
-        .unwrap()
         .unwrap();
         let process = |pid, ppid| Process {
             pid,
@@ -1765,63 +1696,51 @@ mod tests {
             .id
             .clone();
         let without = |_: &str| None;
-        let said = inherited_cores(&places, &listing, 4_000_000, &without)
+        let said = inherited_tokens(&places, &listing, 4_000_000, &without)
             .unwrap_err()
             .text();
         assert!(
-            said.contains(&id) && said.contains("BUILDS_CORES"),
+            said.contains(&id) && said.contains(crate::token_pool_job::VARIABLE),
             "{said}"
         );
-        let cores = held.cores().to_string();
-        let with = |name: &str| (name == "BUILDS_CORES").then(|| cores.clone().into());
+        let with =
+            |name: &str| (name == crate::token_pool_job::VARIABLE).then(|| "/pool/jobs/7.0".into());
         assert_eq!(
-            inherited_cores(&places, &listing, 4_000_000, &with).unwrap(),
-            Some(6)
+            inherited_tokens(&places, &listing, 4_000_000, &with).unwrap(),
+            Some(std::path::PathBuf::from("/pool/jobs/7.0"))
         );
-        let other = |name: &str| (name == "BUILDS_CORES").then(|| "4".into());
-        let said = inherited_cores(&places, &listing, 4_000_000, &other)
-            .unwrap_err()
-            .text();
-        assert!(
-            said.contains(&id) && said.contains("BUILDS_CORES"),
-            "{said}"
-        );
-        // A run below no reservation books its own.
+        // A run below no reservation reserves its own.
         let stranger = Processes::of(vec![process(4_000_001, 1)]);
         assert_eq!(
-            inherited_cores(&places, &stranger, 4_000_001, &without).unwrap(),
+            inherited_tokens(&places, &stranger, 4_000_001, &without).unwrap(),
             None
         );
         assert_eq!(
             crate::reservations::read(&places).unwrap().reserved.len(),
             1,
-            "no run books a second set"
+            "no run reserves a second place"
         );
     }
 
-    /// Two runs in one build folder: the second says it waits and books no
-    /// cores while the first compiles, and books once the first's `Finished`
-    /// line says it has.
+    /// Two runs in one build folder: the second says it waits and holds no
+    /// core token while the first compiles, and reserves its place once the
+    /// first's `Finished` line says it has.
     #[test]
-    fn a_run_waiting_for_the_build_folder_books_no_cores_until_the_run_before_it_has_compiled() {
-        use crate::reservations::{Booking, Priority, Standing, read};
+    fn a_run_waiting_for_the_build_folder_reserves_nothing_until_the_run_before_it_has_compiled() {
+        use crate::reservations::{Priority, Standing, read};
         let scratch = Scratch::new("cargo-folder");
         let places = scratch.places();
-        let ssh = scratch.ssh();
         let top = scratch.dir.join("demo");
         repo(&top, "target 1G\n");
         let checkout = Checkout::at(&top).unwrap().unwrap();
-        let booking = Booking::flagged(1).unwrap();
         let standing = Standing::waits(Priority::Normal);
         let run =
             |what: &str, watch: &crate::cargo_run_outcome::Watch, say: &(dyn Fn(String) + Sync)| {
                 crate::build_folder::before(&places, &checkout, say, watch, || {
                     reserve_here(
                         (&places, crate::testing::live_rule(&places)),
-                        &ssh,
                         standing,
                         (what, None),
-                        &booking,
                         say,
                     )
                 })
@@ -1837,7 +1756,7 @@ mod tests {
                 })
             });
             let words = heard.recv().unwrap();
-            assert!(words.contains("books no cores"), "{words}");
+            assert!(words.contains("holds no core token"), "{words}");
             assert_eq!(read(&places).unwrap().reserved.len(), 1);
             watch.line(b"    Compiling demo v0.1.0\n");
             watch.line(b"    Finished `dev` profile [unoptimized] target(s) in 1.2s\n");
@@ -1906,11 +1825,11 @@ mod tests {
         assert!(hook_runs(&conn, "/d/bae", 100, &path).unwrap().is_empty());
     }
 
-    /// A run's cores cap cargo's jobs and its test programs' threads, and
-    /// reach the commands below it in `BUILDS_CORES`; test threads that the
-    /// caller set stay as the caller set them.
+    /// A run's jobs and its test programs' threads are its host's cores,
+    /// which reach the commands below it in `BUILDS_CORES` with its FIFO;
+    /// test threads that the caller set stay as the caller set them.
     #[test]
-    fn a_runs_cores_cap_cargos_jobs_and_its_test_threads() {
+    fn a_runs_jobs_and_test_threads_are_its_hosts_cores_and_its_fifo_reaches_cargo() {
         let setup = |caller: &[(&str, &str)]| {
             let caller: Vec<(String, std::ffi::OsString)> = caller
                 .iter()
@@ -1924,111 +1843,42 @@ mod tests {
                 runner: None,
                 variables: Vec::new(),
             }
-            .with_reservation(&Reserved::Inherited(3), &|name| {
+            .with_reservation(&Reserved::Inherited("/pool/jobs/7.0".into()), &|name| {
                 caller
                     .iter()
                     .find(|(set, _)| set == name)
                     .map(|(_, value)| value.clone())
             })
         };
+        let cores = crate::procs::cores().to_string();
+        let fifo = crate::token_pool_job::variables_of(std::path::Path::new("/pool/jobs/7.0"));
         let plain = setup(&[]);
-        assert_eq!(plain.config, ["--config", "build.jobs=3"]);
         assert_eq!(
-            plain.variables,
-            [
-                ("RUST_TEST_THREADS", "3".to_string()),
-                ("NEXTEST_TEST_THREADS", "3".to_string()),
-                (crate::reservations::VARIABLE, "3".to_string()),
-            ]
+            plain.config,
+            ["--config".to_string(), format!("build.jobs={cores}")]
         );
+        let expected: Vec<(&str, String)> = [
+            ("RUST_TEST_THREADS", cores.clone()),
+            ("NEXTEST_TEST_THREADS", cores.clone()),
+            (crate::reservations::VARIABLE, cores.clone()),
+        ]
+        .into_iter()
+        .chain(fifo.clone())
+        .collect();
+        assert_eq!(plain.variables, expected);
         let set = setup(&[("RUST_TEST_THREADS", "1")]);
-        assert_eq!(
-            set.variables,
-            [
-                ("NEXTEST_TEST_THREADS", "3".to_string()),
-                (crate::reservations::VARIABLE, "3".to_string()),
-            ]
-        );
+        assert_eq!(set.variables, expected[1..].to_vec());
     }
 
-    /// A run books the cores its kind's measured runs kept busy, unless the
-    /// caller passed `--cores`; a kind with no measured run books its line's
-    /// number.
-    #[test]
-    fn a_run_books_its_kinds_measured_cores_and_a_flag_overrides_them() {
-        use crate::cargo_run_usage::{RunUsage, Used};
-        use crate::reservations::Booking;
-        let scratch = Scratch::new("cargo-booking-of");
-        let places = scratch.places();
-        let top = scratch.dir.join("demo");
-        repo(&top, "target 1G\n");
-        std::fs::write(
-            top.join(".app-build"),
-            "cores cargo test 2\ncores cargo check 1\n",
-        )
-        .unwrap();
-        let checkout = Checkout::at(&top).unwrap().unwrap();
-        let booked = |subcommand: &str, flag: Option<Booking>| {
-            booking_of(
-                (&places, &crate::reservations::Rule::live(&places).unwrap()),
-                Some(&checkout),
-                subcommand,
-                flag,
-            )
-            .unwrap()
-        };
-        assert_eq!(booked("test", None).cores, 2);
-        let path = places.lists.join("demo").join(crate::db::DATABASE);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let run = CargoRun {
-            granted: None,
-            worktree: top.display().to_string(),
-            started_at: 100,
-            subcommand: Some("test".into()),
-            host: "m1".into(),
-            load: Load {
-                cores: 10,
-                one_minute: 1.0,
-            },
-            lock_wait: None,
-            took: Duration::from_secs(5),
-            hook_check: None,
-            usage: Some(RunUsage {
-                repo: checkout.repo(),
-                kind: "cargo test".into(),
-                used: Used {
-                    cpu: None,
-                    cpu_ms: 15_000,
-                    wall_ms: 5_000,
-                    peak_bytes: 0,
-                },
-            }),
-        };
-        record_run(
-            &path,
-            &run,
-            &[],
-            &crate::cargo_run_outcome::Outcome::passed(),
-            (None, None),
-        )
-        .unwrap();
-        let measured = booked("test", None);
-        assert_eq!(measured.cores, 3);
-        assert!(measured.from.contains("cargo test"), "{}", measured.from);
-        assert_eq!(booked("check", None).cores, 1, "another kind has no run");
-        let flagged = booked("test", Some(Booking::flagged(1).unwrap()));
-        assert_eq!(flagged.cores, 1);
-    }
-
-    /// A run inside a booking measures nothing, and a run that a run on this
+    /// A run inside a job measures nothing, and a run that a run on this
     /// Mac started on a host measures the reservation it carries.
     #[test]
-    fn a_run_inside_a_booking_measures_only_when_its_starter_asks() {
+    fn a_run_inside_a_job_measures_only_when_its_starter_asks() {
         let scratch = Scratch::new("cargo-usage-watch");
         let top = scratch.dir.join("demo");
         repo(&top, "target 1G\n");
         let checkout = Checkout::at(&top).unwrap().unwrap();
-        let inherited = Reserved::Inherited(2);
+        let inherited = Reserved::Inherited("/pool/jobs/7.0".into());
         let none = |_: &str| None;
         assert!(
             usage_watch(&inherited, Some(&checkout), &none)
@@ -2195,8 +2045,8 @@ mod tests {
         prepare_here(&places, &ssh, Some(&checkout), &top, &other, &[]).unwrap();
         assert!(top.join("prepared.txt").exists());
         std::fs::remove_file(top.join("prepared.txt")).unwrap();
-        // A run that books its own cores prepares before it books them.
-        prepare_before_booking(&places, &ssh, &checkout, &top, &|_| None).unwrap();
+        // A run of its own prepares before it reserves its place.
+        prepare_before_reserving(&places, &ssh, &checkout, &top, &|_| None).unwrap();
         assert_eq!(
             std::fs::read_to_string(top.join("prepared.txt")).unwrap(),
             "ran\n"

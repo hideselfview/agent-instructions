@@ -50,7 +50,6 @@ mod app_timing;
 mod app_tree;
 mod args;
 mod awake;
-mod bookings;
 mod branch_end;
 mod brief;
 mod build_app;
@@ -157,7 +156,6 @@ mod host_linux;
 mod host_lock;
 mod host_memory;
 mod host_platform;
-mod host_room;
 mod host_sample;
 mod host_scan;
 mod host_setting_stack;
@@ -169,7 +167,6 @@ mod install_gate;
 mod install_hook;
 mod install_pending;
 mod job_claim;
-mod job_wait;
 mod kept;
 #[cfg(target_os = "macos")]
 mod kqueue;
@@ -701,20 +698,9 @@ fn run(
     match command {
         // These run in the caller's environment as it is, which cargo
         // inherits; `cargo` asks git about its checkout without changing it.
-        Cargo => cargo_run::cmd_cargo(
-            system,
-            args.positional(),
-            args.switch("person"),
-            crate::reservations::Booking::of_flag(args, args.switch("person"))?,
-            changed,
-        ),
+        Cargo => cargo_run::cmd_cargo(system, args.positional(), args.switch("person"), changed),
         Run => with_ssh(session, &|tool, ssh| adhoc_run::cmd_run(tool, ssh, args)),
-        Lake => lake_run::cmd_lake(
-            system,
-            args.positional(),
-            crate::reservations::Booking::of_flag(args, false)?,
-            changed,
-        ),
+        Lake => lake_run::cmd_lake(system, args.positional(), changed),
         Token => unreachable!("main runs `builds token` before any other start-up"),
         Version => {
             output::answer_line(version());
@@ -866,7 +852,6 @@ fn run(
             crate::host::cmd_setup(tool, ssh, args)
         }),
         Host(host::SetupHere) => crate::host::cmd_setup_here(&tool(session)?, args),
-        Host(host::MemoryHere) => crate::host_room::cmd_memory_here(&Places::from_env()?),
         Host(host::List) => with_ssh(session, &|tool, ssh| crate::host::cmd_list(tool, ssh)),
         Host(host::Cache) => crate::host::cmd_cache(&tool(session)?),
         Host(host::Remove) => crate::host::cmd_remove(&tool(session)?, args),

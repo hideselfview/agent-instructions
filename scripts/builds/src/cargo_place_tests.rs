@@ -372,7 +372,7 @@ fn a_host_command_runs_the_arguments_the_host_reads() {
         &checkout,
         &folder,
         &no_env,
-        &cores(4),
+        (&cores(4), 1, "a run"),
     );
     assert!(
         words.ends_with(&args(&["check", "--manifest-path", "Cargo.toml"])),
@@ -400,7 +400,7 @@ fn a_host_gets_the_forwarded_environment_and_runs_builds_as_local() {
             &side,
             &side.top,
             &env,
-            &cores(4)
+            (&cores(4), 1, "a run")
         ),
         args(&[
             "env",
@@ -412,6 +412,14 @@ fn a_host_gets_the_forwarded_environment_and_runs_builds_as_local() {
             "BUILDS_CORES=4",
             "BUILDS_CARGO_MEASURE=1",
             "BUILDS_CARGO_UNITS=1",
+            "builds",
+            "token-pool",
+            "join",
+            "--started",
+            "1",
+            "--what",
+            "a run",
+            "--",
             "builds",
             "cargo",
             "doc",
@@ -434,7 +442,7 @@ fn a_hook_checks_run_tells_the_host_it_runs_for_a_hook() {
         &side,
         &side.top,
         &env,
-        &cores(4),
+        (&cores(4), 1, "a run"),
     );
     assert_eq!(&words[..2], &args(&["sh", "-c"]));
     assert!(
@@ -505,7 +513,13 @@ fn run_in(
         ),
         checkout,
         "cargo",
-        host_command(&leaving(args, checkout, dir), checkout, dir, env, &cores(4)),
+        host_command(
+            &leaving(args, checkout, dir),
+            checkout,
+            dir,
+            env,
+            (&cores(4), 1, "a run"),
+        ),
         env,
     )? {
         Some(job) => {
@@ -582,18 +596,10 @@ fn chosen_with(
             standing: crate::reservations::Standing::waits(crate::reservations::Priority::Normal),
             what: "a test",
             worktree: None,
-            booking: &crate::testing::booking(),
             rule: crate::testing::live_rule(places),
         },
         &|_| {},
     )
-}
-
-/// Reserves every core of <host> in the ledger, as a run of this process, so
-/// that the host has no unreserved core. The reservation ends with the
-/// value.
-fn fill(places: &Places, host: &str, cores: u32) -> crate::reservations::Reservation {
-    crate::reservations::Reservation::in_ledger_for_test(places, host, cores)
 }
 
 /// Records m1, which has the clone of `demo` unless <clone> is false, and
@@ -604,33 +610,19 @@ fn two_hosts(places: &Places) {
     std::fs::write(&file, "m1 user@m1 10\n").unwrap();
 }
 
+/// Under the live rule a cargo run goes to m1 whenever m1 can take it; a
+/// host without the checkout's clone, or one that does not answer, is
+/// passed over and named.
 #[test]
-fn the_host_with_the_most_unreserved_cores_and_the_clone_runs_it() {
+fn a_host_with_the_clone_runs_it_and_one_without_it_or_unreachable_is_named() {
     let (r, _main, _side) = remote("place-pick", true, RECORDING_BUILDS);
     let places = r.scratch.places();
     two_hosts(&places);
-    let local_cores = Host::local().cores;
-
-    // This Mac has no unreserved core: m1 takes the run.
-    let full = fill(&places, "local", local_cores);
-    let Choice::On(picked, _, why) = chosen(&places, &r.ssh, Wanted::Room, Runs::Cargo).unwrap()
+    let Choice::On(picked, _, _) = chosen(&places, &r.ssh, Wanted::Room, Runs::Cargo).unwrap()
     else {
         panic!("expected a host");
     };
     assert_eq!(picked.name, "m1");
-    assert!(
-        why.contains(&format!("m1 has {local_cores} cores")),
-        "{why}"
-    );
-    drop(full);
-
-    // m1 has none: this Mac runs it.
-    let full = fill(&places, "m1", local_cores);
-    assert!(matches!(
-        chosen(&places, &r.ssh, Wanted::Room, Runs::Cargo).unwrap(),
-        Choice::Here(_)
-    ));
-    drop(full);
 
     // A host without the clone is passed over.
     std::fs::remove_dir_all(r.home.join("dev/demo")).unwrap();
@@ -647,40 +639,55 @@ fn the_host_with_the_most_unreserved_cores_and_the_clone_runs_it() {
     assert!(why.contains("gone is unreachable"), "{why}");
 }
 
-/// With the same unreserved cores on this Mac and on m1, the run goes to m1,
-/// so that both Macs take work at once.
+/// A probe of a Mac whose memory pressure is <pressure> and whose cores were
+/// <cpu> percent in use.
+fn probe_at(pressure: crate::host_memory::Pressure, cpu: Option<u32>) -> Probe {
+    let mut probe = probe(1.0).unwrap();
+    probe.memory.pressure = pressure;
+    probe.cpu_used_percent = cpu;
+    probe
+}
+
+/// A host whose memory pressure is normal goes before one whose pressure
+/// is not, then the one whose cores were least in use, a host that could
+/// not measure that last, then another host before this Mac.
 #[test]
-fn a_tie_in_unreserved_cores_goes_to_the_other_host() {
-    let (r, _main, _side) = remote("place-tie", true, RECORDING_BUILDS);
-    let places = r.scratch.places();
-    let cores = Host::local().cores;
-    let file = host::hosts_file(&places);
-    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(&file, format!("m1 user@m1 {cores}\n")).unwrap();
-    let Choice::On(picked, _, _) = chosen(&places, &r.ssh, Wanted::Room, Runs::Cargo).unwrap()
-    else {
-        panic!("expected m1");
-    };
-    assert_eq!(picked.name, "m1");
+fn room_goes_by_pressure_then_cpu_in_use_then_another_host_before_this_mac() {
+    use crate::host_memory::Pressure;
+    let m1 = host("m1", Some("user@m1"));
+    let here = host("local", None);
+    let order = |host: &Host, probe: Probe| room_order(host, Some(&probe));
+    assert!(
+        order(&m1, probe_at(Pressure::Normal, Some(90)))
+            < order(&m1, probe_at(Pressure::Warning, Some(5)))
+    );
+    assert!(
+        order(&m1, probe_at(Pressure::Normal, Some(20)))
+            < order(&m1, probe_at(Pressure::Normal, Some(40)))
+    );
+    assert!(
+        order(&m1, probe_at(Pressure::Normal, Some(99)))
+            < order(&m1, probe_at(Pressure::Normal, None))
+    );
+    assert!(
+        order(&m1, probe_at(Pressure::Normal, Some(30)))
+            < order(&here, probe_at(Pressure::Normal, Some(30)))
+    );
 }
 
 /// A run goes to the host that ran the checkout's last run of its
-/// subcommand, whose build folder holds that build, while that host has room
-/// for it, even when another host has more unreserved cores.
+/// subcommand, whose build folder holds that build, under a rule that keeps
+/// cargo runs where they are warm; a warm host that does not answer is
+/// passed over and named.
 #[test]
-fn the_host_of_the_checkouts_last_run_takes_the_run_while_it_fits() {
+fn the_host_of_the_checkouts_last_run_takes_the_run() {
     let (r, _main, _side) = remote("place-warm", true, RECORDING_BUILDS);
     let places = r.scratch.places();
     // Rule::BASE takes the warm host; the live rule sends a run to
-    // m1 whenever it has room (reservations_tests.rs).
+    // m1 whenever it can take it.
     std::fs::write(places.live_rule_file(), "before-2026-12-08\n").unwrap();
     two_hosts(&places);
-    let local_cores = Host::local().cores;
     let warm = |host| Wanted::Warm(Warm { host });
-
-    // m1 has fewer cores than this Mac can have, and the run still goes to
-    // the host that ran the last clippy.
-    let first = fill(&places, "local", Host::local().cores.saturating_sub(4));
     assert!(matches!(
         chosen(&places, &r.ssh, warm("local"), Runs::Cargo).unwrap(),
         Choice::Here(_)
@@ -690,16 +697,7 @@ fn the_host_of_the_checkouts_last_run_takes_the_run_while_it_fits() {
     };
     assert_eq!(picked.name, "m1");
 
-    // m1 has no unreserved core, so the run goes where it fits.
-    let full = fill(&places, "m1", local_cores);
-    assert!(matches!(
-        chosen(&places, &r.ssh, warm("m1"), Runs::Cargo).unwrap(),
-        Choice::Here(_)
-    ));
-    drop(full);
-    drop(first);
-
-    // m1 does not answer, so the run goes where it fits.
+    // m1 does not answer, so the run goes where it can.
     std::fs::write(host::hosts_file(&places), "m1 unreachable 10\n").unwrap();
     let Choice::Here(why) = chosen(&places, &r.ssh, warm("m1"), Runs::Cargo).unwrap() else {
         panic!("expected this Mac");
@@ -711,118 +709,6 @@ fn the_host_of_the_checkouts_last_run_takes_the_run_while_it_fits() {
         chosen(&places, &r.ssh, warm("m2"), Runs::Cargo).unwrap(),
         Choice::Here(_) | Choice::On(..)
     ));
-}
-
-/// Two hosts with a checkout's warm run on m1: m1's screen is unlocked, and
-/// this Mac's is unlocked too unless <locked_here>.
-fn screens(name: &str, locked_here: bool) -> Remote {
-    screens_with_lid(name, locked_here, "No")
-}
-
-/// `screens`, with m1's lid closed and no other display when <closed> is
-/// `Yes`.
-fn screens_with_lid(name: &str, locked_here: bool, closed: &str) -> Remote {
-    let (r, _main, _side) = remote(name, true, RECORDING_BUILDS);
-    two_hosts(&r.scratch.places());
-    let here = if locked_here { "Yes" } else { "No" };
-    // The fake ssh runs a host's script with the host's home.
-    r.scratch.stand_in(
-        "ioreg",
-        &format!(
-            "case \"$*\" in *AppleClamshellState*) if [ \"$HOME\" = '{home}' ]; then echo '\"AppleClamshellState\" = {closed}'; else echo '\"AppleClamshellState\" = No'; fi; exit;; esac\nif [ \"$HOME\" = '{home}' ]; then echo '\"IOConsoleLocked\" = No'; else echo '\"IOConsoleLocked\" = {here}'; fi",
-            home = r.home.display()
-        ),
-    );
-    r.scratch
-        .stand_in("lsappinfo", r#"echo '"LSDisplayName"="Terminal" "pid"=1'"#);
-    r.scratch.stand_in("osascript", "exit 0");
-    r.scratch.stand_in("system_profiler", "exit 0");
-    r.scratch.stand_in("pgrep", "exit 1");
-    r.scratch.stand_in(
-        "automationmodetool",
-        "echo 'This device DOES NOT REQUIRE user authentication to enable Automation Mode.'",
-    );
-    r
-}
-
-/// The host that a run warm on m1 goes to. Its item is placed first, so it
-/// stands ahead of the window job in line.
-fn warm_on_m1(r: &Remote) -> String {
-    let (_choice, reserved) = choose(
-        &r.scratch.places(),
-        &r.ssh,
-        0,
-        &Placing {
-            repo: "demo",
-            wanted: Wanted::Warm(Warm { host: "m1" }),
-            runs: Runs::Cargo,
-            macos: None,
-            standing: crate::reservations::Standing::waits(crate::reservations::Priority::First),
-            what: "a test",
-            worktree: None,
-            booking: &crate::testing::booking(),
-            rule: crate::testing::live_rule(&r.scratch.places()),
-        },
-        &|_| {},
-    )
-    .unwrap();
-    reserved.host.clone()
-}
-
-/// A job waits for m1's windows that <draws> window scenes, draws none, or
-/// may (None).
-fn window_job_waits_for_m1(r: &Remote, draws: Option<bool>) {
-    crate::reservations::Reservation::window_wait_for_test(&r.scratch.places(), "m1", draws);
-}
-
-#[test]
-fn a_warm_run_leaves_the_only_window_host_to_the_window_job_that_waits_for_it() {
-    let r = screens("place-window-left", true);
-    window_job_waits_for_m1(&r, Some(false));
-    assert_eq!(warm_on_m1(&r), "local");
-}
-
-#[test]
-fn a_warm_run_stays_on_the_only_window_host_while_no_window_job_waits() {
-    let r = screens("place-window-none", true);
-    assert_eq!(warm_on_m1(&r), "m1");
-}
-
-#[test]
-fn a_warm_run_stays_on_the_only_window_host_when_no_other_host_has_room() {
-    let r = screens("place-window-full", true);
-    window_job_waits_for_m1(&r, Some(false));
-    let _full = fill(&r.scratch.places(), "local", Host::local().cores);
-    assert_eq!(warm_on_m1(&r), "m1");
-}
-
-#[test]
-fn a_closed_lid_leaves_a_host_able_to_run_a_window_job_that_draws_nothing() {
-    let r = screens_with_lid("place-window-lid", true, "Yes");
-    window_job_waits_for_m1(&r, Some(false));
-    assert_eq!(warm_on_m1(&r), "local");
-}
-
-#[test]
-fn a_job_that_draws_nothing_gets_its_host_while_a_drawing_job_waits_there_too() {
-    let r = screens_with_lid("place-window-both", true, "Yes");
-    window_job_waits_for_m1(&r, Some(true));
-    window_job_waits_for_m1(&r, Some(false));
-    assert_eq!(warm_on_m1(&r), "local");
-}
-
-#[test]
-fn a_job_that_may_draw_gets_the_host_that_could_run_it_drawing_nothing() {
-    let r = screens_with_lid("place-window-may", true, "Yes");
-    window_job_waits_for_m1(&r, None);
-    assert_eq!(warm_on_m1(&r), "local");
-}
-
-#[test]
-fn a_warm_run_stays_while_another_host_can_show_windows_too() {
-    let r = screens("place-window-two", false);
-    window_job_waits_for_m1(&r, Some(false));
-    assert_eq!(warm_on_m1(&r), "m1");
 }
 
 #[test]
@@ -862,8 +748,6 @@ fn a_nextest_run_goes_only_to_a_host_with_cargo_nextest() {
     let (r, _main, _side) = remote("place-nextest", true, RECORDING_BUILDS);
     let places = r.scratch.places();
     two_hosts(&places);
-    // This Mac has no unreserved core, so a host that takes the run gets it.
-    let _full = fill(&places, "local", Host::local().cores);
 
     let probes = host::probe_all(&places, &r.ssh, vec![host("m1", Some("user@m1"))]);
     assert_eq!(probes[0].1.as_ref().unwrap().nextest, Has::Nothing);
@@ -951,7 +835,7 @@ fn a_command_run_in_a_folder_of_the_checkout_runs_in_the_same_folder_on_the_host
         &side,
         &folder,
         &env,
-        &cores(4),
+        (&cores(4), 1, "a run"),
     );
     assert!(
         words[2].starts_with(
@@ -991,7 +875,13 @@ fn a_lake_job_runs_builds_lake_in_the_callers_folder_on_the_host() {
     let folder = side.top.join("proofs");
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("marker.txt"), "the package's folder\n").unwrap();
-    let words = crate::lake_run::host_command(&args(&["build", "runner"]), &side, &folder, &no_env);
+    let words = crate::lake_run::host_command(
+        &args(&["build", "runner"]),
+        &side,
+        &folder,
+        &no_env,
+        (1, "a run"),
+    );
     let job = start(
         &places,
         &r.ssh,
@@ -1049,7 +939,7 @@ fn a_wrapper_and_a_before_program_inside_the_checkout_run_from_the_hosts_worktre
         &side,
         &side.top,
         &env,
-        &cores(4),
+        (&cores(4), 1, "a run"),
     );
     assert_eq!(&words[..2], ["sh", "-c"]);
     assert!(
@@ -1224,7 +1114,7 @@ fn a_host_that_refuses_the_job_leaves_it_to_this_mac_and_is_passed_over_until_gi
             &side,
             &side.top,
             &no_env,
-            &cores(4),
+            (&cores(4), 1, "a run"),
         ),
         &no_env,
     )
@@ -1270,7 +1160,6 @@ fn a_host_that_refuses_the_job_leaves_it_to_this_mac_and_is_passed_over_until_gi
     let probes = host::probe_all(&places, &ssh, vec![m1.clone()]);
     assert_eq!(probes[0].1.as_ref().unwrap().git_fails, None);
     assert!(host::refusals(&places).unwrap().is_empty());
-    let _full = fill(&places, "local", Host::local().cores);
     assert!(matches!(
         chosen(&places, &ssh, Wanted::Room, Runs::Cargo).unwrap(),
         Choice::On(..)
@@ -1293,7 +1182,7 @@ fn a_host_that_refuses_the_job_leaves_it_to_this_mac_and_is_passed_over_until_gi
             &side,
             &side.top,
             &no_env,
-            &cores(4),
+            (&cores(4), 1, "a run"),
         ),
         &no_env,
     )
@@ -1365,7 +1254,7 @@ fn a_host_job_gets_the_cores_reserved_for_it() {
         &side,
         &side.top,
         &no_env,
-        &cores(3),
+        (&cores(3), 1, "a run"),
     );
     let reserved = format!("{}=3", crate::reservations::VARIABLE);
     assert!(words.contains(&reserved), "{words:?}");

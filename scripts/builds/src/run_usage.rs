@@ -1,6 +1,5 @@
 //! What each `builds run` job used (run_usage.sql), recorded when the job's
-//! command exits with status 0 (adhoc_run.rs) and read by the next job of
-//! the same name to book by (bookings.rs `run_use`).
+//! command exits with status 0 (adhoc_run.rs).
 
 use std::path::Path;
 

@@ -1,5 +1,4 @@
--- What work each app build step did, by which builds pools the step's runs
--- with the runs of every step that does the same work (bookings.rs).
+-- What work each app build step did.
 -- app_build_step_work.rs owns this table and is the only code that writes
 -- it, in the transaction that writes the run (app_timing.rs). A step that
 -- builds recorded before it kept the work has no row.

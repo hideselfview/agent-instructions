@@ -1,6 +1,6 @@
 use super::*;
+use crate::app_config::parse_config;
 use crate::app_config::{check_out, run_git};
-use crate::testing::parse_config;
 use crate::testing::{Scratch, git, repo};
 use std::os::fd::AsFd;
 
@@ -251,12 +251,14 @@ fn only_a_stop_signal_gives_the_status_the_dashboard_reads_as_stopped() {
     assert!(ended(Ok(()), None).is_ok());
 }
 
-/// Runs the <lane> build of a config whose step of the build's command books
-/// 2 cores: the command gets them in `BUILDS_CORES`, the ledger holds the
-/// reservation while the command runs, and the reservation ends with the run.
+/// Runs the <lane> build of a config with a step of the build's command: the
+/// command gets its host's cores in `BUILDS_CORES` and a FIFO it joined to
+/// this Mac's token pool, the ledger holds the reservation while the command
+/// runs, and the reservation ends with the run.
 fn assert_the_build_runs_in_its_steps_reservation(lane: Lane) {
     let scratch = Scratch::new("build-app-cores");
     let places = scratch.places();
+    scratch.run_token_pool();
     std::fs::create_dir_all(places.root.join("demo")).unwrap();
     std::fs::write(places.app_checkouts_file("demo", lane), "app-1\n").unwrap();
     let ssh = scratch.ssh();
@@ -267,12 +269,11 @@ fn assert_the_build_runs_in_its_steps_reservation(lane: Lane) {
         ""
     };
     let config = parse_config(&format!(
-        "{word} build ./build.sh\n{copied}step {word} the-app ./build.sh\ncores step the-app 2\n"
+        "{word} build ./build.sh\n{copied}step {word} the-app ./build.sh\n"
     ))
     .unwrap();
     let step = Target::of(lane).step(&config).unwrap();
     assert_eq!(step.name, "the-app");
-    let person = Some(crate::reservations::Person { cores: None });
     let top = scratch.dir.join("top");
     std::fs::create_dir_all(&top).unwrap();
     let ledger = crate::reservations::dir_of(&places);
@@ -281,21 +282,14 @@ fn assert_the_build_runs_in_its_steps_reservation(lane: Lane) {
     std::fs::write(
         &script,
         format!(
-            "#!/bin/sh\necho \"$BUILDS_CORES\" > {seen}\nls {ledger} | grep \"^reserved.$BUILDS_RESERVATION$\" >> {seen}\n",
+            "#!/bin/sh\necho \"$BUILDS_CORES $BUILDS_TOKENS\" > {seen}\nls {ledger} | grep \"^reserved.$BUILDS_RESERVATION$\" >> {seen}\n",
             seen = seen.display(),
             ledger = ledger.display()
         ),
     )
     .unwrap();
     std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    let need = crate::app_build::ask_of(step)
-        .need(
-            (&places, &crate::testing::live_rule(&places)),
-            "demo",
-            person,
-        )
-        .unwrap()
-        .need;
+    let need = crate::app_build::ask_of(step).things;
     let mut held = lock::take_first(
         &places,
         &ssh,
@@ -306,7 +300,7 @@ fn assert_the_build_runs_in_its_steps_reservation(lane: Lane) {
         need,
     )
     .unwrap();
-    held.person = person;
+    held.person = true;
     let mut site = Site::Local(
         top,
         scratch.dir.join("settings"),
@@ -317,7 +311,15 @@ fn assert_the_build_runs_in_its_steps_reservation(lane: Lane) {
     assert!(matches!(ran, Within::Ran(lock::Ran::Finished)));
     let seen = std::fs::read_to_string(&seen).unwrap();
     let mut lines = seen.lines();
-    assert_eq!(lines.next(), Some("2"));
+    let (cores, fifo) = lines
+        .next()
+        .and_then(|line| line.split_once(' '))
+        .expect("the command wrote its cores and its FIFO");
+    assert_eq!(cores, crate::procs::cores().to_string());
+    assert!(
+        std::path::Path::new(fifo).starts_with(crate::token_pool::jobs_dir(&places.token_pool)),
+        "{fifo}"
+    );
     assert!(
         lines
             .next()
@@ -336,24 +338,24 @@ fn assert_the_build_runs_in_its_steps_reservation(lane: Lane) {
 }
 
 #[test]
-fn the_mac_build_runs_in_a_reservation_that_gives_its_command_the_cores_of_its_step() {
+fn the_mac_build_runs_in_a_reservation_that_gives_its_command_its_hosts_cores() {
     assert_the_build_runs_in_its_steps_reservation(Lane::MAC);
 }
 
 #[test]
-fn the_android_build_runs_in_a_reservation_that_gives_its_command_the_cores_of_its_step() {
+fn the_android_build_runs_in_a_reservation_that_gives_its_command_its_hosts_cores() {
     assert_the_build_runs_in_its_steps_reservation(Lane::ANDROID);
 }
 
-/// A build of <lane> with no step of its command would run with every core of
-/// its host: it is refused.
+/// A build of <lane> with no step of its command has nothing that says what
+/// it uses: it is refused.
 fn assert_a_build_that_no_step_names_is_refused(lane: Lane) {
     let config = parse_config(
         "mac build ./build.sh\nmac app out.app\nmac bundle demo.test\nandroid build ./a.sh\n",
     )
     .unwrap();
     let said = Target::of(lane).step(&config).unwrap_err().text();
-    assert!(said.contains("cores step"), "{said}");
+    assert!(said.contains("has no `step"), "{said}");
 }
 
 #[test]

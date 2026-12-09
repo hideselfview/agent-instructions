@@ -4,8 +4,8 @@
 //! while it runs, on this Mac as on a host, across repos, so two runs never
 //! install their apps over each other's. The run asks the host's record for
 //! its device with the rest of what it needs (reservations.rs), which takes
-//! the lease; the memory that devices book limits how many run at once. The
-//! lane's build steps lease none.
+//! the lease, among the devices that the device line lets it boot
+//! (device_line.rs). The lane's build steps lease none.
 //!
 //! A lease is the host lock (host_lock.rs) in the file
 //! `<root>/.app-simulators/<host>.<device>`, so it frees when the run's last
@@ -158,30 +158,6 @@ pub fn stop_unused(
         stop_unused_daemons(places, &host.name, &mut run)
     };
     fail::both(devices, daemons)
-}
-
-/// Shuts down the idle device that a waiting job has builds shut down to
-/// make room for itself (reservations.rs `ShutDown`), on <host>, reached
-/// with <ssh>, writing the change and why to the host's simulator log for
-/// the job. A device that another process shut down meanwhile stays as it
-/// is.
-pub fn shut_down_idle(
-    places: &Places,
-    ssh: &crate::host::Ssh,
-    host: &crate::host::Host,
-    shut: &crate::reservations::ShutDown,
-) -> Result<()> {
-    let mut run = |script: &str, what: &str| {
-        crate::host::output_at(ssh, host, script, what).map_err(crate::fail::Fail::Message)
-    };
-    let log = crate::simulator_log::Log::new(places, &host.name, &shut.by);
-    let booted = crate::simulator::booted(&mut run, &log)?;
-    match booted.iter().find(|device| device.name == shut.device) {
-        Some(device) => {
-            crate::simulator::shut_down(&mut run, &log, (&device.name, &device.udid), &shut.why)
-        }
-        None => Ok(()),
-    }
 }
 
 /// The Gradle and Kotlin daemons' part of `stop_unused`, when no build will

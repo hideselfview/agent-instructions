@@ -191,7 +191,7 @@ fn a_job_that_leaves_gives_back_every_token() {
     assert_eq!(pool.free(), 0);
     let line = pool.leave(age, after(start, 60)).unwrap();
     assert!(line.contains("the pool gave it 3 tokens"), "{line}");
-    assert!(line.ends_with("; 3 tokens came back"), "{line}");
+    assert!(line.ends_with(", and 3 tokens came back"), "{line}");
     assert_eq!(pool.free(), 3);
     let second = Fake::default();
     pool.join(2_000, "second", second.clone(), after(start, 60));

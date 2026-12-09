@@ -1,4 +1,4 @@
-//! What a `builds cargo` run that booked its own cores used
+//! What a `builds cargo` run that reserved its own place used
 //! (cargo_run_usage.sql): the CPU time of every process cargo started, over
 //! the whole run and in each interval of it (cargo_run_cpu.sql), the most
 //! memory those processes had at once (cargo_run_memory.sql), and how long
@@ -9,7 +9,7 @@
 //! another host starts `builds cargo` there with `MEASURE_VARIABLE`, and that
 //! `builds` measures cargo and prints the figures as a line (`Used::line`),
 //! which the `builds` here reads in cargo's output (cargo_run_outcome.rs
-//! `Watch`) and does not print. A run inside a step's or a job's booking
+//! `Watch`) and does not print. A run inside a step's or a job's reservation
 //! measures nothing: the step's own meter counts its cargo.
 
 use std::time::Instant;

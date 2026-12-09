@@ -568,23 +568,6 @@ fn a_device_that_is_shut_down_is_booted() {
 }
 
 #[test]
-fn the_booted_devices_are_the_ones_the_listing_says_are() {
-    let said = format!(
-        r#"{{"devices": {{"{RUNTIME}": [{{"udid": "A", "name": "builds-1", "deviceTypeIdentifier": "{PHONE}", "state": "Booted"}}, {{"udid": "B", "name": "builds-2", "deviceTypeIdentifier": "{PHONE}", "state": "Shutdown"}}]}}}}"#
-    );
-    let mut run = |_: &str, _: &str| -> Result<String> { Ok(said.clone()) };
-    let scratch = crate::testing::Scratch::new("simulator-booted");
-    let places = scratch.places();
-    let log = Log::new(&places, "local", "a test");
-    let booted: Vec<String> = booted(&mut run, &log)
-        .unwrap()
-        .into_iter()
-        .map(|device| device.name)
-        .collect();
-    assert_eq!(booted, ["builds-1"]);
-}
-
-#[test]
 fn a_run_with_no_device_type_boots_the_leased_device_as_it_is() {
     let scratch = crate::testing::Scratch::new("simulator-as-it-is");
     linked_device(&scratch, "OURS");

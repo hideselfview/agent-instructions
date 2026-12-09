@@ -252,15 +252,9 @@ pub fn held_channel(setting: Option<&std::ffi::OsStr>) -> Result<Option<String>>
 
 /// Takes the prepare lock of <toolchain>'s channel on this machine, unless
 /// the `builds` that started this one holds it (`Places::preparing`). A
-/// checkout that pins no toolchain takes none. A job's process that waits
-/// for the lock gives the job's cores back meanwhile, and <ssh> reaches the
-/// job's host when it takes them back (job_wait.rs).
-pub fn preparing(
-    places: &Places,
-    ssh: &crate::host::Ssh,
-    toolchain: Option<&Toolchain>,
-) -> Result<Preparing> {
-    preparing_saying(places, ssh, toolchain, &note_wait)
+/// checkout that pins no toolchain takes none.
+pub fn preparing(places: &Places, toolchain: Option<&Toolchain>) -> Result<Preparing> {
+    preparing_saying(places, toolchain, &note_wait)
 }
 
 fn note_wait(words: String) {
@@ -269,7 +263,6 @@ fn note_wait(words: String) {
 
 fn preparing_saying(
     places: &Places,
-    ssh: &crate::host::Ssh,
     toolchain: Option<&Toolchain>,
     say: &dyn Fn(String),
 ) -> Result<Preparing> {
@@ -279,9 +272,7 @@ fn preparing_saying(
     let channel = &toolchain.channel;
     let lock = match places.preparing.as_deref() == Some(channel.as_str()) {
         true => None,
-        false => Some(crate::job_wait::wait_for(
-            places,
-            ssh,
+        false => Some(crate::flock::wait_for(
             &folder(places)?.join(format!("{channel}.prepare.lock")),
             libc::LOCK_EX,
             &format!("adds to Rust toolchain {channel}"),
@@ -309,7 +300,6 @@ fn ensure_saying(
     toolchain: &Toolchain,
     say: &dyn Fn(String),
 ) -> Result<()> {
-    let ssh = system.ssh(&places.root);
     let folder = folder(places)?;
     let channel = &toolchain.channel;
     let lock = folder.join(format!("{channel}.lock"));
@@ -319,14 +309,13 @@ fn ensure_saying(
     let seen = last_attempt(&record)?.map(|attempt| attempt.id);
     let installs = format!("installs Rust toolchain {channel}");
     {
-        let _no_install =
-            crate::job_wait::wait_for(places, &ssh, &lock, libc::LOCK_SH, &installs, say)?;
+        let _no_install = crate::flock::wait_for(&lock, libc::LOCK_SH, &installs, say)?;
         if lacking(system, toolchain)?.is_none() {
             return Ok(());
         }
     }
-    let preparing = preparing_saying(places, &ssh, Some(toolchain), say)?;
-    let installing = crate::job_wait::wait_for(places, &ssh, &lock, libc::LOCK_EX, &installs, say)?;
+    let preparing = preparing_saying(places, Some(toolchain), say)?;
+    let installing = crate::flock::wait_for(&lock, libc::LOCK_EX, &installs, say)?;
     if let Some(attempt) = last_attempt(&record)?
         && Some(&attempt.id) != seen.as_ref()
         && attempt.request == *toolchain

@@ -206,7 +206,7 @@ pub const HOST_USAGE_PART: &str = include_str!("host_usage.sql");
 /// holds it after the hosts' CPU use.
 pub const APP_BUILD_STEP_WORK_PART: &str = include_str!("app_build_step_work.sql");
 
-/// What each `builds cargo` run that booked its own cores used
+/// What each `builds cargo` run that reserved its own place used
 /// (cargo_run_usage.sql); the schema holds it after what work each app build
 /// step did.
 pub const CARGO_RUN_USAGE_PART: &str = include_str!("cargo_run_usage.sql");
@@ -224,7 +224,7 @@ pub const SHOT_WARNING_CALL_PART: &str = include_str!("shot_warning_calls.sql");
 /// warnings.
 pub const APP_BUILD_PICTURE_RUN_PART: &str = include_str!("app_build_purpose.sql");
 
-/// What each `builds cargo` run that booked its own cores was granted
+/// What each `builds cargo` run that reserved its own place was granted
 /// (cargo_run_reservation.sql); the schema holds it after the app builds that
 /// make pictures.
 pub const CARGO_RUN_RESERVATION_PART: &str = include_str!("cargo_run_reservation.sql");
@@ -244,7 +244,7 @@ pub const APP_BUILD_STEP_RESERVATION_PART: &str = include_str!("app_build_step_r
 /// granted.
 pub const APP_BUILD_STEP_CPU_PART: &str = include_str!("app_build_step_cpu.sql");
 
-/// What each `builds cargo` run that booked its own cores waited for
+/// What each `builds cargo` run that reserved its own place waited for
 /// (cargo_run_wait.sql); the schema holds it after the CPU time of the app
 /// build steps' intervals.
 pub const CARGO_RUN_WAIT_PART: &str = include_str!("cargo_run_wait.sql");

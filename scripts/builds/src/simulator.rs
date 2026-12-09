@@ -657,13 +657,6 @@ fn compared(log: &Log, said: &str, read_at: std::time::SystemTime) -> Result<Vec
     Ok(listed)
 }
 
-/// The host's devices that are booted, with <run> as for `ready`, compared
-/// with the states that <log> last saw.
-pub fn booted(run: &mut dyn FnMut(&str, &str) -> Result<String>, log: &Log) -> Result<Vec<Device>> {
-    let listed = read_devices(run, log)?;
-    Ok(listed.into_iter().filter(|device| device.booted).collect())
-}
-
 /// Boots the device <name>, whose id is <udid> and which is shut down, for
 /// the run that leased it, and returns once it has booted and its
 /// `launchd_sim` runs `NICE` below where it started, with <run> as for

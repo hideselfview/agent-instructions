@@ -10,15 +10,15 @@ const MANIFEST: &str = "target 1G\ntool lints tool.sh built\n";
 
 /// A tool program that prints the key in key.txt and builds a folder holding
 /// `tool` and the check in check.sh, counting its builds in the work
-/// folder's builds.txt and writing the cores and the reservation it got to
-/// its cores.txt.
+/// folder's builds.txt and writing the cores, the reservation and the FIFO
+/// it got to its cores.txt.
 const PROGRAM: &str = r#"#!/bin/sh
 case "$1" in
 key) cat key.txt ;;
 build)
   mkdir -p "$2"
   echo built >> "$BUILDS_TOOL_WORK/builds.txt"
-  echo "${BUILDS_CORES:-none} ${BUILDS_RESERVATION:-none}" > "$BUILDS_TOOL_WORK/cores.txt"
+  echo "${BUILDS_CORES:-none} ${BUILDS_RESERVATION:-none} ${BUILDS_TOKENS:-none}" > "$BUILDS_TOOL_WORK/cores.txt"
   echo tool > "$2/tool"
   cp check.sh "$2/check"
   ;;
@@ -29,11 +29,9 @@ esac
 /// the folder's checks.txt.
 const PASSING: &str = "#!/bin/sh\n[ -f tool ] && echo ran >> checks.txt\n";
 
-/// A repo at <top> that declares tool `lints` with key <key> and <check>,
-/// and books 1 core for its `cargo build` runs.
+/// A repo at <top> that declares tool `lints` with key <key> and <check>.
 fn tool_repo(top: &Path, key: &str, check: &str) -> BuiltTool {
     repo(top, MANIFEST);
-    std::fs::write(top.join(".app-build"), "cores cargo build 1\n").unwrap();
     crate::testing::executable(&top.join("tool.sh"), PROGRAM);
     crate::testing::executable(&top.join("check.sh"), check);
     std::fs::write(top.join("key.txt"), format!("{key}\n")).unwrap();
@@ -41,7 +39,7 @@ fn tool_repo(top: &Path, key: &str, check: &str) -> BuiltTool {
 }
 
 /// `ensure` in the checkout at <top>, from no `builds cargo` run, in an
-/// environment that names no job's cores.
+/// environment that names no job's FIFO.
 fn ensure_in(
     places: &Places,
     ssh: &Ssh,
@@ -89,6 +87,7 @@ fn a_key_is_a_toolchain_and_a_sources_hash() {
 #[test]
 fn builds_a_missing_key_once_and_links_every_checkout_to_it() {
     let scratch = Scratch::new("tools-build-once");
+    scratch.run_token_pool();
     let places = scratch.places();
     let main = scratch.dir.join("demo");
     let line = tool_repo(&main, "tc1 src1", PASSING);
@@ -103,7 +102,7 @@ fn builds_a_missing_key_once_and_links_every_checkout_to_it() {
             &side.display().to_string(),
         ],
     );
-    for file in ["tool.sh", "check.sh", "key.txt", ".app-build"] {
+    for file in ["tool.sh", "check.sh", "key.txt"] {
         std::fs::copy(main.join(file), side.join(file)).unwrap();
     }
 
@@ -136,12 +135,13 @@ fn builds_a_missing_key_once_and_links_every_checkout_to_it() {
 }
 
 /// A build that no `builds cargo` run started, as `builds tool` and `builds
-/// setup` start one, runs inside cores it reserves by the checkout's `cores
-/// cargo build` line, so a `builds cargo` its program runs in a folder that
-/// is no checkout gets them, and gives them back when the program exits.
+/// setup` start one, reserves its own place and joins this Mac's token pool,
+/// so a `builds cargo` its program runs in a folder that is no checkout runs
+/// inside it, and ends both when the program exits.
 #[test]
-fn a_build_outside_a_cargo_run_runs_inside_the_cores_of_the_checkouts_cargo_build() {
+fn a_build_outside_a_cargo_run_reserves_its_place_and_joins_the_pool() {
     let scratch = Scratch::new("tools-own-cores");
+    scratch.run_token_pool();
     let places = scratch.places();
     let top = scratch.dir.join("demo");
     let line = tool_repo(&top, "tc1 src1", PASSING);
@@ -149,43 +149,31 @@ fn a_build_outside_a_cargo_run_runs_inside_the_cores_of_the_checkouts_cargo_buil
     ensure_in(&places, &no_ssh(), &top, &line, Prepare::Yes).unwrap();
     let said =
         std::fs::read_to_string(tool_dir(&places, "lints").join("tc1/.work/cores.txt")).unwrap();
-    let [cores, reservation] = said.split_whitespace().collect::<Vec<_>>()[..] else {
+    let [cores, reservation, fifo] = said.split_whitespace().collect::<Vec<_>>()[..] else {
         panic!("the program wrote {said:?}");
     };
-    assert_eq!(cores, "1", "the build got no cores of its own: {said:?}");
+    assert_eq!(cores, crate::procs::cores().to_string(), "{said:?}");
     assert_ne!(
         reservation, "none",
         "the build's processes carry no job's mark"
+    );
+    assert!(
+        Path::new(fifo).starts_with(crate::token_pool::jobs_dir(&places.token_pool)),
+        "the build joined no pool: {said:?}"
     );
     assert!(
         crate::reservations::read(&places)
             .unwrap()
             .reserved
             .is_empty(),
-        "the build kept its cores after its program exited"
+        "the build kept its place after its program exited"
     );
-}
-
-/// A build outside a cargo run in a checkout that lists no cores for `cargo
-/// build` fails naming the line to add, and builds nothing.
-#[test]
-fn a_build_outside_a_cargo_run_in_a_checkout_with_no_cores_line_fails() {
-    let scratch = Scratch::new("tools-no-cores");
-    let places = scratch.places();
-    let top = scratch.dir.join("demo");
-    let line = tool_repo(&top, "tc1 src1", PASSING);
-    std::fs::write(top.join(".app-build"), "").unwrap();
-    let Err(Fail::Message(message)) = ensure_in(&places, &no_ssh(), &top, &line, Prepare::Yes)
-    else {
-        panic!("a build with no cores line passed");
-    };
-    assert!(message.contains("cores cargo build"), "{message}");
-    assert_eq!(builds_count(&places, "tc1"), 0, "a build ran with no cores");
 }
 
 #[test]
 fn a_build_whose_check_fails_never_takes_its_place() {
     let scratch = Scratch::new("tools-check-fails");
+    scratch.run_token_pool();
     let places = scratch.places();
     let top = scratch.dir.join("demo");
     let line = tool_repo(
@@ -226,6 +214,7 @@ fn host_m1(scratch: &Scratch, places: &Places) -> (Ssh, Host, PathBuf) {
 #[test]
 fn copies_a_key_from_a_host_that_has_it_instead_of_building_it() {
     let scratch = Scratch::new("tools-fetch");
+    scratch.run_token_pool();
     let places = scratch.places();
     let top = scratch.dir.join("demo");
     let line = tool_repo(&top, "tc1 src1", PASSING);
@@ -255,6 +244,7 @@ fn copies_a_key_from_a_host_that_has_it_instead_of_building_it() {
 #[test]
 fn sends_a_key_the_host_lacks_and_checks_it_there() {
     let scratch = Scratch::new("tools-send");
+    scratch.run_token_pool();
     let places = scratch.places();
     let top = scratch.dir.join("demo");
     let line = tool_repo(&top, "tc1 src1", PASSING);
@@ -310,6 +300,7 @@ fn sends_a_key_the_host_lacks_and_checks_it_there() {
 #[test]
 fn prune_deletes_the_keys_and_toolchains_no_checkout_names() {
     let scratch = Scratch::new("tools-prune");
+    scratch.run_token_pool();
     let tool = scratch.tool(0);
     let places = &tool.places;
     let top = scratch.dir.join("demo");
@@ -349,6 +340,7 @@ fn prune_deletes_the_keys_and_toolchains_no_checkout_names() {
 #[test]
 fn setup_runs_each_prepare_program_and_fails_naming_the_one_that_fails() {
     let scratch = Scratch::new("tools-prepare");
+    scratch.run_token_pool();
     let tool = scratch.tool(0);
     let top = scratch.dir.join("demo");
     repo(&top, "target 1G\nprepare a.sh\nprepare b.sh\n");
@@ -376,6 +368,7 @@ fn setup_runs_each_prepare_program_and_fails_naming_the_one_that_fails() {
 #[test]
 fn fetch_tells_a_host_that_lacks_the_key_from_one_it_could_not_ask() {
     let scratch = Scratch::new("tools-fetch-misses");
+    scratch.run_token_pool();
     let places = scratch.places();
     let (ssh, _, _) = host_m1(&scratch, &places);
     let toolchain = tool_dir(&places, "lints").join("tc1");
@@ -399,6 +392,7 @@ fn fetch_tells_a_host_that_lacks_the_key_from_one_it_could_not_ask() {
 #[test]
 fn a_rejected_copy_builds_cannot_delete_is_an_error() {
     let scratch = Scratch::new("tools-discard");
+    scratch.run_token_pool();
     let places = scratch.places();
     let top = scratch.dir.join("demo");
     let line = tool_repo(&top, "tc1 src1", PASSING);
@@ -432,6 +426,7 @@ fn a_rejected_copy_builds_cannot_delete_is_an_error() {
 #[test]
 fn prune_keeps_every_build_while_a_checkouts_manifest_cannot_be_read() {
     let scratch = Scratch::new("tools-prune-unread");
+    scratch.run_token_pool();
     let tool = scratch.tool(0);
     let places = &tool.places;
     let top = scratch.dir.join("demo");
@@ -456,6 +451,7 @@ fn prune_keeps_every_build_while_a_checkouts_manifest_cannot_be_read() {
 #[test]
 fn a_failed_build_builds_cannot_delete_says_both_failures() {
     let scratch = Scratch::new("tools-build-discard");
+    scratch.run_token_pool();
     let places = scratch.places();
     let top = scratch.dir.join("demo");
     let line = tool_repo(&top, "tc1 src1", PASSING);
@@ -481,6 +477,7 @@ fn a_failed_build_builds_cannot_delete_says_both_failures() {
 #[test]
 fn a_hook_check_only_links_a_build_this_mac_has() {
     let scratch = Scratch::new("tools-hook");
+    scratch.run_token_pool();
     let places = scratch.places();
     let top = scratch.dir.join("demo");
     let line = tool_repo(&top, "tc1 src1", PASSING);
@@ -508,6 +505,7 @@ fn a_hook_check_only_links_a_build_this_mac_has() {
 #[test]
 fn a_workspace_wrapper_under_a_tools_link_names_the_build_of_the_checkouts_key() {
     let scratch = Scratch::new("tools-workspace-wrapper");
+    scratch.run_token_pool();
     let places = scratch.places();
     let top = scratch.dir.join("demo");
     let line = tool_repo(&top, "tc1 src1", PASSING);
@@ -544,6 +542,7 @@ fn a_workspace_wrapper_under_a_tools_link_names_the_build_of_the_checkouts_key()
 #[test]
 fn setup_copies_this_macs_builds_to_each_host_and_without_prepare_does_nothing_of_it() {
     let scratch = Scratch::new("tools-setup-hosts");
+    scratch.run_token_pool();
     let tool = scratch.tool(0);
     let top = scratch.dir.join("demo");
     tool_repo(&top, "tc1 src1", PASSING);
@@ -576,6 +575,7 @@ fn setup_copies_this_macs_builds_to_each_host_and_without_prepare_does_nothing_o
 #[test]
 fn copying_to_the_hosts_fails_on_a_manifest_it_cannot_read() {
     let scratch = Scratch::new("tools-send-unread");
+    scratch.run_token_pool();
     let places = scratch.places();
     let top = scratch.dir.join("demo");
     tool_repo(&top, "tc1 src1", PASSING);

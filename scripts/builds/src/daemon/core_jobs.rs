@@ -1,4 +1,4 @@
-//! The jobs of the core ledger (reservations.rs) as the page shows them:
+//! The jobs of the ledger (reservations.rs) as the page shows them:
 //! each with the item's title, worktree and branch it is for, and whether it
 //! runs or waits, and for a waiting job what its latest look found on each
 //! host. The ledger is the one that `builds host list` reads.
@@ -53,11 +53,9 @@ pub fn builder(running: &Running, worktree: &str) -> Builder {
 pub enum Step {
     Running {
         host: String,
-        cores: u32,
     },
     Waiting {
         hosts: Vec<String>,
-        cores: u32,
         minutes: i64,
         /// What its latest look found on each of its hosts, which the page
         /// names; empty before its first look.
@@ -90,7 +88,6 @@ pub fn jobs(ledger: &Ledger, running: &Running, now: u128) -> Vec<CoreJob> {
         builder: of(&waiter.worktree),
         step: Step::Waiting {
             hosts: waiter.hosts.clone(),
-            cores: waiter.cores,
             minutes: (now.saturating_sub(waiter.joined) / 60_000_000_000) as i64,
             looks: waiter.looks.clone(),
         },
@@ -101,7 +98,6 @@ pub fn jobs(ledger: &Ledger, running: &Running, now: u128) -> Vec<CoreJob> {
         builder: of(&held.worktree),
         step: Step::Running {
             host: held.host.clone(),
-            cores: held.cores,
         },
     });
     waiting.chain(running).collect()

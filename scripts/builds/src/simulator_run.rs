@@ -1,9 +1,9 @@
 //! `builds simulator run -- <command> [<args>...]`: runs a command outside the
 //! repo's app build, such as the tests of builds' iOS shots harness, as a test
 //! or shots run of an ios lane runs (app_build.rs): leasing one of this Mac's
-//! simulator devices through this Mac's record, which books the device's and
-//! the command's memory and no cores (reservations.rs), with the device
-//! booted and its id in `BUILDS_SIMULATOR` (simulator.rs).
+//! simulator devices through this Mac's record (reservations.rs), with the
+//! device booted and its id in `BUILDS_SIMULATOR` (simulator.rs), and its
+//! processes taking their cores from this Mac's token pool (token_pool.rs).
 //!
 //! The device is of the type the `simulator` line of the `.app-build` of the
 //! repo at the current folder names. A repo whose `.app-build` names none,
@@ -34,16 +34,11 @@ pub fn cmd_simulator(
     let mut run = |script: &str, what: &str| crate::host::output_here(system, script, what);
     let log = crate::simulator_log::Log::new(places, crate::host::LOCAL, &what);
     let local = crate::host::Host::local();
-    let ssh = system.ssh(&places.root);
-    let job = crate::reservations::Job::Simulator;
     let Some(reservation) = crate::reservations::reserve(
         places,
         &crate::reservations::Ask {
             request: crate::reservations::Request {
-                job,
-                booking: &crate::reservations::Booking::none("`builds simulator run`"),
-                busy_at_most: None,
-                memory: crate::bookings::by_hand(job),
+                job: crate::reservations::Job::Simulator,
                 things: crate::reservations::Things {
                     simulator: true,
                     ..Default::default()
@@ -56,14 +51,10 @@ pub fn cmd_simulator(
                     cores: local.cores,
                 }],
                 preferred: None,
-                steps: &[],
             },
             what: &what,
             worktree: None,
-            shows_windows_alone: None,
-            memory_of: &|_| crate::reservations::HostMemory::of(places, &ssh, &local),
             rule: crate::reservations::Rule::live(places)?,
-            shut_down: &|shut| crate::simulator_lock::shut_down_idle(places, &ssh, &local, shut),
         },
         &|words| note(words),
         // Only a takeover stops a wait early, and nothing takes this run over.
@@ -91,8 +82,18 @@ pub fn cmd_simulator(
         "{command} runs in the simulator device {device} ({udid})"
     ));
     refuse_when_stopped(&format!("readied the simulator for {command}"))?;
+    // The command's processes take their cores from this Mac's token pool.
+    let tokens = crate::token_pool_job::Tokens::of_env(
+        &places.token_pool,
+        &|name| std::env::var_os(name),
+        crate::token_pool_job::now_ms(),
+        &what,
+    )?;
     let mut start = Command::new(command);
-    start.args(rest).env(crate::simulator::VARIABLE, &udid);
+    start
+        .args(rest)
+        .env(crate::simulator::VARIABLE, &udid)
+        .envs(tokens.variables());
     let ran = run_in_group(start, command);
     let ended = crate::simulator::end_apps(&mut run, &device, &udid);
     if let Err(error) = &ended {

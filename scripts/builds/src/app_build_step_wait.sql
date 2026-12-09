@@ -1,6 +1,6 @@
--- How long each step of an app build that booked its own cores waited for
--- each of its hosts for each reason before it got its reservation
--- (reservations.rs `Waited`, `WaitReason`). app_build_step_wait.rs owns this table and is
+-- How long each step of an app build waited for each of its hosts for each
+-- reason before it got its reservation (reservations.rs `Waited`,
+-- `WaitReason`). app_build_step_wait.rs owns this table and is
 -- the only code that writes it; app_build_step_reservation.rs writes it with
 -- the step's reservation. A step that started at its first look has no rows.
 

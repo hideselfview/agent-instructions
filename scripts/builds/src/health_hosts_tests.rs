@@ -8,7 +8,7 @@ pub fn facts(name: &str, load_15: f64, free_percent: u32, pressure: Pressure) ->
             one_minute: 19.24,
         },
         load_15,
-        booked: 8,
+        jobs: 3,
         memory: Memory {
             free_percent,
             total_bytes: 32 << 30,
@@ -40,7 +40,7 @@ fn a_hosts_line_gives_its_load_room_memory_cpu_boots_simulators_and_busiest_proc
     let reading = Reading::Answered(facts("local", 9.8, 50, Pressure::Normal));
     assert_eq!(
         line(&reading),
-        "local: load 19.2 on 14 cores, 9.8 over 15 minutes, room 4.2 cores, 8 cores booked, memory pressure normal, 50% free, swap 0M used, 16.0 GiB free, CPU use 61% over 15 minutes (target 70%), 1 simulator step waited on a boot in 15 minutes, simulators booted: builds-1, builds-2, busiest: 312% xcodebuild (builds app-build bae main (bae/ios-1)), 140% Chrome (not builds)"
+        "local: load 19.2 on 14 cores, 9.8 over 15 minutes, room 4.2 cores, 3 jobs running, memory pressure normal, 50% free, swap 0M used, 16.0 GiB free, CPU use 61% over 15 minutes (target 70%), 1 simulator step waited on a boot in 15 minutes, simulators booted: builds-1, builds-2, busiest: 312% xcodebuild (builds app-build bae main (bae/ios-1)), 140% Chrome (not builds)"
     );
 }
 
@@ -53,7 +53,7 @@ fn a_host_with_no_cpu_record_or_process_reading_says_so() {
     host.top = Err("ssh failed".to_string());
     assert_eq!(
         line(&Reading::Answered(host)),
-        "local: load 19.2 on 14 cores, 9.8 over 15 minutes, room 4.2 cores, 8 cores booked, memory pressure normal, 50% free, swap 0M used, 16.0 GiB free, CPU use not recorded yet (target 70%), 0 simulator steps waited on a boot in 15 minutes, no simulator booted, processes not read: ssh failed"
+        "local: load 19.2 on 14 cores, 9.8 over 15 minutes, room 4.2 cores, 3 jobs running, memory pressure normal, 50% free, swap 0M used, 16.0 GiB free, CPU use not recorded yet (target 70%), 0 simulator steps waited on a boot in 15 minutes, no simulator booted, processes not read: ssh failed"
     );
 }
 

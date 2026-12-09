@@ -61,7 +61,8 @@ fn a_host_runs_builds_lake_as_local_in_the_callers_folder() {
             &args(&["build", "narrowingRunner"]),
             &side,
             &side.top.join("proofs"),
-            &none
+            &none,
+            (1_700_000_000_000, "builds lake in side")
         ),
         args(&[
             "sh",
@@ -71,14 +72,36 @@ fn a_host_runs_builds_lake_as_local_in_the_callers_folder() {
             "env",
             "BUILDS_CARGO_HOST=local",
             "builds",
+            "token-pool",
+            "join",
+            "--started",
+            "1700000000000",
+            "--what",
+            "builds lake in side",
+            "--",
+            "builds",
             "lake",
             "build",
             "narrowingRunner"
         ])
     );
     assert_eq!(
-        host_command(&args(&["build"]), &side, &side.top, &none),
-        args(&["env", "BUILDS_CARGO_HOST=local", "builds", "lake", "build"])
+        host_command(&args(&["build"]), &side, &side.top, &none, (1, "lake")),
+        args(&[
+            "env",
+            "BUILDS_CARGO_HOST=local",
+            "builds",
+            "token-pool",
+            "join",
+            "--started",
+            "1",
+            "--what",
+            "lake",
+            "--",
+            "builds",
+            "lake",
+            "build"
+        ])
     );
 }
 
@@ -104,7 +127,9 @@ fn here_lake_runs_in_the_folder_with_elans_home_and_its_status_comes_back() {
     let (_main, side) = checkouts(&scratch);
     let proofs = side.top.join("proofs");
     std::fs::create_dir_all(&proofs).unwrap();
-    let none = |_: &str| None;
+    // The run takes its tokens from the FIFO of the job that started it.
+    let inside =
+        |name: &str| (name == crate::token_pool_job::VARIABLE).then(|| "/pool/jobs/7.0".into());
     let reserved =
         crate::reservations::Reservation::for_test(scratch.dir.join("reserved.1.0"), "local", 4);
 
@@ -112,11 +137,11 @@ fn here_lake_runs_in_the_folder_with_elans_home_and_its_status_comes_back() {
     // lean-toolchain, so nothing is installed first.
     let message = run_here(
         &places,
-        Some(&side),
-        &proofs,
+        (Some(&side), &proofs),
         &args(&["build"]),
         &reserved,
-        &none,
+        &inside,
+        (1, "builds lake"),
     )
     .unwrap_err()
     .text();
@@ -129,11 +154,11 @@ fn here_lake_runs_in_the_folder_with_elans_home_and_its_status_comes_back() {
     fake_lake(&places.home, &record);
     let code = run_here(
         &places,
-        Some(&side),
-        &proofs,
+        (Some(&side), &proofs),
         &args(&["build", "narrowingRunner"]),
         &reserved,
-        &none,
+        &inside,
+        (1, "builds lake"),
     )
     .unwrap();
     assert_eq!(code, 0);
@@ -147,11 +172,11 @@ fn here_lake_runs_in_the_folder_with_elans_home_and_its_status_comes_back() {
     );
     let failed = run_here(
         &places,
-        Some(&side),
-        &proofs,
+        (Some(&side), &proofs),
         &args(&["build", "broken"]),
         &reserved,
-        &none,
+        &inside,
+        (1, "builds lake"),
     );
     assert_eq!(failed.unwrap(), 3);
 }
@@ -250,7 +275,7 @@ fn a_host_gets_the_runner_variable_and_builds_the_runner_itself() {
             &side,
             &side.top,
             &env,
-            &cores(4)
+            (&cores(4), 1, "builds cargo test")
         ),
         args(&[
             "env",
@@ -259,6 +284,14 @@ fn a_host_gets_the_runner_variable_and_builds_the_runner_itself() {
             "BUILDS_CORES=4",
             "BUILDS_CARGO_MEASURE=1",
             "BUILDS_CARGO_UNITS=1",
+            "builds",
+            "token-pool",
+            "join",
+            "--started",
+            "1",
+            "--what",
+            "builds cargo test",
+            "--",
             "builds",
             "cargo",
             "test"

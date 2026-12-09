@@ -7,8 +7,8 @@ use crate::step_meter::CpuSample;
 use crate::testing::Scratch;
 use std::time::Duration;
 
-/// A cargo test on m1 that took <secs> seconds: one that booked its own
-/// cores has <granted> and <used>.
+/// A cargo test on m1 that took <secs> seconds: one that reserved its own
+/// place has <granted> and <used>.
 fn run(secs: u64, (granted, used): (Option<Given>, Option<Used>)) -> CargoRun {
     CargoRun {
         worktree: "/d/bae".into(),
@@ -31,9 +31,9 @@ fn run(secs: u64, (granted, used): (Option<Given>, Option<Used>)) -> CargoRun {
     }
 }
 
-/// A cargo run that booked its own cores keeps what it was granted, what it
-/// waited for and the CPU time of each interval of its run; a run inside
-/// another job's booking keeps none of them.
+/// A cargo run that reserved its own place keeps what it was granted, what
+/// it waited for and the CPU time of each interval of its run; a run inside
+/// another job keeps none of them.
 #[test]
 fn a_cargo_run_keeps_its_grant_and_its_intervals() {
     let scratch = Scratch::new("cargo-run-reservation");
@@ -52,7 +52,7 @@ fn a_cargo_run_keeps_its_grant_and_its_intervals() {
             },
             Waited {
                 host: "this-mac".into(),
-                reason: WaitReason::Cores,
+                reason: WaitReason::Device,
                 ms: 60_000,
             },
         ],

@@ -314,9 +314,9 @@ WHAT AN IMPLEMENTING AGENT DOES
      another browser, outside builds.
      Any other command that you expect to use more than one core or more
      than 1 GB of memory for more than a minute, such as a solver or a script
-     that processes many files, runs through `builds run`, which books its
-     cores and memory like any job's and waits for a host with room (`builds
-     help`, RUNNING OTHER HEAVY COMMANDS). Cargo runs and app builds book
+     that processes many files, runs through `builds run`, which reserves
+     its place like any job's and joins the host's token pool (`builds help`,
+     RUNNING OTHER HEAVY COMMANDS). Cargo runs and app builds join the pool
      themselves.
   6. Before every commit, including fix commits, reread the text it adds or
      moves as ~/.claude/CLAUDE.md says (Talking with the user, "Write plain,
@@ -436,12 +436,13 @@ DISPATCH
 
 The coordinator's job is to keep work moving: while
 the queue holds work, every build host is busy, and each item goes from its
-start to its landing in its usual time. Each host's cores are its capacity,
-and every cargo run and app build step reserves some of them (`builds help`,
-CORES), so `builds host list` shows how many are reserved and what waits;
-waiting jobs take freed cores by priority (the person's builds, then items
-placed first, then the rest) and then by arrival, and no running job stops for
-another. It proposes an improvement only on evidence (HEALTH CHECK).
+start to its landing in its usual time. Each host's token pool hands its
+cores to every cargo run, app build step and `builds run` job on it, the
+oldest job first, while its memory pressure is normal (`builds help`, CORES),
+and `builds host list` shows how many jobs run on each host and what waits
+for its simulator devices, Gradle daemons or windows; jobs waiting for one of
+those take it by priority (the person's builds, then items placed first, then
+the rest) and then by arrival, and no running job stops for another. It proposes an improvement only on evidence (HEALTH CHECK).
 
 Each health check, and each time an agent ends:
   - See what runs: `builds agent list` (each agent, its item, its context),
@@ -799,8 +800,8 @@ person first, on the stack.
 
 Health prints, in this order:
   - The Macs: one line for each build Mac, every time: its load against its
-    cores, its 15-minute load and the room that leaves, the cores builds has
-    booked there, its memory pressure and free memory, its CPU use over the
+    cores, its 15-minute load and the room that leaves, how many of builds'
+    jobs run there, its memory pressure and free memory, its CPU use over the
     last 15 minutes against the 70% target, the simulator steps that waited on
     a boot, its booted simulator devices, and its three busiest processes with
     what each belongs to ("not builds" when no build step or agent does). Then

@@ -785,41 +785,35 @@ function builderWords(builder, none) {
 // (reservations.rs `WaitReason`).
 const waitPhrases = {
   Paused: () => "until builds resumes",
-  Cores: step => "for " + step.cores + " cores",
-  Memory: (step, look) => "for " + bytes(look.adds) + " of memory",
   Windows: () => "for the windows",
   Gradle: () => "for the Gradle lock",
   Device: () => "for a simulator device",
   Line: () => "behind a job ahead of it",
   Lock: () => "for a lock outside builds",
 };
-function waitPhrase(step, look) { return waitPhrases[look.reason](step, look); }
-function leftWords(look) { return bytes(look.left) + " left to book"; }
-// Where a job stands in the core ledger: for a waiting job, what it waits
-// for, in one phrase for all its hosts when the phrase is the same on each,
-// else host by host, with the memory left to book on a host it waits on for
-// memory.
+function waitPhrase(look) { return waitPhrases[look.reason](); }
+// Where a job stands in the ledger: for a waiting job, what it waits for, in
+// one phrase for all its hosts when the phrase is the same on each, else host
+// by host.
 function stepWords(step) {
-  if (step.state === "running") return "runs on " + step.cores + " cores of " + step.host;
+  if (step.state === "running") return "runs on " + step.host;
   const waits = "waits " + step.minutes + "m";
   const looks = step.looks;
   if (!looks.length) return waits + " for its first look at " + step.hosts.join(" or ");
-  const phrases = looks.map(look => waitPhrase(step, look));
+  const phrases = looks.map(waitPhrase);
   if (phrases.some(phrase => phrase !== phrases[0])) {
-    return waits + ": " + looks.map((look, at) => look.host + " " + phrases[at] + (look.reason === "Memory" ? " (" + leftWords(look) + ")" : "")).join(", ");
+    return waits + ": " + looks.map((look, at) => look.host + " " + phrases[at]).join(", ");
   }
-  const reason = looks[0].reason;
-  if (reason === "Paused") return waits + " " + phrases[0];
-  const left = reason !== "Memory" ? "" : looks.length === 1 ? " (" + leftWords(looks[0]) + ")" : " (" + looks.map(look => leftWords(look) + " on " + look.host).join(", ") + ")";
-  return waits + " " + phrases[0] + " on " + looks.map(look => look.host).join(" or ") + left;
+  if (looks[0].reason === "Paused") return waits + " " + phrases[0];
+  return waits + " " + phrases[0] + " on " + looks.map(look => look.host).join(" or ");
 }
-// Every job of the core ledger, those that wait first.
+// Every job of the ledger, those that wait first.
 function coresView() {
   const rows = state.core_jobs.map(job => h("div", {class: "core-job" + (job.step.state === "waiting" ? " waiting" : "")},
     h("span", {class: "core-step"}, stepWords(job.step)),
     h("span", {class: "core-who"}, builderWords(job.builder, job.worktree || "no worktree")),
     h("span", {class: "core-what"}, job.what)));
-  document.getElementById("cores").replaceChildren(...(rows.length ? [h("div", {class: "cores-list"}, h("div", {class: "cores-title"}, "Jobs for cores"), ...rows)] : []));
+  document.getElementById("cores").replaceChildren(...(rows.length ? [h("div", {class: "cores-list"}, h("div", {class: "cores-title"}, "Jobs"), ...rows)] : []));
 }
 function checkoutNow(ab) {
   const now = ab.now, run = now.run;

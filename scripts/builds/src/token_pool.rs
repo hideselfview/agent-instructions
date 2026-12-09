@@ -108,21 +108,16 @@ const fn fnv(bytes: &[u8], mut hash: u64) -> u64 {
     hash
 }
 
-/// The pool's folder on a host whose build root is <root>. Its name starts
-/// with a dot, so it is none of the volume's repos.
-pub fn dir(root: &Path) -> PathBuf {
-    root.join(".token-pool")
+/// The socket the pool whose folder is <dir> (`Places::token_pool`) listens
+/// on.
+pub fn socket(dir: &Path) -> PathBuf {
+    dir.join("pool.sock")
 }
 
-/// The socket the pool listens on.
-pub fn socket(root: &Path) -> PathBuf {
-    dir(root).join("pool.sock")
-}
-
-/// The folder of the jobs' FIFOs, each named `<pid>.<n>` by the process
-/// that made it.
-pub fn jobs_dir(root: &Path) -> PathBuf {
-    dir(root).join("jobs")
+/// The folder of the jobs' FIFOs of the pool whose folder is <dir>, each
+/// named `<pid>.<n>` by the process that made it.
+pub fn jobs_dir(dir: &Path) -> PathBuf {
+    dir.join("jobs")
 }
 
 /// The pool's log, relative to the home folder.
@@ -272,7 +267,8 @@ struct Job<P> {
     joined_at: Instant,
     /// The tokens the pool put in its FIFO.
     given: u64,
-    /// The most tokens its processes held at once.
+    /// The most tokens its processes held at once at the pool's looks
+    /// (`step`), which miss a token taken and given back between two.
     peak: u32,
     /// How long it was hungry with an empty FIFO.
     waited: Duration,
@@ -394,7 +390,7 @@ impl<P: Pipe> Pool<P> {
         let job = self.jobs.remove(&age)?;
         let ran = now.saturating_duration_since(job.joined_at);
         Some(format!(
-            "ended: {} after {}: the pool gave it {}, it held at most {} at once and waited {} for a token; {} came back",
+            "ended: {} after {}: the pool gave it {}, its processes held at most {} at once when the pool looked, it waited {} for a token, and {} came back",
             job.what,
             seconds(ran),
             crate::text::counted(job.given as usize, "token", "tokens"),
@@ -614,7 +610,7 @@ fn seconds(duration: Duration) -> String {
 
 /// The host's memory pressure now.
 pub fn pressure_now() -> Result<Pressure> {
-    crate::host_room::pressure_here()
+    crate::host_memory::here()
 }
 
 #[cfg(test)]

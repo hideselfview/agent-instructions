@@ -244,7 +244,6 @@ fn a_lane_with_a_running_build_says_whose_it_is_and_what_runs() {
             builder: Some(builder(&running_in_side_5(), SIDE_5)),
             step: Step::Running {
                 host: "local".into(),
-                cores: 2,
             },
         },
         CoreJob {
@@ -253,7 +252,6 @@ fn a_lane_with_a_running_build_says_whose_it_is_and_what_runs() {
             builder: Some(builder(&running_in_side_5(), SIDE_5)),
             step: Step::Waiting {
                 hosts: vec!["m1".into()],
-                cores: 4,
                 minutes: 3,
                 looks: Vec::new(),
             },
@@ -277,7 +275,6 @@ fn a_lane_with_a_running_build_says_whose_it_is_and_what_runs() {
             builder: Some(Box::new(builder(&running_items, SIDE_5))),
             step: Some(Box::new(Step::Waiting {
                 hosts: vec!["m1".into()],
-                cores: 4,
                 minutes: 3,
                 looks: Vec::new(),
             })),

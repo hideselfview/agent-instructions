@@ -89,7 +89,7 @@ fn an_unreadable_order_leaves_no_ticket() {
     let guard = queue.guard().unwrap();
     std::fs::create_dir(queue.dir.join("order")).unwrap();
     drop(guard);
-    assert!(queue.join(Where::Here, 4).is_err());
+    assert!(queue.join(Where::Here).is_err());
     let files: std::collections::BTreeSet<_> = std::fs::read_dir(&queue.dir)
         .unwrap()
         .map(|entry| entry.unwrap().file_name())
@@ -101,9 +101,9 @@ fn an_unreadable_order_leaves_no_ticket() {
 fn a_ticket_names_its_process_and_counts_its_own() {
     let scratch = Scratch::new("queue-names");
     let queue = queue(&scratch);
-    let (first, ahead) = queue.join(Where::Anywhere, 4).unwrap();
+    let (first, ahead) = queue.join(Where::Anywhere).unwrap();
     assert_eq!(ahead, 0);
-    let (second, ahead) = queue.join(Where::Anywhere, 4).unwrap();
+    let (second, ahead) = queue.join(Where::Anywhere).unwrap();
     assert_eq!(ahead, 1);
     assert_eq!(
         queue.order().unwrap(),
@@ -118,9 +118,9 @@ fn a_ticket_names_its_process_and_counts_its_own() {
 fn a_reissued_ticket_takes_the_old_ones_place() {
     let scratch = Scratch::new("queue-reissue");
     let queue = queue(&scratch);
-    let (first, _) = queue.join(Where::Anywhere, 4).unwrap();
-    let (second, _) = queue.join(Where::Anywhere, 4).unwrap();
-    let (third, _) = queue.join(Where::Anywhere, 4).unwrap();
+    let (first, _) = queue.join(Where::Anywhere).unwrap();
+    let (second, _) = queue.join(Where::Anywhere).unwrap();
+    let (third, _) = queue.join(Where::Anywhere).unwrap();
     let new = queue.reissue(&second).unwrap();
     assert_eq!(
         queue.order().unwrap(),
@@ -141,7 +141,7 @@ fn a_ticket_that_joins_first_goes_behind_the_holders_and_before_every_waiter() {
     let _held = hold(&queue, "app-1", 10);
     let first = plant_live(&queue, 20, Where::Anywhere);
     let second = plant_live(&queue, 30, Where::Anywhere);
-    let (mine, ahead) = queue.join_at(Where::Anywhere, 4, true).unwrap();
+    let (mine, ahead) = queue.join_at(Where::Anywhere, true).unwrap();
     assert_eq!(ahead, 1, "only the holder is in front");
     assert_eq!(
         queue.order().unwrap(),
@@ -152,7 +152,7 @@ fn a_ticket_that_joins_first_goes_behind_the_holders_and_before_every_waiter() {
             second.name.clone()
         ]
     );
-    let (last, ahead) = queue.join_at(Where::Anywhere, 4, false).unwrap();
+    let (last, ahead) = queue.join_at(Where::Anywhere, false).unwrap();
     assert_eq!(ahead, 4);
     drop((holder, first, second, mine, last));
 }
@@ -162,10 +162,10 @@ fn a_waiter_moves_to_right_behind_the_holder() {
     let scratch = Scratch::new("queue-top");
     let queue = queue(&scratch);
     for name in [
-        "10-1-4-anywhere",
-        "20-1-4-anywhere",
-        "30-1-4-anywhere",
-        "40-1-4-anywhere",
+        "10-1-anywhere",
+        "20-1-anywhere",
+        "30-1-anywhere",
+        "40-1-anywhere",
     ] {
         plant_dead(&queue, name);
     }
@@ -174,10 +174,10 @@ fn a_waiter_moves_to_right_behind_the_holder() {
     assert_eq!(
         queue.order().unwrap(),
         vec![
-            "10-1-4-anywhere",
-            "40-1-4-anywhere",
-            "20-1-4-anywhere",
-            "30-1-4-anywhere"
+            "10-1-anywhere",
+            "40-1-anywhere",
+            "20-1-anywhere",
+            "30-1-anywhere"
         ]
     );
     assert!(queue.move_to_top(10).is_err(), "the holder holds a lock");
@@ -188,9 +188,9 @@ fn a_waiter_moves_to_right_behind_the_holder() {
 fn a_dead_ticket_in_line_lets_no_one_past_the_holder() {
     let scratch = Scratch::new("queue-dead");
     let queue = queue(&scratch);
-    let (holder, _) = queue.join(Where::Anywhere, 4).unwrap();
-    plant_dead(&queue, "1-1-4-anywhere");
-    let (last, _) = queue.join(Where::Anywhere, 4).unwrap();
+    let (holder, _) = queue.join(Where::Anywhere).unwrap();
+    plant_dead(&queue, "1-1-anywhere");
+    let (last, _) = queue.join(Where::Anywhere).unwrap();
     let (done, finished) = channel();
     let waiting = queue.clone();
     let name = last.name.clone();
@@ -207,7 +207,7 @@ fn a_dead_ticket_in_line_lets_no_one_past_the_holder() {
         vec![holder.name.clone(), last.name.clone()],
         "the dead ticket is taken away"
     );
-    assert!(!queue.ticket_path("1-1-4-anywhere").exists());
+    assert!(!queue.ticket_path("1-1-anywhere").exists());
     drop(holder);
     finished.recv_timeout(Duration::from_secs(10)).unwrap();
     assert_eq!(queue.order().unwrap(), vec![last.name.clone()]);
@@ -218,9 +218,9 @@ fn a_dead_ticket_in_line_lets_no_one_past_the_holder() {
 fn a_signal_between_reading_the_order_and_waiting_is_not_lost() {
     let scratch = Scratch::new("queue-gap");
     let queue = queue(&scratch);
-    let (first, _) = queue.join(Where::Anywhere, 4).unwrap();
-    let (second, _) = queue.join(Where::Anywhere, 4).unwrap();
-    let (last, _) = queue.join(Where::Anywhere, 4).unwrap();
+    let (first, _) = queue.join(Where::Anywhere).unwrap();
+    let (second, _) = queue.join(Where::Anywhere).unwrap();
+    let (last, _) = queue.join(Where::Anywhere).unwrap();
     let waiting = queue.clone();
     let (done, finished) = channel();
     let name = last.name.clone();
@@ -297,9 +297,9 @@ fn as_many_waiters_as_slots_go_at_once_and_the_next_goes_when_any_of_them_leaves
     let scratch = Scratch::new("queue-two-slots");
     let queue = queue(&scratch);
     set_slots(&queue, 2);
-    let (first, _) = queue.join(Where::Anywhere, 4).unwrap();
-    let (second, _) = queue.join(Where::Anywhere, 4).unwrap();
-    let (third, _) = queue.join(Where::Anywhere, 4).unwrap();
+    let (first, _) = queue.join(Where::Anywhere).unwrap();
+    let (second, _) = queue.join(Where::Anywhere).unwrap();
+    let (third, _) = queue.join(Where::Anywhere).unwrap();
     queue.wait_for_turn(&first.name).unwrap();
     queue.wait_for_turn(&second.name).unwrap();
     let (done, finished) = channel();
@@ -332,10 +332,10 @@ fn a_waiter_moves_to_right_behind_the_holders() {
     let queue = queue(&scratch);
     set_slots(&queue, 2);
     for name in [
-        "10-1-4-anywhere",
-        "20-1-4-anywhere",
-        "30-1-4-anywhere",
-        "40-1-4-anywhere",
+        "10-1-anywhere",
+        "20-1-anywhere",
+        "30-1-anywhere",
+        "40-1-anywhere",
     ] {
         plant_dead(&queue, name);
     }
@@ -345,10 +345,10 @@ fn a_waiter_moves_to_right_behind_the_holders() {
     assert_eq!(
         queue.order().unwrap(),
         vec![
-            "10-1-4-anywhere",
-            "20-1-4-anywhere",
-            "40-1-4-anywhere",
-            "30-1-4-anywhere"
+            "10-1-anywhere",
+            "20-1-anywhere",
+            "40-1-anywhere",
+            "30-1-anywhere"
         ]
     );
     assert!(queue.move_to_top(20).is_err(), "a holder holds a lock");
@@ -361,10 +361,10 @@ fn with_a_lock_free_a_waiter_moves_in_behind_the_builds_that_hold_one() {
     let queue = queue(&scratch);
     set_slots(&queue, 2);
     for name in [
-        "10-1-4-anywhere",
-        "20-1-4-anywhere",
-        "30-1-4-anywhere",
-        "40-1-4-anywhere",
+        "10-1-anywhere",
+        "20-1-anywhere",
+        "30-1-anywhere",
+        "40-1-anywhere",
     ] {
         plant_dead(&queue, name);
     }
@@ -374,10 +374,10 @@ fn with_a_lock_free_a_waiter_moves_in_behind_the_builds_that_hold_one() {
     assert_eq!(
         queue.order().unwrap(),
         vec![
-            "10-1-4-anywhere",
-            "40-1-4-anywhere",
-            "20-1-4-anywhere",
-            "30-1-4-anywhere"
+            "10-1-anywhere",
+            "40-1-anywhere",
+            "20-1-anywhere",
+            "30-1-anywhere"
         ]
     );
     drop(held);
@@ -394,7 +394,7 @@ fn queue_with(scratch: &Scratch, entries: &[&str]) -> Queue {
 /// A ticket of the process <pid> that stays locked, last in line, as a
 /// waiter or a holder of another process has it. The test closes it.
 fn plant_live(queue: &Queue, pid: i32, allowed: Where) -> Ticket {
-    plant_live_named(queue, format!("{pid}-1-4-{}", allowed.word()))
+    plant_live_named(queue, format!("{pid}-1-{}", allowed.word()))
 }
 
 /// `plant_live` with the whole name given, as an earlier builds named it.
@@ -478,19 +478,15 @@ fn each_free_checkout_is_left_for_one_waiter_that_may_use_it() {
 }
 
 #[test]
-fn a_ticket_name_says_where_its_build_may_run_and_its_first_steps_cores_and_a_reissued_one_keeps_them()
- {
+fn a_ticket_name_says_where_its_build_may_run_and_a_reissued_one_keeps_it() {
     let scratch = Scratch::new("queue-ticket-where");
     let queue = queue(&scratch);
-    let (ticket, _) = queue.join(Where::Here, 7).unwrap();
+    let (ticket, _) = queue.join(Where::Here).unwrap();
     assert_eq!(allowed_of(&ticket.name).unwrap(), Where::Here);
-    assert_eq!(cores_of(&ticket.name).unwrap(), 7);
     let again = queue.reissue(&ticket).unwrap();
     assert_eq!(allowed_of(&again.name).unwrap(), Where::Here);
-    assert_eq!(cores_of(&again.name).unwrap(), 7);
     assert_eq!(pid_of(&again.name), Some(std::process::id() as i32));
     assert!(allowed_of("12-1").is_err());
-    assert!(cores_of("12-1-here").is_err());
     drop(ticket);
     drop(again);
 }
@@ -500,7 +496,7 @@ fn a_dead_ticket_of_an_earlier_builds_is_dropped_and_lets_the_waiter_go() {
     let scratch = Scratch::new("queue-dead-old-name");
     let queue = queue(&scratch);
     plant_dead(&queue, "85902-1-hosts");
-    let (mine, _) = queue.join(Where::Anywhere, 4).unwrap();
+    let (mine, _) = queue.join(Where::Anywhere).unwrap();
     queue.wait_for_turn(&mine.name).unwrap();
     assert_eq!(queue.order().unwrap(), vec![mine.name.clone()]);
     assert!(!queue.ticket_path("85902-1-hosts").exists());
@@ -513,7 +509,7 @@ fn an_order_entry_with_no_ticket_file_is_dropped() {
     let queue = queue(&scratch);
     std::fs::create_dir_all(&queue.dir).unwrap();
     queue.write_order(&["85902-1-hosts".to_string()]).unwrap();
-    let (mine, _) = queue.join(Where::Anywhere, 4).unwrap();
+    let (mine, _) = queue.join(Where::Anywhere).unwrap();
     queue.wait_for_turn(&mine.name).unwrap();
     assert_eq!(queue.order().unwrap(), vec![mine.name.clone()]);
     drop(mine);
@@ -524,7 +520,7 @@ fn a_live_ticket_of_an_earlier_builds_is_a_build_to_wait_behind() {
     let scratch = Scratch::new("queue-live-old-name");
     let queue = queue(&scratch);
     let old = plant_live_named(&queue, "85902-1-hosts".to_string());
-    let (mine, _) = queue.join(Where::Anywhere, 4).unwrap();
+    let (mine, _) = queue.join(Where::Anywhere).unwrap();
     let (done, finished) = channel();
     let (reached, reads) = channel();
     let waiting = queue.clone();
@@ -556,12 +552,12 @@ fn a_live_ticket_of_an_earlier_builds_is_a_build_to_wait_behind() {
 fn a_ticket_nobody_holds_is_no_waiter_and_leaves_the_line_when_a_build_joins() {
     let scratch = Scratch::new("queue-gone-leaves");
     let queue = queue(&scratch);
-    plant_dead(&queue, "1-1-4-anywhere");
+    plant_dead(&queue, "1-1-anywhere");
     assert!(queue.waiting().unwrap().is_empty());
-    let (mine, ahead) = queue.join(Where::Anywhere, 4).unwrap();
+    let (mine, ahead) = queue.join(Where::Anywhere).unwrap();
     assert_eq!(ahead, 0, "the build ahead is gone");
     assert_eq!(queue.order().unwrap(), vec![mine.name.clone()]);
-    assert!(!queue.ticket_path("1-1-4-anywhere").exists());
+    assert!(!queue.ticket_path("1-1-anywhere").exists());
 }
 
 #[test]
@@ -595,23 +591,20 @@ fn a_build_that_waits_for_its_agents_checkout_counts_as_waiting() {
     let queue = queue_with(&scratch, &["app-1", "m1:app-2"]);
     std::fs::create_dir_all(&queue.dir).unwrap();
     assert!(queue.waiting().unwrap().is_empty());
-    let local = queue.record_owned_wait("app-1", 2).unwrap();
-    let remote = queue.record_owned_wait("m1:app-2", 9).unwrap();
+    let local = queue.record_owned_wait("app-1").unwrap();
+    let remote = queue.record_owned_wait("m1:app-2").unwrap();
     let me = std::process::id() as i32;
     assert_eq!(
         queue.waiting().unwrap(),
         vec![(me, Where::Here), (me, Where::On("m1".to_string()))]
     );
-    let cores: Vec<(String, u32)> = queue
+    let checkouts: Vec<String> = queue
         .owned_waits()
         .unwrap()
         .into_iter()
-        .map(|waiter| (waiter.checkout, waiter.cores))
+        .map(|waiter| waiter.checkout)
         .collect();
-    assert_eq!(
-        cores,
-        [("app-1".to_string(), 2), ("m1:app-2".to_string(), 9)]
-    );
+    assert_eq!(checkouts, ["app-1", "m1:app-2"]);
     drop(local);
     drop(remote);
     assert!(queue.waiting().unwrap().is_empty());
@@ -642,8 +635,8 @@ fn a_waiting_build_checks_again_when_a_watched_folder_changes_until_its_turn() {
     let queue = queue(&scratch);
     let watched = scratch.dir.join("watched");
     std::fs::create_dir(&watched).unwrap();
-    let (holder, _) = queue.join(Where::Anywhere, 4).unwrap();
-    let (last, _) = queue.join(Where::Anywhere, 4).unwrap();
+    let (holder, _) = queue.join(Where::Anywhere).unwrap();
+    let (last, _) = queue.join(Where::Anywhere).unwrap();
     let waiting = queue.clone();
     let name = last.name.clone();
     let folders = vec![watched.clone()];

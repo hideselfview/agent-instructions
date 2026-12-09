@@ -53,14 +53,14 @@ const WORK: &str = ".work";
 /// The lock a build or a copy of a toolchain's key holds.
 const LOCK: &str = ".lock";
 
-/// Where the cores of a tool's build come from.
+/// Where the core tokens of a tool's build come from.
 pub enum Cores<'a> {
     /// The `builds cargo` run that puts the tool in place, with the
-    /// variables of its reservation (`cargo_place::of_run`).
+    /// variables of its reservation and its FIFO (`cargo_place::of_run`).
     Run(&'a [(&'a str, String)]),
     /// No run: `builds tool` or `builds setup` puts the tool in place in
-    /// <checkout>, and the build takes the cores a `builds cargo build`
-    /// there would in the environment <env>
+    /// <checkout>, and the build takes its place and tokens as a `builds
+    /// cargo build` there would in the environment <env>
     /// (`cargo_run::reserve_for_program`).
     Own {
         checkout: &'a crate::checkout::Checkout,
@@ -233,9 +233,7 @@ fn obtain(
         .parent()
         .expect("a key's folder has a toolchain folder");
     std::fs::create_dir_all(toolchain).context(|| format!("creating {}", toolchain.display()))?;
-    let _one_at_a_time = crate::job_wait::wait_for(
-        places,
-        ssh,
+    let _one_at_a_time = crate::flock::wait_for(
         &toolchain.join(LOCK),
         libc::LOCK_EX,
         &format!("copies or builds tool {}", line.name),
@@ -263,15 +261,8 @@ fn obtain(
                 line.name, line.program
             ));
             let staged = staging(toolchain)?;
-            let built = build(
-                places,
-                ssh,
-                top,
-                line,
-                (&toolchain.join(WORK), &staged),
-                cores,
-            )
-            .and_then(|()| check(&staged));
+            let built = build(places, top, line, (&toolchain.join(WORK), &staged), cores)
+                .and_then(|()| check(&staged));
             if let Err(error) = built {
                 return fail::both(Err(error), discard(&staged));
             }
@@ -309,11 +300,10 @@ fn discard(staged: &Path) -> Result<()> {
 /// Runs `<program> build <staged>` in <top>, its output on stderr, holding
 /// the pinned toolchain's prepare lock, since a build may add components to
 /// it (rust_toolchain.rs), with <cores>: the variables of the run that puts
-/// the tool in place, or of the cores the build reserves itself and holds
-/// until the program exits (`cargo_place::of_run`).
+/// the tool in place, or of the place and FIFO the build takes itself and
+/// holds until the program exits (`cargo_place::of_run`).
 fn build(
     places: &Places,
-    ssh: &Ssh,
     top: &Path,
     line: &BuiltTool,
     (work, staged): (&Path, &Path),
@@ -322,15 +312,14 @@ fn build(
     std::fs::create_dir_all(work).context(|| format!("creating {}", work.display()))?;
     let program = top.join(&line.program);
     let toolchain = crate::rust_toolchain::in_checkout(top, top)?;
-    let preparing = crate::rust_toolchain::preparing(places, ssh, toolchain.as_ref())?;
-    // The cores a build reserves stay reserved until the function returns.
+    let preparing = crate::rust_toolchain::preparing(places, toolchain.as_ref())?;
+    // The place and FIFO a build takes stay until the function returns.
     let reserved;
     let run = match cores {
         Cores::Run(run) => run.to_vec(),
         Cores::Own { checkout, env } => {
             reserved = crate::cargo_run::reserve_for_program(
                 places,
-                ssh,
                 checkout,
                 &format!("the build of tool {} in {}", line.name, top.display()),
                 *env,

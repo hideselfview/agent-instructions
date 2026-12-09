@@ -26,7 +26,7 @@ impl World {
         std::fs::create_dir_all(places.root.join("demo")).unwrap();
         std::fs::create_dir_all(&places.home).unwrap();
         std::fs::create_dir_all(scratch.dir.join("host-home/dev")).unwrap();
-        // The host's builds, which says how much memory the host has.
+        // The host's builds.
         crate::testing::host_builds(&scratch.dir.join("host-home"), "exit 0");
         std::fs::write(places.app_checkouts_file("demo", Lane::ANDROID), android).unwrap();
         let program = scratch.dir.join("ssh");
@@ -72,12 +72,6 @@ cd '{home}' && HOME='{home}' BUILDS_VOLUME='{home}/no-volume' exec sh -c "$*"
         .unwrap();
     }
 
-    /// Reserves <cores> of <host> (reservations.rs) as a build step of this
-    /// process does, until the returned value drops.
-    fn reserve(&self, host: &str, cores: u32) -> crate::reservations::Reservation {
-        crate::reservations::Reservation::in_ledger_for_test(&self.places, host, cores)
-    }
-
     fn at(&self, lane: Lane) -> RepoLane<'_> {
         RepoLane {
             places: &self.places,
@@ -120,25 +114,22 @@ cd '{home}' && HOME='{home}' BUILDS_VOLUME='{home}/no-volume' exec sh -c "$*"
     }
 }
 
-/// What `fitting_hosts` is told of <unreserved> cores on hosts, with
-/// `Room::Required`, no host refusing, nothing booked on the hosts that
-/// <booked> names, and no disk target.
-fn judged<'a>(unreserved: &'a [(String, u32)], booked: &'a [(String, Booked)]) -> Judged<'a> {
+/// What `fitting_hosts` is told, with no host refusing, what <booked> says
+/// each host has booked, and no disk target.
+fn judged(booked: &[(String, Booked)]) -> Judged<'_> {
     Judged {
         refusing: &[],
         booked,
         grows_kib: checkout_kib(Lane::MAC),
         target_kib: 0,
-        unreserved,
-        room: Room::Required,
     }
 }
 
-/// Nothing booked on each host of <unreserved>.
-fn none_booked(unreserved: &[(String, u32)]) -> Vec<(String, Booked)> {
-    unreserved
+/// Nothing booked on each host of <hosts>.
+fn none_booked(hosts: &[&str]) -> Vec<(String, Booked)> {
+    hosts
         .iter()
-        .map(|(name, _)| (name.clone(), Booked::default()))
+        .map(|name| (name.to_string(), Booked::default()))
         .collect()
 }
 
@@ -177,7 +168,7 @@ fn a_build_that_waits_adds_a_checkout_on_a_host_with_room_and_builds_there() {
         panic!("builds added it: {set:?}");
     };
     assert!(
-        why.contains("1 build waited") && why.contains("host m1 had 10 of 10 cores unreserved"),
+        why.contains("1 build waited") && why.contains("host m1 had 858.3G free"),
         "{why}"
     );
     free.send(()).unwrap();
@@ -217,56 +208,6 @@ fn two_builds_that_wait_at_once_each_add_a_checkout_of_their_own() {
 }
 
 #[test]
-fn a_waiting_build_adds_a_checkout_once_a_hosts_cores_free_up() {
-    let world = World::new("size-wait-cores", "m1:app-1\n");
-    let (said, heard) = channel();
-    let free = world.build_on_thread(said);
-    assert_eq!(
-        heard.recv_timeout(Duration::from_secs(30)).unwrap(),
-        "m1:app-1"
-    );
-    // Every core of m1 is reserved.
-    let busy = world.reserve("m1", 10);
-    let queue = Queue::of(&world.places, "demo", Lane::ANDROID);
-    let (ticket, _) = queue.join(Where::Anywhere, 4).unwrap();
-    let ledger = crate::reservations::dir_of(&world.places);
-    let (looked, looks) = channel();
-    let (places, ssh) = (world.places.clone(), world.ssh.clone());
-    let waiting = queue.clone();
-    let name = ticket.name.clone();
-    std::thread::spawn(move || {
-        let at = RepoLane {
-            places: &places,
-            ssh: &ssh,
-            repo: "demo",
-            lane: Lane::ANDROID,
-        };
-        waiting
-            .wait_for_turn_watching(&name, &[ledger], || {
-                looked
-                    .send(super::grow(
-                        at,
-                        &crate::testing::live_rule(at.places),
-                        0,
-                        NOW,
-                    )?)
-                    .unwrap();
-                Ok(())
-            })
-            .unwrap();
-    });
-    let first = looks.recv_timeout(Duration::from_secs(30)).unwrap();
-    assert!(matches!(first, Grew::NoHost { .. }), "no host has room");
-    drop(busy);
-    // The ledger's folder changed: the wait looks again and adds one.
-    let second = looks.recv_timeout(Duration::from_secs(30)).unwrap();
-    assert!(matches!(second, Grew::Added), "the cores freed up");
-    assert_eq!(world.entries(), ["m1:app-1", "m1:builds-android-1"]);
-    free.send(()).unwrap();
-    drop(ticket);
-}
-
-#[test]
 fn a_lane_at_its_cap_or_a_host_with_no_room_gets_no_checkout() {
     let full: String = (1..=LANE_CAP).map(|n| format!("m1:app-{n}\n")).collect();
     let world = World::new("size-cap", &full);
@@ -288,18 +229,13 @@ fn a_lane_at_its_cap_or_a_host_with_no_room_gets_no_checkout() {
         "m1:app-1\n",
     )
     .unwrap();
-    {
-        let _busy = world.reserve("m1", 10);
-        let grown = grow(world.at(Lane::ANDROID), 0, NOW).unwrap();
-        assert!(!grown, "every core of the host is reserved");
-    }
     world.host_has(10, 2.0, 35 * 1024 * 1024);
     let grown = grow(world.at(Lane::ANDROID), 30 * 1024 * 1024, NOW).unwrap();
     assert!(!grown, "a checkout would take the host under its floor");
     assert_eq!(world.entries(), ["m1:app-1"]);
 }
 
-/// A host with the cores and the disk for a checkout takes one however many
+/// A host with the disk for a checkout takes one however many
 /// checkouts of other lanes and repos it holds: its room, not a count,
 /// decides.
 #[test]
@@ -340,16 +276,15 @@ fn a_host_that_cannot_build_the_mac_lane_takes_no_mac_checkout() {
             },
         }),
     )];
-    let free = [("m1".to_string(), 10)];
-    let (fits, _) = fitting_hosts(Lane::MAC, &probes, judged(&free, &none_booked(&free)));
+    let booked = none_booked(&["m1"]);
+    let (fits, _) = fitting_hosts(Lane::MAC, &probes, judged(&booked));
     assert_eq!(fits.len(), 1);
-    let booked = none_booked(&free);
     let (fits, lacks) = fitting_hosts(
         Lane::MAC,
         &probes,
         Judged {
             refusing: &["m1".to_string()],
-            ..judged(&free, &booked)
+            ..judged(&booked)
         },
     );
     assert!(fits.is_empty());
@@ -359,7 +294,7 @@ fn a_host_that_cannot_build_the_mac_lane_takes_no_mac_checkout() {
         probe.platform.os = crate::host_platform::Os::Linux;
     }
     for lane in [Lane::MAC, Lane::ANDROID] {
-        let (fits, lacks) = fitting_hosts(lane, &linux, judged(&free, &none_booked(&free)));
+        let (fits, lacks) = fitting_hosts(lane, &linux, judged(&booked));
         assert!(fits.is_empty(), "a Linux host takes no {lane:?} checkout");
         assert!(lacks[0].contains("m1 runs Linux"), "{lacks:?}");
     }
@@ -610,7 +545,7 @@ fn grow_here_cleaning(
     heard.recv_timeout(Duration::from_secs(30)).unwrap();
     // The build that asks has joined the line behind it.
     let (_ticket, _) = Queue::of(&world.places, "demo", Lane::ANDROID)
-        .join(Where::Anywhere, 4)
+        .join(Where::Anywhere)
         .unwrap();
     let asked = std::cell::Cell::new(0);
     let added = std::cell::RefCell::new(Vec::new());
@@ -642,7 +577,7 @@ fn grow_here_cleaning(
         30 << 20,
         NOW,
         "1 build waited for the android lane's 1 checkout",
-        (Room::Required, cleaning),
+        cleaning,
         &here,
     )
     .unwrap();
@@ -651,10 +586,8 @@ fn grow_here_cleaning(
 }
 
 #[test]
-fn this_mac_takes_a_checkout_when_every_host_is_full_and_it_has_room() {
+fn this_mac_takes_a_checkout_when_it_has_the_disk_for_one() {
     let world = World::new("size-here", "m1:app-1\n");
-    // Every core of m1 is reserved.
-    let _busy = world.reserve("m1", 10);
     let rooms = std::cell::Cell::new(0);
     let (did, added) = grow_here_while_a_build_holds_the_lane(
         &world,
@@ -669,23 +602,9 @@ fn this_mac_takes_a_checkout_when_every_host_is_full_and_it_has_room() {
         panic!("builds added it");
     };
     assert!(
-        why.contains("this Mac had 14 of 14 cores unreserved"),
+        why.contains("this Mac had 858.3G free") && why.contains("while no host could take one"),
         "{why}"
     );
-}
-
-#[test]
-fn this_mac_takes_none_when_every_core_is_reserved() {
-    let world = World::new("size-here-none", "m1:app-1\n");
-    let _busy = (world.reserve("m1", 10), world.reserve(host::LOCAL, 14));
-    let rooms = std::cell::Cell::new(0);
-    let (did, added) = grow_here_while_a_build_holds_the_lane(
-        &world,
-        vec![this_mac(14, 14.0, 900_000_000)],
-        &rooms,
-    );
-    assert!(did.is_some(), "{did:?}");
-    assert!(added.is_empty());
 }
 
 /// Each platform's lane has at most the checkouts the rule sets for it.
@@ -835,14 +754,14 @@ fn a_waiting_build_asks_this_mac_only_when_no_host_can_take_a_checkout() {
     let free = world.build_on_thread(said);
     heard.recv_timeout(Duration::from_secs(30)).unwrap();
     let (_ticket, _) = Queue::of(&world.places, "demo", Lane::ANDROID)
-        .join(Where::Anywhere, 4)
+        .join(Where::Anywhere)
         .unwrap();
-    // Every core of m1 is reserved.
-    let busy = world.reserve("m1", 10);
+    // A checkout would take m1's disk under the target.
+    world.host_has(10, 2.0, 35 << 20);
     let Grew::NoHost { reason, .. } = super::grow(
         world.at(Lane::ANDROID),
         &crate::testing::live_rule(&world.places),
-        0,
+        30 << 20,
         NOW,
     )
     .unwrap() else {
@@ -851,12 +770,12 @@ fn a_waiting_build_asks_this_mac_only_when_no_host_can_take_a_checkout() {
     assert_eq!(reason, "1 build waited for the android lane's 1 checkout");
     assert_eq!(world.entries(), ["m1:app-1"]);
     // m1 has room: grow adds the checkout there.
-    drop(busy);
+    world.host_has(10, 2.0, 900_000_000);
     assert!(matches!(
         super::grow(
             world.at(Lane::ANDROID),
             &crate::testing::live_rule(&world.places),
-            0,
+            30 << 20,
             NOW,
         )
         .unwrap(),
@@ -868,7 +787,6 @@ fn a_waiting_build_asks_this_mac_only_when_no_host_can_take_a_checkout() {
 #[test]
 fn a_look_while_waiting_runs_no_cleanup_when_this_macs_disk_is_short() {
     let world = World::new("size-here-no-cleaning", "m1:app-1\n");
-    let _busy = world.reserve("m1", 10);
     let rooms = std::cell::Cell::new(0);
     let (did, added) = grow_here_cleaning(
         &world,
@@ -884,7 +802,6 @@ fn a_look_while_waiting_runs_no_cleanup_when_this_macs_disk_is_short() {
 #[test]
 fn this_mac_deletes_what_the_floor_may_once_when_its_disk_is_short_for_a_checkout() {
     let world = World::new("size-here-room", "m1:app-1\n");
-    let _busy = world.reserve("m1", 10);
     let rooms = std::cell::Cell::new(0);
     // 33 GiB free, with a 30 GiB floor, is short of a checkout; the floor's
     // deletions bring it to 60 GiB.
@@ -897,7 +814,6 @@ fn this_mac_deletes_what_the_floor_may_once_when_its_disk_is_short_for_a_checkou
     assert_eq!(rooms.get(), 1);
     // The deletions free too little.
     let world = World::new("size-here-room-short", "m1:app-1\n");
-    let _busy = world.reserve("m1", 10);
     let rooms = std::cell::Cell::new(0);
     let (did, added) =
         grow_here_while_a_build_holds_the_lane(&world, vec![this_mac(14, 6.0, 33 << 20)], &rooms);
@@ -934,62 +850,30 @@ fn host_named(name: &str) -> Host {
     }
 }
 
-/// Growth places a checkout by the cores no reservation holds: a Mac at load
-/// 0 with 1 core unreserved takes none, and a Mac at load 37 on 14 cores with
-/// 10 unreserved takes one.
+/// A Mac's load average never keeps a checkout off it: its disk decides.
 #[test]
-fn a_hosts_room_is_its_unreserved_cores_never_its_load_average() {
+fn a_hosts_load_average_never_keeps_a_checkout_off_it() {
     let host = host_named("this");
-    let fits = |probe: Probe, unreserved: u32| {
-        let free = [("this".to_string(), unreserved)];
-        fitting_hosts(
-            Lane::MAC,
-            &[(host.clone(), Ok(probe))],
-            judged(&free, &none_booked(&free)),
-        )
-        .0
-    };
-    assert_eq!(fits(mac_probe(14, 37.0), 10).len(), 1);
-    assert!(
-        fits(mac_probe(14, 0.0), 1).is_empty(),
-        "a new checkout needs 2 unreserved cores, and 1 is unreserved"
-    );
-    assert_eq!(fits(mac_probe(14, 37.0), 2).len(), 1);
+    let fits = fitting_hosts(
+        Lane::MAC,
+        &[(host.clone(), Ok(mac_probe(14, 37.0)))],
+        judged(&none_booked(&["this"])),
+    )
+    .0;
+    assert_eq!(fits.len(), 1);
 }
 
+/// Growth puts the checkout on the host with the most free disk left above
+/// the target.
 #[test]
-fn growth_picks_the_host_with_the_most_unreserved_cores() {
-    let probes = [
-        (host_named("a"), Ok(mac_probe(14, 0.0))),
-        (host_named("b"), Ok(mac_probe(14, 30.0))),
-        (host_named("c"), Ok(mac_probe(14, 0.0))),
-    ];
-    let free = [
-        ("a".to_string(), 6),
-        ("b".to_string(), 12),
-        ("c".to_string(), 1),
-    ];
-    let (fits, lacks) = fitting_hosts(Lane::MAC, &probes, judged(&free, &none_booked(&free)));
-    let names: Vec<&str> = fits.iter().map(|fit| fit.host.name.as_str()).collect();
-    assert_eq!(names, ["b", "a"], "b's load does not count, its cores do");
-    assert!(
-        lacks[0].contains("c has 1 of 14 cores unreserved"),
-        "{lacks:?}"
-    );
-}
-
-/// Of two hosts with as many unreserved cores, growth puts the checkout on
-/// the one with more free disk left above the target.
-#[test]
-fn growth_picks_the_host_with_more_disk_on_a_tie_of_cores() {
+fn growth_picks_the_host_with_the_most_disk_left() {
     let mut roomy = mac_probe(10, 0.0);
     roomy.free_kib *= 2;
     let probes = [
         (host_named("a"), Ok(mac_probe(10, 0.0))),
         (host_named("b"), Ok(roomy)),
     ];
-    let free = [("a".to_string(), 6), ("b".to_string(), 6)];
-    let (fits, _) = fitting_hosts(Lane::MAC, &probes, judged(&free, &none_booked(&free)));
+    let (fits, _) = fitting_hosts(Lane::MAC, &probes, judged(&none_booked(&["a", "b"])));
     let names: Vec<&str> = fits.iter().map(|fit| fit.host.name.as_str()).collect();
     assert_eq!(names, ["b", "a"]);
 }
@@ -1079,78 +963,11 @@ fn a_build_that_finds_its_lane_with_no_checkout_adds_one_and_a_second_build_adds
 }
 
 #[test]
-fn a_build_that_finds_its_lane_with_no_checkout_adds_one_though_every_core_is_reserved() {
-    let world = World::new("size-empty-busy", "");
-    let _busy = world.reserve("m1", 10);
-    assert_eq!(
-        super::grow_empty(
-            world.at(Lane::ANDROID),
-            &crate::testing::live_rule(&world.places),
-            0,
-            NOW,
-        )
-        .unwrap(),
-        Grew::Added
-    );
-    assert_eq!(world.entries(), ["m1:builds-android-1"]);
-}
-
-#[test]
-fn this_mac_takes_a_checkout_for_an_empty_lane_though_every_core_is_reserved() {
-    let world = World::new("size-empty-here", "");
-    let _busy = (world.reserve("m1", 10), world.reserve(host::LOCAL, 14));
-    let added = std::cell::RefCell::new(Vec::new());
-    let here = Here {
-        probe: &|| this_mac(14, 14.0, 900_000_000),
-        make_room: &|_| Ok(()),
-        add: &|added_by| {
-            let entry = "builds-android-1".to_string();
-            world
-                .places
-                .write_app_checkouts(
-                    "demo",
-                    Lane::ANDROID,
-                    &[AppCheckout::new(&entry, added_by).unwrap()],
-                )
-                .unwrap();
-            added.borrow_mut().push(entry.clone());
-            Ok(entry)
-        },
-    };
-    let reason = "no app checkout of the android lane is recorded";
-    let required = grow_here(
-        world.at(Lane::ANDROID),
-        &crate::testing::live_rule(&world.places),
-        30 << 20,
-        NOW,
-        reason,
-        (Room::Required, Cleaning::May),
-        &here,
-    )
-    .unwrap();
-    assert!(required.is_some(), "a waiting build needs cores here");
-    assert!(added.borrow().is_empty());
-    let optional = grow_here(
-        world.at(Lane::ANDROID),
-        &crate::testing::live_rule(&world.places),
-        30 << 20,
-        NOW,
-        reason,
-        (Room::Optional, Cleaning::May),
-        &here,
-    )
-    .unwrap();
-    assert_eq!(optional, None);
-    assert_eq!(*added.borrow(), ["builds-android-1"]);
-}
-
-#[test]
 fn a_build_of_an_empty_lane_fails_naming_each_host_that_lacks_disk() {
     let world = World::new("size-empty-nodisk", "");
     // m1 has 10 GiB free under a 30 GiB floor; this Mac lacks disk too.
     world.host_has(10, 2.0, 10 << 20);
-    let here = |_: &str, room: Room, _: Cleaning| -> Result<Option<Vec<String>>> {
-        assert!(room == Room::Optional);
+    let here = |_: &str, _: Cleaning| -> Result<Option<Vec<String>>> {
         Ok(Some(vec!["this Mac has 5 GiB free".to_string()]))
     };
     let growth = crate::lock::Growth {
@@ -1165,7 +982,7 @@ fn a_build_of_an_empty_lane_fails_naming_each_host_that_lacks_disk() {
         Lane::ANDROID,
         Where::Anywhere,
         growth,
-        (None, crate::reservations::Need::default()),
+        (None, crate::reservations::Things::default()),
     ) else {
         panic!("no host has the disk");
     };
@@ -1445,7 +1262,6 @@ fn a_checkout_and_its_booking_are_recorded_in_one_write() {
 fn this_macs_checkout_and_its_booking_are_recorded_in_one_write() {
     let world = World::new("size-here-one-write", "m1:app-1\n");
     grew(&world.places, Lane::ANDROID, "m1:app-1");
-    let _busy = world.reserve("m1", 10);
     let probe = || this_mac(14, 6.0, 900_000_000);
     let make_room = |_| Ok(());
     let writes = |added_by| {
@@ -1480,7 +1296,7 @@ fn this_macs_checkout_and_its_booking_are_recorded_in_one_write() {
             0,
             NOW,
             "1 build waited for the android lane's 1 checkout",
-            (Room::Required, Cleaning::Not),
+            Cleaning::Not,
             here,
         )
     };

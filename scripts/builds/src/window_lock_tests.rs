@@ -45,7 +45,7 @@ fn window_holder(places: &Places, host: &str) -> Option<String> {
 }
 
 /// The reservation of a job <what> that uses <host>'s windows with
-/// <access> and books no cores, waiting in line while it lacks them:
+/// <access>, waiting in line while it lacks them:
 /// <announce> hears each line that says it waits. None when <stopped> says a
 /// takeover stopped it.
 fn window(
@@ -60,14 +60,8 @@ fn window(
         &crate::reservations::Ask {
             request: crate::reservations::Request {
                 job: Job::Xcodebuild,
-                booking: &crate::reservations::Booking::none("a test"),
-                busy_at_most: None,
-                memory: 0,
                 things: Things {
-                    window: Some(crate::reservations::WindowUse {
-                        access,
-                        draws: Some(false),
-                    }),
+                    window: Some(access),
                     ..Things::default()
                 },
                 standing: crate::reservations::Standing::waits(
@@ -78,27 +72,11 @@ fn window(
                     cores: 4,
                 }],
                 preferred: None,
-                steps: &[],
             },
             what,
             worktree: None,
-            shows_windows_alone: None,
             rule: crate::reservations::Rule::named(crate::reservations::Rule::DEFAULT_NAME)
                 .unwrap(),
-            memory_of: &|_| {
-                Ok(crate::reservations::HostMemory {
-                    measured: crate::host_room::Measured {
-                        total: 64 << 30,
-                        reserve: 0,
-                        gradle_running: false,
-                        devices: Default::default(),
-                        pressure: crate::host_memory::Pressure::Normal,
-                    },
-                    warm: crate::bookings::Warm::default(),
-                    keeps_simulators: true,
-                })
-            },
-            shut_down: &|shut| crate::fail!("the test shuts down no device: {shut:?}"),
         },
         announce,
         stopped,
@@ -110,14 +88,9 @@ fn window(
 fn window_step(held: &crate::lock::Held, step: &str) -> Reservation {
     held.take(crate::lock::StepAsk {
         step,
-        work: "step a-test",
         job: Job::Xcodebuild,
-        booking: &crate::testing::booking(),
         things: Things {
-            window: Some(crate::reservations::WindowUse {
-                access: Access::Exclusive,
-                draws: Some(false),
-            }),
+            window: Some(Access::Exclusive),
             ..Things::default()
         },
     })
@@ -429,7 +402,7 @@ fn health_names_a_window_step_that_a_closed_lid_holds() {
         crate::testing::bare_growth(&places),
         (
             None,
-            crate::reservations::Need::default(),
+            crate::reservations::Things::default(),
             crate::host_display::Windows {
                 draws: true,
                 ..Default::default()
@@ -595,7 +568,7 @@ fn a_window_step_leaves_a_host_that_cannot_show_windows_for_one_that_can() {
         crate::testing::bare_growth(&places),
         (
             None,
-            crate::reservations::Need::default(),
+            crate::reservations::Things::default(),
             crate::host_display::Windows {
                 drives_ui: true,
                 ..Default::default()
@@ -642,7 +615,7 @@ fn a_window_step_stays_when_no_other_host_can_show_windows() {
         crate::testing::bare_growth(&places),
         (
             None,
-            crate::reservations::Need::default(),
+            crate::reservations::Things::default(),
             crate::host_display::Windows {
                 drives_ui: true,
                 ..Default::default()
@@ -684,7 +657,7 @@ fn a_window_step_stays_when_the_other_host_has_no_free_checkout() {
         crate::testing::bare_growth(&places),
         (
             None,
-            crate::reservations::Need::default(),
+            crate::reservations::Things::default(),
             crate::host_display::Windows {
                 drives_ui: true,
                 ..Default::default()
@@ -766,7 +739,7 @@ fn a_build_that_waits_for_windows_ends_for_an_install_that_changes_the_format() 
         crate::testing::bare_growth(&places),
         (
             None,
-            crate::reservations::Need::default(),
+            crate::reservations::Things::default(),
             crate::host_display::Windows {
                 draws: true,
                 ..Default::default()

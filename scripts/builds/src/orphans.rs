@@ -329,7 +329,6 @@ impl crate::command::Command {
                 host::Add
                 | host::Setup
                 | host::SetupHere
-                | host::MemoryHere
                 | host::List
                 | host::Cache
                 | host::Remove

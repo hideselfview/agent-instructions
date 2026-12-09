@@ -57,9 +57,8 @@ The spec uses these words:
 
 - A hook on the Bash tool refuses a recursive file search whose starting folder
   is the whole disk or a whole top folder, because such a search walks every
-  file for minutes and loads the Mac's disk, which no booking of cores and
-  memory limits. The refusal tells the agent to search the folder that holds
-  what it looks for.
+  file for minutes and loads the Mac's disk, which no token pool limits. The
+  refusal tells the agent to search the folder that holds what it looks for.
 - The searches are `find`, `bfs`, `fd`, `mdfind -onlyin`, `grep -r` and `-R`,
   `rg` and `ls -R`. The refused folders are `/`, the home folder (`~`, `$HOME`
   or `/Users/<name>`), `/Users`, `/Volumes`, a volume's root
@@ -233,17 +232,15 @@ The spec uses these words:
 
 - Every cargo command runs through `builds cargo`. Tests, lints and checks run
   on the host where they finish first, which may be another Mac or a Linux host,
-  with the same output and exit status as on this Mac. Under the live rule
-  (below), a run goes to m1 whenever m1 has the cores the run starts with and
-  the memory it books, whichever host is warm, and to this Mac when m1 has not,
-  except the person's own run, which starts where it can start at once. Under a
-  rule without `cargo-m1`, a run that has no warm host goes to the host with the
-  most unreserved cores, and to another host before this Mac when they have the
-  same, so that both Macs take work at once. While a job that opens windows
-  waits for the only host that can show windows, builds sends a new run to that
-  host only when no other host has room for the run, even when that host is
-  warm. A run that has started stays where it is. A command that needs this Mac
-  stays here.
+  with the same output and exit status as on this Mac. A host whose memory
+  pressure is not normal comes after every host whose pressure is, since its
+  token pool hands out no token (below). Among the others, under the live rule
+  (below), a run goes to m1 whenever m1 answers and has disk above the floor,
+  whichever host is warm, and to this Mac when m1 cannot take it. Under a rule
+  without `cargo-m1`, a run goes to its warm host, else to the host whose cores
+  were least in use over the last second, and to another host before this Mac
+  when they are the same, so that both Macs take work at once. A run that has
+  started stays where it is. A command that needs this Mac stays here.
 - A crate compiled through `builds cargo` writes the same bytes in every
   checkout: builds' compiler wrapper has rustc write the folder it compiles in
   as `.`, and a build script's output folder as `/OUT_DIR`. sccache strips that
@@ -295,8 +292,8 @@ The spec uses these words:
   a message format that is no JSON (`human`, `short`), because cargo then
   reports none of the build copies it used.
 - Build scripts, compilers and test programs get the variables that give them
-  the run's cores and mark their processes. builds passes cargo none of the
-  variables that only tell builds how to run the command.
+  the host's cores and the job's tokens and mark their processes. builds passes
+  cargo none of the variables that only tell builds how to run the command.
 - A cargo run may take dependencies from other sources than the manifests name,
   with `--config 'patch.…'` settings, and its Cargo.lock then names those
   sources: coven's check of unused `pub` items over coven and an app updates the
@@ -324,77 +321,61 @@ The spec uses these words:
   part of its busy-process line.
 - builds installs the Rust toolchain a checkout pins before cargo runs on any
   host.
-- Each step of an app build books the cores that 4 of every 5 of the last 20
-  measured runs of its work kept busy at most: a run's CPU time over its time,
-  counting the step's app under test and its simulator device. Each cargo run
-  books the same of the last 20 measured runs of its repo's cargo runs of its
-  kind (its `cores cargo <subcommand>` line): each run's CPU time on the host
-  that ran it, counting cargo, each rustc that cargo or sccache's server started
-  for it, and the test programs, over the time cargo ran there. A step whose
-  work has no measured run, a cargo run whose kind has none or whose caller
-  passes `--cores N`, and each `builds remote run` job book 1, 2 or 4 cores (the
-  person's own job, below, books other numbers). A `builds run` job books the
-  cores below. The repo's `.app-build` lists the number for each kind of job
-  (`cores` lines), or the agent passes `--cores N` for a job the repo does not
-  list; builds refuses a job with neither and books no default. A job's tools
-  run with the cores it got, whatever gave its booking: cargo's jobs, whose
-  jobserver also limits the code generation threads of each rustc that cargo or
-  the job's sccache client starts, the test threads, and `BUILDS_CORES` for a
-  step's commands. builds sets no limit on the job's other threads: the code
-  generation threads of each rustc that sccache's server runs for it, an app
-  under test and a simulator device. A measured booking counts what those
-  threads kept busy; a booking from a line or a flag does not. The person allows
-  crowding to make jobs' CPU work take at most 15% longer than it would on a
-  host of their own. A cargo run that a step started runs inside the step's
-  booking, and fails when it finds that booking without `BUILDS_CORES`. Each
-  program that a cargo run starts before cargo, such as the build of a repo's
-  tool that the host lacks, runs inside the run's booking and gets
-  `BUILDS_CORES`, so a cargo run that the program starts books nothing more. A
-  build of a repo's tool that `builds tool` or `builds setup` starts reserves
-  the cores that a `builds cargo build` in the checkout that declares the tool
-  would book, and gives them to the build's program in the same way, so a cargo
-  run that the program starts in any folder, such as fetched sources outside
-  every checkout, books nothing more. A run inherits only from the reservation
-  of a job that started it, never from the hold a process takes for its own
-  upkeep: a build the person starts from the dashboard reserves its own cores
-  while the dashboard holds its stop of unused simulator devices. The person's
-  own build (`builds build-app`, which the dashboard's Build item runs) of each
-  app runs as the step of `.app-build` whose command is the build's: it reserves
-  that step's cores and memory as the person's own job (it starts at once, as a
-  `--person` run does) and passes the cores to its command in `BUILDS_CORES`, so
-  its compiles run within them; builds refuses a build that no step names. A
-  cargo run books its cores only once it can compile: it first takes a lock on
-  its checkout's build folder, which it keeps until cargo reports it has
-  compiled, so a run that waits for another run's compile in the same folder
-  books no cores while it waits. `builds host list` shows each booking's number
-  and the line, flag or measured runs that gave it. A job starts once its host
-  has the memory it books unbooked and enough of its cores free. A job whose
-  tools take a core count, a cargo run or a step that runs xcodebuild or Gradle,
-  needs 2 free cores, or all the cores it books when it books fewer, and takes
-  the free cores up to its booking. A step in the simulator needs all the cores
-  it books free, or all the cores of a host that has fewer. No host keeps a job
-  waiting that its free cores and unbooked memory cover, even when a job ahead
-  of it in line waits for that host, unless that job has room there too: jobs
-  that fit start in line order. A job ahead that waits for a thing another job
-  holds there, such as the windows, keeps the later job off only when the later
-  job uses that thing too, so the jobs that want the windows take them in the
-  order they began to wait.
-- For each cargo run and each step of an app build that books its own cores,
-  builds records when the job asked for its cores and when it got them, the
-  cores its tools ran with, the CPU time its processes used in each interval of
-  about 5 seconds of its run, which shows its peaks, and how long it waited for
-  each of its hosts for each reason, before it got its cores and while its
-  processes took back cores it gave back (below). Each time a waiting job looks
-  at the hosts, builds takes for each host the first reason of these that keeps
-  the job off it: builds is paused; the host lacks the cores the job starts
-  with; it lacks the memory; a job there holds the windows the job needs; a stop
-  of unused Gradle daemons holds their lock; a stop of unused devices holds a
-  booted device; the host has room for the job, but a job ahead of it in line
-  waits for the host; or a process outside builds' records holds a lock the job
-  needs. The time until the next look counts for that reason. For each such
-  cargo run, builds also records the most physical memory (footprint) that its
-  processes on the host that ran it had at once, cargo, rustc and the test
-  programs included; no booking reads it.
+- No job books cores or memory: each host's token pool (below) hands its cores
+  out. Every `builds cargo` and `builds lake` run, each step of an app build,
+  each `builds run` job and each `builds simulator run` joins the pool of the
+  host its commands run on, and its tools run with every core of that host:
+  cargo's jobs and test threads, and `BUILDS_CORES` for a step's commands, which
+  pass it to xcodebuild's `-jobs`, Gradle's `--max-workers` and the test
+  threads. The job's pipe, which its commands get in `BUILDS_TOKENS`,
+  `MAKEFLAGS=--jobserver-auth=fifo:<pipe>` and
+  `CARGO_MAKEFLAGS=-j --jobserver-auth=fifo:<pipe>`, limits how many of their
+  compiles run at once: cargo's jobserver also limits the code generation
+  threads of each rustc that cargo or the job's sccache client starts. builds
+  sets no limit on the job's other threads: the code generation threads of each
+  rustc that sccache's server runs for it, an app under test and a simulator
+  device. `.app-build` lists no `cores` line, and builds refuses one.
+  - Make's protocol gives a job's first process a token that it never reads from
+    the pipe. The pool counts no such token: the builds process that runs cargo
+    reads a token from the job's pipe before it starts cargo and writes it back
+    when cargo exits, so cargo's first compile runs on a token the pool counts.
+  - A cargo run that a step or a job started joins nothing and reserves nothing:
+    it takes its tokens from that job's pipe. It fails, naming the job's
+    reservation and `BUILDS_TOKENS`, when it descends from a reservation and a
+    script between them dropped the variable. Each program that a cargo run
+    starts before cargo, such as the build of a repo's tool that the host lacks,
+    runs inside the run's job and gets its variables, so a cargo run that the
+    program starts joins nothing more. A build of a repo's tool that
+    `builds tool` or `builds setup` starts reserves its own place and joins the
+    pool, and gives the job's variables to the build's program in the same way,
+    so a cargo run that the program starts in any folder, such as fetched
+    sources outside every checkout, joins nothing more. A run inherits only from
+    the reservation of a job that started it, never from the hold a process
+    takes for its own upkeep.
+  - A job whose commands run on another host joins that host's pool there,
+    through `builds token-pool join`, as the job it is, with its start.
+  - The person's own build (`builds build-app`, which the dashboard's Build item
+    runs) of each app runs as the step of `.app-build` whose command is the
+    build's: it reserves the things that step uses as the person's own job and
+    joins the pool, and its command gets the host's cores in `BUILDS_CORES` and
+    the job's pipe; builds refuses a build that no step names.
+  - A cargo run reserves its place only once it can compile: it first takes a
+    lock on its checkout's build folder, which it keeps until cargo reports it
+    has compiled, so a run that waits for another run's compile in the same
+    folder holds no core token while it waits.
+- For each cargo run and each step of an app build of its own, builds records
+  when the job asked for its place and when it got it, the cores its tools ran
+  with, the CPU time its processes used in each interval of about 5 seconds of
+  its run, which shows its peaks, and how long it waited for each of its hosts
+  for each reason. Each time a waiting job looks at the hosts, builds takes for
+  each host the first reason of these that keeps the job off it: builds is
+  paused; a job there holds the windows the job needs; a stop of unused Gradle
+  daemons holds their lock; jobs hold every simulator device the job may use
+  there; a job ahead of it in line waits there for a thing the job uses too; or
+  a process outside builds' records holds a lock the job needs. The time until
+  the next look counts for that reason. For each such cargo run, builds also
+  records the most physical memory (footprint) that its processes on the host
+  that ran it had at once, cargo, rustc and the test programs included.
 - builds records why each build compiled. For each `builds cargo` run of
   `build`, `check`, `clippy`, `doc`, `rustc`, `rustdoc`, `test` or `bench` whose
   stderr passes through builds (a run whose stderr is a terminal prints its
@@ -416,35 +397,28 @@ The spec uses these words:
   hold the units of each run in `builds_cargo_runs`, and
   `app_build_step_swift_file` holds the files of each step in `app_build_steps`,
   both by `run_id` (and a step's `position`).
-- `builds run [--cores N] [--memory SIZE] [--host <name>] [--name NAME] -- <command>...`
-  runs any command that is not a cargo run or an app build as a job in the
-  ledger, so that no heavy work runs outside admission. Agents run through it
-  each command they expect to use more than one core or more than 1 GB of memory
-  for more than a minute (`builds help workflow`, WHAT AN IMPLEMENTING AGENT
-  DOES, step 5).
-  - The job books cores and memory like every job: it waits in line until a host
-    has room, and its booking ends when the command ends or a stop signal
-    reaches builds, which passes the signal to the command's process group. The
-    command runs under `nice` as every job of an agent does, with the job's
-    variables, and its output and exit status pass through.
+- `builds run [--host <name>] [--name NAME] -- <command>...` runs any command
+  that is not a cargo run or an app build as a job in the ledger and the token
+  pool, so that no heavy work runs outside them. Agents run through it each
+  command they expect to use more than one core or more than 1 GB of memory for
+  more than a minute (`builds help workflow`, WHAT AN IMPLEMENTING AGENT DOES,
+  step 5).
+  - The job reserves its place like every job, which it gets at once unless
+    builds is paused, and joins the token pool of the host it runs on. Both end
+    when the command ends or a stop signal reaches builds, which passes the
+    signal to the command's process group. The command runs under `nice` as
+    every job of an agent does, with the job's variables, and its output and
+    exit status pass through.
   - With no `--host`, or `--host local`, the command runs under
-    `builds token --count N --`, N being `--cores` (1 without it), so it holds
-    that many core tokens while it runs.
-  - `--cores N` books 1, 2 or 4 cores and `--memory SIZE` books that much memory
-    (`512M`, `2G`). A figure the flags do not give is the figure of the job's
-    name: the cores that 4 of every 5 of the last 20 measured runs of that name
-    kept busy at most, and the most memory any of them had. The name is
-    `--name`, else the command's program name. A job that lacks a figure from
-    both is refused before it books anything, and the refusal names the flag to
-    pass: builds books no default for it, and `.app-build` lists no `cores` line
-    for it.
+    `builds token --`, so it holds one core token of the job's while it runs.
   - With no `--host`, or `--host local`, the command runs on this Mac in the
     folder it was given. A command that exits with status 0 records its CPU time
-    over its time and the most memory its processes had at once, under its name,
-    in the store of the project its folder's repo is in; a command that fails or
-    is stopped records nothing, and a folder in no project's repo records
-    nothing. With `--host <name>` for another host, builds books the job there
-    and runs the command as `builds remote run --working` runs it, in that
+    over its time and the most memory its processes had at once, under its name
+    (`--name`, else the command's program name), in the store of the project its
+    folder's repo is in; a command that fails or is stopped records nothing, and
+    a folder in no project's repo records nothing. With `--host <name>` for
+    another host, builds reserves the job's place there and runs the command as
+    `builds remote run --working` runs it, joined to that host's pool, in that
     host's copy of the repo whose top folder is the current folder, on a commit
     of that folder's files, and records nothing. builds never places a
     `builds run` job on another host unless `--host` names it, since it cannot
@@ -514,93 +488,61 @@ The spec uses these words:
   - The pool logs to `~/Library/Logs/builds-token-pool.log`
     (`~/.cache/builds-token-pool.log` on Linux), which it starts again past 16
     MiB, keeping the last one beside it: a line for each job that joins and each
-    that ends, with the tokens the pool gave it, the most it held at once and
-    how long it waited for a token; a line each time the memory pressure leaves
-    normal, with the tokens the pool handed out in the 10 seconds before, by
-    job; and a line each minute that a job was joined, with the tokens jobs held
-    on average and how long hungry jobs waited.
+    that ends, with the tokens the pool gave it, the most its processes held at
+    once when the pool looked and how long it waited for a token; a line each
+    time the memory pressure leaves normal, with the tokens the pool handed out
+    in the 10 seconds before, by job; and a line each minute that a job was
+    joined, with the tokens jobs held on average and how long hungry jobs
+    waited.
 - Live builds runs under one rule, named by the first line of the file
   `live-rule` beside the lists' folder, or by the default name when the file
   does not exist:
-  `apps-local+cargo-m1+devices-2+device-wait-63s+device-idle-630s+never-shut+idle-2048m+checkouts-mac-2+checkouts-ios-2+checkouts-android-2+mem-50+job-max-4g`.
-  Each operation, such as taking an app
-  checkout, booking a step or a simulator round, reads the file when its ask
-  starts, and a job keeps the rule its ask read while it waits; an edit applies
-  to the next ask. A word sets one setting: where app builds run (`apps-local`,
-  `apps-anywhere`) and where a cargo run prefers (`cargo-m1`, `cargo-anywhere`);
-  the most simulator devices a host keeps booted (`devices-N`), how long the
-  device line waits in total before a second boots (`device-wait-<N>s`), and how
-  long a second device idles before it shuts down (`device-idle-<N>s`); whether
-  an idle device shuts down for a waiting job's memory (`never-shut`,
-  `shut-for-memory`); what a booted device that no job runs in books
-  (`idle-<N>m`, in MiB, or `idle-measured`); how many app checkouts a lane of a
-  platform has (`checkouts-<platform>-N`); what share of the memory a job, a
-  running device or the Gradle daemons use each books (`mem-<N>`, in percent,
-  where the live rule's `mem-50` books half); the most one job books after that
-  share (`job-max-<N>g`, in GiB, or `job-max-none`), which the devices and the
-  Gradle daemons, booked once for every job on a host, never take; and the
-  booking levels and line settings (p50 to p90, line, short and the rest). A file that names no
-  rule fails every job that reads it, naming the file. `before-2026-12-08` names
-  the rule builds ran under before 2026-12-08. The person decided the live
-  rule's settings that day, and that exact accounting of an idle device's memory
-  is not the point: an idle device books 2 GB, a size the person set that the
-  `mem-` share leaves as it is, and memory must never get badly overcommitted,
-  so no job starts on a host whose memory pressure is not normal, until it is
-  normal again, except the person's own job and a job that takes back its own
-  cores.
-- A step of an app build that starts while its host would leave cores idle books
-  more than its booking: the host's free cores that no waiting job and no build
-  that waits for an app checkout there will need, counting for each such build
-  the cores its first step books, up to the most cores a measured run of its
-  work kept busy. A step with no record books only its number. The step's tools
-  run with these extra cores too, since cargo, xcodebuild and Gradle fix their
-  parallelism when they start, and a job that comes later waits for its cores as
-  any job does: a running step gives cores back only while it waits for another
-  builds job (below).
-- A step of an app build and a `builds cargo` run that books its own cores
-  install the checkout's toolchain, run its prepare programs and put its tools
-  in place before they book, so they hold no cores while they wait for the locks
-  of that work, and the `builds cargo` runs inside a step do none of it again.
-  `builds app-build` does it once for a checkout, before the first step it
-  admits that its store of kept outputs does not already serve.
-- A job that has booked cores gives them back while one of its processes on this
-  Mac waits for a lock that another builds job holds, as when a `builds cargo`
-  run inside a `builds run` job reaches such a lock: the lock of a Rust
-  toolchain that a job holds while it runs a checkout's prepare programs or
-  builds a repo's tool, the lock of a toolchain's install, the lock of a repo's
-  tool that another job copies or builds, or the cleanup of the build volume.
-  builds then counts none of the job's cores as reserved, so other jobs start on
-  them, and the process says so. Once it has the lock, the process takes the
-  cores back before it goes on: at once when they are free or another process of
-  the job took them back first, and else in line, for all of them, ahead of each
-  job that asked for cores after the job started. It takes them through a pause,
-  since the job runs already. The job keeps its memory and its things meanwhile.
-  When the process ends before it takes them back, the job's other processes
-  hold the cores again. A job's process on another host keeps its cores while it
-  waits, since only this Mac keeps the record.
-- builds keeps one record for each host of its cores, its memory, each of its
-  simulator devices by name, its Gradle daemons and its windows, and of who
-  holds each. A job asks the record once for everything it needs (its cores, its
-  memory, and a simulator device, the Gradle daemons or the windows when it uses
-  them), gets all of them at once on one host or waits holding none, and holds
-  them until its last process exits, but for its cores while it waits for
-  another builds job (above). A simulator or shots step uses one device,
-  whatever the number of its scenes: it takes a booted device that no job holds
-  first, then another device builds knows, then a new one. The memory devices
-  book, not a count, limits how many run on a host, and runs of different builds
-  use the host's devices at the same time. A device that a step runs in books
-  the most a device used while a step ran, from the step's measured runs. A
-  booted device that no job runs in books what the rule says: 2 GB under the
-  live rule, whatever its `mem-` share, or what its processes use now under
-  `idle-measured`. When a step that ran in a device ends, builds ends the apps
-  that run in the device (`simctl terminate` of each) and uninstalls each app
-  that is not Apple's (`simctl uninstall` of each bundle id of `simctl listapps`
-  that is not `com.apple.*` and has `ApplicationType = User`), so an idle device
-  holds only the simulator's own processes and apps, and no data container of a
-  test app. A step that ran to its end fails, naming the device, when either
-  fails. A host's memory pressure that is not normal keeps every job but the
-  person's and one that takes back its own cores off the host until it is
-  normal.
+  `apps-local+cargo-m1+devices-2+device-wait-63s+device-idle-630s+checkouts-mac-2+checkouts-ios-2+checkouts-android-2`.
+  Each operation, such as taking an app checkout, reserving a step's place or a
+  simulator round, reads the file when its ask starts, and a job keeps the rule
+  its ask read while it waits; an edit applies to the next ask. A word sets one
+  setting: where app builds run (`apps-local`, `apps-anywhere`) and where a
+  cargo run prefers (`cargo-m1`, `cargo-anywhere`); the most simulator devices a
+  host keeps booted and its jobs use (`devices-N`), how long the device line
+  waits in total before a second boots (`device-wait-<N>s`), and how long a
+  second device idles before it shuts down (`device-idle-<N>s`); and how many
+  app checkouts a lane of a platform has (`checkouts-<platform>-N`). A file that
+  names no rule fails every job that reads it, naming the file.
+  `before-2026-12-08` names the rule builds ran under before 2026-12-08. The
+  install that took the booking of cores and memory out of builds' state took
+  the words of its settings out of the file too, and kept the file's other words
+  and lines.
+- A step of an app build and a `builds cargo` run of its own install the
+  checkout's toolchain, run its prepare programs and put its tools in place
+  before they reserve their place, so they hold no place and no core token while
+  they wait for the locks of that work, and the `builds cargo` runs inside a
+  step do none of it again. `builds app-build` does it once for a checkout,
+  before the first step it admits that its store of kept outputs does not
+  already serve.
+- builds keeps one record for each host of the things on it that one job at a
+  time holds: each of its simulator devices by name, its Gradle daemons and its
+  windows, and of who holds each. A job asks the record once for the things it
+  uses (a simulator device, the Gradle daemons or the windows), gets all of them
+  at once on one host or waits holding none, and holds them until its last
+  process exits. A job that uses none of them gets its place at once, unless
+  builds is paused. A simulator or shots step uses one device, whatever the
+  number of its scenes: it takes a booted device that no job holds first, then
+  another device builds knows, then a new one, among the first `devices-N`; it
+  takes one that is shut down, which boots it, only while the device line lets
+  another boot (below). Two jobs never share a device, two jobs share the
+  windows only when both share them, and every job shares the Gradle daemons.
+  Each thing has its own line: the jobs that wait for one thing take it in this
+  order, then by when they began to wait: the person's own job, then the builds
+  of items placed first in the queue, then every other job. A job passes the
+  jobs ahead of it that wait for things it does not use. When a step that ran in
+  a device ends, builds ends the apps that run in the device (`simctl terminate`
+  of each) and uninstalls each app that is not Apple's (`simctl uninstall` of
+  each bundle id of `simctl listapps` that is not `com.apple.*` and has
+  `ApplicationType = User`), so an idle device holds only the simulator's own
+  processes and apps, and no data container of a test app. A step that ran to
+  its end fails, naming the device, when either fails. `builds host list` shows,
+  for each host, how many jobs run there, what holds its things and which jobs
+  wait for it.
 - A host's record says whether it keeps simulator devices
   (`builds host simulators <name> keep|none`); this Mac always keeps them. A
   step in the simulator of an app checkout on a host that keeps none runs on
@@ -610,44 +552,22 @@ The spec uses these words:
   on the host. The checkout's build steps still run on its host, and the builds
   daemon shuts down each device on that host that no job holds.
 - `builds pause --why TEXT` holds every new job and `builds resume` ends the
-  hold. While builds is paused, each cargo run, app build step and other job
-  that asks for cores, except the person's own job (below), waits on its host
-  before it reserves them, and says each minute that builds is paused, by whom,
-  since when and why; none fails or times out. A job that runs already finishes.
+  hold. While builds is paused, each cargo run, app build step and other job,
+  except the person's own job (below), waits on its host before it reserves its
+  place, and says each minute that builds is paused, by whom, since when and
+  why; none fails or times out. A job that runs already finishes.
   `builds agent run` and `builds agent resume` refuse while builds is paused,
   naming the pause. `builds host list`, `builds health` and the dashboard show
   the pause on their first line, and health prints no line for items that wait
   for an agent.
-- The person's own job goes first in the waiting line and waits for room as any
-  job does: builds never stops or pauses a running job, for the person's job or
-  any other. `builds app-build ... --person` and `builds cargo --person ...`
-  mark one command as the person's, for each step it runs, until it ends; the
-  dashboard's shots runs pass it too. The job books what its kind books (above),
-  or with `--cores N` any number up to its host's cores. A person's job runs
-  while builds is paused, since the pause holds the agents' work and never the
-  person's live build.
-- Each job books memory, and a host admits a job only when its memory not yet
-  booked covers the job's booking. A step of an app build books the most its own
-  processes used in the last 20 measured runs of steps that did its work, less
-  its simulator device and the Gradle daemons, and a job with no record, such as
-  a cargo run, books a size measured by hand. A `builds run` job books the
-  memory below, never a size measured by hand. A device a job runs in books the
-  most a device used on that host while a step ran, and the Gradle and Kotlin
-  daemons book the most they used together, once while one of them runs or a job
-  uses them. Under `idle-measured`, a device no job runs in books what its
-  processes use at the moment builds looks for room, not its peak or what it
-  used before a step began: builds counts that memory in what its own processes
-  use and takes the rest of the memory in use from what it can book, so the
-  device takes from that only what macOS counts it using, its compressed memory
-  at the size macOS compressed it to. The memory builds can book on a host is
-  its memory less what macOS and the person's own apps use at the moment builds
-  looks for room. A host where no job holds cores, and the person's own job,
-  start whatever the memory, but no job starts on a host whose memory pressure
-  is not normal, except the person's own job and a job that takes back its own
-  cores. `builds host list` shows each host's booked and bookable memory, each
-  holder's cores, memory and things, each device no job runs in with what it
-  books, each device that is shut down, and the host's memory pressure when it
-  is not normal.
+- The person's own job goes first in the line for each thing it uses and waits
+  for the thing as any job does: builds never stops or pauses a running job, for
+  the person's job or any other. `builds app-build ... --person` and
+  `builds cargo --person ...` mark one command as the person's, for each step it
+  runs, until it ends; the dashboard's shots runs pass it too. In the token pool
+  the person's job stands where it started, as every job does. A person's job
+  runs while builds is paused, since the pause holds the agents' work and never
+  the person's live build.
 - Every job that builds runs for an agent (a cargo run, an app build step and
   the processes of the simulator devices it uses) runs 5 nice values below the
   process that started it, on this Mac and on a host, so the control processes
@@ -690,24 +610,11 @@ The spec uses these words:
   daemon shuts down a device past the first that no run has leased for the
   rule's idle time (`device-idle-<N>s`, 630 seconds under the live rule, 10
   times the threshold), writing why to the simulator log, and shuts down no
-  device when it is the last one booted. No job's need for memory shuts a device
-  down under the live rule (`never-shut`). Under a rule with `shut-for-memory`,
-  a device on this Mac shuts down only for a job that waits for memory. When a
-  waiting job has the cores it needs on this Mac and its things are free, but
-  not the memory, and it would fit if the booted devices that no job runs in
-  were shut down, builds first lets each waiting simulator step that can start
-  on such a device start there, ahead of the job in line. Only when none can
-  does builds shut down, for the job, the device that no run has used for
-  longest, writing why to the simulator log, and the job then looks again.
-  builds shuts down no device for a job that would not fit even if those devices
-  freed what the rule books for each: all the memory their processes use, or the
-  fixed share of a rule that books one. A device that shuts down frees only what
-  macOS counts it using, its compressed memory at its compressed size, so a job
-  may still lack room after one shuts down, and then the next one shuts down.
-  When the daemon cannot shut one down, the dashboard's top bar names the host
-  and shows the error until a later round succeeds. When it cannot read the
-  hosts or the lanes' builds, it shuts nothing down, and the top bar shows that
-  error for every host until a later round reads them.
+  device when it is the last one booted. When the daemon cannot shut one down,
+  the dashboard's top bar names the host and shows the error until a later round
+  succeeds. When it cannot read the hosts or the lanes' builds, it shuts nothing
+  down, and the top bar shows that error for every host until a later round
+  reads them.
 - builds logs every create, boot, shutdown and delete of its simulator devices
   on each host, with what asked for it: builds, with the job and the reason, or
   another process. Another process, such as xcodebuild, which shuts a device
@@ -741,14 +648,14 @@ The spec uses these words:
   files that an output folder or an output pattern's matches hold and the kept
   ones lack, and the step runs nothing. `builds app-build` looks in the store
   before it admits the step on this Mac, so a step whose outputs the store holds
-  books no cores or memory and waits for no turn. Otherwise the step runs, and
-  when it succeeds builds keeps its outputs under the key, as clones where the
-  file system makes them. A step whose inputs differ from HEAD runs and builds
-  keeps nothing, since its key would not describe what it read. A step that read
-  a file of the checkout that git does not ignore and that no input covers, as
-  its declared dependency files say, fails, so a key never leaves out a file the
-  outputs depend on. The prune holds the store under 16 GB on each host,
-  deleting the least recently used keys first.
+  reserves nothing, joins no pool and waits for no turn. Otherwise the step
+  runs, and when it succeeds builds keeps its outputs under the key, as clones
+  where the file system makes them. A step whose inputs differ from HEAD runs
+  and builds keeps nothing, since its key would not describe what it read. A
+  step that read a file of the checkout that git does not ignore and that no
+  input covers, as its declared dependency files say, fails, so a key never
+  leaves out a file the outputs depend on. The prune holds the store under 16 GB
+  on each host, deleting the least recently used keys first.
 - Under the live rule (`apps-local`), every app build runs only on this Mac, in
   an app checkout that builds hands to no agent. builds adds app checkouts while
   builds wait on this Mac alone, on the terms below for this Mac (disk room
@@ -778,14 +685,12 @@ The spec uses these words:
   and the terms for this Mac's disk that both share.
 - App builds run in app checkouts that builds hands to no agent. Under a rule
   without `apps-local`, builds adds app checkouts while builds wait, on the
-  build host with the most room: of the hosts with unreserved cores for the
-  lane's build step and disk room for the checkout (below), the one with the
-  most unreserved cores, and of those with as many, the one with the most free
-  disk left above the removal target. This Mac takes a checkout only when no
-  host can. No count of the checkouts a host keeps stops it from taking one,
+  build host with the most free disk left above the removal target, of the hosts
+  with disk room for the checkout (below). This Mac takes a checkout only when
+  no host can. No count of the checkouts a host keeps stops it from taking one,
   since a checkout that no build uses takes only disk. A build that joins a
   lane's queue and must wait looks for room at once, and looks again whenever a
-  build's cores free up or a cleanup ends, so a lane adds a checkout when that
+  job's things free up or a cleanup ends, so a lane adds a checkout when that
   room appears while builds wait, not only when a build joins. Only the look at
   joining runs the cleanup for this Mac's disk. builds adds a checkout on a host
   only when the host's free disk, less the size the new checkout grows to and
@@ -802,24 +707,23 @@ The spec uses these words:
   a new checkout's room, the one no build used for longest first and none that a
   build used in the last 24 hours, keeping each lane's last, so builds never
   removes a checkout at the next reading of the disk after it added it. When no
-  host can take a checkout and this Mac has the cores but not the disk for one,
-  the build runs the cleanup until this Mac has the checkout's room, waits for
-  it, and adds the checkout here. A build in a lane with no checkout adds one.
-  Both Macs take builds at once, and neither waits for the other to fill: a
-  build runs on the Mac with the most room where its first step starts (the
-  cores the step books free, and unbooked memory for the step and the things it
-  uses), and when another Mac, such as m1, has as many free cores as this Mac,
-  on that Mac. Each agent keeps one app checkout per lane on each Mac it builds
-  on, so each Mac keeps its build output, its later builds there are
-  incremental, and they wait in no queue. On the Mac with the most room, the
-  build runs in the agent's free checkout, or when the agent has no checkout
-  there, in a free checkout that no waiting build needs, which the agent keeps
-  beside its others; when that Mac has neither, the build tries the Mac with the
-  next most room. When no Mac with room has one, the build waits in the agent's
-  checkout on a Mac with room for its other build there, and when no Mac has
-  room, in the agent's checkout on the Mac with the most room. A new app
-  checkout starts at once from a clone of the lane's warmest checkout on its
-  host that no build uses, or cold when every one is building.
+  host can take a checkout and this Mac lacks the disk for one, the build runs
+  the cleanup until this Mac has the checkout's room, waits for it, and adds the
+  checkout here. A build in a lane with no checkout adds one. Both Macs take
+  builds at once, and neither waits for the other to fill: a build runs on a Mac
+  where its first step starts now (the things the step uses are free there and
+  no job ahead waits there for one of them), another Mac, such as m1, before
+  this Mac. Each agent keeps one app checkout per lane on each Mac it builds on,
+  so each Mac keeps its build output, its later builds there are incremental,
+  and they wait in no queue. On the first such Mac, the build runs in the
+  agent's free checkout, or when the agent has no checkout there, in a free
+  checkout that no waiting build needs, which the agent keeps beside its others;
+  when that Mac has neither, the build tries the next such Mac. When none has
+  one, the build waits in the agent's checkout on a Mac where its first step
+  starts, for its other build there, and when the step starts on no Mac, in the
+  agent's first checkout in that order. A new app checkout starts at once from a
+  clone of the lane's warmest checkout on its host that no build uses, or cold
+  when every one is building.
 - Nobody edits in an app checkout. A build of a dirty app checkout fails, and so
   does a build whose steps change a file of the commit it builds. git never
   counts a link that builds makes to a build folder or a tool as a change, at
@@ -1104,10 +1008,10 @@ The spec uses these words:
   1. The Macs: one line for each build Mac, printed every time, whatever is far
      from usual: its load against its cores (the 1-minute and the 15-minute load
      average) and the room the 15-minute load leaves (its cores less that load),
-     the cores builds has booked there, its memory pressure and free memory, its
-     CPU use over the last 15 minutes against the 70% target (measured from the
-     CPU in use, not the load average), the simulator steps in that time that
-     waited on a boot, its booted simulator devices, and its three busiest
+     how many of builds' jobs run there, its memory pressure and free memory,
+     its CPU use over the last 15 minutes against the 70% target (measured from
+     the CPU in use, not the load average), the simulator steps in that time
+     that waited on a boot, its booted simulator devices, and its three busiest
      processes, each with what it belongs to (a build step, an agent's shell, a
      test binary, an app that a step launched from a builds checkout, or "not
      builds"), so a reader sees what the Macs do beside what builds thinks they
@@ -1216,21 +1120,19 @@ The spec uses these words:
 - The dashboard, at http://127.0.0.1:7787/, shows the hosts' load and disk, each
   repo's lanes and worktrees, and the lists. A lane card names the title of the
   item, worktree and branch of the build that holds a checkout and says whether
-  its step runs or waits, and a list names every job of the core ledger, those
-  that wait first, with the same fields, the cores it holds, and for a waiting
-  job how long it has waited and what it waits for on each host that can take
-  it. A waiting job's record in the core ledger carries, for each of its hosts,
-  the reason its latest look found (as for the wait records above), the memory
-  it would add there and the memory the host had left to book; the job rewrites
-  the record when one of these changes, and leaves it as it is after a look that
-  changes none. The dashboard names each host's reason with its figures: "waits
-  4m for 2 cores on m1", "waits 4m for 6.0G of memory on m1 (1.3G left to
-  book)", and for the other reasons "for the windows", "for the Gradle lock",
-  "for a simulator device", "behind a job ahead of it", "for a lock outside
-  builds" and "until builds resumes". When the reasons differ by host, it names
-  each host's: "waits 4m: m1 for 6.0G of memory (1.3G left to book), local for 2
-  cores". A job that has not looked yet reads "waits 0m for its first look at m1
-  or local". Its buttons that change state work only from this Mac.
+  its step runs or waits, and a list names every job of the ledger, those that
+  wait first, with the same fields, the host it runs on, and for a waiting job
+  how long it has waited and what it waits for on each host that can take it. A
+  waiting job's record in the ledger carries, for each of its hosts, the reason
+  its latest look found (as for the wait records above); the job rewrites the
+  record when one of these changes, and leaves it as it is after a look that
+  changes none. The dashboard names each host's reason: "waits 4m for the
+  windows on m1", and for the other reasons "for the Gradle lock", "for a
+  simulator device", "behind a job ahead of it", "for a lock outside builds" and
+  "until builds resumes". When the reasons differ by host, it names each host's:
+  "waits 4m: m1 for a simulator device, local for the windows". A job that has
+  not looked yet reads "waits 0m for its first look at m1 or local". Its buttons
+  that change state work only from this Mac.
 
 ## Shared compile cache
 

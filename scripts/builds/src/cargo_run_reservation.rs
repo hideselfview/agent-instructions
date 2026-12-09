@@ -1,4 +1,4 @@
-//! What the reservation of a `builds cargo` run that booked its own cores gave
+//! What the reservation of a `builds cargo` run that reserved its own place gave
 //! it (cargo_run_reservation.sql, reservations.rs `Given`), with what the
 //! run waited for (cargo_run_wait.rs). cargo_run.rs writes it in the
 //! transaction that writes the run.

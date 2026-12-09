@@ -1,6 +1,6 @@
 use super::*;
+use crate::app_config::parse_config;
 use crate::app_config::{CONFIG, resolve};
-use crate::testing::parse_config;
 use crate::testing::{Scratch, git};
 
 const LINES: &str = "step mac macos true\nstep android android true\non app-mac/ macos\non *.swift macos\non app-android/ android\n";

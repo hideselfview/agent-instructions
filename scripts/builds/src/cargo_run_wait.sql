@@ -1,5 +1,5 @@
--- How long each `builds cargo` run that booked its own cores waited for each
--- of its hosts for each reason before it got its cores (reservations.rs
+-- How long each `builds cargo` run that reserved its own place waited for
+-- each of its hosts for each reason before it got its place (reservations.rs
 -- `Waited`, `WaitReason`). cargo_run_wait.rs owns this table and is the only code
 -- that writes it; cargo_run_reservation.rs writes it with the run's grant. A run
 -- that started at its first look has no rows.

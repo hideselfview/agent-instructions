@@ -1,6 +1,7 @@
 //! `builds lake build [<args>...]`: runs `lake build` in the Lean package of
 //! the working directory, on this Mac or on the host with the most room,
-//! as `builds cargo` places a build (cargo_place.rs).
+//! as `builds cargo` places a build (cargo_place.rs), joined to the token
+//! pool of the host it runs on (token_pool.rs).
 //!
 //! A host gets the checkout's HEAD plus its working tree, in a worktree of its
 //! own clone whose build folders, the package's `.lake` among them, live in
@@ -29,12 +30,7 @@ use crate::roots::Changed;
 
 /// `builds lake build [<args>...]`, which adds its checkout's build root to
 /// <changed>.
-pub fn cmd_lake(
-    system: &crate::system::System,
-    args: &[String],
-    flagged: Option<crate::reservations::Booking>,
-    changed: &Changed,
-) -> Result<()> {
+pub fn cmd_lake(system: &crate::system::System, args: &[String], changed: &Changed) -> Result<()> {
     let dir = std::env::current_dir().context(|| "reading the working directory".to_string())?;
     let places = Places::from_env()?;
     let checkout = Checkout::at_keeping_env(&dir)?;
@@ -51,16 +47,11 @@ pub fn cmd_lake(
             .map_or(dir.clone(), |c| c.top.clone())
             .display()
     );
-    let Some(subcommand) = args.first() else {
+    if args.is_empty() {
         fail!("{}", crate::command::Command::Lake.usage_text());
-    };
+    }
     let rule = crate::reservations::Rule::live(&places)?;
-    let booking = crate::app_config::booking_in(
-        checkout.as_ref().map(|checkout| checkout.top.as_path()),
-        "lake",
-        subcommand,
-        flagged,
-    )?;
+    let started_ms = crate::token_pool_job::now_ms();
     let worktree = checkout.as_ref().map(|c| c.top.display().to_string());
     let standing = crate::reservations::Standing::waits(crate::reservations::priority_of(
         &places,
@@ -72,10 +63,8 @@ pub fn cmd_lake(
             cargo_place::note_runs_here(named.as_deref(), &why);
             let held = crate::cargo_run::reserve_here(
                 (&places, rule),
-                &ssh,
                 standing,
                 (&what, worktree.as_deref()),
-                &booking,
                 &say,
             )?;
             (Choice::Here(why), held)
@@ -95,7 +84,6 @@ pub fn cmd_lake(
                 standing,
                 what: &what,
                 worktree: worktree.as_deref(),
-                booking: &booking,
                 rule,
             },
             &say,
@@ -109,27 +97,38 @@ pub fn cmd_lake(
             choice,
             checkout,
             "lake",
-            reservation.niced(host_command(args, checkout, &dir, &env)),
+            reservation.niced(host_command(
+                args,
+                checkout,
+                &dir,
+                &env,
+                (started_ms, &what),
+            )),
             &env,
         )?,
         None => None,
     };
     // A host that refused the job leaves it to this Mac, which reserves its
-    // own cores in place of the host's.
+    // place here in place of the host's.
     if job.is_none() && remote {
         drop(reservation);
         reservation = crate::cargo_run::reserve_here(
             (&places, rule),
-            &ssh,
             standing,
             (&what, worktree.as_deref()),
-            &booking,
             &say,
         )?;
     }
     let code = match job {
         Some(job) => cargo_place::finish_untimed(job)?,
-        None => run_here(&places, checkout.as_ref(), &dir, args, &reservation, &env)?,
+        None => run_here(
+            &places,
+            (checkout.as_ref(), &dir),
+            args,
+            &reservation,
+            &env,
+            (started_ms, &what),
+        )?,
     };
     drop(reservation);
     match code {
@@ -151,14 +150,26 @@ pub fn stays_here(args: &[String], checkout: Option<&Checkout>) -> Option<String
     None
 }
 
-/// The words a host runs for `builds lake <args>` (`cargo_place::job_words`).
+/// The words a host runs for `builds lake <args>` (`cargo_place::job_words`),
+/// joined to the host's token pool as the job <what> that started at
+/// <started_ms> (token_pool_job.rs `joined_there`).
 pub fn host_command(
     args: &[String],
     checkout: &Checkout,
     dir: &Path,
     env: &dyn Fn(&str) -> Option<OsString>,
+    (started_ms, what): (i64, &str),
 ) -> Vec<String> {
-    cargo_place::job_words("lake", "", Vec::new(), args, checkout, dir, env)
+    let joined = crate::token_pool_job::joined_there(
+        started_ms,
+        what,
+        ["builds", "lake"]
+            .map(String::from)
+            .into_iter()
+            .chain(args.iter().cloned())
+            .collect(),
+    );
+    cargo_place::job_words(&joined[1..], "", Vec::new(), checkout, dir, env)
 }
 
 /// elan's `lake` on this Mac, ready to run for a checkout, with the
@@ -205,21 +216,25 @@ impl Lake {
 }
 
 /// Runs `lake <args>` on this Mac in <dir> (`Lake::prepare`), its processes
-/// marked as the job of <reservation> (`reservations::ID_VARIABLE`), and returns its exit
-/// status.
+/// marked as the job of <reservation> (`reservations::ID_VARIABLE`) and
+/// taking their cores from the FIFO of the job that started this process, or
+/// else from one joined to this Mac's token pool as the job <what> that
+/// started at <started_ms>, and returns its exit status.
 pub fn run_here(
     places: &Places,
-    checkout: Option<&Checkout>,
-    dir: &Path,
+    (checkout, dir): (Option<&Checkout>, &Path),
     args: &[String],
     reservation: &crate::reservations::Reservation,
     env: &dyn Fn(&str) -> Option<OsString>,
+    (started_ms, what): (i64, &str),
 ) -> Result<i32> {
+    let tokens = crate::token_pool_job::Tokens::of_env(&places.token_pool, env, started_ms, what)?;
     let mut lake = Lake::prepare(places, checkout, dir, env)?;
     let status = lake
         .command
         .args(args)
         .envs(reservation.variables())
+        .envs(tokens.variables())
         .status()
         .context(|| "running lake".to_string())?;
     Ok(crate::fail::exit_code(status))

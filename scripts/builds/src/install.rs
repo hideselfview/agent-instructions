@@ -518,6 +518,7 @@ fn replace_program(
     crate::migrate::migrate_stores(places)?;
     if !keeps_format {
         crate::lane_size::move_format_9_bookings(places)?;
+        crate::reservations::drop_booking_words(places)?;
     }
     crate::install_gate::stamp_this_format(places)?;
     put()?;

@@ -18,6 +18,8 @@ pub use history_dir::HistoryDir;
 
 pub struct Scratch {
     pub dir: PathBuf,
+    /// The token pool of `places`, once the test runs it (`run_token_pool`).
+    pool: std::sync::OnceLock<TokenPool>,
 }
 
 /// An lsof on a machine where no process holds a file the test made and none
@@ -57,7 +59,17 @@ impl Scratch {
             std::fs::remove_dir_all(&dir).expect("an old scratch folder is removable");
         }
         std::fs::create_dir_all(&dir).expect("the scratch folder is creatable");
-        Scratch { dir }
+        Scratch {
+            dir,
+            pool: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// Runs the token pool of `places`, with 4 tokens, until the scratch
+    /// folder drops, so that the jobs the test runs here join it.
+    pub fn run_token_pool(&self) {
+        self.pool
+            .get_or_init(|| TokenPool::start_at(self.token_pool(), 4));
     }
 
     /// Where the main checkout of repo <name> is in this scratch folder, where
@@ -85,7 +97,22 @@ impl Scratch {
             lists: self.dir.join("lists"),
             fonts: None,
             preparing: None,
+            token_pool: self.token_pool(),
         }
+    }
+
+    /// The folder of the token pool of this test's places: a folder named
+    /// for this scratch folder in the test run's temporary folder, since the
+    /// pool's socket's path must be short (`test_dir`), which the scratch
+    /// folder's is not. The scratch folder's drop removes it.
+    fn token_pool(&self) -> PathBuf {
+        use std::hash::{Hash, Hasher};
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        self.dir.hash(&mut hash);
+        std::env::temp_dir()
+            .canonicalize()
+            .expect("the temp dir resolves")
+            .join(format!("tp-{:08x}", hash.finish() as u32))
     }
 
     /// The test's stand-in system (system.rs): the folder `system` in the
@@ -232,9 +259,92 @@ exit 0"#
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        if let Err(error) = crate::owned_tree::remove(&self.dir) {
-            eprintln!("leaving {}: {error}", self.dir.display());
+        drop(self.pool.take());
+        for dir in [self.dir.clone(), self.token_pool()] {
+            if dir.exists()
+                && let Err(error) = crate::owned_tree::remove(&dir)
+            {
+                eprintln!("leaving {}: {error}", dir.display());
+            }
         }
+    }
+}
+
+/// A token pool that runs in a thread of the test, until the value drops,
+/// with the lines it would log kept for the test to read.
+pub struct TokenPool {
+    /// The pool's folder (`Places::token_pool`).
+    pub dir: PathBuf,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<std::thread::JoinHandle<crate::fail::Result<()>>>,
+    lines: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl TokenPool {
+    /// A pool of <total> tokens in the folder <dir>, whose path is short
+    /// (`test_dir`).
+    pub fn start_at(dir: PathBuf, total: u32) -> TokenPool {
+        let jobs = crate::token_pool::jobs_dir(&dir);
+        std::fs::create_dir_all(&jobs).unwrap();
+        let listener = crate::token_pool_serve::listen(&crate::token_pool::socket(&dir)).unwrap();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let thread = {
+            let (stop, lines) = (stop.clone(), lines.clone());
+            std::thread::spawn(move || {
+                crate::token_pool_serve::run(
+                    &listener,
+                    &jobs,
+                    total,
+                    &mut |line| {
+                        lines.lock().unwrap().push(line.to_string());
+                        Ok(())
+                    },
+                    &|| Ok(crate::host_memory::Pressure::Normal),
+                    &stop,
+                )
+            })
+        };
+        TokenPool {
+            dir,
+            stop,
+            thread: Some(thread),
+            lines,
+        }
+    }
+
+    /// The lines the pool logged so far.
+    pub fn lines(&self) -> Vec<String> {
+        self.lines.lock().unwrap().clone()
+    }
+
+    /// The lines the pool logged once <done> holds of them, which the pool
+    /// reaches within 10 seconds or the test fails: the pool logs a job's
+    /// end once it reads that the job's connection closed, after the job's
+    /// thread has ended.
+    pub fn lines_once(&self, done: impl Fn(&[String]) -> bool) -> Vec<String> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let lines = self.lines();
+            if done(&lines) {
+                return lines;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the pool logged {lines:?}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+}
+
+impl Drop for TokenPool {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Some(thread) = self.thread.take() {
+            thread.join().unwrap().unwrap();
+        }
+        std::fs::remove_dir_all(&self.dir).ok();
     }
 }
 
@@ -297,8 +407,8 @@ pub fn git_out(dir: &Path, args: &[&str]) -> String {
 
 /// Writes a host's `builds` into <home>'s ~/.local/bin, where host setup
 /// installs it: a shell script that says it keeps the host awake when a job's
-/// script asks it to, taking no assertion, prints a host of 16 GB with none
-/// of it reserved for `builds host memory-here` (host_room.rs), and runs the
+/// script asks it to, taking no assertion, runs the command of a `token-pool
+/// join` with a FIFO's name in `BUILDS_TOKENS`, joining no pool, and runs the
 /// lines <body> for every other command.
 pub fn host_builds(home: &Path, body: &str) {
     use std::os::unix::fs::PermissionsExt;
@@ -310,8 +420,11 @@ pub fn host_builds(home: &Path, body: &str) {
         crate::awake::HOLD_COMMAND,
         crate::held_connection::HELD
     );
-    let memory = "[ \"$1 $2\" != 'host memory-here' ] || { printf 'memory_total=16000000000\\nmemory_reserve=0\\ngradle_running=0\\ndevice_memory=\\nmemory_pressure_level=1\\n'; exit 0; }";
-    std::fs::write(&program, format!("#!/bin/sh\n{hold}\n{memory}\n{body}\n")).expect("writable");
+    let join = format!(
+        "[ \"$1 $2\" != 'token-pool join' ] || {{ while [ \"$1\" != -- ]; do shift; done; shift; {}=/pool/jobs/1.0 exec \"$@\"; }}",
+        crate::token_pool_job::VARIABLE
+    );
+    std::fs::write(&program, format!("#!/bin/sh\n{hold}\n{join}\n{body}\n")).expect("writable");
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
         .expect("the fake builds can be made runnable");
 }
@@ -575,12 +688,10 @@ pub fn ssh_program(dir: &Path, body: &str) -> crate::host::Ssh {
 }
 
 /// What a host that is a Mac of one core, with the load <load>, prints for
-/// a probe, as a `printf` command, with the lines it prints for `builds host
-/// memory-here` (host_room.rs): 16 GB, none of it reserved, with no Gradle
-/// daemon and no simulator device running.
+/// a probe, as a `printf` command.
 pub fn probe_answer(load: &str) -> String {
     format!(
-        "printf 'os=Darwin\\narch=arm64\\ncores=1\\nload={load} 0 0\\ncpu_used_percent=10\\nfree_kib=900000000\\nmemory_free_percent=80\\nmemory_bytes=16000000000\\nswap_used_mib=0\\nmemory_pressure_level=1\\nprocs=300\\nmax_procs=8000\\nmemory_total=16000000000\\nmemory_reserve=0\\ngradle_running=0\\ndevice_memory=\\nmemory_pressure_level=1\\n'"
+        "printf 'os=Darwin\\narch=arm64\\ncores=1\\nload={load} 0 0\\ncpu_used_percent=10\\nfree_kib=900000000\\nmemory_free_percent=80\\nmemory_bytes=16000000000\\nswap_used_mib=0\\nmemory_pressure_level=1\\nprocs=300\\nmax_procs=8000\\n'"
     )
 }
 
@@ -604,42 +715,6 @@ pub fn started_builds(dir: &Path, version: &str) -> PathBuf {
     let builds = dir.join("builds");
     version_program(&builds, &format!("builds {version}"));
     builds
-}
-
-/// <text>, an `.app-build`, with a `cores` line of 2 for each `step`, `test`
-/// and `shots` line that has none, which every such line needs.
-pub fn listed(text: &str) -> String {
-    let mut text = text.to_string();
-    if !text.ends_with('\n') {
-        text.push('\n');
-    }
-    let mut wanted: Vec<(&str, String)> = Vec::new();
-    for line in text.lines().map(str::trim) {
-        let words: Vec<&str> = line.split_whitespace().collect();
-        match words[..] {
-            ["step", _, name, ..] => wanted.push(("step", name.to_string())),
-            ["test", name, ..] => wanted.push(("test", name.to_string())),
-            ["shots", name, ..] => wanted.push(("shots", name.to_string())),
-            _ => {}
-        }
-    }
-    for (kind, name) in wanted {
-        let line = format!("cores {kind} {name} ");
-        if !text.lines().any(|have| have.trim().starts_with(&line)) {
-            text.push_str(&format!("{line}2\n"));
-        }
-    }
-    text
-}
-
-/// `app_config::parse_config` of <text> with the `cores` lines `listed` adds.
-pub fn parse_config(text: &str) -> crate::fail::Result<crate::app_config::Config> {
-    crate::app_config::parse_config(&listed(text))
-}
-
-/// A booking for a test's step or line.
-pub fn booking() -> crate::reservations::Booking {
-    crate::reservations::Booking::flagged(2).unwrap()
 }
 
 /// Writes at <program> a stand-in `builds` whose `programs hold -- COMMAND...`

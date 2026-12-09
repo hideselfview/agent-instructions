@@ -1,24 +1,23 @@
-//! `builds run [--cores N] [--memory SIZE] [--host H] [--name NAME] -- <command>...`:
-//! runs any command that is not a cargo run or an app build as a job in the
-//! ledger (reservations.rs), so that no heavy work runs outside admission.
+//! `builds run [--host H] [--name NAME] -- <command>...`: runs any command
+//! that is not a cargo run or an app build as a job in the ledger
+//! (reservations.rs) and the host's token pool (token_pool.rs), so that no
+//! heavy work runs outside them.
 //!
-//! The job books cores and memory as every job does and waits for room. It
-//! books what `--cores` and `--memory` say, else what the latest measured
-//! runs of the command's name used (bookings.rs `run_use`); a name with no
-//! measured run needs both flags, since builds has no size to book by hand.
-//! The command runs under `builds token --count N` (token.rs), N being
-//! `--cores`, or 1, so it holds that many core tokens while it runs, under
-//! the nice value every job of an agent runs under,
-//! with the reservation's variables (reservations.rs `Reservation::variables`),
-//! and its output and exit status pass through. A stop signal reaches the
-//! command's whole process group, and the booking ends with this process.
+//! The job reserves its place as every job does, which it gets at once unless
+//! builds is paused, and joins the token pool of the host it runs on. The
+//! command runs under `builds token` (token.rs), so it holds one core token
+//! of the job's while it runs, under the nice value every job of an agent
+//! runs under, with the reservation's variables (reservations.rs
+//! `Reservation::variables`) and the job's FIFO (token_pool_job.rs
+//! `variables_of`), and its output and exit status pass through. A stop signal reaches the command's whole process
+//! group, and the reservation ends with this process.
 //!
 //! With no `--host`, or `--host local`, the command runs on this Mac in the
 //! folder it was given, and its meter (step_meter.rs) records what it used
 //! under its name when it exits with status 0 (run_usage.sql). With
 //! `--host <other>` the command runs in a worktree of that host's clone of
 //! the repo this folder is the top of, on a commit of the folder's files
-//! (`builds remote run --working`); it books on that host, and nothing is
+//! (`builds remote run --working`); it reserves and joins on that host, and nothing is
 //! recorded, since the host's meter measures cargo runs and app build steps
 //! only.
 
@@ -31,58 +30,8 @@ use crate::fail;
 use crate::fail::{Context, Fail, Result};
 use crate::host::{LOCAL, Ssh};
 use crate::places::Places;
-use crate::reservations::{Booking, Job, Standing};
+use crate::reservations::{Job, Standing};
 use crate::tool::Tool;
-
-/// The cores and memory a `builds run` job books.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Weight {
-    pub booking: Booking,
-    pub memory: u64,
-}
-
-/// What the flags of a `builds run` give.
-pub struct Flags {
-    pub cores: Option<Booking>,
-    pub memory: Option<u64>,
-}
-
-/// The weight of the job named <name>: each of the flags' numbers, else what
-/// the latest measured runs of <name> used. Fails, naming what is missing,
-/// when a number has neither.
-pub fn weight(
-    (places, rule): (&Places, &crate::reservations::Rule),
-    name: &str,
-    flags: Flags,
-) -> Result<Weight> {
-    let measured = match (&flags.cores, flags.memory) {
-        (Some(_), Some(_)) => None,
-        _ => crate::bookings::run_use(places, name, rule.booking_percentile)?,
-    };
-    let booking = match (flags.cores, &measured) {
-        (Some(booking), _) => booking,
-        (None, Some(measured)) => Booking::measured(&measured.busy),
-        (None, None) => return Err(unmeasured(name, "--cores N")),
-    };
-    let memory = match (flags.memory, &measured) {
-        (Some(memory), _) => memory,
-        (None, Some(measured)) => measured.peak_bytes,
-        (None, None) => return Err(unmeasured(name, "--memory SIZE")),
-    };
-    Ok(Weight { booking, memory })
-}
-
-fn unmeasured(name: &str, flag: &str) -> Fail {
-    Fail::Message(format!(
-        "`builds run` has no measured run of {name:?} to book from: pass {flag}, or --name with the name of a command that has measured runs"
-    ))
-}
-
-/// The bytes <text> names, a whole number of M or G (`512M`, `2G`), as
-/// `--memory` gives it.
-pub fn memory_bytes(text: &str) -> Result<u64> {
-    Ok(crate::manifest::cap_kib(text, "--memory")? * 1024)
-}
 
 /// The name a command is recorded under: the file name of its <program>.
 pub fn default_name(program: &str) -> String {
@@ -109,14 +58,7 @@ pub fn cmd_run(tool: &Tool, ssh: &Ssh, args: &Args) -> Result<()> {
         Some(name) => name.to_string(),
         None => default_name(&command[0]),
     };
-    let flags = Flags {
-        cores: Booking::of_flag(args, false)?,
-        memory: args.value("memory")?.map(memory_bytes).transpose()?,
-    };
-    // The command takes as many core tokens as --cores says, 1 without it.
-    let tokens = Booking::of_flag(args, false)?.map_or(1, |booking| booking.cores);
     let rule = crate::reservations::Rule::live(&tool.places)?;
-    let weight = weight((&tool.places, &rule), &name, flags)?;
     let here = std::env::current_dir().context(|| "reading the working directory".to_string())?;
     let checkout = Checkout::at(&here)?;
     let what = format!("builds run {name}: {}", command.join(" "));
@@ -127,14 +69,11 @@ pub fn cmd_run(tool: &Tool, ssh: &Ssh, args: &Args) -> Result<()> {
     match args.value("host")? {
         None | Some(LOCAL) => run_here(
             tool,
-            ssh,
             &Local {
                 name: &name,
                 command,
                 what: &what,
                 standing,
-                weight: &weight,
-                tokens,
                 rule,
                 here: &here,
                 checkout: checkout.as_ref(),
@@ -148,9 +87,7 @@ pub fn cmd_run(tool: &Tool, ssh: &Ssh, args: &Args) -> Result<()> {
                     here.display()
                 );
             };
-            run_there(
-                tool, ssh, host, &what, standing, &weight, &checkout, command,
-            )
+            run_there(tool, ssh, host, (&what, standing), &checkout, command)
         }
     }
 }
@@ -161,9 +98,6 @@ struct Local<'a> {
     command: &'a [String],
     what: &'a str,
     standing: Standing,
-    weight: &'a Weight,
-    /// The core tokens the command holds while it runs (token.rs).
-    tokens: u32,
     /// The live rule the job read when it started.
     rule: crate::reservations::Rule,
     here: &'a Path,
@@ -171,25 +105,23 @@ struct Local<'a> {
     project: Option<&'a str>,
 }
 
-/// Books the job on this Mac, runs its command in its folder, and records
-/// what it used.
-fn run_here(tool: &Tool, ssh: &Ssh, job: &Local) -> Result<()> {
+/// Reserves the job's place on this Mac, joins this Mac's token pool, runs
+/// its command in its folder, and records what it used.
+fn run_here(tool: &Tool, job: &Local) -> Result<()> {
     let say = |words: String| crate::output::note(words);
     let reservation = crate::reservations::reserve_here_as(
         (&tool.places, job.rule),
-        ssh,
-        (Job::Run, job.weight.memory),
+        Job::Run,
         job.standing,
         (job.what, job.here.to_str()),
-        &job.weight.booking,
         &say,
     )?;
-    say(format!(
-        "booked {} and {} from {}",
-        crate::text::counted(reservation.cores() as usize, "core", "cores"),
-        crate::text::human_bytes(job.rule.job_booking(job.weight.memory)),
-        job.weight.booking.from
-    ));
+    let tokens = crate::token_pool_job::Tokens::of_env(
+        &tool.places.token_pool,
+        &|name| std::env::var_os(name),
+        crate::token_pool_job::now_ms(),
+        job.what,
+    )?;
     let started_at = crate::app_timing::now();
     let metered = Metered::start(crate::step_meter::Watch {
         root: std::process::id() as i32,
@@ -198,12 +130,14 @@ fn run_here(tool: &Tool, ssh: &Ssh, job: &Local) -> Result<()> {
         gradle: false,
         since: started_at,
     })?;
-    // The command runs under `builds token`, which holds its core tokens.
+    // The command runs under `builds token`, which holds one of the job's
+    // core tokens while it runs.
     let mut start = std::process::Command::new(crate::this_program()?);
     start
-        .args(["token", "--count", &job.tokens.to_string(), "--"])
+        .args(["token", "--"])
         .args(job.command)
-        .envs(reservation.variables());
+        .envs(reservation.variables())
+        .envs(tokens.variables());
     crate::output::finish();
     let ran = crate::lock::run_in_group(start, &job.command[0]);
     let used = match metered.finish() {
@@ -271,27 +205,25 @@ fn record_under(places: &Places, job: &Local, used: &Used, started_at: i64) {
     }
 }
 
-/// Books the job on <host>, sends it the files of <checkout>, and runs the
-/// command there (`builds remote run --working`).
-#[allow(clippy::too_many_arguments)]
+/// Reserves the job's place on <host>, sends it the files of <checkout>, and
+/// runs the command there joined to the host's token pool (`builds remote
+/// run --working`).
 fn run_there(
     tool: &Tool,
     ssh: &Ssh,
     host: &str,
-    what: &str,
-    standing: Standing,
-    weight: &Weight,
+    (what, standing): (&str, Standing),
     checkout: &Checkout,
     command: &[String],
 ) -> Result<()> {
-    let picked = crate::remote::pick_host_for(
+    let picked = crate::remote::pick_host(
         &tool.places,
         ssh,
         tool.rules.floor_kib,
         Some(host),
         standing,
         (what, checkout.top.to_str()),
-        (&weight.booking, Job::Run, weight.memory),
+        Job::Run,
     )?;
     crate::output::note(picked.why.clone());
     let request = crate::remote::Request {

@@ -133,9 +133,13 @@ pub const STATE_VARIABLE: &str = "BUILDS_STATE_USE";
 /// job runs the person's way and which of its job's processes gave its cores
 /// back while they wait for another job (reservations.rs `lend`), and format
 /// 13 adds to each waiting job's record what its latest look found on each of
-/// its hosts (reservations.rs `Look`), and format 14 takes from each
-/// reservation the mark that said a person's job had suspended it.
-pub const FORMAT: u32 = 14;
+/// its hosts (reservations.rs `Look`), format 14 takes from each
+/// reservation the mark that said a person's job had suspended it, and
+/// format 15 takes the cores and memory out of the ledger's records, the
+/// lanes' queue tickets and the owned waits, since each host's token pool
+/// hands out its cores (token_pool.rs), and takes the booking's words out of
+/// the live rule's file (reservations.rs `drop_booking_words`).
+pub const FORMAT: u32 = 15;
 
 /// Runs the program at this program's path with this process's arguments in
 /// its place; returns only when it cannot, with the error that says why.
@@ -1255,9 +1259,8 @@ impl crate::command::Command {
         use crate::command::Command::*;
         use crate::command::*;
         // `host setup-here` is how a host moves to the format: it stamps the
-        // format before it reads any state. `host memory-here` reads the
-        // host's memory and processes, none of the state.
-        if matches!(self, Host(host::SetupHere | host::MemoryHere)) {
+        // format before it reads any state.
+        if matches!(self, Host(host::SetupHere)) {
             return false;
         }
         matches!(
@@ -1300,7 +1303,7 @@ impl crate::command::Command {
             | SccacheTmpdir
             | Toolchain
             | Agent(agent::Start)
-            | Host(host::SetupHere | host::MemoryHere)
+            | Host(host::SetupHere)
             | Dashboard(dashboard::Serve | dashboard::Stage)
             | TokenPool(pool::Serve | pool::Join)
             | Shots(shots::Checker)

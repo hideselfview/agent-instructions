@@ -1,4 +1,4 @@
-//! How long each step of an app build that booked its own cores waited for
+//! How long each step of an app build that reserved its own place waited for
 //! each of its hosts for each reason (app_build_step_wait.sql,
 //! reservations.rs `Waited`). app_build_step_reservation.rs writes it with
 //! the step's grant and reads it back with the grant.

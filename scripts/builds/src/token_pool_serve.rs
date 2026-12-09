@@ -152,10 +152,10 @@ pub fn serve(places: &crate::places::Places, log: &Path) -> Result<()> {
     places.require_volume()?;
     let mut log = Log::open(log)?;
     let total = crate::procs::cores() as u32;
-    let jobs = crate::token_pool::jobs_dir(&places.root);
+    let jobs = crate::token_pool::jobs_dir(&places.token_pool);
     std::fs::create_dir_all(&jobs).context(|| format!("creating {}", jobs.display()))?;
     remove_ended_fifos(&jobs)?;
-    let path = crate::token_pool::socket(&places.root);
+    let path = crate::token_pool::socket(&places.token_pool);
     let listener = listen(&path)?;
     log.line(&format!(
         "the pool of {total} tokens listens on {} (code {CODE:016x}, process {})",

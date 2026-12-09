@@ -4,18 +4,12 @@ use crate::testing::Scratch;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-/// What the first step of these tests' builds asks its host for: 2 cores
-/// and 2 GB of memory, with no thing of its host.
-const STEP: crate::reservations::Need = crate::reservations::Need {
-    cores: 2,
-    takes_core_count: true,
-    memory: 2 << 30,
-    things: crate::reservations::Things {
-        simulator: false,
-        gradle: false,
-        window: None,
-    },
-    takes_back: false,
+/// What the first step of these tests' builds asks its host for: no thing
+/// of its host.
+const STEP: crate::reservations::Things = crate::reservations::Things {
+    simulator: false,
+    gradle: false,
+    window: None,
 };
 
 const SETTLE: Duration = Duration::from_millis(200);
@@ -459,35 +453,36 @@ fn a_build_that_runs_here_never_takes_a_checkout_on_a_host() {
     held.release();
 }
 
+/// A checkout on a host goes before one on this Mac, which is the person's
+/// own, while the first step's things are free on both, and a checkout on a
+/// host where they are held goes after one where they are free.
 #[test]
-fn the_checkout_on_the_host_with_more_unreserved_cores_goes_first() {
-    let scratch = Scratch::new("lock-cores");
+fn a_checkout_on_a_host_where_the_first_step_starts_goes_first() {
+    let scratch = Scratch::new("lock-rooms");
     let places = places_with_host(&scratch, "app-2\nm1:app-1\n");
-    // The host has 1 core and this Mac has more.
     let ssh = ssh_with_load(&scratch.dir.join("ssh"), "0.00");
     let entries = || vec!["app-2".to_string(), "m1:app-1".to_string()];
-    let ordered = |ssh: &Ssh| {
+    let ordered = |need| {
         let mut rooms = Rooms {
             places: &places,
-            ssh,
+            ssh: &ssh,
             rule: crate::testing::live_rule(&places),
             asked: HashMap::new(),
             fresh_for: None,
         };
-        let (ordered, skipped, _) = by_room(&mut rooms, entries(), STEP);
-        (ordered, skipped)
+        let (ordered, skipped, _) = by_room(&mut rooms, entries(), need);
+        assert!(skipped.is_empty());
+        ordered
     };
-    let (first, skipped) = ordered(&ssh);
-    assert_eq!(first, vec!["app-2", "m1:app-1"]);
-    assert!(skipped.is_empty());
-    // Every core of this Mac is reserved, so the host's one core is more.
-    let _full = crate::reservations::Reservation::in_ledger_for_test(
-        &places,
-        "local",
-        crate::host::Host::local().cores,
-    );
-    let (second, _) = ordered(&ssh);
-    assert_eq!(second, vec!["m1:app-1", "app-2"]);
+    assert_eq!(ordered(STEP), ["m1:app-1", "app-2"]);
+    // A job ahead in line waits for m1's windows alone.
+    crate::reservations::Reservation::window_wait_for_test(&places, "m1");
+    let windows = crate::reservations::Things {
+        window: Some(crate::host_lock::Access::Exclusive),
+        ..STEP
+    };
+    assert_eq!(ordered(windows), ["app-2", "m1:app-1"]);
+    assert_eq!(ordered(STEP), ["m1:app-1", "app-2"]);
 }
 
 #[test]
@@ -1153,16 +1148,9 @@ mod owner_fallbacks {
         );
     }
 
-    /// An ssh whose hosts each say they have 4 cores, and, when <full> says
-    /// so, that macOS and the person's apps use all their memory; this Mac's
-    /// stand-in has its own memory (host_room.rs `STAND_IN`).
-    fn ssh_with_memory(dir: &std::path::Path, full: bool) -> Ssh {
+    /// An ssh whose hosts each say they have 4 cores.
+    fn ssh_with_cores(dir: &std::path::Path) -> Ssh {
         let answer = crate::testing::probe_answer("0.00").replace("cores=1", "cores=4");
-        let answer = if full {
-            answer.replace("memory_reserve=0", "memory_reserve=16000000000")
-        } else {
-            answer
-        };
         let ssh = crate::testing::ssh_program(dir, &answer);
         crate::testing::stand_in_top(dir);
         ssh
@@ -1172,7 +1160,7 @@ mod owner_fallbacks {
     /// m1:app-1, with the lane's set then naming <entries>.
     fn owning_on_m1(scratch: &Scratch, entries: &str) -> (Places, Owner) {
         let places = places_with_host(scratch, "m1:app-1\n");
-        let ssh = ssh_with_memory(&scratch.dir.join("first"), false);
+        let ssh = ssh_with_cores(&scratch.dir.join("first"));
         let agent = owner_in(scratch, "agent");
         let first = take_where_owning(
             &places,
@@ -1190,14 +1178,41 @@ mod owner_fallbacks {
         (places, agent)
     }
 
+    /// A step in the simulator, which the builds of these tests start with.
+    const IN_SIMULATOR: crate::reservations::Things = crate::reservations::Things {
+        simulator: true,
+        ..STEP
+    };
+
+    /// A job of this process in <places>' ledger that leases each simulator
+    /// device m1's jobs may use under the live rule (`devices-2`), until the
+    /// test ends.
+    fn m1_devices_held(places: &Places) {
+        let held = crate::reservations::Held {
+            pid: std::process::id() as i32,
+            id: format!("{}.900", std::process::id()),
+            host: "m1".to_string(),
+            uses: crate::reservations::Use::Run,
+            named: crate::reservations::Named {
+                devices: vec!["builds-1".to_string(), "builds-2".to_string()],
+                ..Default::default()
+            },
+            what: "a step in the simulator".to_string(),
+            worktree: None,
+            standing: crate::reservations::Standing::waits(crate::reservations::Priority::Normal),
+            started: 0,
+        };
+        let dir = crate::reservations::dir_of(places);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("reserved.{}", held.id)), held.record()).unwrap();
+    }
+
     #[test]
-    fn an_agents_build_runs_on_a_host_with_room_when_its_checkouts_host_has_none() {
+    fn an_agents_build_runs_on_another_host_while_its_checkouts_host_holds_what_its_step_uses() {
         let scratch = Scratch::new("lock-owner-room");
         let (places, agent) = owning_on_m1(&scratch, "m1:app-1\napp-2\n");
-        // m1 runs a step and has no memory left to book, so it admits no
-        // other step; this Mac runs none.
-        let ssh = ssh_with_memory(&scratch.dir.join("full"), true);
-        let _busy = crate::reservations::Reservation::in_ledger_for_test(&places, "m1", 1);
+        m1_devices_held(&places);
+        let ssh = ssh_with_cores(&scratch.dir.join("full"));
         let moved = take_where_owning(
             &places,
             &ssh,
@@ -1205,7 +1220,7 @@ mod owner_fallbacks {
             Lane::ANDROID,
             Where::Anywhere,
             crate::testing::bare_growth(&places),
-            (Some(&agent), STEP),
+            (Some(&agent), IN_SIMULATOR),
         )
         .unwrap();
         assert_eq!(moved.checkout, "app-2");
@@ -1223,8 +1238,7 @@ mod owner_fallbacks {
             let _guard = Queue::of(&places, "demo", Lane::ANDROID).guard().unwrap();
             crate::app_owner::give(&places, "demo", Lane::ANDROID, &agent, "app-2").unwrap();
         }
-        let ssh = ssh_with_memory(&scratch.dir.join("full"), true);
-        let _busy = crate::reservations::Reservation::in_ledger_for_test(&places, "m1", 1);
+        let ssh = ssh_with_cores(&scratch.dir.join("full"));
         // A build of no agent finds no checkout of the pool, so it runs in
         // the agent's app-2, lent.
         let lent = take_where(&places, &ssh, "demo", Lane::ANDROID, Where::Here, 0).unwrap();
@@ -1252,51 +1266,13 @@ mod owner_fallbacks {
         lent.release();
     }
 
-    /// The cores of this Mac as a build's look for room reads them.
-    fn local_cores(places: &Places, ssh: &Ssh) -> u32 {
-        crate::host::probe(places, ssh, &crate::host::Host::local())
-            .unwrap()
-            .cores
-    }
-
-    /// Both Macs take builds at once: an agent's build goes to the host with
-    /// the most room for its step, here this Mac, even while its own
-    /// checkout's host still has room for the step.
+    /// When the first step starts on this Mac and on a host, a build goes to
+    /// the host, since this Mac is the person's own.
     #[test]
-    fn an_agents_build_runs_on_the_host_with_the_most_room_while_its_own_has_some() {
-        let scratch = Scratch::new("lock-owner-roomier");
-        let (places, agent) = owning_on_m1(&scratch, "m1:app-1\napp-2\n");
-        let ssh = ssh_with_memory(&scratch.dir.join("roomy"), false);
-        // m1 has 2 of its 4 cores free, as many as the step books.
-        let _busy = crate::reservations::Reservation::in_ledger_for_test(&places, "m1", 2);
-        assert!(local_cores(&places, &ssh) > 2, "this Mac has more room");
-        let moved = take_where_owning(
-            &places,
-            &ssh,
-            "demo",
-            Lane::ANDROID,
-            Where::Anywhere,
-            crate::testing::bare_growth(&places),
-            (Some(&agent), STEP),
-        )
-        .unwrap();
-        assert_eq!(moved.checkout, "app-2");
-        moved.release();
-        let owners = crate::app_owner::read(&places, "demo", Lane::ANDROID).unwrap();
-        assert_eq!(owners.checkouts_of(&agent), vec!["m1:app-1", "app-2"]);
-    }
-
-    /// When this Mac and a host have the same room, a build goes to the
-    /// host, since this Mac is the person's own.
-    #[test]
-    fn a_build_goes_to_the_host_when_this_mac_has_the_same_room() {
+    fn a_build_goes_to_the_host_when_its_first_step_starts_on_both() {
         let scratch = Scratch::new("lock-room-tie");
         let places = places_with_host(&scratch, "app-1\nm1:app-1\n");
-        let ssh = ssh_with_memory(&scratch.dir.join("tie"), false);
-        let here = local_cores(&places, &ssh);
-        let _held_here = (here > 4).then(|| {
-            crate::reservations::Reservation::in_ledger_for_test(&places, "local", here - 4)
-        });
+        let ssh = ssh_with_cores(&scratch.dir.join("tie"));
         let taken = take_where(&places, &ssh, "demo", Lane::ANDROID, Where::Anywhere, 0).unwrap();
         assert_eq!(taken.checkout, "m1:app-1");
         taken.release();
@@ -1306,8 +1282,8 @@ mod owner_fallbacks {
     fn an_agents_build_stays_in_its_checkout_when_the_host_with_room_has_no_free_checkout() {
         let scratch = Scratch::new("lock-owner-no-free");
         let (places, agent) = owning_on_m1(&scratch, "m1:app-1\napp-2\n");
-        let ssh = ssh_with_memory(&scratch.dir.join("full"), true);
-        let _busy = crate::reservations::Reservation::in_ledger_for_test(&places, "m1", 1);
+        m1_devices_held(&places);
+        let ssh = ssh_with_cores(&scratch.dir.join("full"));
         // Another build holds this Mac's checkout.
         let other = take_where(&places, &ssh, "demo", Lane::ANDROID, Where::Here, 0).unwrap();
         assert_eq!(other.checkout, "app-2");
@@ -1318,7 +1294,7 @@ mod owner_fallbacks {
             Lane::ANDROID,
             Where::Anywhere,
             crate::testing::bare_growth(&places),
-            (Some(&agent), STEP),
+            (Some(&agent), IN_SIMULATOR),
         )
         .unwrap();
         assert_eq!(stayed.checkout, "m1:app-1");
@@ -1378,129 +1354,6 @@ fn the_stop_script_kills_the_daemons_of_builds_and_fails_when_ps_fails() {
     assert!(theirs.try_wait().unwrap().is_none());
     theirs.kill().unwrap();
     assert!(!run("", 1));
-}
-
-/// A step whose work has measured runs books the cores they kept busy, and
-/// its tools keep its line's number; the person's `--cores` still decides
-/// the booking of a step of the person's run outside the simulator.
-#[test]
-fn a_step_with_measured_runs_books_what_they_kept_busy() {
-    let scratch = Scratch::new("lock-step-measured");
-    let places = scratch.places();
-    let path = places.lists.join("demo").join(crate::db::DATABASE);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    drop(crate::db::open(&path, crate::db::Make::Allowed).unwrap());
-    // A run of 1 second whose processes used 7 seconds of CPU.
-    let usage = crate::app_build_step_usage::StepUsage {
-        cpu: None,
-        host: "m1".to_string(),
-        cpu_ms: 7_000,
-        peak_bytes: 1,
-        device: None,
-        gradle: None,
-    };
-    let run = crate::app_timing::RunRecord {
-        purpose: crate::app_build_purpose::Purpose::Check,
-        started_at: 1_000_000,
-        repo: "demo".to_string(),
-        lane: Lane::MAC,
-        checkout: "side-1".to_string(),
-        built_ref: "branch".to_string(),
-        requested_commit: None,
-        built_commit: None,
-        who: None,
-        wait_ms: 0,
-        outcome: crate::run_end::RunEnd::Passed,
-        load: None,
-        steps: vec![crate::app_timing::StepRecord {
-            granted: None,
-            name: "test".to_string(),
-            kind: crate::app_timing::StepKind::Step,
-            work: "step test".to_string(),
-            started_at: 1_000_000,
-            wall_ms: 1_000,
-            at_merge_base: None,
-            result: crate::app_timing::StepResult::Passed,
-            shots: None,
-            usage: Some(usage),
-            swift: Vec::new(),
-        }],
-        base: None,
-    };
-    crate::app_timing::record(&path, &run).unwrap();
-    let booking = crate::reservations::Booking::flagged(4).unwrap();
-    let ask = |job| StepAsk {
-        step: "test",
-        work: "step test",
-        job,
-        booking: &booking,
-        things: crate::reservations::Things::default(),
-    };
-    use crate::reservations::Job;
-    let asked = ask(Job::Xcodebuild)
-        .need((&places, &crate::testing::live_rule(&places)), "demo", None)
-        .unwrap();
-    assert_eq!(
-        (asked.booking.cores, asked.need.cores, asked.busy_at_most),
-        (7, 7, Some(7))
-    );
-    assert_eq!(asked.booking.from, "1 measured run of step test");
-    let person = Some(crate::reservations::Person {
-        cores: std::num::NonZeroU32::new(8),
-    });
-    let theirs = ask(Job::Xcodebuild)
-        .need(
-            (&places, &crate::testing::live_rule(&places)),
-            "demo",
-            person,
-        )
-        .unwrap();
-    assert_eq!((theirs.booking.cores, theirs.busy_at_most), (8, None));
-    let in_simulator = ask(Job::Simulator)
-        .need(
-            (&places, &crate::testing::live_rule(&places)),
-            "demo",
-            person,
-        )
-        .unwrap();
-    assert_eq!(
-        (in_simulator.booking.cores, in_simulator.need.cores),
-        (7, 7)
-    );
-}
-
-/// A step of the person's run books the run's `--cores`, but one in the
-/// simulator, which books for its device; any other run's step asks for its
-/// own booking.
-#[test]
-fn a_step_of_the_persons_run_asks_for_the_runs_cores() {
-    let scratch = Scratch::new("lock-step-ask");
-    let places = scratch.places();
-    let booking = crate::reservations::Booking::flagged(4).unwrap();
-    let ask = |job| StepAsk {
-        step: "test",
-        work: "step test",
-        job,
-        booking: &booking,
-        things: crate::reservations::Things::default(),
-    };
-    let person = Some(crate::reservations::Person {
-        cores: std::num::NonZeroU32::new(8),
-    });
-    let cores = |job, person| {
-        let asked = ask(job)
-            .need(
-                (&places, &crate::testing::live_rule(&places)),
-                "demo",
-                person,
-            )
-            .unwrap();
-        (asked.booking.cores, asked.need.cores)
-    };
-    use crate::reservations::Job;
-    assert_eq!(cores(Job::Xcodebuild, None), (4, 4));
-    assert_eq!(cores(Job::Xcodebuild, person), (8, 8));
-    assert_eq!(cores(Job::Simulator, person), (4, 4));
 }
 
 /// A build that drives the UI takes a host whose Automation Mode needs no

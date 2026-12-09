@@ -12,7 +12,7 @@ fn a_base_lane_holds_cached_pictures_before_and_between_comparisons() {
         "step mac macos false\nshots mac {} shots run --select {{select}}\nshots-declared mac app/shots\n",
         checker.display()
     );
-    std::fs::write(top.join(CONFIG), crate::testing::listed(&config_text)).unwrap();
+    std::fs::write(top.join(CONFIG), &config_text).unwrap();
     std::fs::write(top.join(".gitignore"), "shots/\n").unwrap();
     std::fs::write(
         top.join("app/shots/Shots.swift"),
@@ -88,7 +88,7 @@ esac"#,
                 named: "change",
                 project: None,
                 host: None,
-                person: None,
+                person: false,
             },
             names: &needs,
             picks: &picks,

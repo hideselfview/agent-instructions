@@ -4,18 +4,19 @@
 //! The caller notices nothing: the same command prints the same output as it
 //! runs, and its exit status is cargo's. A command that only compiles and
 //! runs tests or lints goes to the host that ran the checkout's last run of
-//! the same subcommand, while that host can take it (`Warm`): each host keeps
+//! the same subcommand, while that host can take it and its memory pressure
+//! is normal (`Warm`): each host keeps
 //! a build folder of its own for the checkout, and only that host's folder
 //! holds the build the run starts from. Another host's folder for the
 //! checkout may be cold, and there cargo compiles again everything that
 //! changed since that host's last build of it. A
 //! command that no host ran for the checkout before, or whose host cannot
-//! take it now, goes to whichever reachable host has the most unreserved cores
-//! (reservations.rs; another host wins a tie against this Mac), and waits in line when none has
-//! room for the run's cores. While a job that
-//! opens windows waits for the only host that can show windows
-//! (`shows_windows_alone`), a command goes there only when no other host has
-//! room for it, warm or not. The host
+//! take it now, goes to the reachable host whose cores were least in use
+//! over the last second, of those whose memory pressure is normal
+//! (`room_order`; another host wins a tie against this Mac). The command
+//! reserves its place there (reservations.rs), which it gets at once unless
+//! builds is paused, and its processes take their cores from that host's
+//! token pool (token_pool.rs). The host
 //! builds what a build here would: the checkout's HEAD plus its working tree
 //! (`What::Working`), in a worktree of its own clone with a warm `target`
 //! (remote.rs). The host runs `builds cargo` itself with
@@ -655,11 +656,13 @@ pub fn for_cargo(command: &mut std::process::Command) -> &mut std::process::Comm
 }
 
 /// The words a host runs for <args>: `builds cargo` with the forwarded
-/// environment, the variables of the run's <reservation> (its cores and the
-/// mark of its processes, `reservations::ID_VARIABLE`), `MEASURE_VARIABLE`, which asks it
-/// for what cargo used, `ASK_VARIABLE`, which asks it for the units cargo
-/// compiled, and `BUILDS_CARGO_HOST=local`, so
-/// the host's own `builds` runs it there, in the folder of the host's
+/// environment, the variables of the run's <reservation> (its host's cores
+/// and the mark of its processes, `reservations::ID_VARIABLE`),
+/// `MEASURE_VARIABLE`, which asks it for what cargo used, `ASK_VARIABLE`,
+/// which asks it for the units cargo compiled, and `BUILDS_CARGO_HOST=local`,
+/// so the host's own `builds` runs it there, joined to the host's token pool
+/// as the job <what> that started at <started_ms>
+/// (token_pool_job.rs `joined_there`), in the folder of the host's
 /// worktree that matches <dir>, the caller's working directory in
 /// <checkout>: cargo picks the package of the folder it runs in, so a command
 /// run in a crate's folder builds that crate there as it would here.
@@ -674,7 +677,7 @@ pub fn host_command(
     checkout: &Checkout,
     dir: &Path,
     env: &dyn Fn(&str) -> Option<OsString>,
-    reservation: &[(&str, String)],
+    (reservation, started_ms, what): (&[(&str, String)], i64, &str),
 ) -> Vec<String> {
     let mut lines = String::new();
     if let Some(relative) = Before::from_env(env).and_then(|before| {
@@ -712,19 +715,27 @@ pub fn host_command(
     );
     forwarded.push(format!("{}=1", crate::cargo_run_usage::MEASURE_VARIABLE));
     forwarded.push(format!("{}=1", crate::cargo_run_unit::ASK_VARIABLE));
-    job_words("cargo", &lines, forwarded, args.words(), checkout, dir, env)
+    let joined = crate::token_pool_job::joined_there(
+        started_ms,
+        what,
+        ["builds", "cargo"]
+            .map(String::from)
+            .into_iter()
+            .chain(args.words().iter().cloned())
+            .collect(),
+    );
+    job_words(&joined[1..], &lines, forwarded, checkout, dir, env)
 }
 
-/// The words a host runs for `builds <command> <args>`, which it runs itself
-/// with `BUILDS_CARGO_HOST=local` and the settings <forwarded> (`NAME=value`),
+/// The words a host runs for `builds <words>`, which it runs itself with
+/// `BUILDS_CARGO_HOST=local` and the settings <forwarded> (`NAME=value`),
 /// in the folder of its worktree that matches <dir>, the caller's working
 /// directory in <checkout>. The shell lines <lines> run first, from the
 /// worktree's top; each ends with a newline.
 pub fn job_words(
-    command: &str,
+    command: &[String],
     lines: &str,
     forwarded: Vec<String>,
-    args: &[String],
     checkout: &Checkout,
     dir: &Path,
     env: &dyn Fn(&str) -> Option<OsString>,
@@ -759,8 +770,7 @@ pub fn job_words(
     words.push(format!("{HOST_VARIABLE}=local"));
     words.extend(forwarded);
     words.push("builds".to_string());
-    words.push(command.to_string());
-    words.extend(args.iter().cloned());
+    words.extend(command.iter().cloned());
     words
 }
 
@@ -808,27 +818,25 @@ pub struct Placing<'a> {
     pub runs: host::Runs,
     pub macos: Option<&'a str>,
     pub standing: reservations::Standing,
-    /// What the command is, for the lines that name who holds cores.
+    /// What the command is, for the lines that name the jobs.
     pub what: &'a str,
     /// The worktree the command runs for.
     pub worktree: Option<&'a str>,
-    /// The cores the command books.
-    pub booking: &'a reservations::Booking,
-    /// The live rule the command read when it started, by which it booked
-    /// and is admitted.
+    /// The live rule the command read when it started, by which it is
+    /// placed.
     pub rule: reservations::Rule,
 }
 
 /// Chooses where the command, run by this process, runs, and reserves its
-/// cores and memory there (reservations.rs): the host <wanted> names when it
-/// can take the command, else the warm host while it has room for the
-/// command, else the host with the most unreserved cores that can take it. It
-/// leaves the only host that can show windows to the window jobs that wait for
-/// it while another has room (`shows_windows_alone`). A command that
-/// fits no host waits in line. A job that builds <macos>, a package part of
-/// whose code compiles only for macOS (cargo_needs.rs), goes only to a Mac.
-/// The caller has already found that the command may leave this Mac
-/// (`may_leave`). The reservation lasts until the value returned drops.
+/// place there (reservations.rs): the host <wanted> names when it can take
+/// the command, else the first of the hosts that can take it in the order of
+/// `room_order`, with the warm host first among those as room goes, and
+/// under a rule that sends cargo runs off this Mac
+/// (`Rule::cargo_off_this_mac`), every other host before this Mac whichever
+/// is warm. A job that builds <macos>, a package part of whose code compiles
+/// only for macOS (cargo_needs.rs), goes only to a Mac. The caller has
+/// already found that the command may leave this Mac (`may_leave`). The
+/// reservation lasts until the value returned drops.
 pub fn choose(
     places: &Places,
     ssh: &Ssh,
@@ -837,14 +845,26 @@ pub fn choose(
     say: &dyn Fn(String),
 ) -> Result<(Choice, reservations::Reservation)> {
     let Candidates {
-        hosts: candidates,
+        hosts: mut candidates,
         why,
-        macs,
     } = candidates(places, ssh, floor_kib, placing)?;
-    let preferred = match placing.wanted {
+    let warm = match placing.wanted {
         Wanted::Warm(warm) => Some(warm.host),
         Wanted::Named(_) | Wanted::Room => None,
     };
+    let off = placing.rule.cargo_off_this_mac;
+    // A stable sort keeps the order of the hosts on a tie.
+    candidates.sort_by_key(|(host, probe)| {
+        let (pressed, busy, here) = room_order(host, probe.as_ref());
+        let local = host.target.is_none();
+        (
+            pressed,
+            off && local,
+            !off && warm != Some(host.name.as_str()),
+            busy,
+            here,
+        )
+    });
     let hosts: Vec<(Host, u32)> = candidates
         .iter()
         .map(|(host, probe)| {
@@ -854,28 +874,14 @@ pub fn choose(
             )
         })
         .collect();
-    let alone = macs.as_ref().map(|macs| {
-        move |name: &str, draws: bool| shows_windows_alone(places, ssh, macs, name, draws)
-    });
     let reserved = reserve_among(
         places,
-        ssh,
         &hosts,
         (placing.standing, placing.what, placing.worktree),
         (
-            placing.booking,
-            (
-                reservations::Job::Cargo,
-                crate::bookings::by_hand(reservations::Job::Cargo),
-            ),
+            reservations::Job::Cargo,
             reservations::Things::default(),
             placing.rule,
-        ),
-        (
-            preferred,
-            alone
-                .as_ref()
-                .map(|alone| alone as reservations::ShowsWindowsAlone),
         ),
         say,
     )?;
@@ -891,88 +897,72 @@ pub fn choose(
     Ok((choice, reserved))
 }
 
-/// Reserves a cargo job's cores and memory, and <things>, on one of <hosts>,
-/// each with the cores it has, waiting in line for room (reservations.rs): the preferred
-/// host while it has room for the whole job, else the host with the most
-/// unreserved cores. <priority> and <what> say where the job stands in line
-/// and name it for the lines that say who holds cores, and
-/// <shows_windows_alone> is the job's `reservations::Ask` field of the name.
+/// How a job ranks <host>, which answered <probe> (None for a host builds
+/// did not ask), as room goes, the least first: a host whose memory pressure
+/// is not normal after one whose pressure is, since its token pool hands out
+/// no token (token_pool.rs); then the share of its cores in use over about a
+/// second, a host that could not measure it last; then this Mac after
+/// another host, since this Mac is the person's own.
+pub fn room_order(host: &Host, probe: Option<&host::Probe>) -> (bool, u32, bool) {
+    (
+        probe.is_some_and(|probe| probe.memory.pressure != crate::host_memory::Pressure::Normal),
+        probe
+            .and_then(|probe| probe.cpu_used_percent)
+            .unwrap_or(u32::MAX),
+        host.target.is_none(),
+    )
+}
+
+/// Reserves a job's place and <things> on the first of <hosts>, each with the
+/// cores it has, in their order, whose things are free, waiting in line until
+/// one has them (reservations.rs). <standing>, <what> and <worktree> say
+/// where the job stands in line and name it for the lines that name the
+/// jobs.
 pub fn reserve_among(
     places: &Places,
-    ssh: &Ssh,
     hosts: &[(Host, u32)],
     (standing, what, worktree): (reservations::Standing, &str, Option<&str>),
-    (booking, (job, memory), things, rule): (
-        &reservations::Booking,
-        (reservations::Job, u64),
-        reservations::Things,
-        reservations::Rule,
-    ),
-    (preferred, shows_windows_alone): (Option<&str>, Option<reservations::ShowsWindowsAlone>),
+    (job, things, rule): (reservations::Job, reservations::Things, reservations::Rule),
     say: &dyn Fn(String),
 ) -> Result<reservations::Reservation> {
-    // Both Macs take work at once: on a tie in unreserved cores the job goes
-    // to another host before this Mac, which is the person's own
-    // (reservations.rs `Ask::hosts` breaks a tie by order).
-    let mut ordered: Vec<&(Host, u32)> = hosts.iter().collect();
-    ordered.sort_by_key(|(host, _)| host.target.is_none());
-    let capacities: Vec<reservations::Capacity> = ordered
-        .into_iter()
+    let capacities: Vec<reservations::Capacity> = hosts
+        .iter()
         .map(|(host, cores)| reservations::Capacity {
             host: host.name.clone(),
             cores: *cores,
         })
         .collect();
-    let asked_host = |name: &str| {
-        let (host, _) = hosts
-            .iter()
-            .find(|(host, _)| host.name == name)
-            .expect("the ledger asks only for the hosts it was given");
-        host
-    };
     let reserved = reservations::reserve(
         places,
         &reservations::Ask {
             request: reservations::Request {
                 job,
-                booking,
-                busy_at_most: None,
-                memory,
                 things,
                 standing,
                 hosts: &capacities,
-                preferred,
-                steps: &[],
+                preferred: None,
             },
             what,
             worktree,
-            shows_windows_alone,
-            memory_of: &|name| reservations::HostMemory::of(places, ssh, asked_host(name)),
             rule,
-            shut_down: &|shut| {
-                crate::simulator_lock::shut_down_idle(places, ssh, asked_host(&shut.host), shut)
-            },
         },
         say,
         &crate::lock::takeover_stopped,
     )?;
     match reserved {
         Some(reserved) => Ok(reserved),
-        None => fail!("stopped while waiting for cores"),
+        None => fail!("stopped while waiting for a host"),
     }
 }
 
 /// Where a command may run.
 struct Candidates {
     /// The hosts that can take it, in the order builds lists them (this Mac
-    /// first), each with its probe unless it is this Mac.
+    /// first), each with its probe when builds asked it.
     hosts: Vec<(Host, Option<host::Probe>)>,
     /// What the command's note says of the choice: what each host has, and why
     /// the others cannot take it.
     why: String,
-    /// The Macs that answered, whether or not they can take the command; None
-    /// for a command that may run on one host only, which asks none.
-    macs: Option<Vec<Host>>,
 }
 
 impl Candidates {
@@ -981,85 +971,8 @@ impl Candidates {
         Candidates {
             hosts: vec![(host, probe)],
             why,
-            macs: None,
         }
     }
-}
-
-/// Whether <name>, one of <macs>, can show the windows of a job, one that
-/// <draws> window scenes or not, while none of the others can.
-fn shows_windows_alone(
-    places: &Places,
-    ssh: &Ssh,
-    macs: &[Host],
-    name: &str,
-    draws: bool,
-) -> Result<bool> {
-    let names: Vec<&str> = macs.iter().map(|mac| mac.name.as_str()).collect();
-    alone_shows(name, &names, |named| {
-        let mac = macs
-            .iter()
-            .find(|mac| mac.name == named)
-            .expect("`alone_shows` asks only about <names>");
-        Ok(shows_on(mac, display_of(places, ssh, mac)?.as_ref(), draws))
-    })
-}
-
-/// Whether <name>, one of <names>, shows the windows of a job while none of
-/// the others does, as <shows> says of each: asks about the others only when
-/// <name> shows them.
-pub fn alone_shows(
-    name: &str,
-    names: &[&str],
-    shows: impl Fn(&str) -> Result<bool>,
-) -> Result<bool> {
-    if !names.contains(&name) || !shows(name)? {
-        return Ok(false);
-    }
-    for other in names.iter().filter(|other| **other != name) {
-        if shows(other)? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-/// The display of <mac> as a job that opens windows reads it: None when
-/// builds counts the Mac as showing no windows, since its Xcode cannot start
-/// or its UI tests time out, or since it does not answer, which the command
-/// says.
-pub fn display_of(
-    places: &Places,
-    ssh: &Ssh,
-    mac: &Host,
-) -> Result<Option<crate::host_display::Display>> {
-    // A Mac whose Xcode cannot start, or whose UI tests time out, runs no
-    // window step of the mac lane (host_display.rs `MoveReason`).
-    let refusing = host::refusing_builds_of(places, crate::lane::Lane::MAC)?;
-    if refusing.iter().any(|refusal| refusal.host == mac.name) {
-        return Ok(None);
-    }
-    Ok(match crate::host_display::read(ssh, mac) {
-        Ok(reading) => Some(reading.display),
-        Err(why) => {
-            note(format!(
-                "builds counts {} as showing no windows: {why}",
-                mac.name
-            ));
-            None
-        }
-    })
-}
-
-/// Whether <mac>, whose display is <display> (`display_of`), can show the
-/// windows of a job, one that <draws> window scenes or not.
-pub fn shows_on(mac: &Host, display: Option<&crate::host_display::Display>, draws: bool) -> bool {
-    let windows = crate::host_display::Windows {
-        draws,
-        drives_ui: true,
-    }
-    .on(mac.target.is_some());
-    display.is_some_and(|display| display.reasons(windows).is_empty())
 }
 
 /// Where the command may run (`Candidates`).
@@ -1111,15 +1024,6 @@ fn candidates(places: &Places, ssh: &Ssh, floor_kib: u64, placing: &Placing) -> 
     }
     let mut kept_off = Vec::new();
     let answers = host::probe_all(places, ssh, hosts);
-    let macs: Vec<Host> = answers
-        .iter()
-        .filter(|(_, probe)| {
-            probe
-                .as_ref()
-                .is_ok_and(|probe| probe.platform.os == crate::host_platform::Os::Mac)
-        })
-        .map(|(host, _)| host.clone())
-        .collect();
     let probes: Vec<_> = answers
         .into_iter()
         .filter(|(host, probe)| {
@@ -1148,7 +1052,7 @@ fn candidates(places: &Places, ssh: &Ssh, floor_kib: u64, placing: &Placing) -> 
     let mut taken = Vec::new();
     for (host, probe) in fits {
         if host.target.is_none() {
-            taken.push((host, None));
+            taken.push((host, Some(probe)));
             continue;
         }
         match has_clone(places, ssh, &host, repo) {
@@ -1160,11 +1064,7 @@ fn candidates(places: &Places, ssh: &Ssh, floor_kib: u64, placing: &Placing) -> 
         // This Mac always takes a command: nothing else could run it.
         taken.push((Host::local(), None));
     }
-    Ok(Candidates {
-        hosts: taken,
-        why,
-        macs: Some(macs),
-    })
+    Ok(Candidates { hosts: taken, why })
 }
 
 /// Why <host>, which answered <probe>, cannot run a job that builds

@@ -110,7 +110,7 @@ pub fn install(places: &crate::places::Places, system: &System) -> Result<()> {
         std::fs::create_dir_all(dir).context(|| format!("creating {}", dir.display()))?;
     }
     let changed = crate::install::write_if_changed(&path, &job_text(os, &builds, home))?;
-    let socket = crate::token_pool::socket(&places.root);
+    let socket = crate::token_pool::socket(&places.token_pool);
     let current = |hello: &crate::token_pool_serve::Hello| {
         hello.code == crate::token_pool::CODE && hello.protocol == crate::token_pool::PROTOCOL
     };

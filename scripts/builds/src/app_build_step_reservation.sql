@@ -1,6 +1,5 @@
--- When each step of an app build that booked its own cores asked for its
--- reservation and got it, in milliseconds since 1970, the cores its tools
--- ran with, and whether builds kept what the step waited for
+-- When each step of an app build asked for its reservation and got it, in
+-- milliseconds since 1970, the cores its tools ran with, and whether builds kept what the step waited for
 -- (app_build_step_wait.sql), 0 for a step recorded before it kept them
 -- (reservations.rs `Granted`). app_build_step_reservation.rs owns this table and is
 -- the only code that writes it; app_timing.rs writes it in the transaction

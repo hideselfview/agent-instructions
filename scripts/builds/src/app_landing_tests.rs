@@ -1,7 +1,7 @@
 use super::*;
+use crate::app_config::parse_config;
 use crate::app_timing::{PassedRun, StepKind, StepRecord, StepResult};
 use crate::run_end::RunEnd;
-use crate::testing::parse_config;
 
 /// A repo whose mac app builds from bae-macos/, whose mac shots build from
 /// bae-shots/ too, and whose android app builds from bae-android/.
@@ -416,7 +416,7 @@ impl ShotsLanding {
         std::fs::create_dir(dir.join("bae-macos")).unwrap();
         std::fs::write(
             dir.join(".app-build"),
-            crate::testing::listed(&format!("{MAC_APP}shots-declared mac bae-macos\n")),
+            format!("{MAC_APP}shots-declared mac bae-macos\n"),
         )
         .unwrap();
         std::fs::write(
@@ -536,7 +536,7 @@ impl ShotsLanding {
     }
 
     fn check_after_config_change(&self, config: &str) -> Result<()> {
-        std::fs::write(self.dir.join(".app-build"), crate::testing::listed(config)).unwrap();
+        std::fs::write(self.dir.join(".app-build"), config).unwrap();
         crate::testing::git(&self.dir, &["add", ".app-build"]);
         crate::testing::git(
             &self.dir,
@@ -847,15 +847,7 @@ fn a_landing_is_judged_over_its_own_commits() {
     crate::testing::repo(&dir, "target 1\n");
     let write = |path: &str, text: &str| {
         std::fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
-        std::fs::write(
-            dir.join(path),
-            if path == ".app-build" {
-                crate::testing::listed(text)
-            } else {
-                text.to_string()
-            },
-        )
-        .unwrap();
+        std::fs::write(dir.join(path), text).unwrap();
     };
     write(
         ".app-build",
@@ -947,15 +939,7 @@ fn a_landing_that_changes_only_comments_of_app_files_needs_no_app_build() {
     crate::testing::repo(&dir, "target 1\n");
     let write = |path: &str, text: &str| {
         std::fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
-        std::fs::write(
-            dir.join(path),
-            if path == ".app-build" {
-                crate::testing::listed(text)
-            } else {
-                text.to_string()
-            },
-        )
-        .unwrap();
+        std::fs::write(dir.join(path), text).unwrap();
     };
     write(
         ".app-build",
@@ -1031,15 +1015,7 @@ fn a_rebase_that_keeps_every_patch_keeps_the_branchs_app_build() {
     crate::testing::repo(&dir, "target 1\n");
     let write = |path: &str, text: &str| {
         std::fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
-        std::fs::write(
-            dir.join(path),
-            if path == ".app-build" {
-                crate::testing::listed(text)
-            } else {
-                text.to_string()
-            },
-        )
-        .unwrap();
+        std::fs::write(dir.join(path), text).unwrap();
     };
     let git = |args: &[&str]| crate::testing::git(&dir, args);
     let head = || crate::testing::git_out(&dir, &["rev-parse", "HEAD"]);
@@ -1199,15 +1175,7 @@ fn land_refuses_a_branch_whose_builds_skipped_the_classes_its_paths_need() {
     crate::testing::repo(&dir, "target 1\n");
     let write = |path: &str, text: &str| {
         std::fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
-        std::fs::write(
-            dir.join(path),
-            if path == ".app-build" {
-                crate::testing::listed(text)
-            } else {
-                text.to_string()
-            },
-        )
-        .unwrap();
+        std::fs::write(dir.join(path), text).unwrap();
     };
     write(
         ".app-build",

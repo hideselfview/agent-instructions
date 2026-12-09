@@ -1371,24 +1371,28 @@ impl Job<'_> {
     }
 }
 
-/// The host a job runs on, the line that says why `pick_host` picked it, and
-/// the cores, memory and windows the job reserved there, which it keeps
-/// until the value drops.
+/// The host a job runs on, the line that says why `pick_host` picked it, the
+/// windows the job reserved there, which it keeps until the value drops, and
+/// when and as what it started, by which it joins the host's token pool
+/// (`run_picked`).
 pub struct Picked {
     pub host: Host,
     pub why: String,
     pub reservation: crate::reservations::Reservation,
+    pub started_ms: i64,
+    pub what: String,
 }
 
-/// Picks the host and reserves the job's cores and memory there, as a
-/// `builds cargo` run does (reservations.rs): the one named, or the one of
-/// this machine's OS above the free-disk floor with the most unreserved
-/// cores. A job that fits no host waits in line, as <standing> says; <what> names
-/// it for the lines that say who holds cores. Only one process at a time
-/// opens windows on a Mac, and builds cannot tell whether a command opens
-/// any, so a job on a Mac also holds the host's windows alone (window_lock.rs)
-/// until it ends, and waits for them while an app build's step or another
-/// job holds them. A Linux host has no display, so a job there holds none.
+/// Picks the host and reserves the job's place there (reservations.rs): the
+/// one named, or of the hosts of this machine's OS above the free-disk floor,
+/// the first by room (cargo_place.rs `room_order`) whose windows are free.
+/// A job that gets no host waits in line, as <standing> says; <what> names it
+/// for the lines that name the jobs. Only one process at a time opens windows
+/// on a Mac, and builds cannot tell whether a command opens any, so a job on
+/// a Mac also holds the host's windows alone (window_lock.rs) until it ends,
+/// and waits for them while an app build's step or another job holds them. A
+/// Linux host has no display, so a job there holds none. <job> is the kind of
+/// job, for the lines that name the jobs that wait.
 pub fn pick_host(
     places: &Places,
     ssh: &Ssh,
@@ -1396,34 +1400,9 @@ pub fn pick_host(
     named: Option<&str>,
     standing: crate::reservations::Standing,
     (what, worktree): (&str, Option<&str>),
-    booking: &crate::reservations::Booking,
+    job: crate::reservations::Job,
 ) -> Result<Picked> {
-    pick_host_for(
-        places,
-        ssh,
-        floor_kib,
-        named,
-        standing,
-        (what, worktree),
-        (
-            booking,
-            crate::reservations::Job::Cargo,
-            crate::bookings::by_hand(crate::reservations::Job::Cargo),
-        ),
-    )
-}
-
-/// `pick_host` for a job of kind <job> that books <memory>, with <booking>'s
-/// cores (`builds run` books its own, adhoc_run.rs).
-pub fn pick_host_for(
-    places: &Places,
-    ssh: &Ssh,
-    floor_kib: u64,
-    named: Option<&str>,
-    standing: crate::reservations::Standing,
-    (what, worktree): (&str, Option<&str>),
-    (booking, job, memory): (&crate::reservations::Booking, crate::reservations::Job, u64),
-) -> Result<Picked> {
+    let started_ms = crate::token_pool_job::now_ms();
     let hosts = host::all(places)?;
     let mut skipped = Vec::new();
     let mut candidates: Vec<(Host, host::Probe)> = Vec::new();
@@ -1462,6 +1441,8 @@ pub fn pick_host_for(
     if candidates.is_empty() {
         fail!("no host can take the job: {}", skipped.join("; "));
     }
+    // A stable sort keeps the order of the hosts on a tie.
+    candidates.sort_by_key(|(host, probe)| crate::cargo_place::room_order(host, Some(probe)));
     let hosts: Vec<(Host, u32)> = candidates
         .iter()
         .map(|(host, probe)| (host.clone(), probe.cores))
@@ -1470,26 +1451,19 @@ pub fn pick_host_for(
     let window = candidates
         .iter()
         .all(|(_, probe)| probe.platform.os == Os::Mac)
-        .then_some(crate::reservations::WindowUse {
-            access: crate::host_lock::Access::Exclusive,
-            // builds cannot tell whether the command draws.
-            draws: None,
-        });
+        .then_some(crate::host_lock::Access::Exclusive);
     let reservation = crate::cargo_place::reserve_among(
         places,
-        ssh,
         &hosts,
         (standing, what, worktree),
         (
-            booking,
-            (job, memory),
+            job,
             crate::reservations::Things {
                 window,
                 ..Default::default()
             },
             crate::reservations::Rule::live(places)?,
         ),
-        (None, None),
         &|words| note(words),
     )?;
     let (host, probe) = candidates
@@ -1499,10 +1473,13 @@ pub fn pick_host_for(
     let mut why = match named {
         Some(name) => format!("host {name}, named with --host"),
         None => format!(
-            "host {}, with {} of its {} cores reserved",
+            "host {}, whose {} cores were {} in use",
             host.name,
-            reservation.cores(),
-            probe.cores
+            probe.cores,
+            probe.cpu_used_percent.map_or(
+                "a share it could not measure".to_string(),
+                |percent| format!("{percent}%")
+            )
         ),
     };
     for skipped in skipped {
@@ -1512,6 +1489,8 @@ pub fn pick_host_for(
         host,
         why,
         reservation,
+        started_ms,
+        what: what.to_string(),
     })
 }
 
@@ -1520,10 +1499,10 @@ pub fn pick_host_for(
 /// reservation as a `builds cargo` run's command runs in its own
 /// (cargo_place.rs `host_command`): the command starts once the send and the
 /// claim are done; it runs under `nice` unless it is the person's
-/// (reservations.rs `Reservation::niced`), and carries the reservation's
+/// (reservations.rs `Reservation::niced`), carries the reservation's
 /// variables (`Reservation::variables`), by which the host counts its
-/// processes, and the Gradle daemons they start, as builds' own
-/// (host_room.rs).
+/// processes, and the Gradle daemons they start, as builds' own, and runs
+/// joined to the host's token pool (token_pool_job.rs `joined_there`).
 pub fn run_picked(
     places: &Places,
     ssh: &Ssh,
@@ -1533,7 +1512,7 @@ pub fn run_picked(
 ) -> Result<i32> {
     let reservation = &picked.reservation;
     let command = reservation.niced(crate::app_build::with_variables(
-        request.command,
+        crate::token_pool_job::joined_there(picked.started_ms, &picked.what, request.command),
         &reservation.variables(),
     ));
     // A stop during the send or the claim stops the command once it starts.
@@ -1582,18 +1561,12 @@ pub fn cmd_run(tool: &Tool, ssh: &Ssh, args: &crate::args::Args) -> Result<()> {
         Checkout::at(&source)?.as_ref(),
     )?);
     let what = format!("builds remote run {}", request.command.join(" "));
-    let Some(program) = request.command.first() else {
+    if request.command.is_empty() {
         fail!(
             "{}",
             crate::command::Command::Remote(crate::command::remote::Run).usage_text()
         );
-    };
-    let booking = crate::app_config::booking_in(
-        Some(&source),
-        "remote",
-        program,
-        crate::reservations::Booking::of_flag(args, false)?,
-    )?;
+    }
     let picked = pick_host(
         &tool.places,
         ssh,
@@ -1601,7 +1574,7 @@ pub fn cmd_run(tool: &Tool, ssh: &Ssh, args: &crate::args::Args) -> Result<()> {
         request.host.as_deref(),
         standing,
         (&what, source.to_str()),
-        &booking,
+        crate::reservations::Job::Run,
     )?;
     note(picked.why.clone());
     match run_picked(&tool.places, ssh, &picked, &source, request)? {

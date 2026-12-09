@@ -8,9 +8,9 @@
 //! (app_config.rs). builds then wraps the step's command as `builds
 //! __stored-step` (`Stored::wrap`), which runs on the host that runs the step,
 //! in the checkout's top folder. On this Mac, `builds app-build` looks in the
-//! store first (`look`, through `Stored::unwrap`), before the step books any
-//! cores or memory: a step whose outputs the store holds puts them in place
-//! there and books nothing and waits for nothing, and a step that misses is
+//! store first (`look`, through `Stored::unwrap`), before the step reserves
+//! its place: a step whose outputs the store holds puts them in place there
+//! and reserves nothing and waits for nothing, and a step that misses is
 //! admitted and runs the wrapped command, which looks again and then runs:
 //!
 //! - The key is a hash of the step's name and command, the blobs of every file
@@ -36,9 +36,10 @@
 //! Two runs of one key at once run the step once: the run that finds no kept
 //! entry takes an exclusive `flock` on `caches/step-locks/<step>/<key>`, looks
 //! again once it holds the lock, and a run that waited then finds the entry
-//! the other run kept. `builds app-build` takes the lock before the step books
-//! anything and keeps it while the step runs, which it tells the wrapped
-//! command with `--locked`, so a step that waits for the lock holds no cores.
+//! the other run kept. `builds app-build` takes the lock before the step
+//! reserves anything and keeps it while the step runs, which it tells the
+//! wrapped command with `--locked`, so a step that waits for the lock holds
+//! no place.
 //! The OS frees the lock when its process ends, so a killed run leaves none,
 //! and the prune deletes lock files that no run took for a day.
 //!
@@ -232,8 +233,8 @@ pub enum Lock {
 /// puts them in place when the store holds them. When it finds none, it takes
 /// the key's lock (`Lock::Take`), waiting while another run of the same key
 /// holds it, and looks again, since that run may have kept the outputs
-/// meanwhile. The look runs before a step books anything (app_build.rs), so
-/// a step that waits for the lock holds no cores, and again in the step's own
+/// meanwhile. The look runs before a step reserves anything (app_build.rs),
+/// so a step that waits for the lock holds no place, and again in the step's own
 /// command; this one function computes the key for both.
 pub fn look(
     root: &Path,

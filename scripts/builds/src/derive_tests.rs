@@ -1,5 +1,5 @@
 use super::*;
-use crate::testing::parse_config;
+use crate::app_config::parse_config;
 use crate::testing::{Scratch, git, repo};
 
 const CONFIG_TEXT: &str = "\
@@ -437,7 +437,7 @@ fn a_branch_without_rule_lines_takes_origin_mains() {
         &["init", "-q", "--bare", origin.to_str().unwrap()],
     );
     git(&top, &["remote", "add", "origin", origin.to_str().unwrap()]);
-    std::fs::write(top.join(CONFIG), crate::testing::listed(CONFIG_TEXT)).unwrap();
+    std::fs::write(top.join(CONFIG), CONFIG_TEXT).unwrap();
     git(&top, &["add", CONFIG]);
     git(&top, &["commit", "-q", "-m", "Rules"]);
     git(&top, &["push", "-q", "origin", "main"]);

@@ -1,7 +1,7 @@
 //! A host's memory, which the probe script (host.rs) reads: the kernel's
 //! memory pressure level, the free share and swap in use, and its size, which
-//! health and the host samples report. Whether a host admits a job is the
-//! memory its record books (reservations.rs, host_room.rs).
+//! health and the host samples report, and this host's own pressure level
+//! (`here`), by which its token pool hands out tokens (token_pool.rs).
 
 use crate::fail;
 use crate::fail::Result;
@@ -147,6 +147,77 @@ impl Memory {
             swap_used_mib: 0.0,
             pressure: Pressure::Normal,
         }
+    }
+}
+
+/// This host's memory pressure level now: on macOS the kernel's, on Linux
+/// the level that the memory available gives (`Pressure::of_available_percent`).
+pub fn here() -> Result<Pressure> {
+    os::pressure()
+}
+
+#[cfg(target_os = "macos")]
+mod os {
+    use crate::fail;
+    use crate::fail::Result;
+
+    /// The kernel's memory pressure level.
+    pub fn pressure() -> Result<super::Pressure> {
+        let mut level: libc::c_int = 0;
+        let mut size = std::mem::size_of::<libc::c_int>();
+        // SAFETY: <level> is an int the size of <size>, which sysctlbyname
+        // writes into.
+        let read = unsafe {
+            libc::sysctlbyname(
+                c"kern.memorystatus_vm_pressure_level".as_ptr(),
+                (&mut level as *mut libc::c_int).cast(),
+                &mut size,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if read != 0 {
+            fail!(
+                "reading this Mac's memory pressure level: {}",
+                std::io::Error::last_os_error()
+            );
+        }
+        super::Pressure::from_level(level)
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod os {
+    use crate::fail;
+    use crate::fail::Result;
+
+    /// The level judged from MemAvailable's share of MemTotal, as the probe
+    /// script judges it (`SCRIPT`).
+    pub fn pressure() -> Result<super::Pressure> {
+        let text = match std::fs::read_to_string("/proc/meminfo") {
+            Ok(text) => text,
+            Err(error) => fail!("reading /proc/meminfo: {error}"),
+        };
+        let kib = |key: &str| -> Result<u64> {
+            let value = text.lines().find_map(|line| {
+                line.strip_prefix(key)?
+                    .strip_prefix(':')?
+                    .trim()
+                    .strip_suffix("kB")?
+                    .trim()
+                    .parse::<u64>()
+                    .ok()
+            });
+            match value {
+                Some(value) => Ok(value),
+                None => fail!("/proc/meminfo has no {key}: {text:?}"),
+            }
+        };
+        let total = kib("MemTotal")?;
+        let available = kib("MemAvailable")?;
+        Ok(super::Pressure::of_available_percent(
+            available * 100 / total.max(1),
+        ))
     }
 }
 

@@ -8,7 +8,7 @@
 //! and as make's jobserver in `MAKEFLAGS` and `CARGO_MAKEFLAGS`, which cargo
 //! and rustc read (`Joined::variables`). A command that runs inside a job
 //! that has a FIFO already, such as a `builds cargo` a step runs, uses the
-//! job's FIFO and joins nothing.
+//! job's FIFO and joins nothing (`Tokens::of_env`).
 //!
 //! When the pool's connection closes while the job runs, as when `builds
 //! install` starts a pool of new code, a thread of the job joins the new
@@ -16,10 +16,12 @@
 //! The tokens the job's processes hold then are no token of the new pool's,
 //! and run beside its tokens until they come back.
 //!
-//! A job on a host other than this Mac joins that host's pool: the builds
-//! command it runs there joins (`cmd_join`).
+//! A job whose commands run on a host other than this Mac joins that host's
+//! pool: it runs them there under `builds token-pool join` with its start
+//! (`joined_there`, `cmd_join`).
 
 use std::io::{BufRead, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -54,6 +56,19 @@ pub fn variables_of(fifo: &Path) -> [(&'static str, String); 3] {
     ]
 }
 
+/// The milliseconds since 1970 now.
+pub fn now_ms() -> i64 {
+    (crate::job_claim::now_nanos() / 1_000_000) as i64
+}
+
+/// The FIFO of the job that started this process, when one did: the path
+/// in `VARIABLE`, as <env> reads the environment.
+pub fn inherited(env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Result<Option<PathBuf>> {
+    Ok(crate::cargo_place::text_variable(env, VARIABLE)?
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from))
+}
+
 /// A job joined to its host's pool, until the value drops.
 pub struct Joined {
     fifo: PathBuf,
@@ -71,10 +86,10 @@ static MADE: AtomicU64 = AtomicU64::new(0);
 
 impl Joined {
     /// Joins the job <what>, which started at <started_ms>, to the pool of
-    /// this host, whose build root is <root>. Fails when no pool answers
-    /// within `ANSWER_WITHIN`.
-    pub fn join(root: &Path, started_ms: i64, what: &str) -> Result<Joined> {
-        let jobs = crate::token_pool::jobs_dir(root);
+    /// this host, whose folder is <pool> (`Places::token_pool`). Fails when
+    /// no pool answers within `ANSWER_WITHIN`.
+    pub fn join(pool: &Path, started_ms: i64, what: &str) -> Result<Joined> {
+        let jobs = crate::token_pool::jobs_dir(pool);
         std::fs::create_dir_all(&jobs).context(|| format!("creating {}", jobs.display()))?;
         let fifo = jobs.join(format!(
             "{}.{}",
@@ -87,7 +102,7 @@ impl Joined {
             .write(true)
             .open(&fifo)
             .context(|| format!("opening {}", fifo.display()))?;
-        let socket = crate::token_pool::socket(root);
+        let socket = crate::token_pool::socket(pool);
         let line = crate::token_pool_serve::join_line(started_ms, std::process::id(), &fifo, what);
         let stream = match connect(&socket, &line, Instant::now() + ANSWER_WITHIN) {
             Ok(stream) => stream,
@@ -113,6 +128,11 @@ impl Joined {
             connection,
             keeper: Some(keeper),
         })
+    }
+
+    /// The job's FIFO.
+    pub fn fifo(&self) -> &Path {
+        &self.fifo
     }
 
     /// The variables that give the job's commands its FIFO.
@@ -277,6 +297,122 @@ fn keep(
     }
 }
 
+/// A token that this process holds from a job's FIFO until the value drops:
+/// the one make's protocol leaves to the first process of a job, which the
+/// builds process that runs cargo takes for cargo (token_pool.rs).
+pub struct Implicit {
+    file: std::fs::File,
+    byte: u8,
+}
+
+impl Implicit {
+    /// Takes a token from the FIFO at <fifo>, waiting while it is empty.
+    /// Fails once this process gets a stop signal.
+    pub fn take(fifo: &Path) -> Result<Implicit> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(fifo)
+            .context(|| format!("opening the job's FIFO {}", fifo.display()))?;
+        loop {
+            crate::lock::refuse_when_stopped("waited for a core token")?;
+            let mut byte = 0u8;
+            // SAFETY: reads at most one byte into <byte>, without waiting.
+            let got = unsafe { libc::read(file.as_raw_fd(), (&mut byte as *mut u8).cast(), 1) };
+            if got == 1 {
+                return Ok(Implicit { file, byte });
+            }
+            let error = std::io::Error::last_os_error();
+            if got < 0 && error.kind() != std::io::ErrorKind::WouldBlock {
+                fail!("reading a token from {}: {error}", fifo.display());
+            }
+            let mut wait = libc::pollfd {
+                fd: file.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            // A stop signal ends the poll early. The poll also ends after a
+            // second, so that a signal that came between the check above
+            // and the poll ends the wait then.
+            // SAFETY: polls one open descriptor.
+            unsafe { libc::poll(&mut wait, 1, 1000) };
+        }
+    }
+}
+
+impl Drop for Implicit {
+    fn drop(&mut self) {
+        // SAFETY: writes the byte this process read back into the FIFO.
+        let wrote =
+            unsafe { libc::write(self.file.as_raw_fd(), (&self.byte as *const u8).cast(), 1) };
+        if wrote != 1 {
+            note(format!(
+                "builds could not give a core token back to its job's FIFO: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+    }
+}
+
+/// Where a job's commands take their tokens from: a FIFO this process joined
+/// to its host's pool, or the FIFO of the job that started this process.
+pub enum Tokens {
+    Joined(Joined),
+    Inherited(PathBuf),
+}
+
+impl Tokens {
+    /// The FIFO of the job that started this process, as <env> reads the
+    /// environment, else a FIFO of the job <what>, which started at
+    /// <started_ms>, joined to the pool of this host whose folder is <pool>.
+    pub fn of_env(
+        pool: &Path,
+        env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+        started_ms: i64,
+        what: &str,
+    ) -> Result<Tokens> {
+        match inherited(env)? {
+            Some(fifo) => Ok(Tokens::Inherited(fifo)),
+            None => Ok(Tokens::Joined(Joined::join(pool, started_ms, what)?)),
+        }
+    }
+
+    /// The FIFO.
+    pub fn fifo(&self) -> &Path {
+        match self {
+            Tokens::Joined(joined) => joined.fifo(),
+            Tokens::Inherited(fifo) => fifo,
+        }
+    }
+
+    /// The variables that give the job's commands the FIFO.
+    pub fn variables(&self) -> [(&'static str, String); 3] {
+        variables_of(self.fifo())
+    }
+}
+
+/// The words that run <command> on a host joined to that host's pool, as
+/// the job <what> that started at <started_ms> (`cmd_join`): a job whose
+/// commands run on another host joins there, where they take their tokens.
+pub fn joined_there(started_ms: i64, what: &str, command: Vec<String>) -> Vec<String> {
+    [
+        "builds",
+        "token-pool",
+        "join",
+        "--started",
+        &started_ms.to_string(),
+        "--what",
+        &crate::text::one_line(what),
+        "--",
+    ]
+    .map(String::from)
+    .into_iter()
+    .chain(command)
+    .collect()
+}
+
 /// `builds token-pool join --started <ms> --what <text> -- <command>...`:
 /// joins this host's pool as the job <text> that started at <ms>, runs the
 /// command in its process group with the job's FIFO in its environment, and
@@ -303,7 +439,7 @@ pub fn cmd_join(places: &crate::places::Places, args: &crate::args::Args) -> Res
         fail!("--started is {started:?}, not milliseconds since 1970");
     };
     crate::lock::end_on_stop_signals();
-    let joined = Joined::join(&places.root, started_ms, args.require("what")?)?;
+    let joined = Joined::join(&places.token_pool, started_ms, args.require("what")?)?;
     let mut start = std::process::Command::new(&command[0]);
     start.args(&command[1..]).envs(joined.variables());
     let ran = crate::lock::run_in_group(start, &command[0]);

@@ -166,13 +166,6 @@ impl System {
         }
     }
 
-    /// Whether this is a test's stand-in folder, which has no memory or load
-    /// of its own: the machine that runs the test is not the one the test
-    /// makes builds read.
-    pub fn is_stand_in(&self) -> bool {
-        matches!(self, System::StandIn(_))
-    }
-
     /// The path builds runs <program> at; under a stand-in folder that lacks
     /// it, a failure that names the program and the folder.
     pub fn path(&self, program: Program) -> Result<PathBuf> {

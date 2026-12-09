@@ -360,64 +360,12 @@ impl Where {
 }
 
 /// A step of a build, as it asks its host's record (`Held::take`): the
-/// step's name, the work it does (app_config.rs `Step::work`), its job, its
-/// booking and the things it uses.
+/// step's name, its job and the things it uses.
 #[derive(Clone, Copy)]
 pub struct StepAsk<'a> {
     pub step: &'a str,
-    pub work: &'a str,
     pub job: crate::reservations::Job,
-    pub booking: &'a crate::reservations::Booking,
     pub things: crate::reservations::Things,
-}
-
-/// What a step books and asks its host's record for (`StepAsk::need`).
-pub struct StepNeed {
-    pub booking: crate::reservations::Booking,
-    pub need: crate::reservations::Need,
-    /// The most cores the step's work kept busy in its measured runs, up to
-    /// which the step takes cores its host would leave idle
-    /// (`reservations::Ask::busy_at_most`); None for a step of the
-    /// person's run, and for a step whose work has no measured run.
-    pub busy_at_most: Option<u32>,
-}
-
-impl StepAsk<'_> {
-    /// What the step books in <repo>, in a run that <person>
-    /// marks as the person's, if it does: its booking, which in the
-    /// person's run is the run's `--cores` for any step but one in the
-    /// simulator, which books for its device, and otherwise the cores its
-    /// work's measured runs kept busy (bookings.rs `busy`), or its line's
-    /// number when they have none; and what it asks for (`Need`): the cores
-    /// `reserve` asks for (`Booking::cores`), the memory the step books
-    /// (bookings.rs `step`) and its things.
-    pub fn need(
-        &self,
-        (places, rule): (&Places, &crate::reservations::Rule),
-        repo: &str,
-        person: Option<crate::reservations::Person>,
-    ) -> Result<StepNeed> {
-        let busy = crate::bookings::busy(places, repo, self.work, rule.booking_percentile)?;
-        let booking = match (person.and_then(|person| person.cores), &busy) {
-            (Some(cores), _) if self.job != crate::reservations::Job::Simulator => {
-                crate::reservations::Booking::flagged_for_person(cores)
-            }
-            (_, Some(busy)) => crate::reservations::Booking::measured(busy),
-            (_, None) => self.booking.clone(),
-        };
-        let need = crate::reservations::Need {
-            cores: booking.cores,
-            takes_core_count: self.job.takes_core_count(),
-            memory: crate::bookings::step(places, repo, self.work, self.job)?,
-            things: self.things,
-            takes_back: false,
-        };
-        Ok(StepNeed {
-            booking,
-            need,
-            busy_at_most: busy.filter(|_| person.is_none()).map(|busy| busy.most),
-        })
-    }
 }
 
 /// Which checkouts a build takes: where it may run, and what its steps do
@@ -434,9 +382,9 @@ struct Takes {
     /// Whether the build goes in front of the lane's waiting builds: the
     /// person's own build does (`take_first`).
     first: bool,
-    /// What the build's first step asks its host for, by which a build picks
-    /// a host where that step starts (`by_room`).
-    need: crate::reservations::Need,
+    /// The things the build's first step uses, by which a build picks a host
+    /// where that step starts (`by_room`).
+    need: crate::reservations::Things,
 }
 
 /// A build's reservation of an app checkout and its place in the lane's queue.
@@ -479,10 +427,9 @@ pub struct Held {
     /// The worktree the build is for, which the command that took the lock
     /// read once (app_build.rs); None for a holder that runs in no checkout.
     pub worktree: Option<String>,
-    /// The person's run this build is part of (`--person`): its steps book
-    /// their cores the person's way, with the cores of the run's `--cores`
-    /// for each step that has no simulator device of its own.
-    pub person: Option<crate::reservations::Person>,
+    /// Whether this build is part of the person's run (`--person`): its
+    /// steps stand first in line and run while builds is paused.
+    pub person: bool,
 }
 
 impl Held {
@@ -662,8 +609,8 @@ impl Held {
     }
 
     /// The host, other than this checkout's, that can run this build's
-    /// window steps now, has a free checkout this build may take and has room
-    /// for its first step, the roomiest first,
+    /// window steps now, has a free checkout this build may take and starts
+    /// its first step now, in the order of `by_room`,
     /// with a line for each host that gave no answer; None when none can, or
     /// when the build may run only here. The build leaves its host for it
     /// while a dialog covers the host's apps, which no agent can close.
@@ -725,9 +672,8 @@ impl Held {
         }
     }
 
-    /// Asks this checkout's host's record for what <ask>'s step needs
-    /// (`StepAsk::need`), and waits in line until the host has room and the
-    /// things (reservations.rs). None when a takeover stopped
+    /// Asks this checkout's host's record for the things <ask>'s step uses,
+    /// and waits in line until the host has them free (reservations.rs). None when a takeover stopped
     /// this build while it waited.
     pub fn take(&self, ask: StepAsk) -> Result<Option<crate::reservations::Reservation>> {
         self.take_on(ask, &self.host()?)
@@ -751,40 +697,43 @@ impl Held {
             }
         };
         let what = job_what(&self.repo, &self.checkout, step);
-        let StepNeed {
-            booking,
-            need,
-            busy_at_most,
-        } = ask.need((&self.places, &self.takes.rule), &self.repo, self.person)?;
         crate::reservations::reserve(
             &self.places,
             &crate::reservations::Ask {
                 request: crate::reservations::Request {
                     job,
-                    booking: &booking,
-                    busy_at_most,
-                    memory: need.memory,
-                    things: need.things,
-                    standing: crate::reservations::Standing::of(priority, self.person.is_some()),
+                    things: ask.things,
+                    standing: crate::reservations::Standing::of(priority, self.person),
                     hosts: &[crate::reservations::Capacity {
                         host: host.name.clone(),
                         cores: host.cores,
                     }],
                     preferred: None,
-                    steps: &[],
                 },
                 what: &what,
                 worktree: self.worktree.as_deref(),
-                shows_windows_alone: None,
-                memory_of: &|_| crate::reservations::HostMemory::of(&self.places, &self.ssh, host),
                 rule: self.takes.rule,
-                shut_down: &|shut| {
-                    crate::simulator_lock::shut_down_idle(&self.places, &self.ssh, host, shut)
-                },
             },
             &|words| note(words),
             &|| STOPPED.load(Ordering::SeqCst),
         )
+    }
+
+    /// <step> of this build as a job of a host's token pool (token_pool.rs):
+    /// when the build joined its lane's queue, in milliseconds since 1970,
+    /// by which the steps of the build that started first get their cores
+    /// first, and the words that name the step.
+    pub fn pool_job(&self, step: &str) -> (i64, String) {
+        (
+            self.joined_at * 1000,
+            job_what(&self.repo, &self.checkout, step),
+        )
+    }
+
+    /// The folder of this Mac's token pool, which the build's steps here
+    /// join (`Places::token_pool`).
+    pub fn pool_root(&self) -> &std::path::Path {
+        &self.places.token_pool
     }
 
     /// This Mac's builds root, which keeps the data of its simulator devices
@@ -1013,24 +962,43 @@ impl<T: Clone> Asked<'_, T> {
     }
 }
 
-/// What a host has for a build's first step now, in the host's record
-/// (reservations.rs `room`), by the rule the record admits a step on. A build
-/// goes where its steps start, not where they wait.
-type Room = crate::reservations::Room;
+/// Whether a build's first step starts on a host now, in the host's record
+/// (reservations.rs `starts_on`), by the rule the record admits a step on. A
+/// build goes where its steps start, not where they wait.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Room {
+    starts: bool,
+}
+
+impl Room {
+    /// The words that say what the host has, after "it has".
+    fn words(&self) -> &'static str {
+        if self.starts {
+            "the things the build's first step uses free"
+        } else {
+            "the things the build's first step uses held"
+        }
+    }
+}
 
 impl Rooms<'_> {
-    /// <host>'s room for a step that asks for <need> (`Room`), or what went
-    /// wrong asking whether it answers. The one place a build reads how much
-    /// room a host has.
+    /// <host>'s room for a step that uses <things> (`Room`), or what went
+    /// wrong asking whether it answers. The one place a build reads whether a
+    /// host has room.
     fn of(
         &mut self,
         host: &str,
-        need: crate::reservations::Need,
+        things: crate::reservations::Things,
     ) -> std::result::Result<Room, String> {
         let (places, rule) = (self.places, self.rule);
         self.ask(host, |ssh, known| {
             let probe = host::probe(places, ssh, known)?;
-            crate::reservations::room(places, ssh, known, (probe.cores, &rule), need)
+            let capacity = crate::reservations::Capacity {
+                host: known.name.clone(),
+                cores: probe.cores,
+            };
+            crate::reservations::starts_on(places, &capacity, things, rule)
+                .map(|starts| Room { starts })
                 .map_err(|error| error.text())
         })
     }
@@ -1122,16 +1090,15 @@ impl Screens<'_> {
 }
 
 /// <entries> in the order a build tries their locks: the checkouts on a host
-/// where a step that asks for <need> starts now (`Room::starts`) first, then
-/// by the host's unreserved cores, most first, then those on another host
-/// than this Mac, which is the person's own (the order recorded breaks a
+/// where a step that uses <need> starts now (`Room::starts`) first, then
+/// those on another host than this Mac, which is the person's own (the order recorded breaks a
 /// tie), with no asking when every entry is on this Mac. An entry whose host
 /// does not answer is left out, and named in the second list. The third list
 /// has the room of each host asked.
 fn by_room(
     rooms: &mut Rooms,
     entries: Vec<String>,
-    need: crate::reservations::Need,
+    need: crate::reservations::Things,
 ) -> (Vec<String>, Vec<String>, HashMap<String, Room>) {
     if entries
         .iter()
@@ -1153,7 +1120,7 @@ fn by_room(
         }
     }
     ranked.sort_by_key(|(room, entry)| {
-        std::cmp::Reverse((room.starts, room.free, host_of(entry) != host::LOCAL))
+        std::cmp::Reverse((room.starts, host_of(entry) != host::LOCAL))
     });
     (
         ranked.into_iter().map(|(_, entry)| entry).collect(),
@@ -1203,9 +1170,9 @@ struct Usable {
 }
 
 impl Usable {
-    /// Whether the build's first step starts on <entry>'s host now. A host
-    /// builds did not ask has no room, since a build moves only to a host it
-    /// knows has room.
+    /// Whether the build's first step starts on <entry>'s host now. A step
+    /// starts on no host builds did not ask, since a build moves only to a
+    /// host where it knows the step starts.
     fn fits(&self, entry: &str) -> bool {
         self.rooms
             .get(host_of(entry))
@@ -1555,7 +1522,7 @@ fn take_free_lock(
                 waiting_for = Some(eligible);
             }
             if let (Wait::Owned(planned), None) = (wait, &owned_wait) {
-                owned_wait = Some(queue.record_owned_wait(planned, takes.need.cores)?);
+                owned_wait = Some(queue.record_owned_wait(planned)?);
             }
         }
         if left_the_line > 0 {
@@ -1609,20 +1576,20 @@ enum Placed {
 }
 
 /// Where the build of <owner>, which owns the checkouts <owns> of the lane,
-/// runs, given what the hosts have (<can>). A build runs on the host with
-/// the most room for a step where the step starts (`Room::fits`, in the
-/// order of `by_room`), so that both Macs take builds at once and neither
-/// waits for the other to fill, and in the agent's checkout on that host
-/// when it has one, where it builds incrementally:
+/// runs, given what the hosts have (<can>). A build runs on a host where its
+/// first step starts now (`Usable::fits`), in the order of `by_room`, which
+/// puts another host before this Mac, so that both Macs take builds at once,
+/// and in the agent's checkout on that host when it has one, where it builds
+/// incrementally:
 ///
-///   - on each host with room, the roomiest first: the agent's free
+///   - on each host where the step starts, in that order: the agent's free
 ///     checkout there, or when the agent has no checkout there, a free
 ///     checkout of the pool that no build in the line needs, which the agent
 ///     then owns beside its others;
-///   - else the agent's checkout on the host with the most room for a step,
-///     where the build waits for the agent's other build there;
-///   - else the agent's checkout on the host with the most room, where the
-///     build waits there for its steps' cores.
+///   - else the agent's checkout on a host where the step starts, where the
+///     build waits for the agent's other build there;
+///   - else the agent's first checkout in that order, where the build waits
+///     for the things its steps use.
 ///
 /// An owned checkout that cannot take the build at all, because it is on a
 /// host that cannot draw or the build may run only on this Mac, leaves the
@@ -1638,8 +1605,8 @@ fn place_owned(
     let RepoLane {
         places, repo, lane, ..
     } = at;
-    // The agent's checkouts that can take the build, the one on the host
-    // with the most room first.
+    // The agent's checkouts that can take the build, in the order of
+    // `by_room`.
     let ranked: Vec<&String> = can
         .ordered
         .iter()
@@ -1660,7 +1627,8 @@ fn place_owned(
             &places.app_lock_file(repo, lane, entry),
         )?)
     };
-    // The hosts where the build's first step starts, the roomiest first.
+    // The hosts where the build's first step starts, in the order of
+    // `by_room`.
     let mut roomy: Vec<&str> = Vec::new();
     for entry in can.ordered.iter().filter(|entry| can.fits(entry)) {
         if !roomy.contains(&host_of(entry)) {
@@ -1702,7 +1670,7 @@ fn place_owned(
                 app_owner::give(places, repo, lane, owner, entry)?;
                 let others: Vec<&str> = ranked.iter().map(|own| own.as_str()).collect();
                 note(format!(
-                    "{}, the most room for a step of any host where this agent can take a free app checkout of {repo}'s {} lane: this build runs in {entry}, which is now this agent's checkout on {} beside {}",
+                    "{}, and this agent can take a free app checkout of {repo}'s {} lane there: this build runs in {entry}, which is now this agent's checkout on {} beside {}",
                     can.room_words(entry),
                     lane.word(),
                     host::place(host_name),
@@ -1718,7 +1686,7 @@ fn place_owned(
     let best = ranked[0];
     if let Some(roomier) = roomy.first() {
         note(format!(
-            "{best}, this agent's app checkout of {repo}'s {} lane, is on a host with no room for a step ({}), and {} has room but no free checkout of the lane that no waiting build needs: this build waits in {best}",
+            "{best}, this agent's app checkout of {repo}'s {} lane, is on a host where the build's first step does not start now ({}), and it starts on {} but that host has no free checkout of the lane that no waiting build needs: this build waits in {best}",
             lane.word(),
             can.room_words(best),
             host::place(roomier)
@@ -1790,11 +1758,7 @@ fn acquire(
         }
         // The person's build, and a running agent whose checkout builds
         // took, wait for no build of an agent that has its own.
-        let (ticket, ahead) = queue.join_at(
-            takes.allowed.clone(),
-            takes.need.cores,
-            takes.first || lost_its_own,
-        )?;
+        let (ticket, ahead) = queue.join_at(takes.allowed.clone(), takes.first || lost_its_own)?;
         if ahead >= queue.pool_size()? {
             note(format!(
                 "{ahead} ahead in {repo}'s {} app queue",
@@ -1937,7 +1901,7 @@ pub fn take(places: &Places, ssh: &Ssh, repo: &str, lane: Lane) -> Result<Held> 
             windows: Default::default(),
             first: false,
             // A build on this Mac alone asks no host for room.
-            need: crate::reservations::Need::default(),
+            need: crate::reservations::Things::default(),
         },
         None,
         (None, crate::app_timing::now()),
@@ -1945,13 +1909,10 @@ pub fn take(places: &Places, ssh: &Ssh, repo: &str, lane: Lane) -> Result<Held> 
 }
 
 /// What a caller does when builds wait and no host can take a checkout: it
-/// is given why the build waits and whether this Mac needs cores for the
-/// checkout, and returns what this Mac lacks, none when it added one.
-pub type PlaceHere<'a> = &'a dyn Fn(
-    &str,
-    crate::lane_size::Room,
-    crate::lane_size::Cleaning,
-) -> Result<Option<Vec<String>>>;
+/// is given why the build waits, and returns what this Mac lacks, none when
+/// it added one.
+pub type PlaceHere<'a> =
+    &'a dyn Fn(&str, crate::lane_size::Cleaning) -> Result<Option<Vec<String>>>;
 
 /// How a build that has to wait asks for another app checkout: the free disk
 /// a host keeps above once its checkouts grow, the target that builds removes
@@ -1969,23 +1930,18 @@ pub struct Growth<'a> {
 impl Growth<'_> {
     /// What a build does with the result of growing the lane on a host: when
     /// no host could take a checkout, it asks this Mac to, if its caller can
-    /// make one here, on the room terms the hosts had. Returns what every
+    /// make one here. Returns what every
     /// host lacked when no checkout was added, and nothing otherwise.
     fn fall_back(
         &self,
         grew: crate::lane_size::Grew,
         cleaning: crate::lane_size::Cleaning,
     ) -> Result<Vec<String>> {
-        let crate::lane_size::Grew::NoHost {
-            reason,
-            mut lacks,
-            room,
-        } = grew
-        else {
+        let crate::lane_size::Grew::NoHost { reason, mut lacks } = grew else {
             return Ok(Vec::new());
         };
         if let Some(here) = self.here {
-            match here(&reason, room, cleaning)? {
+            match here(&reason, cleaning)? {
                 None => return Ok(Vec::new()),
                 Some(more) => lacks.extend(more),
             }
@@ -2019,7 +1975,7 @@ pub fn take_first<'a>(
     lane: Lane,
     allowed: Where,
     growth: Growth<'a>,
-    need: crate::reservations::Need,
+    need: crate::reservations::Things,
 ) -> Result<Held> {
     let grows = (allowed != Where::Here || growth.rule.apps_on_this_mac).then_some(growth);
     take_in(
@@ -2058,7 +2014,7 @@ pub fn take_where(
         lane,
         allowed,
         Growth::bare(crate::reservations::Rule::live(places)?, target_kib),
-        (None, crate::reservations::Need::default()),
+        (None, crate::reservations::Things::default()),
     )
 }
 
@@ -2077,7 +2033,7 @@ pub fn take_where_owning<'a>(
     lane: Lane,
     allowed: Where,
     growth: Growth<'a>,
-    (owner, need): (Option<&Owner>, crate::reservations::Need),
+    (owner, need): (Option<&Owner>, crate::reservations::Things),
 ) -> Result<Held> {
     let grows = (allowed != Where::Here || growth.rule.apps_on_this_mac).then_some(growth);
     take_in(
@@ -2113,7 +2069,7 @@ pub fn take_windows_owning<'a>(
     growth: Growth<'a>,
     (owner, need, windows): (
         Option<&Owner>,
-        crate::reservations::Need,
+        crate::reservations::Things,
         crate::host_display::Windows,
     ),
 ) -> Result<Held> {
@@ -2231,7 +2187,7 @@ fn take_in(
         joined_at: now,
         waited: waiting.elapsed(),
         worktree: None,
-        person: None,
+        person: false,
     };
     held.record(None)?;
     // The waiters behind read the locks and the holders' records again: a

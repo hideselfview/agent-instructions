@@ -117,7 +117,7 @@ fn a_run_read_back_holds_what_each_step_used() {
             },
             waits: Some(vec![crate::reservations::Waited {
                 host: "m1".into(),
-                reason: crate::reservations::WaitReason::Cores,
+                reason: crate::reservations::WaitReason::Windows,
                 ms: 900,
             }]),
         }),

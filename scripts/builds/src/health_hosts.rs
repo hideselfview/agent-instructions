@@ -1,6 +1,6 @@
 //! The first lines of `builds health`: one for each build Mac, saying what
-//! the Mac does now (its load against its cores and the room left, the cores
-//! builds has booked there, its memory, its CPU use over the last 15 minutes
+//! the Mac does now (its load against its cores and the room left, how many
+//! of builds' jobs run there, its memory, its CPU use over the last 15 minutes
 //! against the target, the simulator boots a step waited for, its booted
 //! simulator devices and its three busiest processes with whose each is), so
 //! a reader sees the Macs' real work beside what builds thinks they do.
@@ -29,8 +29,8 @@ pub struct Facts {
     pub load: Load,
     /// The 15-minute load average.
     pub load_15: f64,
-    /// The cores builds has reserved there.
-    pub booked: u32,
+    /// How many of builds' jobs run there (reservations.rs).
+    pub jobs: usize,
     pub memory: Memory,
     /// The mean share of the CPU in use over the last 15 minutes and how
     /// many samples it comes from; None when the stores hold none.
@@ -120,13 +120,13 @@ pub fn line(reading: &Reading) -> String {
         }
     );
     format!(
-        "{}: load {:.1} on {} cores, {:.1} over 15 minutes, room {:.1} cores, {} cores booked, {}, {:.1} GiB free, {cpu}, {boots}, {simulators}, {top}",
+        "{}: load {:.1} on {} cores, {:.1} over 15 minutes, room {:.1} cores, {}, {}, {:.1} GiB free, {cpu}, {boots}, {simulators}, {top}",
         facts.name,
         facts.load.one_minute,
         facts.load.cores,
         facts.load_15,
         facts.room_cores(),
-        facts.booked,
+        crate::text::counted(facts.jobs, "job running", "jobs running"),
         facts.memory.text(),
         facts.free_gib(),
     )
@@ -134,7 +134,7 @@ pub fn line(reading: &Reading) -> String {
 
 /// What each of <hosts> says of itself, from its <probes> and <scans> (each
 /// in the order of <hosts>), what <recent> records of the last 15 minutes,
-/// the cores that builds has booked and the simulator devices it last saw.
+/// the jobs of builds that run there and the simulator devices it last saw.
 pub fn readings(
     places: &Places,
     hosts: &[Host],
@@ -142,7 +142,7 @@ pub fn readings(
     scans: &[(Host, std::result::Result<Scan, String>)],
     recent: &Recent,
 ) -> Result<Vec<Reading>> {
-    let booked = crate::reservations::read(places)?.reserved_on();
+    let jobs = crate::reservations::read(places)?.jobs_on();
     let mut out = Vec::new();
     for (host, probe) in hosts.iter().zip(probes) {
         let probe = match probe {
@@ -175,7 +175,7 @@ pub fn readings(
                 one_minute: probe.load[0],
             },
             load_15: probe.load[2],
-            booked: booked.get(&host.name).copied().unwrap_or(0),
+            jobs: jobs.get(&host.name).copied().unwrap_or(0),
             memory: probe.memory,
             cpu: recent.cpu.get(&host.name).copied(),
             boot_waits: recent.boot_waits.get(&host.name).copied().unwrap_or(0),

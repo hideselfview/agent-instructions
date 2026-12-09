@@ -1,6 +1,5 @@
 -- What each `builds run` job used, as the job's meter measured it on this Mac
--- (step_meter.rs), under the name the caller gave the command: the next job
--- of that name books what the latest runs used (bookings.rs `run_use`).
+-- (step_meter.rs), under the name the caller gave the command.
 -- adhoc_run.rs owns this table and is the only code that writes it. A job a
 -- stop signal ended, and a job that ran on another host, have no row.
 

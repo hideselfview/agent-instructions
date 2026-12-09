@@ -106,7 +106,7 @@ declare! {
         ];
         RulesOnEdit => [["rules-on-edit"]], ["builds rules-on-edit"];
         Setup => [["setup"]], ["builds setup [--no-prepare] [<checkout>]"];
-        Lake => [["lake"]], ["builds lake [--cores N] build [<args>...]"];
+        Lake => [["lake"]], ["builds lake build [<args>...]"];
         Tool => [["tool"]], ["builds tool <name> [<checkout>]"];
         Toolchain => [["toolchain"]], [
             "builds toolchain <channel> [--profile P] [--component C]... [--target T]...",
@@ -127,12 +127,12 @@ declare! {
             "builds discard <repo> --branch B --why TEXT [--by WHO] [--project P]",
         ];
         Cargo => [["cargo"]], [
-            "builds cargo [--person] [--cores N] <subcommand> [<args>...]",
+            "builds cargo [--person] <subcommand> [<args>...]",
             "builds cargo update (-p <package>... | -w) [<args>...]",
             "builds cargo tree|metadata|locate-project|pkgid|verify-project [<args>...]",
         ];
         Run => [["run"]], [
-            "builds run [--cores N] [--memory SIZE] [--host <name>] [--name NAME] -- <command> [<args>...]",
+            "builds run [--host <name>] [--name NAME] -- <command> [<args>...]",
         ];
         Token => [["token"]], ["builds token [--count N] -- <command> [<args>...]"];
         BuildApp => [["build-app"]], ["builds build-app <repo> <app> [<ref>]"];
@@ -201,12 +201,12 @@ declare! {
             Build => [["app-build"]], [
                 "builds app-build <repo> <ref> [--test <Class>]... [--shots <prefix>]... \
                  [--design-shots] [--all-shots <app>]... [--fresh] [--host <name>] [--project P] \
-                 [--person [--cores N]]",
+                 [--person]",
                 "builds app-build <repo> <ref> <step>... [--test <app> <Class>]... [--shots <app> \
                  <prefix>]... [--all-shots <app>]... [--fresh] [--host <name>] [--project P] \
-                 [--person [--cores N]]",
+                 [--person]",
                 "builds app-build <repo> --lane <app> <ref> --built-ref <name> [--project P] \
-                 [--needs-only] [--fresh] [--host <name>] [--person [--cores N]] [<step>...] [--test <lane> <Class>]... [--shots <lane> \
+                 [--needs-only] [--fresh] [--host <name>] [--person] [<step>...] [--test <lane> <Class>]... [--shots <lane> \
                  <prefix>]... [--all-shots <lane>]...",
                 "builds app-build <repo> --list",
             ];
@@ -265,7 +265,6 @@ declare! {
                 "builds host setup local",
             ];
             SetupHere => [["host", "setup-here"]], ["builds host setup-here [--cache <address>] [--serve] [<version>...]"];
-            MemoryHere => [["host", "memory-here"]], ["builds host memory-here"];
             List => [["host", "list"]], ["builds host list"];
             Cache => [["host", "cache"]], ["builds host cache"];
             Remove => [["host", "remove"]], ["builds host remove <name>"];
@@ -287,9 +286,9 @@ declare! {
         }
         Remote(remote::Remote) {
             Run => [["remote", "run"]], [
-                "builds remote run <repo> <ref> [--host <name>] [--cores N] -- <command> [<args>...]",
-                "builds remote run <repo> --staged [--host <name>] [--cores N] -- <command> [<args>...]",
-                "builds remote run <repo> --working [--host <name>] [--cores N] -- <command> [<args>...]",
+                "builds remote run <repo> <ref> [--host <name>] -- <command> [<args>...]",
+                "builds remote run <repo> --staged [--host <name>] -- <command> [<args>...]",
+                "builds remote run <repo> --working [--host <name>] -- <command> [<args>...]",
             ];
             Step => [["remote", "step"]], [
                 "builds remote step <host> <worktree> -- <command> [<args>...]",

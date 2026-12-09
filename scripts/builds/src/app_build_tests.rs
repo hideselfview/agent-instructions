@@ -1,8 +1,8 @@
 use super::*;
 use crate::app_config::PickKind;
+use crate::app_config::parse_config;
 use crate::app_timing::{self, StepKind, StepResult};
 use crate::testing::Scratch;
-use crate::testing::parse_config;
 use std::time::Duration;
 
 /// The steps and the picks of `builds app-build demo main <words>`, with the
@@ -57,6 +57,7 @@ fn run_steps(
 }
 
 fn held_in(scratch: &Scratch) -> lock::Held {
+    scratch.run_token_pool();
     let places = scratch.places();
     places
         .write_app_checkouts(
@@ -176,7 +177,6 @@ fn steps_stop_at_the_first_failure() {
         place: lock::Where::Anywhere,
         window: None,
         ci_only: false,
-        booking: crate::testing::booking(),
         simulator: None,
         tests: None,
     };
@@ -279,7 +279,7 @@ impl StepRunner for KeptOutputs {
         _limit: Duration,
         _kind: StepKind,
         _simulator: Option<&str>,
-        _reservation: &crate::reservations::Reservation,
+        _step_job: (&crate::reservations::Reservation, (i64, &str)),
         _fault: Option<&Found>,
         _read: &lock::EachLine,
         _overrun: &lock::OverrunWatch,
@@ -291,7 +291,7 @@ impl StepRunner for KeptOutputs {
 }
 
 #[test]
-fn a_stored_step_with_kept_outputs_books_nothing_and_a_step_without_is_admitted() {
+fn a_stored_step_with_kept_outputs_reserves_nothing_and_a_step_without_is_admitted() {
     let scratch = crate::testing::Scratch::new("app-build-kept-step");
     let held = held_in(&scratch);
     let step = |name: &str| Step {
@@ -304,7 +304,6 @@ fn a_stored_step_with_kept_outputs_books_nothing_and_a_step_without_is_admitted(
         place: lock::Where::Anywhere,
         window: None,
         ci_only: false,
-        booking: crate::testing::booking(),
         simulator: None,
         tests: None,
     };
@@ -332,16 +331,13 @@ fn a_stored_step_with_kept_outputs_books_nothing_and_a_step_without_is_admitted(
     );
     assert_eq!(log.len(), 2);
     assert_eq!(log[0].work, "step kept reused");
-    assert!(
-        log[0].granted.is_none(),
-        "the kept step booked no cores or memory"
-    );
+    assert!(log[0].granted.is_none(), "the kept step reserved nothing");
     assert_eq!(log[1].work, "step missing");
     assert!(log[1].granted.is_some(), "the step without is admitted");
     assert_eq!(
         runner.events,
         ["prepare", "run missing"],
-        "the checkout is prepared once, before the first step that books"
+        "the checkout is prepared once, before the first step that reserves"
     );
 }
 
@@ -389,7 +385,7 @@ impl StepRunner for OnThisMac {
         _limit: Duration,
         _kind: StepKind,
         _simulator: Option<&str>,
-        _reservation: &crate::reservations::Reservation,
+        _step_job: (&crate::reservations::Reservation, (i64, &str)),
         _fault: Option<&Found>,
         _read: &lock::EachLine,
         _overrun: &lock::OverrunWatch,
@@ -412,7 +408,6 @@ fn a_step_in_the_simulator_on_another_mac_copies_its_checkout_before_it_leases_a
         place: lock::Where::Anywhere,
         window: None,
         ci_only: false,
-        booking: crate::testing::booking(),
         simulator: Some("iPhone".to_string()),
         tests: None,
     };
@@ -440,7 +435,6 @@ fn a_build_whose_steps_all_have_kept_outputs_prepares_nothing() {
         place: lock::Where::Anywhere,
         window: None,
         ci_only: false,
-        booking: crate::testing::booking(),
         simulator: None,
         tests: None,
     };
@@ -474,7 +468,6 @@ fn a_step_that_fails_after_xcodebuild_said_it_cannot_start_is_the_hosts_failure(
         place: lock::Where::Anywhere,
         window: None,
         ci_only: false,
-        booking: crate::testing::booking(),
         simulator: None,
         tests: None,
     };
@@ -555,7 +548,6 @@ fn a_step_past_its_limit_is_killed_with_what_it_started_and_fails_the_build() {
         place: lock::Where::Anywhere,
         window: None,
         ci_only: false,
-        booking: crate::testing::booking(),
         simulator: None,
         tests: None,
     };
@@ -569,7 +561,6 @@ fn a_step_past_its_limit_is_killed_with_what_it_started_and_fails_the_build() {
         place: lock::Where::Anywhere,
         window: None,
         ci_only: false,
-        booking: crate::testing::booking(),
         simulator: None,
         tests: None,
     };
@@ -1518,7 +1509,6 @@ fn fake(name: &str, command: &[&str], limit: Option<Duration>) -> Step {
         place: lock::Where::Anywhere,
         window: None,
         ci_only: false,
-        booking: crate::testing::booking(),
         simulator: None,
         tests: None,
     }
@@ -1903,7 +1893,7 @@ fn my_branch() -> LaneRequest<'static> {
             named: "my-branch",
             project: Some("demo"),
             host: None,
-            person: None,
+            person: false,
         },
         names: &[],
         picks: &[],
@@ -1952,7 +1942,7 @@ fn a_lane_is_told_the_ref_the_caller_named_beside_the_commit_it_builds() {
             named: "my-branch",
             project: Some("demo"),
             host: None,
-            person: None,
+            person: false,
         },
         (false, false),
         (&["macos".to_string()], &[]),
@@ -1979,9 +1969,7 @@ fn shots_repo(dir: &std::path::Path) {
     crate::testing::repo(dir, "target 1G\n");
     std::fs::write(
         dir.join(CONFIG),
-        crate::testing::listed(
-            "step mac macos true\nshots mac true {select}\nshots-declared mac app/shots\n",
-        ),
+        "step mac macos true\nshots mac true {select}\nshots-declared mac app/shots\n",
     )
     .unwrap();
     std::fs::create_dir_all(dir.join("app/shots")).unwrap();
@@ -2626,7 +2614,6 @@ fn a_prefix_that_starts_no_shot_declared_at_the_merge_base_compares_with_no_run(
         place: lock::Where::Anywhere,
         window: None,
         ci_only: false,
-        booking: crate::testing::booking(),
         simulator: None,
         tests: None,
     };
@@ -2653,7 +2640,7 @@ fn a_merge_base_that_does_not_build_counts_each_of_its_scenes_as_never_rendered(
     let top = scratch.dir.join("repo");
     shots_repo(&top);
     let config_text = "step mac macos sh -c 'echo error: Bridge.kt >&2; exit 1'\nshots mac true {select}\nshots-declared mac app/shots\n";
-    std::fs::write(top.join(CONFIG), crate::testing::listed(config_text)).unwrap();
+    std::fs::write(top.join(CONFIG), config_text).unwrap();
     std::fs::write(
         top.join("app/shots/Shots.swift"),
         "let scenes = [\"mac.a.one\", \"mac.a.two\", \"mac.b.one\"]\n",
@@ -2682,7 +2669,7 @@ fn a_merge_base_that_does_not_build_counts_each_of_its_scenes_as_never_rendered(
                 named: "fix",
                 project: None,
                 host: None,
-                person: None,
+                person: false,
             },
             names: &needs,
             picks: &picks,
@@ -2799,7 +2786,7 @@ fn plans_over_a_base_without_the_lanes_shots(base_config: Option<&str>) {
     let top = scratch.dir.join("repo");
     crate::testing::repo(&top, "target 1G\n");
     if let Some(text) = base_config {
-        std::fs::write(top.join(CONFIG), crate::testing::listed(text)).unwrap();
+        std::fs::write(top.join(CONFIG), text).unwrap();
         crate::testing::git(&top, &["add", CONFIG]);
         crate::testing::git(&top, &["commit", "-q", "-m", "Base"]);
     }
@@ -2809,9 +2796,7 @@ fn plans_over_a_base_without_the_lanes_shots(base_config: Option<&str>) {
     crate::testing::git(&top, &["checkout", "-q", "-b", "work"]);
     std::fs::write(
         top.join(CONFIG),
-        crate::testing::listed(
-            "step mac macos true\nshots mac true {select}\nshots-declared mac app/shots\n",
-        ),
+        "step mac macos true\nshots mac true {select}\nshots-declared mac app/shots\n",
     )
     .unwrap();
     std::fs::create_dir_all(top.join("app/shots")).unwrap();
@@ -3423,7 +3408,7 @@ fn under_apps_local_every_app_build_runs_only_on_this_mac() {
     assert!(error.contains("--host m1 is not this Mac"), "{error}");
 }
 
-/// A lane of the person's run is told so, with the cores the run names.
+/// A lane of the person's run is told so.
 #[test]
 fn a_lane_is_told_the_run_is_the_persons() {
     let words = lane_words(
@@ -3435,19 +3420,13 @@ fn a_lane_is_told_the_run_is_the_persons() {
             named: "my-branch",
             project: None,
             host: None,
-            person: Some(crate::reservations::Person {
-                cores: std::num::NonZeroU32::new(8),
-            }),
+            person: true,
         },
         (false, false),
         (&[], &[]),
     );
-    assert!(
-        words
-            .windows(3)
-            .any(|three| three == ["--person", "--cores", "8"]),
-        "{words:?}"
-    );
+    assert!(words.iter().any(|word| word == "--person"), "{words:?}");
+    assert!(!words.iter().any(|word| word == "--cores"), "{words:?}");
 }
 
 #[test]
@@ -3461,7 +3440,7 @@ fn a_lane_is_told_the_host_the_caller_chose() {
             named: "my-branch",
             project: None,
             host: Some("m1"),
-            person: None,
+            person: false,
         },
         (false, false),
         (&[], &[]),

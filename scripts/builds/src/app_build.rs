@@ -622,7 +622,6 @@ fn lane_steps_with(
                 PickKind::Class => run.picker.opens_windows.then_some(Access::Exclusive),
             },
             ci_only: false,
-            booking: run.picker.booking.clone(),
             // A run that reads its shots from the picture folder runs no app.
             simulator: simulator.filter(|_| !reads_pictures).map(str::to_string),
             tests: match kind {
@@ -715,7 +714,6 @@ fn capture_step(
         place: lock::Where::Anywhere,
         window: window_access(prefixes, windowed),
         ci_only: false,
-        booking: picker.booking.clone(),
         simulator: simulator.map(str::to_string),
         tests: None,
     })
@@ -991,6 +989,7 @@ fn run_steps(
             system,
             programs,
             prepared: false,
+            pool_root: held.pool_root(),
         },
     )
 }
@@ -1044,8 +1043,9 @@ trait StepRunner {
 
     /// Installs the toolchain the checkout pins, runs its `prepare` programs
     /// and puts in place its built tools, where the steps run, before the
-    /// run books anything for its first step: the waits for the locks of that
-    /// work (rust_toolchain.rs, built_tools.rs) hold no cores, and the
+    /// run reserves anything for its first step: the waits for the locks of
+    /// that work (rust_toolchain.rs, built_tools.rs) hold no place and no core
+    /// token, and the
     /// `builds cargo` runs of the steps prepare nothing. A runner whose steps
     /// run on a host leaves this to the host's own `builds cargo` runs.
     fn prepare(&mut self) -> Result<()> {
@@ -1054,8 +1054,8 @@ trait StepRunner {
 
     /// Looks in the store for the outputs a stored step's inputs kept
     /// (step_store.rs `look`), where the step would run, before the step
-    /// books anything. A hit puts the outputs in place, and the run books
-    /// nothing. A miss waits for the lock of the step's key, since another
+    /// reserves anything. A hit puts the outputs in place, and the run
+    /// reserves nothing. A miss waits for the lock of the step's key, since another
     /// run of the key may keep its outputs meanwhile, and returns the lock,
     /// which the run keeps until the step ends. A runner that leaves the look
     /// to the step's own command (a checkout on a host) and a step that is no
@@ -1070,8 +1070,11 @@ trait StepRunner {
     /// Runs <step> (of <kind>) for at most <limit>, in the simulator devices
     /// <simulator> when given, watching for a line of `HOST_FAULTS` when
     /// given where to keep it, and giving each line of its output to the
-    /// reader. The step runs with the cores of its <reservation> in `BUILDS_CORES` and the
-    /// reservation's id, which marks its processes (`reservations::ID_VARIABLE`). With
+    /// reader. The step runs with its host's cores in `BUILDS_CORES`, the
+    /// id of its <reservation>, which marks its processes
+    /// (`reservations::ID_VARIABLE`), and the FIFO of <job> (when the
+    /// step's build joined the lane's queue, and what the step is), as
+    /// which it joins its host's token pool (token_pool.rs). With
     /// <overrun>, the run stops the step once the watch names an overrun,
     /// after it has kept a sample of the step's processes.
     #[allow(clippy::too_many_arguments)]
@@ -1081,7 +1084,7 @@ trait StepRunner {
         limit: Duration,
         kind: StepKind,
         simulator: Option<&str>,
-        reservation: &crate::reservations::Reservation,
+        step_job: (&crate::reservations::Reservation, (i64, &str)),
         fault: Option<&Found>,
         read: &lock::EachLine,
         overrun: &lock::OverrunWatch,
@@ -1102,10 +1105,7 @@ fn things_of(step: &Step, kind: StepKind) -> crate::reservations::Things {
     crate::reservations::Things {
         simulator: step.simulator.is_some(),
         gradle: uses_gradle(step, kind),
-        window: step.window.map(|access| crate::reservations::WindowUse {
-            access,
-            draws: Some(takes_pictures(step)),
-        }),
+        window: step.window,
     }
 }
 
@@ -1115,9 +1115,7 @@ pub(crate) fn ask_of(step: &Step) -> lock::StepAsk<'_> {
     let kind = kind_of(step);
     lock::StepAsk {
         step: &step.name,
-        work: &step.work,
         job: job_of(step, kind),
-        booking: &step.booking,
         things: things_of(step, kind),
     }
 }
@@ -1207,6 +1205,9 @@ struct LocalSteps<'a> {
     /// Whether `prepare` ran: the steps' variables then name the checkout
     /// (`cargo_run::PREPARED_VARIABLE`).
     prepared: bool,
+    /// The folder of this Mac's token pool, which the steps join
+    /// (`Places::token_pool`).
+    pool_root: &'a Path,
 }
 
 impl StepRunner for LocalSteps<'_> {
@@ -1248,7 +1249,7 @@ impl StepRunner for LocalSteps<'_> {
     fn prepare(&mut self) -> Result<()> {
         if let Some(checkout) = crate::checkout::Checkout::at_keeping_env(self.top)? {
             let places = Places::from_env()?;
-            crate::cargo_run::prepare_before_booking(
+            crate::cargo_run::prepare_before_reserving(
                 &places,
                 &self.system.ssh(&places.root),
                 &checkout,
@@ -1286,7 +1287,7 @@ impl StepRunner for LocalSteps<'_> {
         limit: Duration,
         kind: StepKind,
         simulator: Option<&str>,
-        reservation: &crate::reservations::Reservation,
+        (reservation, job): (&crate::reservations::Reservation, (i64, &str)),
         fault: Option<&Found>,
         read: &lock::EachLine,
         overrun: &lock::OverrunWatch,
@@ -1308,6 +1309,14 @@ impl StepRunner for LocalSteps<'_> {
             }
         };
         let keep = keep_for(kind, &kept, fault, read, overrun, sampler);
+        // The step's processes take their cores from this Mac's token pool
+        // until the step ends.
+        let tokens = crate::token_pool_job::Tokens::of_env(
+            self.pool_root,
+            &|name| std::env::var_os(name),
+            job.0,
+            job.1,
+        )?;
         let (mut command, _writing) = if takes_pictures(step) {
             (shots.local_command(step), Some(shots.writing()?))
         } else {
@@ -1326,6 +1335,7 @@ impl StepRunner for LocalSteps<'_> {
             self.checkout,
             &{
                 let mut variables = step_variables(reservation, simulator, uses_gradle(step, kind));
+                variables.extend(tokens.variables());
                 if self.prepared {
                     variables.push((
                         crate::cargo_run::PREPARED_VARIABLE,
@@ -1450,12 +1460,12 @@ impl StepRunner for RemoteSteps<'_, '_> {
         limit: Duration,
         kind: StepKind,
         simulator: Option<&str>,
-        reservation: &crate::reservations::Reservation,
+        (reservation, job): (&crate::reservations::Reservation, (i64, &str)),
         fault: Option<&Found>,
         read: &lock::EachLine,
         overrun: &lock::OverrunWatch,
     ) -> Result<Within> {
-        // A step that booked this Mac's record runs in the checkout's copy
+        // A step that reserved in this Mac's record runs in the checkout's copy
         // here (`device_host`).
         if reservation.host != self.remote.host.name {
             let (with, checkout) = (self.with, self.remote.checkout_lock());
@@ -1475,13 +1485,14 @@ impl StepRunner for RemoteSteps<'_, '_> {
                 system: &system,
                 programs: with.programs.dir(),
                 prepared: false,
+                pool_root: &with.places.token_pool,
             }
             .run(
                 step,
                 limit,
                 kind,
                 simulator,
-                reservation,
+                (reservation, job),
                 fault,
                 read,
                 overrun,
@@ -1497,7 +1508,7 @@ impl StepRunner for RemoteSteps<'_, '_> {
             limit,
             kind,
             simulator,
-            reservation,
+            (reservation, job),
             self.with,
             fault,
             read,
@@ -1533,7 +1544,7 @@ fn run_steps_with(
     // runs after it only read them from the picture folder.
     let mut capture_ran = false;
     // The runner prepared the checkout, which it does before the first step
-    // that books.
+    // that reserves.
     let mut prepared = false;
     for step in steps {
         if step.window.is_some() {
@@ -1561,11 +1572,11 @@ fn run_steps_with(
             None => step.limit(),
         };
         // A stored step whose inputs another run kept the outputs of puts
-        // them in place here and books nothing: it asks for no cores and
-        // waits for none.
-        // A step that misses waits for the lock of its key before it books,
-        // so it holds no cores while another run makes the same outputs, and
-        // keeps the lock until it ends.
+        // them in place here and reserves nothing: it joins no pool and waits
+        // for nothing.
+        // A step that misses waits for the lock of its key before it
+        // reserves, so it holds no place while another run makes the same
+        // outputs, and keeps the lock until it ends.
         let (mut _key_lock, mut locked) = (None, None);
         if kind == StepKind::Step && step.tests.is_none() {
             let timer = Timer::start();
@@ -1594,7 +1605,7 @@ fn run_steps_with(
         }
         let step = locked.as_ref().unwrap_or(step);
         // The checkout's toolchain, prepare programs and tools come before the
-        // first booking, so that the waits for their locks hold no cores.
+        // first reservation, so that the waits for their locks hold no place.
         if !prepared {
             runner.prepare()?;
             prepared = true;
@@ -1684,12 +1695,13 @@ fn run_steps_with(
                     as Arc<dyn Fn() -> Option<String> + Send + Sync>
             });
         let overrun = lock::OverrunWatch::new(check);
+        let (started_ms, what) = held.pool_job(&step.name);
         let outcome = runner.run(
             step,
             limit,
             kind,
             udid,
-            &reservation,
+            (&reservation, (started_ms, &what)),
             watch.then_some(&found),
             &each,
             &overrun,
@@ -1697,8 +1709,7 @@ fn run_steps_with(
         // The device stays booted for the next step, so the step's apps end
         // with it and are uninstalled, and the device keeps only the
         // simulator's own processes and apps. A failure to end them leaves
-        // memory in a device that books a fixed share, and their data in its
-        // folder, so a step that ran to its end fails with it, naming the
+        // their memory in the device, and their data in its folder, so a step that ran to its end fails with it, naming the
         // device.
         let mut end_failure = None;
         if let Some((device, udid)) = &simulator
@@ -1762,7 +1773,7 @@ fn run_steps_with(
             step.work.clone()
         };
         let mut record = timer.finish(&step.name, kind, &work, result);
-        record.granted = Some(crate::reservations::Given::of(&reservation)?.into());
+        record.granted = Some(crate::reservations::Given::of(&reservation).into());
         record.swift = swift.compiled();
         record.usage = step_usage(
             &step.name,
@@ -2044,7 +2055,8 @@ struct StepsWith<'a> {
 
 /// Runs <step> (of <kind>) in the checkout on a host under the build's
 /// programs there, in the simulator device <simulator> when given, watching for a line of `HOST_FAULTS` in <fault> and
-/// giving each line to <read>; <with> gives what it runs with. A shots run
+/// giving each line to <read>; <with> gives what it runs with. The step joins
+/// the host's token pool as <job> (token_pool_job.rs `joined_there`). A shots run
 /// compares with its before run, which the run copies to a temporary
 /// file on the host and deletes after, and keeps its findings here. Then
 /// copies <results> back, since a step that failed or ran out of time has
@@ -2058,7 +2070,7 @@ fn run_remote_step(
     limit: Duration,
     kind: StepKind,
     simulator: Option<&str>,
-    reservation: &crate::reservations::Reservation,
+    (reservation, job): (&crate::reservations::Reservation, (i64, &str)),
     with: &StepsWith,
     fault: Option<&Found>,
     read: &lock::EachLine,
@@ -2112,7 +2124,10 @@ fn run_remote_step(
         simulator,
         uses_gradle(step, kind),
     ));
-    let held = reservation.niced(with_variables(held, &variables));
+    let held = reservation.niced(with_variables(
+        crate::token_pool_job::joined_there(job.0, job.1, held),
+        &variables,
+    ));
     let kept = lock::Captured::default();
     let sampler = remote.sampler(with.programs, &reservation.id())?;
     let keep = keep_for(kind, &kept, fault, read, overrun, sampler);
@@ -3467,13 +3482,13 @@ fn build_lane(
             && steps.iter().any(|step| step.window.is_some()),
     };
     let owner = request.owner;
-    let here = |reason: &str, room, cleaning| {
+    let here = |reason: &str, cleaning| {
         crate::lane_size::place_on_this_mac(
             tool,
             &ssh,
             (repo, lane),
             (&rule, target_kib),
-            (reason, room, cleaning),
+            (reason, cleaning),
         )
     };
     let growth = lock::Growth {
@@ -3485,9 +3500,7 @@ fn build_lane(
     let Some(first) = steps.first() else {
         return Err(no_lane_steps(lane).into());
     };
-    let need = ask_of(first)
-        .need((places, &rule), repo, request.of.person)?
-        .need;
+    let need = ask_of(first).things;
     let mut held = if windows == crate::host_display::Windows::default() {
         lock::take_where_owning(places, &ssh, repo, lane, allowed, growth, (owner, need))?
     } else {
@@ -4525,9 +4538,9 @@ pub struct BuildOf<'a> {
     /// The host the run's steps run on, when the caller chose one
     /// (`--host`, `HOST`).
     pub host: Option<&'a str>,
-    /// The person's run (`--person`): its steps book their cores the
-    /// person's way (reservations.rs).
-    pub person: Option<crate::reservations::Person>,
+    /// Whether the run is the person's (`--person`): its steps stand first
+    /// in line and run while builds is paused (reservations.rs).
+    pub person: bool,
     /// Why the build runs, which each lane's run records.
     pub purpose: Purpose,
 }
@@ -4552,11 +4565,8 @@ fn lane_words(
         .chain(fresh.then_some(FRESH))
         .map(str::to_string)
         .collect();
-    if let Some(person) = of.person {
+    if of.person {
         words.push(PERSON.to_string());
-        if let Some(cores) = person.cores {
-            words.extend(["--cores".to_string(), cores.to_string()]);
-        }
     }
     words.extend(names.iter().cloned());
     words.extend(
@@ -4894,7 +4904,7 @@ pub fn app_build(tool: &Tool, args: &crate::args::Args, purpose: Purpose) -> Res
                 named,
                 project: project.as_deref(),
                 host: args.value("host")?,
-                person: crate::reservations::Person::of_args(args)?,
+                person: args.switch("person"),
                 purpose: Purpose::of_this_lane(),
             },
             names,
@@ -4942,7 +4952,7 @@ pub fn app_build(tool: &Tool, args: &crate::args::Args, purpose: Purpose) -> Res
             named: commit,
             project: project.as_deref(),
             host,
-            person: crate::reservations::Person::of_args(args)?,
+            person: args.switch("person"),
             purpose,
         },
         &plan.lanes,

@@ -1462,15 +1462,8 @@ pub fn cmd_list(tool: &Tool, ssh: &Ssh) -> Result<()> {
             cores: probe.as_ref().map_or(host.cores, |probe| probe.cores),
         })
         .collect();
-    let memory_of = |name: &str| {
-        let (host, _) = probed
-            .iter()
-            .find(|(host, _)| host.name == name)
-            .expect("each capacity is of a probed host");
-        crate::reservations::HostMemory::of(&tool.places, ssh, host)
-    };
-    for line in crate::reservations::lines(&tool.places, &capacities, &memory_of)? {
-        crate::output::answer_line(format!("cores: {line}"));
+    for line in crate::reservations::lines(&tool.places, &capacities)? {
+        crate::output::answer_line(format!("jobs: {line}"));
     }
     Ok(())
 }

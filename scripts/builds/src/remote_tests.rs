@@ -313,7 +313,7 @@ fn an_unreachable_named_host_fails_naming_it() {
         Some("gone"),
         Standing::waits(Priority::Normal),
         ("a job", None),
-        &crate::testing::booking(),
+        crate::reservations::Job::Run,
     ) else {
         panic!("expected a failure");
     };
@@ -326,7 +326,7 @@ fn an_unreachable_named_host_fails_naming_it() {
         Some("m1"),
         Standing::waits(Priority::Normal),
         ("a job", None),
-        &crate::testing::booking(),
+        crate::reservations::Job::Run,
     )
     .unwrap();
     assert_eq!(picked.host.name, "m1");
@@ -340,16 +340,16 @@ fn an_unreachable_named_host_fails_naming_it() {
         None,
         Standing::waits(Priority::Normal),
         ("a job", None),
-        &crate::testing::booking(),
+        crate::reservations::Job::Run,
     )
     .unwrap();
     assert!(picked.why.contains("gone is unreachable"), "{}", picked.why);
 }
 
-/// A job `builds remote run` picks a host for holds cores of that host in the
-/// ledger, as a `builds cargo` run does, until the pick drops.
+/// A job `builds remote run` picks a host for holds its place on that host
+/// in the ledger, as a `builds cargo` run does, until the pick drops.
 #[test]
-fn a_picked_host_has_the_jobs_cores_reserved_until_the_pick_drops() {
+fn a_picked_host_has_the_jobs_place_reserved_until_the_pick_drops() {
     let s = setup("remote-reserved");
     let places = s.scratch.places();
     let remote_hosts = host::hosts_file(&places);
@@ -362,7 +362,7 @@ fn a_picked_host_has_the_jobs_cores_reserved_until_the_pick_drops() {
         Some("m1"),
         Standing::waits(Priority::Normal),
         ("a job", None),
-        &crate::testing::booking(),
+        crate::reservations::Job::Run,
     )
     .unwrap();
     let held = crate::reservations::read(&places).unwrap().reserved;
@@ -371,7 +371,6 @@ fn a_picked_host_has_the_jobs_cores_reserved_until_the_pick_drops() {
         (held[0].host.as_str(), held[0].what.as_str()),
         ("m1", "a job")
     );
-    assert!(held[0].cores >= 1);
     drop(picked);
     assert!(
         crate::reservations::read(&places)
@@ -1202,7 +1201,8 @@ fn a_finished_job_leaves_no_job_status_lines_on_stderr() {
 
 /// The command of a picked job carries its reservation's variables on the
 /// host, by which the host counts the command's processes, and the Gradle
-/// daemons they start, as builds' own.
+/// daemons they start, as builds' own, and runs joined to the host's token
+/// pool.
 #[test]
 fn a_picked_jobs_command_carries_its_reservation_on_the_host() {
     let s = setup("remote-marked");
@@ -1217,7 +1217,7 @@ fn a_picked_jobs_command_carries_its_reservation_on_the_host() {
         Some("m1"),
         Standing::waits(Priority::Normal),
         ("a job", None),
-        &crate::testing::booking(),
+        crate::reservations::Job::Run,
     )
     .unwrap();
     let job = request(
@@ -1225,7 +1225,7 @@ fn a_picked_jobs_command_carries_its_reservation_on_the_host() {
         &[
             "sh",
             "-c",
-            "echo \"$BUILDS_RESERVATION $BUILDS_CORES\" > ../variables.txt",
+            "echo \"$BUILDS_RESERVATION $BUILDS_CORES $BUILDS_TOKENS\" > ../variables.txt",
         ],
     );
     assert_eq!(
@@ -1236,7 +1236,7 @@ fn a_picked_jobs_command_carries_its_reservation_on_the_host() {
     assert_eq!(
         carried,
         format!(
-            "{} {}\n",
+            "{} {} /pool/jobs/1.0\n",
             picked.reservation.id(),
             picked.reservation.grant.tools
         )
@@ -1262,7 +1262,7 @@ fn a_job_on_a_mac_holds_the_hosts_windows_while_its_pick_lasts() {
         Some("m1"),
         Standing::waits(Priority::Normal),
         ("demo's job", None),
-        &crate::testing::booking(),
+        crate::reservations::Job::Run,
     )
     .unwrap();
     let held = std::fs::read_to_string(&holder).unwrap();

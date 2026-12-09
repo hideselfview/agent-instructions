@@ -126,6 +126,10 @@ pub struct Places {
     /// The toolchain channel whose prepare lock the `builds` that started
     /// this process holds (rust_toolchain.rs `PREPARING_VARIABLE`).
     pub preparing: Option<String>,
+    /// The folder of the host's token pool (token_pool.rs): `.token-pool` in
+    /// the build root, whose name starts with a dot so that it is none of
+    /// the volume's repos.
+    pub token_pool: PathBuf,
 }
 
 impl Places {
@@ -173,6 +177,7 @@ impl Places {
             ),
         };
         Ok(Places {
+            token_pool: root.join(".token-pool"),
             root,
             home,
             cargo_home,
