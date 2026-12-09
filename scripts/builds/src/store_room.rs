@@ -117,6 +117,10 @@ impl Room<'_> {
         units: impl FnOnce() -> Result<Vec<Unit>>,
         put: impl FnOnce(Staging) -> Result<()>,
     ) -> Result<Added> {
+        // Held until the folders this add moved out are gone, as the staging
+        // folder's own lock goes with <put>: the cleanup deletes a staging
+        // folder only while no writer holds the store (capped_store.rs).
+        let _writing = crate::capped_store::writing(self.root)?;
         let kib = crate::usage::measure_many(&[staging.dir().to_path_buf()])?[0].kib;
         let (turn, fits) = self.make_room(kib, units)?;
         let done = if fits {
