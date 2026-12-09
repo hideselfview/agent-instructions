@@ -623,7 +623,7 @@ pub fn cmd_cargo(
             == Some("1")
     {
         let products = crate::cargo_run_product::Products::of(
-            &watch.made_in(&checkout.top),
+            &watch.made_in(&checkout.top)?,
             &checkout.top,
             &checkout.build_root(&places),
         )?;
@@ -1187,13 +1187,23 @@ fn run_here(
     });
     let stdout = child.stdout.take().expect("piped above");
     // A caller that named a JSON format reads cargo's messages on stdout,
-    // and <watch> reads what they say.
-    let mut messages = match format {
-        MessageFormat::Builds(_) => None,
-        MessageFormat::Callers => Some(crate::cargo_run_outcome::PassedMessages::new(
-            crate::output::child_stdout().lock(),
-            watch.clone(),
-        )),
+    // and <watch> reads what they say. builds' own format passes them on to
+    // no one, and <watch> keeps the products they name
+    // (cargo_run_product.rs).
+    let mut passed;
+    let mut watched;
+    let messages: &mut dyn crate::units::record::Messages = match format {
+        MessageFormat::Builds(_) => {
+            watched = crate::cargo_run_outcome::WatchedArtifacts(watch.clone());
+            &mut watched
+        }
+        MessageFormat::Callers => {
+            passed = crate::cargo_run_outcome::PassedMessages::new(
+                crate::output::child_stdout().lock(),
+                watch.clone(),
+            );
+            &mut passed
+        }
     };
     let recorded = record(
         BufReader::new(stdout),
@@ -1201,9 +1211,7 @@ fn run_here(
             crate::output::child_stdout().lock(),
             watch.clone(),
         ),
-        messages
-            .as_mut()
-            .map(|passed| passed as &mut dyn crate::units::record::Messages),
+        Some(messages),
         Some(&crate::units::runs::kind_key(subcommand)),
     );
     let status = child.wait().context(|| "waiting for cargo".to_string())?;

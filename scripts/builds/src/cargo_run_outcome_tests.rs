@@ -1,4 +1,5 @@
 use super::*;
+use std::path::Path;
 
 #[test]
 fn a_failed_test_comes_from_cargo_tests_and_nextests_lines() {
@@ -114,5 +115,47 @@ fn a_run_that_passes_messages_on_keeps_the_rendered_error() {
         Some(
             "error[E0308]: mismatched types\n --> src/lib.rs:1:1\n{\"reason\":\"build-finished\",\"success\":false}"
         )
+    );
+}
+
+/// Feeds each of <lines>, cargo's messages, to the run's messages for a
+/// caller that named no format, and returns its watch.
+fn watched(lines: &[&str]) -> Watch {
+    let watch = Watch::default();
+    let mut messages = WatchedArtifacts(watch.clone());
+    for line in lines {
+        let message = serde_json::from_str(line).unwrap();
+        crate::units::record::Messages::message(&mut messages, line.as_bytes(), &message);
+    }
+    watch
+}
+
+/// A run with builds' own format keeps the files cargo made for the
+/// checkout's packages, and not those of a dependency.
+#[test]
+fn a_run_keeps_the_files_cargo_made_for_the_checkouts_packages() {
+    let watch = watched(&[
+        r#"{"reason":"compiler-artifact","manifest_path":"/c/Cargo.toml","filenames":["/c/target/debug/libdemo.rlib"],"executable":null}"#,
+        r#"{"reason":"compiler-artifact","manifest_path":"/c/tool/Cargo.toml","filenames":["/c/target/debug/tool"],"executable":"/c/target/debug/tool"}"#,
+        r#"{"reason":"compiler-artifact","manifest_path":"/home/.cargo/registry/dep/Cargo.toml","filenames":["/c/target/debug/deps/libdep.rlib"],"executable":null}"#,
+    ]);
+    assert_eq!(
+        watch.made_in(Path::new("/c")).unwrap(),
+        vec![
+            PathBuf::from("/c/target/debug/libdemo.rlib"),
+            PathBuf::from("/c/target/debug/tool"),
+        ]
+    );
+}
+
+/// A compiler-artifact message without its files leaves builds unable to
+/// tell which products to bring back.
+#[test]
+fn an_artifact_message_without_its_files_is_an_error() {
+    let watch = watched(&[r#"{"reason":"compiler-artifact","manifest_path":"/c/Cargo.toml"}"#]);
+    let error = watch.made_in(Path::new("/c")).unwrap_err().text();
+    assert!(
+        error.contains("without its manifest_path and filenames"),
+        "{error}"
     );
 }

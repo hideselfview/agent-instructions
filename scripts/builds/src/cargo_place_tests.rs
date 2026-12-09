@@ -1108,27 +1108,39 @@ fn a_job_that_builds_a_macos_package_stays_off_linux_hosts() {
     assert_eq!(needs_mac(&host, &probe, None), None, "no such package");
 }
 
-/// A build's products come back from a host, so `build` and `rustc` may
-/// leave this Mac.
-#[test]
-fn a_build_and_a_rustc_run_may_leave_this_mac() {
-    let scratch = Scratch::new("place-products");
+/// Whether a run of <words> in a side worktree may leave this Mac, and then
+/// whether it makes products.
+fn leaves_with_products(name: &str, words: &[&str]) -> bool {
+    let scratch = Scratch::new(name);
     let (_, side) = checkouts(&scratch);
-    for words in [
-        &["build", "-p", "demo"][..],
-        &["rustc", "-p", "demo", "--lib"],
-    ] {
-        let left = may_leave(
-            &args(words),
-            CargoTool::Cargo,
-            Some(&side),
-            &side.top,
-            &no_env,
-        )
-        .unwrap()
-        .unwrap();
-        assert!(makes_products(left.words()), "{words:?}");
-    }
+    let left = may_leave(
+        &args(words),
+        CargoTool::Cargo,
+        Some(&side),
+        &side.top,
+        &no_env,
+    )
+    .unwrap()
+    .unwrap();
+    makes_products(left.words())
+}
+
+/// A build's products come back from a host, so `build` may leave this Mac.
+#[test]
+fn a_build_run_may_leave_this_mac() {
+    assert!(leaves_with_products(
+        "place-build",
+        &["build", "-p", "demo"]
+    ));
+}
+
+/// So may `rustc`, whose products come back the same way.
+#[test]
+fn a_rustc_run_may_leave_this_mac() {
+    assert!(leaves_with_products(
+        "place-rustc",
+        &["rustc", "-p", "demo", "--lib"]
+    ));
 }
 
 /// A product at a path the caller names cannot come back, so its run stays.

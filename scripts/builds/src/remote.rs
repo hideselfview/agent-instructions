@@ -1353,9 +1353,9 @@ impl Job<'_> {
     pub fn run_timing_locks(
         self,
         watch: &crate::cargo_run_outcome::Watch,
-        then: Option<AfterPass>,
+        then: AfterPass,
     ) -> Result<(i32, Duration)> {
-        let (code, waited) = self.run_with(Some(watch), then)?;
+        let (code, waited) = self.run_with(Some(watch), Some(then))?;
         Ok((
             code,
             waited.expect("run_command relays the command's stderr when it times locks"),

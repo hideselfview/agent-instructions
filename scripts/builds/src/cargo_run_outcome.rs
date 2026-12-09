@@ -53,6 +53,8 @@ struct Read {
     /// The files each of cargo's `compiler-artifact` messages named, with
     /// the manifest of the package it made them for.
     made: Vec<(PathBuf, Vec<PathBuf>)>,
+    /// The `compiler-artifact` messages that named no manifest or files.
+    unread_artifacts: Vec<String>,
     /// The products a host's `builds cargo` printed it had made.
     hosted_products: Option<std::result::Result<crate::cargo_run_product::Products, String>>,
 }
@@ -166,31 +168,43 @@ impl Watch {
                 )),
             },
             Some("build-finished") => self.line(line),
-            Some("compiler-artifact") => {
-                let files: Vec<PathBuf> = message["filenames"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .chain(message.get("executable"))
-                    .filter_map(|file| file.as_str())
-                    .map(PathBuf::from)
-                    .collect();
-                if let Some(manifest) = message["manifest_path"].as_str() {
-                    self.0
-                        .lock()
-                        .expect("no panic holding it")
-                        .made
-                        .push((PathBuf::from(manifest), files));
-                }
-            }
+            Some("compiler-artifact") => self.artifact(message, line),
             _ => {}
         }
     }
 
+    /// Keeps the files that <message>, a `compiler-artifact` message cargo
+    /// printed as <line>, names, with the manifest of their package; one
+    /// without its manifest or its files, which cargo always gives, is kept
+    /// as unread (`made_in`).
+    pub fn artifact(&self, message: &serde_json::Value, line: &[u8]) {
+        let manifest = message["manifest_path"].as_str();
+        let files: Option<Vec<PathBuf>> = message["filenames"].as_array().and_then(|files| {
+            files
+                .iter()
+                .chain(message.get("executable").filter(|value| !value.is_null()))
+                .map(|file| file.as_str().map(PathBuf::from))
+                .collect()
+        });
+        let mut read = self.0.lock().expect("no panic holding it");
+        match (manifest, files) {
+            (Some(manifest), Some(files)) => read.made.push((PathBuf::from(manifest), files)),
+            _ => read
+                .unread_artifacts
+                .push(String::from_utf8_lossy(line).trim_end().to_string()),
+        }
+    }
+
     /// The files cargo made for the packages whose manifests are in the
-    /// checkout <top>, from its `compiler-artifact` messages.
-    pub fn made_in(&self, top: &std::path::Path) -> Vec<PathBuf> {
+    /// checkout <top>, from its `compiler-artifact` messages. Fails when a
+    /// message did not name its manifest and files.
+    pub fn made_in(&self, top: &std::path::Path) -> Result<Vec<PathBuf>> {
         let read = self.0.lock().expect("no panic holding it");
+        if let Some(line) = read.unread_artifacts.first() {
+            crate::fail!(
+                "cargo printed a compiler-artifact message without its manifest_path and filenames, so builds cannot tell which products to bring back: {line}"
+            );
+        }
         let mut files: Vec<PathBuf> = Vec::new();
         for (manifest, made) in &read.made {
             if manifest.starts_with(top) {
@@ -201,7 +215,7 @@ impl Watch {
                 }
             }
         }
-        files
+        Ok(files)
     }
 
     /// What a host's `builds cargo` printed of the products it made; None
@@ -302,6 +316,19 @@ impl<W: Write> Tee<W> {
     pub fn of_stderr(mut self, verbosity: crate::cargo_run_unit::Verbosity) -> Tee<W> {
         self.verbosity = verbosity;
         self
+    }
+}
+
+/// Takes cargo's messages for a run whose caller named no format: they pass
+/// on to no one, and <watch> keeps the files each `compiler-artifact`
+/// message names (`Watch::artifact`).
+pub struct WatchedArtifacts(pub Watch);
+
+impl crate::units::record::Messages for WatchedArtifacts {
+    fn message(&mut self, line: &[u8], message: &serde_json::Value) {
+        if message["reason"].as_str() == Some("compiler-artifact") {
+            self.0.artifact(message, line);
+        }
     }
 }
 

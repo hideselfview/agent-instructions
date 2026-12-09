@@ -610,8 +610,8 @@ fn mark(
     Ok(())
 }
 
-/// What reads cargo's JSON messages beside the recorder, for a caller that
-/// asked cargo for them.
+/// What reads cargo's JSON messages beside the recorder: the caller's, when
+/// it asked cargo for them, else builds' own reader of a run's products.
 pub trait Messages {
     /// Takes the message <message>, which cargo printed as <line>.
     fn message(&mut self, line: &[u8], message: &Value);

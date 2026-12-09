@@ -1188,12 +1188,10 @@ fn needs_platform(host: &Host, probe: &host::Probe, products: bool) -> Option<St
     let here = crate::host_platform::Platform::here();
     (products && probe.platform != here).then(|| {
         format!(
-            "{} runs {} on {}, and this job makes products that this Mac, {} on {}, runs or links",
+            "{} runs {}, and this job makes products that this Mac, which runs {}, runs or links",
             host.name,
-            probe.platform.os.word(),
-            probe.platform.arch,
-            here.os.word(),
-            here.arch
+            probe.platform.text(),
+            here.text()
         )
     })
 }
@@ -1279,7 +1277,7 @@ pub fn finish(
             ),
         }
     };
-    let (code, lock_wait) = job.run_timing_locks(watch, Some(&bring))?;
+    let (code, lock_wait) = job.run_timing_locks(watch, &bring)?;
     answered(&host, code)?;
     Ok(crate::cargo_run::Exited {
         code,
