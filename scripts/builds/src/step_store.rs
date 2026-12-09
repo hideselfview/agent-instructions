@@ -1,0 +1,712 @@
+//! Steps whose outputs builds keeps by their inputs, so that a step whose
+//! inputs another checkout on the same host already built puts that build's
+//! outputs in place instead of running.
+//!
+//! A repo declares a stored step in `.app-build` with `stored <step> inputs
+//! <pathspec>...`, `stored <step> outputs <path>...`, and optionally `stored
+//! <step> env <variable>...` and `stored <step> deps <file>...`
+//! (app_config.rs). builds then runs the step's command through `builds
+//! __stored-step` (`Stored::wrap`), on the host that runs the step, in the
+//! checkout's top folder:
+//!
+//! - The key is a hash of the step's name and command, the blobs of every file
+//!   the input pathspecs match at HEAD (`git ls-tree -r`), the declared
+//!   variables' values and the bytes of the step's program.
+//! - When an input differs from HEAD, the key would not describe the files
+//!   the step reads, so the step runs and builds keeps nothing.
+//! - When the store holds the key, builds puts each output in place from it,
+//!   replacing only the files whose bytes differ and deleting the files an
+//!   output folder holds that the kept one lacks, and runs nothing.
+//! - Otherwise the step runs. When it succeeds, builds reads each dependency
+//!   file it declares (make's format, as cargo writes them): a file the step
+//!   read in the checkout that git tracks or would track and that no input
+//!   pathspec covers fails the step, since its key leaves that file out.
+//!   Then builds keeps the outputs under the key.
+//!
+//! An output with a `*` in a path segment names every path that matches it;
+//! putting such an output in place deletes the matches that the kept outputs
+//! lack. builds copies each file into and out of the store as a clone where
+//! the file system makes one (APFS), so a kept output shares its blocks with
+//! the checkouts that use it.
+//!
+//! The store is `caches/steps/<step>/<key>` on the build volume, a capped
+//! store (capped_store.rs) that `prune` holds under `CAP_KIB`, deleting the
+//! least recently used keys first.
+
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::capped_store::{self, Group, Kept, Use};
+use crate::fail;
+use crate::fail::{Context, Result};
+use crate::output::note;
+use crate::places::Places;
+use crate::prune::Run;
+use crate::tool::Tool;
+
+/// The hidden command that runs a stored step (main.rs).
+pub const COMMAND: &str = "__stored-step";
+
+/// The size the store holds on each host, in KiB: an Android bridge's
+/// outputs take about 1 GB, so it keeps about 16 of them.
+pub const CAP_KIB: u64 = 16 * 1024 * 1024;
+
+/// The folder of a key that holds its outputs, under their checkout paths.
+const FILES: &str = "files";
+
+/// The file of a key whose time says when a step last used it.
+const USED: &str = "used";
+
+/// What a `stored` line declares of a step.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Stored {
+    /// Git pathspecs of every file the step reads in the checkout.
+    pub inputs: Vec<String>,
+    /// The files and folders the step writes, relative to the checkout.
+    pub outputs: Vec<String>,
+    /// The environment variables whose values the step reads.
+    pub env: Vec<String>,
+    /// Dependency files the step writes, relative to the checkout, that name
+    /// every file it read.
+    pub deps: Vec<String>,
+}
+
+impl Stored {
+    /// The command that runs <command> of step <step> through the store.
+    pub fn wrap(&self, step: &str, command: &[String]) -> Vec<String> {
+        let mut words = vec![
+            "builds".to_string(),
+            COMMAND.to_string(),
+            step.to_string(),
+            serde_json::to_string(self).expect("a Stored serializes"),
+            "--".to_string(),
+        ];
+        words.extend(command.iter().cloned());
+        words
+    }
+
+    /// The declaration of a `stored` line's <kind> with <words>, added to
+    /// this one.
+    pub fn add(&mut self, kind: &str, words: Vec<String>) -> std::result::Result<(), String> {
+        if words.is_empty() {
+            return Err(format!("names no {kind}"));
+        }
+        let list = match kind {
+            "inputs" => &mut self.inputs,
+            "outputs" => &mut self.outputs,
+            "env" => &mut self.env,
+            "deps" => &mut self.deps,
+            _ => return Err(format!("says {kind:?}, not inputs, outputs, env or deps")),
+        };
+        list.extend(words);
+        Ok(())
+    }
+
+    /// Why the declaration is incomplete, if it is.
+    pub fn lacks(&self) -> Option<&'static str> {
+        if self.inputs.is_empty() {
+            Some("inputs")
+        } else if self.outputs.is_empty() {
+            Some("outputs")
+        } else {
+            None
+        }
+    }
+}
+
+/// The store's folder on the build volume.
+pub fn root(places: &Places) -> PathBuf {
+    places.caches().join("steps")
+}
+
+/// Runs `builds __stored-step <step> <declaration> -- <command>...` in the
+/// current folder, the checkout's top, and returns the exit code to end with.
+pub fn run_command(args: &[std::ffi::OsString]) -> Result<i32> {
+    let mut words = Vec::new();
+    for arg in args {
+        let Some(word) = arg.to_str() else {
+            fail!(
+                "{COMMAND}: an argument is not UTF-8: {}",
+                arg.to_string_lossy()
+            );
+        };
+        words.push(word.to_string());
+    }
+    let [step, declaration, dashes, command @ ..] = words.as_slice() else {
+        fail!("{COMMAND} needs a step, its declaration, -- and its command");
+    };
+    if dashes != "--" || command.is_empty() {
+        fail!("{COMMAND} needs -- and the step's command after its declaration");
+    }
+    let stored: Stored = serde_json::from_str(declaration)
+        .context(|| format!("{COMMAND}: reading the declaration of step {step}"))?;
+    let top =
+        std::env::current_dir().context(|| format!("{COMMAND}: reading the current folder"))?;
+    let places = Places::from_env()?;
+    run(&root(&places), &top, step, &stored, command)
+}
+
+/// Runs <command> of step <step> in <top> through the store at <root>.
+pub fn run(
+    root: &Path,
+    top: &Path,
+    step: &str,
+    stored: &Stored,
+    command: &[String],
+) -> Result<i32> {
+    let key = match key(top, step, stored, command)? {
+        Key::Of(key) => key,
+        Key::Changed(changed) => {
+            note(format!(
+                "step {step} runs and builds keeps nothing of it: inputs differ from HEAD ({changed})"
+            ));
+            return execute(top, command);
+        }
+    };
+    let short = &key[..12];
+    let entry = root.join(step).join(&key);
+    {
+        let _reading = capped_store::writing(root)?;
+        if entry.join(USED).is_file() {
+            let changed = put_in_place(&entry.join(FILES), top, &stored.outputs)?;
+            capped_store::mark_used(&entry.join(USED))?;
+            note(format!(
+                "step {step} put in place the outputs builds kept for its inputs ({short}), {changed} files changed, and ran nothing"
+            ));
+            return Ok(0);
+        }
+    }
+    let code = execute(top, command)?;
+    if code != 0 {
+        return Ok(code);
+    }
+    check_deps(top, step, stored)?;
+    let staging = capped_store::stage(root, entry.clone(), &format!("{step}-{short}"))?;
+    let files = staging.dir().join(FILES);
+    for output in &stored.outputs {
+        let found = matches(top, output)?;
+        if found.is_empty() {
+            fail!("step {step} declares the output {output}, which it did not write");
+        }
+        for path in found {
+            clone_tree(&top.join(&path), &files.join(&path))?;
+        }
+    }
+    std::fs::write(staging.dir().join(USED), b"")
+        .context(|| format!("writing {}", staging.dir().join(USED).display()))?;
+    let parent = entry
+        .parent()
+        .expect("a key's folder is in its step's folder");
+    std::fs::create_dir_all(parent).context(|| format!("creating {}", parent.display()))?;
+    // Another checkout that ran the same key at the same time may have kept
+    // it first; its outputs are the same, so this one keeps nothing.
+    match std::fs::rename(staging.dir(), &entry) {
+        Ok(()) => note(format!(
+            "builds kept the outputs of step {step} for its inputs ({short})"
+        )),
+        Err(_) if entry.join(USED).is_file() => staging.discard()?,
+        Err(error) => fail!(
+            "moving {} to {}: {error}",
+            staging.dir().display(),
+            entry.display()
+        ),
+    }
+    Ok(0)
+}
+
+/// A step's key, or why it has none.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Key {
+    Of(String),
+    /// The inputs differ from HEAD: the first lines of `git status`.
+    Changed(String),
+}
+
+/// The key of step <step> with <command> in the checkout at <top>.
+pub fn key(top: &Path, step: &str, stored: &Stored, command: &[String]) -> Result<Key> {
+    let status = git(
+        top,
+        &[
+            &["status", "--porcelain", "--untracked-files=all", "--"][..],
+            &as_strs(&stored.inputs),
+        ]
+        .concat(),
+    )?;
+    if !status.trim().is_empty() {
+        let lines: Vec<&str> = status.lines().take(3).collect();
+        return Ok(Key::Changed(lines.join("; ")));
+    }
+    let tree = git(
+        top,
+        &[
+            &["ls-tree", "-r", "--full-tree", "HEAD", "--"][..],
+            &as_strs(&stored.inputs),
+        ]
+        .concat(),
+    )?;
+    if tree.trim().is_empty() {
+        fail!(
+            "the inputs of step {step} ({}) match no file at HEAD",
+            stored.inputs.join(" ")
+        );
+    }
+    let mut hash = Sha256::new();
+    let mut part = |label: &str, bytes: &[u8]| {
+        hash.update(label.as_bytes());
+        hash.update((bytes.len() as u64).to_le_bytes());
+        hash.update(bytes);
+    };
+    part("step", step.as_bytes());
+    for word in command {
+        part("word", word.as_bytes());
+    }
+    part("inputs", tree.as_bytes());
+    for name in &stored.env {
+        let value = std::env::var(name).unwrap_or_default();
+        part("env", format!("{name}={value}").as_bytes());
+    }
+    let program = top.join(&command[0]);
+    if program.is_file() {
+        let bytes = std::fs::read(&program).context(|| format!("reading {}", program.display()))?;
+        part("program", &bytes);
+    }
+    Ok(Key::Of(
+        hash.finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+    ))
+}
+
+fn as_strs(words: &[String]) -> Vec<&str> {
+    words.iter().map(String::as_str).collect()
+}
+
+/// What git prints for <args> in <top>, failing when it fails.
+fn git(top: &Path, args: &[&str]) -> Result<String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(top)
+        .args(args)
+        .output()
+        .context(|| format!("running git {}", args.join(" ")))?;
+    if !output.status.success() {
+        fail!(
+            "git {} in {} failed: {}",
+            args.join(" "),
+            top.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// Runs <command> in <top> with this process's output, returning its exit
+/// code.
+fn execute(top: &Path, command: &[String]) -> Result<i32> {
+    let status = Command::new(&command[0])
+        .args(&command[1..])
+        .current_dir(top)
+        .status()
+        .context(|| format!("running {}", command.join(" ")))?;
+    Ok(status.code().unwrap_or(1))
+}
+
+/// Fails when a dependency file of the step names a file in <top> that git
+/// tracks or would track and that no input covers.
+fn check_deps(top: &Path, step: &str, stored: &Stored) -> Result<()> {
+    let mut read = std::collections::BTreeSet::new();
+    for dep in &stored.deps {
+        let file = top.join(dep);
+        let text = std::fs::read_to_string(&file).context(|| {
+            format!(
+                "reading the dependency file {} of step {step}",
+                file.display()
+            )
+        })?;
+        for path in dep_paths(&text) {
+            let path = PathBuf::from(path);
+            let relative = if path.is_absolute() {
+                match path.strip_prefix(top) {
+                    Ok(relative) => relative.to_path_buf(),
+                    Err(_) => continue,
+                }
+            } else {
+                path
+            };
+            read.insert(relative.to_string_lossy().into_owned());
+        }
+    }
+    let uncovered: Vec<String> = read
+        .into_iter()
+        .filter(|path| !stored.inputs.iter().any(|input| covers(input, path)))
+        .collect();
+    if uncovered.is_empty() {
+        return Ok(());
+    }
+    let ignored = ignored(top, &uncovered)?;
+    let missing: Vec<&String> = uncovered
+        .iter()
+        .filter(|path| !ignored.contains(*path))
+        .collect();
+    if let Some(first) = missing.first() {
+        fail!(
+            "step {step} read {} files of the checkout that its `stored {step} inputs` line leaves out, such as {first}, so its key would not change when they do: add them to the line",
+            missing.len()
+        );
+    }
+    Ok(())
+}
+
+/// The paths of <paths> that git ignores in <top>: build products, which the
+/// step derives from its inputs.
+fn ignored(top: &Path, paths: &[String]) -> Result<std::collections::BTreeSet<String>> {
+    use std::io::Write;
+    let mut child = Command::new("git")
+        .arg("-C")
+        .arg(top)
+        .args(["check-ignore", "--no-index", "--stdin"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .context(|| "running git check-ignore".to_string())?;
+    {
+        let mut stdin = child.stdin.take().expect("stdin is piped");
+        for path in paths {
+            writeln!(stdin, "{path}").context(|| "writing to git check-ignore".to_string())?;
+        }
+    }
+    let output = child
+        .wait_with_output()
+        .context(|| "running git check-ignore".to_string())?;
+    // check-ignore exits 1 when it ignores none of the paths.
+    if !matches!(output.status.code(), Some(0 | 1)) {
+        fail!("git check-ignore in {} failed", top.display());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::to_string)
+        .collect())
+}
+
+/// The prerequisites a make-format dependency file names.
+pub fn dep_paths(text: &str) -> Vec<String> {
+    let joined = text.replace("\\\n", " ");
+    let mut paths = Vec::new();
+    for line in joined.lines() {
+        let Some((_, after)) = split_rule(line) else {
+            continue;
+        };
+        let mut word = String::new();
+        let mut chars = after.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                '\\' if chars.peek() == Some(&' ') => {
+                    word.push(' ');
+                    chars.next();
+                }
+                ' ' | '\t' => {
+                    if !word.is_empty() {
+                        paths.push(std::mem::take(&mut word));
+                    }
+                }
+                _ => word.push(c),
+            }
+        }
+        if !word.is_empty() {
+            paths.push(word);
+        }
+    }
+    paths
+}
+
+/// <line> split at the colon that ends its targets, which is followed by a
+/// space or the line's end.
+fn split_rule(line: &str) -> Option<(&str, &str)> {
+    let bytes = line.as_bytes();
+    (0..bytes.len()).find_map(|at| {
+        (bytes[at] == b':'
+            && bytes
+                .get(at + 1)
+                .is_none_or(|next| *next == b' ' || *next == b'\t'))
+        .then(|| (&line[..at], &line[at + 1..]))
+    })
+}
+
+/// Whether the pathspec <input> covers <path>: it names the path or a folder
+/// above it, with `*` matching any text, `/` included, as git's pathspecs do.
+pub fn covers(input: &str, path: &str) -> bool {
+    let input = input.trim_end_matches('/');
+    if input == "." || input.is_empty() {
+        return true;
+    }
+    let mut prefix = String::new();
+    for (index, part) in path.split('/').enumerate() {
+        if index > 0 {
+            prefix.push('/');
+        }
+        prefix.push_str(part);
+        if wild(input, &prefix) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether <text> matches <pattern>, where `*` matches any text.
+pub fn wild(pattern: &str, text: &str) -> bool {
+    let parts: Vec<&str> = pattern.split('*').collect();
+    if parts.len() == 1 {
+        return pattern == text;
+    }
+    let (first, last) = (parts[0], parts[parts.len() - 1]);
+    if !text.starts_with(first) || text.len() < first.len() + last.len() || !text.ends_with(last) {
+        return false;
+    }
+    let mut at = first.len();
+    let end = text.len() - last.len();
+    for part in &parts[1..parts.len() - 1] {
+        match text[at..end].find(part) {
+            Some(found) => at += found + part.len(),
+            None => return false,
+        }
+    }
+    true
+}
+
+/// The paths under <top>, relative to it, that the output <output> names:
+/// itself when it has no `*` and exists, else every path whose segments match
+/// its segments.
+pub fn matches(top: &Path, output: &str) -> Result<Vec<String>> {
+    let mut found = vec![String::new()];
+    for segment in output.split('/').filter(|segment| !segment.is_empty()) {
+        let mut next = Vec::new();
+        for base in &found {
+            let folder = top.join(base);
+            if segment.contains('*') {
+                for (name, _) in capped_store::entries_in(&folder)? {
+                    if wild(segment, &name) {
+                        next.push(join(base, &name));
+                    }
+                }
+            } else if folder.join(segment).symlink_metadata().is_ok() {
+                next.push(join(base, segment));
+            }
+        }
+        found = next;
+    }
+    Ok(found)
+}
+
+fn join(base: &str, name: &str) -> String {
+    if base.is_empty() {
+        name.to_string()
+    } else {
+        format!("{base}/{name}")
+    }
+}
+
+/// Puts each of <outputs> kept in <kept> in place in <top>, and returns how
+/// many files it wrote or deleted.
+pub fn put_in_place(kept: &Path, top: &Path, outputs: &[String]) -> Result<usize> {
+    let mut changed = 0;
+    for output in outputs {
+        let stored = matches(kept, output)?;
+        if output.contains('*') {
+            for present in matches(top, output)? {
+                if !stored.contains(&present) {
+                    remove_any(&top.join(&present))?;
+                    changed += 1;
+                }
+            }
+        } else if stored.is_empty() {
+            fail!("the kept outputs in {} lack {output}", kept.display());
+        }
+        for path in stored {
+            changed += mirror(&kept.join(&path), &top.join(&path))?;
+        }
+    }
+    Ok(changed)
+}
+
+/// Makes <to> hold what <from> holds, writing only files whose bytes differ,
+/// and returns how many files it wrote or deleted.
+fn mirror(from: &Path, to: &Path) -> Result<usize> {
+    let kind = from
+        .symlink_metadata()
+        .context(|| format!("reading {}", from.display()))?
+        .file_type();
+    let present = to.symlink_metadata().ok().map(|meta| meta.file_type());
+    if kind.is_dir() {
+        if present.is_some_and(|present| !present.is_dir()) {
+            remove_any(to)?;
+        }
+        std::fs::create_dir_all(to).context(|| format!("creating {}", to.display()))?;
+        let mut changed = 0;
+        let kept: Vec<(String, PathBuf)> = capped_store::entries_in(from)?;
+        for (name, path) in capped_store::entries_in(to)? {
+            if !kept.iter().any(|(kept, _)| *kept == name) {
+                remove_any(&path)?;
+                changed += 1;
+            }
+        }
+        for (name, path) in kept {
+            changed += mirror(&path, &to.join(name))?;
+        }
+        return Ok(changed);
+    }
+    if kind.is_symlink() {
+        let target = std::fs::read_link(from).context(|| format!("reading {}", from.display()))?;
+        if std::fs::read_link(to).ok().as_deref() == Some(target.as_path()) {
+            return Ok(0);
+        }
+        remove_any(to)?;
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent).context(|| format!("creating {}", parent.display()))?;
+        }
+        std::os::unix::fs::symlink(&target, to).context(|| format!("linking {}", to.display()))?;
+        return Ok(1);
+    }
+    if present.is_some_and(|present| present.is_file()) && same_bytes(from, to)? {
+        return Ok(0);
+    }
+    if present.is_some() {
+        remove_any(to)?;
+    } else if let Some(parent) = to.parent() {
+        std::fs::create_dir_all(parent).context(|| format!("creating {}", parent.display()))?;
+    }
+    clone_file(from, to)?;
+    Ok(1)
+}
+
+/// Deletes the file, link or folder at <path>.
+fn remove_any(path: &Path) -> Result<()> {
+    let Ok(meta) = path.symlink_metadata() else {
+        return Ok(());
+    };
+    if meta.is_dir() {
+        std::fs::remove_dir_all(path)
+    } else {
+        std::fs::remove_file(path)
+    }
+    .context(|| format!("deleting {}", path.display()))
+}
+
+/// Whether the files <one> and <other> hold the same bytes.
+fn same_bytes(one: &Path, other: &Path) -> Result<bool> {
+    let (a, b) = (
+        std::fs::metadata(one).context(|| format!("reading {}", one.display()))?,
+        std::fs::metadata(other).context(|| format!("reading {}", other.display()))?,
+    );
+    if a.len() != b.len() {
+        return Ok(false);
+    }
+    let mut a = std::io::BufReader::new(
+        std::fs::File::open(one).context(|| format!("opening {}", one.display()))?,
+    );
+    let mut b = std::io::BufReader::new(
+        std::fs::File::open(other).context(|| format!("opening {}", other.display()))?,
+    );
+    let (mut x, mut y) = (vec![0u8; 1 << 16], vec![0u8; 1 << 16]);
+    loop {
+        let read = a
+            .read(&mut x)
+            .context(|| format!("reading {}", one.display()))?;
+        if read == 0 {
+            return Ok(true);
+        }
+        b.read_exact(&mut y[..read])
+            .context(|| format!("reading {}", other.display()))?;
+        if x[..read] != y[..read] {
+            return Ok(false);
+        }
+    }
+}
+
+/// Copies the file, link or folder <from> to <to>, which must not exist,
+/// cloning files where the file system can.
+fn clone_tree(from: &Path, to: &Path) -> Result<()> {
+    mirror(from, to).map(|_| ())
+}
+
+/// Copies the file <from> to <to>, which does not exist, as a clone where the
+/// file system makes one.
+fn clone_file(from: &Path, to: &Path) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let (src, dst) = (
+            std::ffi::CString::new(from.as_os_str().as_bytes()).expect("a path has no NUL"),
+            std::ffi::CString::new(to.as_os_str().as_bytes()).expect("a path has no NUL"),
+        );
+        // SAFETY: both are NUL-terminated paths that live through the call.
+        if unsafe { libc::clonefile(src.as_ptr(), dst.as_ptr(), 0) } == 0 {
+            return Ok(());
+        }
+    }
+    std::fs::copy(from, to)
+        .map(|_| ())
+        .context(|| format!("copying {} to {}", from.display(), to.display()))
+}
+
+/// Deletes the least recently used keys while the store is over <cap_kib>
+/// (prune.rs).
+pub fn prune(tool: &Tool, run: Run) -> Result<()> {
+    prune_to(tool, run, CAP_KIB)
+}
+
+/// `prune` with the cap <cap_kib>.
+pub fn prune_to(tool: &Tool, run: Run, cap_kib: u64) -> Result<()> {
+    let root = root(&tool.places);
+    if !root.is_dir() {
+        return Ok(());
+    }
+    capped_store::prune(tool, run, &root, cap_kib, || {
+        capped_store::tops_in(&root)?
+            .into_iter()
+            .map(|(_, step)| group(&step))
+            .collect::<Result<Vec<_>>>()
+            .map(Some)
+    })
+}
+
+/// What a step's folder holds, as the cap sees it.
+fn group(step: &Path) -> Result<Group> {
+    let mut kept = Vec::new();
+    for (name, path) in capped_store::entries_in(step)? {
+        if !path.is_dir() || path.is_symlink() {
+            kept.push(Kept::Loose { file: path });
+            continue;
+        }
+        let used = path.join(USED);
+        let last_use = match std::fs::metadata(&used).and_then(|meta| meta.modified()) {
+            Ok(time) => Use::At(
+                time.duration_since(std::time::UNIX_EPOCH)
+                    .map(|since| since.as_secs() as i64)
+                    .unwrap_or(0),
+            ),
+            Err(_) if name.starts_with('.') => {
+                kept.push(Kept::Staging { folder: path });
+                continue;
+            }
+            Err(_) => Use::NewestInside,
+        };
+        kept.push(Kept::Folder {
+            folder: capped_store::Folder::unpinned(path),
+            last_use,
+            what: "a stored step's outputs",
+        });
+    }
+    Ok(Group {
+        folder: step.to_path_buf(),
+        kept,
+    })
+}
+
+#[cfg(test)]
+#[path = "step_store_tests.rs"]
+mod tests;

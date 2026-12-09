@@ -1,0 +1,159 @@
+use super::*;
+use crate::testing::{Scratch, git, repo};
+
+/// A checkout at <top> whose step `bridge` reads `src/` and writes `out/lib`
+/// and `gen/*.kt`, by running `make.sh`, which counts its runs in `runs`
+/// (ignored).
+fn checkout(top: &Path) -> (Stored, Vec<String>) {
+    repo(top, "out\ngen\nruns\n");
+    std::fs::create_dir_all(top.join("src")).unwrap();
+    std::fs::write(top.join("src/a.rs"), "one").unwrap();
+    std::fs::write(
+        top.join("make.sh"),
+        "#!/bin/sh\nset -e\necho run >> runs\nmkdir -p out gen\ncat src/a.rs > out/lib\necho k > gen/A.kt\necho k > gen/B.kt\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(
+        top.join("make.sh"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .unwrap();
+    git(top, &["add", "src", "make.sh"]);
+    git(top, &["commit", "-q", "-m", "Sources"]);
+    let stored = Stored {
+        inputs: vec!["src".into(), "make.sh".into()],
+        outputs: vec!["out/lib".into(), "gen/*.kt".into()],
+        env: vec![],
+        deps: vec![],
+    };
+    (stored, vec!["./make.sh".into()])
+}
+
+fn runs(top: &Path) -> usize {
+    std::fs::read_to_string(top.join("runs"))
+        .map(|text| text.lines().count())
+        .unwrap_or(0)
+}
+
+#[test]
+fn a_second_checkout_with_the_same_inputs_puts_the_kept_outputs_in_place_and_runs_nothing() {
+    let scratch = Scratch::new("step-store-reuse");
+    let root = scratch.dir.join("store");
+    let (one, two) = (scratch.dir.join("one"), scratch.dir.join("two"));
+    let (stored, command) = checkout(&one);
+    checkout(&two);
+    assert_eq!(run(&root, &one, "bridge", &stored, &command).unwrap(), 0);
+    assert_eq!(runs(&one), 1);
+    std::fs::create_dir_all(two.join("gen")).unwrap();
+    std::fs::write(two.join("gen/Stale.kt"), "old").unwrap();
+    assert_eq!(run(&root, &two, "bridge", &stored, &command).unwrap(), 0);
+    assert_eq!(runs(&two), 0, "the second checkout ran nothing");
+    assert_eq!(std::fs::read_to_string(two.join("out/lib")).unwrap(), "one");
+    assert!(two.join("gen/A.kt").is_file() && two.join("gen/B.kt").is_file());
+    assert!(
+        !two.join("gen/Stale.kt").exists(),
+        "a match the kept outputs lack is deleted"
+    );
+}
+
+#[test]
+fn a_change_to_an_input_makes_a_new_key_and_the_step_runs() {
+    let scratch = Scratch::new("step-store-new-key");
+    let root = scratch.dir.join("store");
+    let top = scratch.dir.join("one");
+    let (stored, command) = checkout(&top);
+    let first = key(&top, "bridge", &stored, &command).unwrap();
+    run(&root, &top, "bridge", &stored, &command).unwrap();
+    std::fs::write(top.join("src/a.rs"), "two").unwrap();
+    git(&top, &["commit", "-q", "-am", "Change"]);
+    let second = key(&top, "bridge", &stored, &command).unwrap();
+    assert_ne!(first, second);
+    run(&root, &top, "bridge", &stored, &command).unwrap();
+    assert_eq!(runs(&top), 2);
+    assert_eq!(std::fs::read_to_string(top.join("out/lib")).unwrap(), "two");
+}
+
+#[test]
+fn an_input_that_differs_from_head_runs_the_step_and_keeps_nothing() {
+    let scratch = Scratch::new("step-store-dirty");
+    let root = scratch.dir.join("store");
+    let top = scratch.dir.join("one");
+    let (stored, command) = checkout(&top);
+    std::fs::write(top.join("src/a.rs"), "edited").unwrap();
+    assert!(matches!(
+        key(&top, "bridge", &stored, &command).unwrap(),
+        Key::Changed(_)
+    ));
+    run(&root, &top, "bridge", &stored, &command).unwrap();
+    assert_eq!(runs(&top), 1);
+    assert!(!root.join("bridge").exists(), "nothing is kept");
+}
+
+#[test]
+fn a_failed_step_keeps_nothing_and_ends_with_its_code() {
+    let scratch = Scratch::new("step-store-failed");
+    let root = scratch.dir.join("store");
+    let top = scratch.dir.join("one");
+    let (stored, _) = checkout(&top);
+    let command = vec!["sh".to_string(), "-c".to_string(), "exit 3".to_string()];
+    assert_eq!(run(&root, &top, "bridge", &stored, &command).unwrap(), 3);
+    assert!(!root.join("bridge").exists());
+}
+
+#[test]
+fn a_dependency_file_that_names_a_tracked_file_outside_the_inputs_fails_the_step() {
+    let scratch = Scratch::new("step-store-deps");
+    let root = scratch.dir.join("store");
+    let top = scratch.dir.join("one");
+    let (mut stored, command) = checkout(&top);
+    std::fs::write(top.join("extra.toml"), "x").unwrap();
+    git(&top, &["add", "extra.toml"]);
+    git(&top, &["commit", "-q", "-m", "Extra"]);
+    std::fs::create_dir_all(top.join("out")).unwrap();
+    std::fs::write(
+        top.join("out/lib.d"),
+        format!(
+            "{top}/out/lib: {top}/src/a.rs {top}/extra.toml \\\n {top}/out/generated.rs /elsewhere/x.rs\n",
+            top = top.display()
+        ),
+    )
+    .unwrap();
+    stored.deps = vec!["out/lib.d".into()];
+    let error = run(&root, &top, "bridge", &stored, &command)
+        .unwrap_err()
+        .text();
+    assert!(error.contains("extra.toml"), "{error}");
+    stored.inputs.push("extra.toml".into());
+    assert_eq!(run(&root, &top, "bridge", &stored, &command).unwrap(), 0);
+}
+
+#[test]
+fn the_dependency_file_parser_reads_every_prerequisite() {
+    assert_eq!(
+        dep_paths("/t/a.so: /s/a.rs /s/b\\ c.rs \\\n /s/d.rs\n\n/s/a.rs:\n"),
+        ["/s/a.rs", "/s/b c.rs", "/s/d.rs"]
+    );
+}
+
+#[test]
+fn a_pathspec_covers_its_files_and_the_files_of_its_folders() {
+    assert!(covers("bae-*", "bae-bridge/src/lib.rs"));
+    assert!(covers("Cargo.toml", "Cargo.toml"));
+    assert!(covers("scripts/", "scripts/cargo.sh"));
+    assert!(!covers("scripts", "scripts-old/a"));
+    assert!(!covers("bae-*", "coven/src/lib.rs"));
+}
+
+#[test]
+fn a_stored_line_names_inputs_outputs_env_or_deps() {
+    let mut stored = Stored::default();
+    stored.add("inputs", vec!["src".into()]).unwrap();
+    assert_eq!(stored.lacks(), Some("outputs"));
+    stored.add("outputs", vec!["out".into()]).unwrap();
+    assert_eq!(stored.lacks(), None);
+    assert!(stored.add("files", vec!["x".into()]).is_err());
+    assert!(stored.add("env", vec![]).is_err());
+    let wrapped = stored.wrap("bridge", &["./make.sh".to_string()]);
+    assert_eq!(wrapped[..3], ["builds", COMMAND, "bridge"]);
+    assert_eq!(wrapped[4..], ["--", "./make.sh"]);
+}

@@ -259,6 +259,7 @@ mod status;
 mod step_failure;
 mod step_meter;
 mod step_outcomes;
+mod step_store;
 mod stuck;
 mod system;
 mod temp_builds;
@@ -330,6 +331,14 @@ fn run_program() -> ExitCode {
         return match ssh_sessions::run_holding(program, ssh_args) {
             Ok(code) => ExitCode::from(code.clamp(0, 255) as u8),
             Err(error) => exit_code_after(ssh_sessions::COMMAND, error),
+        };
+    }
+    if let [word, rest @ ..] = args.as_slice()
+        && word == step_store::COMMAND
+    {
+        return match step_store::run_command(rest) {
+            Ok(code) => ExitCode::from(code.clamp(0, 255) as u8),
+            Err(error) => exit_code_after(step_store::COMMAND, error),
         };
     }
     if let [word, action, id] = args.as_slice()

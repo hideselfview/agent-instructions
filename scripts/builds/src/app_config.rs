@@ -846,6 +846,7 @@ pub fn parse_config(text: &str) -> Result<Config> {
     let mut built: Vec<(Lane, String)> = Vec::new();
     let mut here: Vec<String> = Vec::new();
     let mut ci_only: Vec<String> = Vec::new();
+    let mut stored: Vec<(String, crate::step_store::Stored)> = Vec::new();
     let mut windowed: Vec<(Lane, Option<String>)> = Vec::new();
     let mut test_times: Vec<(Lane, Option<String>, TestLimits)> = Vec::new();
     // The `test-time` lines that name a test: line, part of the name, time.
@@ -1171,6 +1172,24 @@ pub fn parse_config(text: &str) -> Result<Config> {
                 })?;
                 listed.push((kind.clone(), name.clone(), booking));
             }
+            ("stored", _) => {
+                let mut words = value.split_whitespace().map(str::to_string);
+                let Some(kind) = words.next() else {
+                    fail!(
+                        "{CONFIG}: {line:?} needs a step, inputs, outputs, env or deps, and their words"
+                    );
+                };
+                let at = match stored.iter().position(|(step, _)| step == name) {
+                    Some(at) => at,
+                    None => {
+                        stored.push((name.to_string(), crate::step_store::Stored::default()));
+                        stored.len() - 1
+                    }
+                };
+                if let Err(why) = stored[at].1.add(&kind, words.collect()) {
+                    fail!("{CONFIG}: {line:?} {why}");
+                }
+            }
             ("limit", _) => {
                 let Some(limit) = parse_duration(value) else {
                     fail!("{CONFIG}: {line:?} needs a step and a time like 90s, 30m or 2h");
@@ -1181,6 +1200,15 @@ pub fn parse_config(text: &str) -> Result<Config> {
                 limits.push((name.to_string(), limit));
             }
             _ => fail!("{CONFIG}: no field in {line:?}"),
+        }
+    }
+    for (name, declared) in stored {
+        if let Some(lacks) = declared.lacks() {
+            fail!("{CONFIG}: step {name} has `stored` lines but no `stored {name} {lacks}` line");
+        }
+        match steps.iter_mut().find(|step| step.name == name) {
+            Some(step) => step.command = declared.wrap(&step.name, &step.command),
+            None => fail!("{CONFIG}: stored lines for step {name}, which {CONFIG} does not name"),
         }
     }
     for (name, limit) in limits {

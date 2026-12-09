@@ -813,6 +813,24 @@ A repo's `.app-build` at its root says what its app builds run, one line each:
   limit <step> <time>
                     how long the step may print nothing (90s, 30m, 2h), in
                     place of 45 minutes
+  stored <step> inputs <pathspec>...
+  stored <step> outputs <path>...
+  stored <step> env <variable>...
+  stored <step> deps <file>...
+                    a step whose outputs builds keeps on each host by its
+                    inputs: a hash of the step's command, the git blobs of
+                    every file the input pathspecs match at HEAD, the env
+                    variables' values and the program's bytes. When another
+                    checkout on the host already ran the step with that key,
+                    builds puts the kept outputs in place, writing only the
+                    files whose bytes differ, and runs nothing. An output
+                    with a `*` in a path segment names every match. A step
+                    whose inputs differ from HEAD runs and builds keeps
+                    nothing. After a run, a file that a deps file (make's
+                    format, as cargo writes) names in the checkout, that git
+                    does not ignore and that no input covers, fails the step.
+                    The store is caches/steps on the build volume, which
+                    prune holds under 16 GB, least recently used out
   test-time <app>[:<program>] <time> [<step time>]
   test-time <app>[:<program>] <part of a test's name> <time>
                     how long each test of the test line may take, and

@@ -1067,3 +1067,30 @@ fn this_repos_app_build_lists_cargo_test() {
 fn this_repos_app_build_lists_cargo_nextest() {
     lists_cargo("nextest");
 }
+
+#[test]
+fn stored_lines_run_their_step_through_the_store() {
+    let config = parse_config(
+        "step android bridge ./build.sh --abi a\nstored bridge inputs src Cargo.toml\nstored bridge outputs out/lib\nstored bridge env FEATURES\n",
+    )
+    .unwrap();
+    let stored = crate::step_store::Stored {
+        inputs: vec!["src".into(), "Cargo.toml".into()],
+        outputs: vec!["out/lib".into()],
+        env: vec!["FEATURES".into()],
+        deps: vec![],
+    };
+    assert_eq!(
+        config.steps[0].command,
+        stored.wrap("bridge", &["./build.sh".into(), "--abi".into(), "a".into()])
+    );
+}
+
+#[test]
+fn stored_lines_need_a_named_step_inputs_and_outputs() {
+    assert!(
+        parse_config("step android s ./a\nstored t inputs src\nstored t outputs out\n").is_err()
+    );
+    assert!(parse_config("step android s ./a\nstored s inputs src\n").is_err());
+    assert!(parse_config("step android s ./a\nstored s files src\n").is_err());
+}

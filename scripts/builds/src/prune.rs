@@ -349,6 +349,7 @@ fn prune_caches(
 pub fn prune_shared(tool: &Tool, run: Run) -> Result<()> {
     prune_caches(tool, run, SHARED_CACHES, copy_preserving)?;
     crate::shots_cache::prune(tool, run)?;
+    crate::step_store::prune(tool, run)?;
     crate::review::texts::prune(tool, run)?;
     crate::web_picture::prune(tool, run)?;
     crate::agent_prune::prune(tool, run)?;
