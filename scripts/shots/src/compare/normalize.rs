@@ -1,7 +1,8 @@
 //! Bringing a board's element list and a shot's to the same terms before they
 //! are aligned: words as `shots::words` makes them, the text inside a named
 //! control folded into the control's name, and elements with no words (which
-//! are structure, or pictures the regions check covers) left out.
+//! are structure, or pictures the regions check covers) left out, and so are
+//! texts with no area, which nobody can see.
 
 use crate::shots::{Bounds, Element, Role, words};
 
@@ -95,7 +96,10 @@ pub(crate) fn entries(list: &[Element]) -> Vec<Entry> {
             Role::Text | Role::Image | Role::Other => words.is_empty(),
             _ => false,
         };
+        let no_area = element.role == Role::Text
+            && (element.bounds.width <= 0.0 || element.bounds.height <= 0.0);
         if structure
+            || no_area
             || (element.role == Role::Text && inside_control[index])
             || is_selectable_copy(list, index)
         {

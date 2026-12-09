@@ -56,6 +56,19 @@ fn a_fields_own_commas_stay() {
 }
 
 #[test]
+fn a_text_with_no_width_or_no_height_is_left_out() {
+    let mut no_width = element(Role::Text, Some("Gone"), None);
+    no_width.bounds.width = 0.0;
+    let mut no_height = element(Role::Text, Some("Flat"), None);
+    no_height.bounds.height = 0.0;
+    let seen = element(Role::Text, Some("Seen"), None);
+    let list = [no_width, no_height, seen];
+    let found = entries(&list);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].words, "Seen");
+}
+
+#[test]
 fn a_texts_own_commas_stay() {
     let list = [element(Role::Text, Some("Hello, world"), None)];
     assert_eq!(entries(&list)[0].words, "Hello, world");
