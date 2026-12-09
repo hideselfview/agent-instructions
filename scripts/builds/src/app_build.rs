@@ -1035,6 +1035,15 @@ trait StepRunner {
     /// record (as `ready_simulator`), once the step that ran in it ends.
     fn end_simulator_apps(&mut self, host: &str, device: &str, udid: &str) -> Result<()>;
 
+    /// Puts in place the outputs a stored step's inputs kept (step_store.rs),
+    /// where the step would run, and returns the line that says so; None when
+    /// the step is no stored step, the store lacks its key, or the runner
+    /// leaves the look to the step's own command (a checkout on a host). The
+    /// run books nothing for a step it returns a line for.
+    fn reuse_stored(&mut self, _step: &Step) -> Result<Option<String>> {
+        Ok(None)
+    }
+
     /// Runs <step> (of <kind>) for at most <limit>, in the simulator devices
     /// <simulator> when given, watching for a line of `HOST_FAULTS` when
     /// given where to keep it, and giving each line of its output to the
@@ -1200,6 +1209,17 @@ impl StepRunner for LocalSteps<'_> {
             device,
             udid,
         )
+    }
+
+    fn reuse_stored(&mut self, step: &Step) -> Result<Option<String>> {
+        let Some((name, stored, command)) = crate::step_store::Stored::unwrap(&step.command) else {
+            return Ok(None);
+        };
+        let root = crate::step_store::root(&Places::from_env()?);
+        match crate::step_store::look(&root, self.top, &name, &stored, &command)? {
+            crate::step_store::Look::Reused(line) => Ok(Some(line)),
+            crate::step_store::Look::Absent(_) => Ok(None),
+        }
     }
 
     /// A shots run compares with its before run, read where the cache holds
@@ -1466,6 +1486,22 @@ fn run_steps_with(
             }
             None => step.limit(),
         };
+        // A stored step whose inputs another run kept the outputs of puts
+        // them in place here and books nothing: it asks for no cores and
+        // waits for none.
+        if kind == StepKind::Step && step.tests.is_none() {
+            let timer = Timer::start();
+            if let Some(line) = runner.reuse_stored(step)? {
+                note(line);
+                log.push(timer.finish(
+                    &step.name,
+                    kind,
+                    &format!("{} reused", step.work),
+                    StepResult::Passed,
+                ));
+                continue;
+            }
+        }
         // The step asks the checkout's host's record once for its cores, its
         // memory and the things it uses, and holds them while it runs. Its
         // commands get the cores in `BUILDS_CORES` and the reservation's id,

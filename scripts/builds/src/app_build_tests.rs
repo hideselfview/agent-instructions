@@ -219,6 +219,111 @@ fn steps_stop_at_the_first_failure() {
     );
 }
 
+/// A runner that finds kept outputs for the steps named in `kept` and runs
+/// the others, naming each step it ran in `ran`.
+struct KeptOutputs {
+    shots: ShotsCache,
+    folder: PathBuf,
+    kept: Vec<&'static str>,
+    ran: Vec<String>,
+}
+
+impl StepRunner for KeptOutputs {
+    fn shots(&self) -> &ShotsCache {
+        &self.shots
+    }
+    fn results_folder(&self) -> PathBuf {
+        self.folder.clone()
+    }
+    fn scenes(&mut self, _count: &[String]) -> Result<usize> {
+        unreachable!("no step takes scenes")
+    }
+    fn device_host(&self) -> Option<crate::host::Host> {
+        None
+    }
+    fn ready_simulator(
+        &mut self,
+        _host: &str,
+        _log: &crate::simulator_log::Log,
+        _device: &str,
+        _device_type: &str,
+    ) -> Result<std::result::Result<String, crate::simulator::Unusable>> {
+        unreachable!("no step runs in the simulator")
+    }
+    fn end_simulator_apps(&mut self, _host: &str, _device: &str, _udid: &str) -> Result<()> {
+        unreachable!("no step runs in the simulator")
+    }
+    fn reuse_stored(&mut self, step: &Step) -> Result<Option<String>> {
+        Ok(self
+            .kept
+            .contains(&step.name.as_str())
+            .then(|| format!("step {} {}", step.name, crate::step_store::REUSED)))
+    }
+    fn run(
+        &mut self,
+        step: &Step,
+        _limit: Duration,
+        _kind: StepKind,
+        _simulator: Option<&str>,
+        _reservation: &crate::reservations::Reservation,
+        _fault: Option<&Found>,
+        _read: &lock::EachLine,
+        _overrun: &lock::OverrunWatch,
+    ) -> Result<Within> {
+        self.ran.push(step.name.clone());
+        Ok(Within::Ran(Ran::Finished))
+    }
+}
+
+#[test]
+fn a_stored_step_with_kept_outputs_books_nothing_and_a_step_without_is_admitted() {
+    let scratch = crate::testing::Scratch::new("app-build-kept-step");
+    let held = held_in(&scratch);
+    let step = |name: &str| Step {
+        work: format!("step {name}"),
+        name: name.to_string(),
+        lane: Lane::MAC,
+        command: vec!["true".to_string()],
+        limit: None,
+        scenes: None,
+        place: lock::Where::Anywhere,
+        window: None,
+        ci_only: false,
+        booking: crate::testing::booking(),
+        simulator: None,
+        tests: None,
+    };
+    let mut runner = KeptOutputs {
+        shots: any_store(&scratch),
+        folder: scratch.dir.clone(),
+        kept: vec!["kept"],
+        ran: Vec::new(),
+    };
+    let mut log = Vec::new();
+    let ended = run_steps_with(
+        &held,
+        &[step("kept"), step("missing")],
+        &mut log,
+        false,
+        &mut runner,
+    )
+    .unwrap();
+    assert_eq!(ended, Ended::Finished);
+    assert_eq!(
+        runner.ran,
+        ["missing"],
+        "the kept step never reached the run"
+    );
+    assert_eq!(log.len(), 2);
+    assert_eq!(log[0].work, "step kept reused");
+    assert!(
+        log[0].granted.is_none(),
+        "the kept step booked no cores or memory"
+    );
+    assert_eq!(log[1].work, "step missing");
+    assert!(log[1].granted.is_some(), "the step without is admitted");
+}
+
 /// In a lane that builds with Xcode, a step that fails after xcodebuild said
 /// it cannot start ends the run with what xcodebuild said, in place of the
 /// step's failure. A step that prints the line and passes passed, and a step

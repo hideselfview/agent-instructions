@@ -227,3 +227,28 @@ fn an_output_file_that_is_a_link_is_replaced_and_its_target_left_alone() {
     assert_eq!(std::fs::read_to_string(two.join("out/lib")).unwrap(), "one");
     assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "the person's");
 }
+
+#[test]
+fn a_look_puts_kept_outputs_in_place_and_wrapped_commands_unwrap() {
+    let scratch = Scratch::new("step-store-look");
+    let root = scratch.dir.join("store");
+    let (one, two) = (scratch.dir.join("one"), scratch.dir.join("two"));
+    let (stored, command) = checkout(&one);
+    checkout(&two);
+    let Look::Absent(Some(_)) = look(&root, &one, "bridge", &stored, &command).unwrap() else {
+        panic!("nothing is kept yet");
+    };
+    run(&root, &one, "bridge", &stored, &command).unwrap();
+    let Look::Reused(line) = look(&root, &two, "bridge", &stored, &command).unwrap() else {
+        panic!("the outputs are kept");
+    };
+    assert!(line.contains(REUSED));
+    assert_eq!(runs(&two), 0);
+    assert_eq!(std::fs::read_to_string(two.join("out/lib")).unwrap(), "one");
+    let wrapped = stored.wrap("bridge", &command);
+    assert_eq!(
+        Stored::unwrap(&wrapped),
+        Some(("bridge".to_string(), stored, command))
+    );
+    assert_eq!(Stored::unwrap(&["make".to_string()]), None);
+}

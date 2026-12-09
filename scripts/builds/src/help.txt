@@ -824,7 +824,9 @@ A repo's `.app-build` at its root says what its app builds run, one line each:
                     variables' values and the program's bytes. When another
                     checkout on the host already ran the step with that key,
                     builds puts the kept outputs in place, writing only the
-                    files whose bytes differ, and runs nothing. An output
+                    files whose bytes differ, and runs nothing: on this Mac,
+                    before the step books cores or memory, so it books and
+                    waits for nothing. An output
                     with a `*` in a path segment names every match. A step
                     whose inputs differ from HEAD runs and builds keeps
                     nothing. After a run, a file that a deps file (make's

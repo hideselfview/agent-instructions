@@ -694,12 +694,14 @@ The spec uses these words:
   (`caches/steps` on the build volume) holds the key, builds puts the kept
   outputs in the checkout, writing only files whose bytes differ and deleting
   files that an output folder or an output pattern's matches hold and the kept
-  ones lack, and the step runs nothing. Otherwise the step runs, and when it
-  succeeds builds keeps its outputs under the key, as clones where the file
-  system makes them. A step whose inputs differ from HEAD runs and builds keeps
-  nothing, since its key would not describe what it read. A step that read a
-  file of the checkout that git does not ignore and that no input covers, as its
-  declared dependency files say, fails, so a key never leaves out a file the
+  ones lack, and the step runs nothing. `builds app-build` looks in the store
+  before it admits the step on this Mac, so a step whose outputs the store holds
+  books no cores or memory and waits for no turn. Otherwise the step runs, and
+  when it succeeds builds keeps its outputs under the key, as clones where the
+  file system makes them. A step whose inputs differ from HEAD runs and builds
+  keeps nothing, since its key would not describe what it read. A step that read
+  a file of the checkout that git does not ignore and that no input covers, as
+  its declared dependency files say, fails, so a key never leaves out a file the
   outputs depend on. The prune holds the store under 16 GB on each host,
   deleting the least recently used keys first.
 - Under the live rule (`apps-local`), every app build runs only on this Mac, in

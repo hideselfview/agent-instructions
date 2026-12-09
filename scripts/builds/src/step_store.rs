@@ -5,9 +5,13 @@
 //! A repo declares a stored step in `.app-build` with `stored <step> inputs
 //! <pathspec>...`, `stored <step> outputs <path>...`, and optionally `stored
 //! <step> env <variable>...` and `stored <step> deps <file>...`
-//! (app_config.rs). builds then runs the step's command through `builds
-//! __stored-step` (`Stored::wrap`), on the host that runs the step, in the
-//! checkout's top folder:
+//! (app_config.rs). builds then wraps the step's command as `builds
+//! __stored-step` (`Stored::wrap`), which runs on the host that runs the step,
+//! in the checkout's top folder. On this Mac, `builds app-build` looks in the
+//! store first (`look`, through `Stored::unwrap`), before the step books any
+//! cores or memory: a step whose outputs the store holds puts them in place
+//! there and books nothing and waits for nothing, and a step that misses is
+//! admitted and runs the wrapped command, which looks again and then runs:
 //!
 //! - The key is a hash of the step's name and command, the blobs of every file
 //!   the input pathspecs match at HEAD (`git ls-tree -r`), the declared
@@ -94,6 +98,19 @@ impl Stored {
         words
     }
 
+    /// The step, declaration and command that `wrap` made <words> from, or
+    /// None for words it did not make.
+    pub fn unwrap(words: &[String]) -> Option<(String, Stored, Vec<String>)> {
+        let [builds, command, step, declaration, dashes, rest @ ..] = words else {
+            return None;
+        };
+        if builds != "builds" || command != COMMAND || dashes != "--" || rest.is_empty() {
+            return None;
+        }
+        let stored = serde_json::from_str(declaration).ok()?;
+        Some((step.clone(), stored, rest.to_vec()))
+    }
+
     /// The declaration of a `stored` line's <kind> with <words>, added to
     /// this one.
     pub fn add(&mut self, kind: &str, words: Vec<String>) -> std::result::Result<(), String> {
@@ -155,6 +172,50 @@ pub fn run_command(args: &[std::ffi::OsString]) -> Result<i32> {
     run(&root(&places), &top, step, &stored, command)
 }
 
+/// What a look into the store found for a step.
+#[derive(Debug)]
+pub enum Look {
+    /// The store held the key: the outputs are in place, and this is the line
+    /// that says so (`REUSED`).
+    Reused(String),
+    /// The store lacks the key (None when the inputs differ from HEAD, which
+    /// have no key); the step has to run.
+    Absent(Option<String>),
+}
+
+/// Looks for the outputs kept for step <step> with <command> in <top>, and
+/// puts them in place when the store holds them. The look runs before a step
+/// books anything (app_build.rs) and again in the step's own command, and
+/// this one function computes the key for both.
+pub fn look(
+    root: &Path,
+    top: &Path,
+    step: &str,
+    stored: &Stored,
+    command: &[String],
+) -> Result<Look> {
+    let key = match key(top, step, stored, command)? {
+        Key::Of(key) => key,
+        Key::Changed(changed) => {
+            note(format!(
+                "step {step} runs and builds keeps nothing of it: inputs differ from HEAD ({changed})"
+            ));
+            return Ok(Look::Absent(None));
+        }
+    };
+    let short = &key[..12];
+    let entry = root.join(step).join(&key);
+    let _reading = capped_store::writing(root)?;
+    if entry.join(USED).is_file() {
+        let changed = put_in_place(&entry.join(FILES), top, &stored.outputs)?;
+        capped_store::mark_used(&entry.join(USED))?;
+        return Ok(Look::Reused(format!(
+            "step {step} {REUSED} ({short}), {changed} files changed, and ran nothing"
+        )));
+    }
+    Ok(Look::Absent(Some(key)))
+}
+
 /// Runs <command> of step <step> in <top> through the store at <root>.
 pub fn run(
     root: &Path,
@@ -163,28 +224,16 @@ pub fn run(
     stored: &Stored,
     command: &[String],
 ) -> Result<i32> {
-    let key = match key(top, step, stored, command)? {
-        Key::Of(key) => key,
-        Key::Changed(changed) => {
-            note(format!(
-                "step {step} runs and builds keeps nothing of it: inputs differ from HEAD ({changed})"
-            ));
-            return execute(top, command);
+    let key = match look(root, top, step, stored, command)? {
+        Look::Reused(line) => {
+            note(line);
+            return Ok(0);
         }
+        Look::Absent(None) => return execute(top, command),
+        Look::Absent(Some(key)) => key,
     };
     let short = &key[..12];
     let entry = root.join(step).join(&key);
-    {
-        let _reading = capped_store::writing(root)?;
-        if entry.join(USED).is_file() {
-            let changed = put_in_place(&entry.join(FILES), top, &stored.outputs)?;
-            capped_store::mark_used(&entry.join(USED))?;
-            note(format!(
-                "step {step} {REUSED} ({short}), {changed} files changed, and ran nothing"
-            ));
-            return Ok(0);
-        }
-    }
     let code = execute(top, command)?;
     if code != 0 {
         return Ok(code);
