@@ -39,6 +39,10 @@
 //! the files in `--out-dir` whose names start with the crate name and
 //! `-C extra-filename`.
 //!
+//! Before it runs sccache, the wrapper takes a lock for the crate it compiles
+//! (`compile_lock`), so a second checkout that compiles the same crate at the
+//! same time waits for the first and then gets a cache hit.
+//!
 //! `~/.local/bin/builds-rustc` is a symlink to builds (`builds install`,
 //! `builds host setup`), and builds runs as the wrapper when started by that
 //! name.
@@ -47,6 +51,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 pub mod clone_store;
+pub mod compile_lock;
 
 use crate::fail;
 use crate::fail::{Context, Result};
@@ -206,24 +211,69 @@ fn store() -> Option<PathBuf> {
     places.caches().is_dir().then(|| clone_store::root(&places))
 }
 
+/// The folder of the compile locks: the build volume's, when the volume has
+/// one.
+fn locks() -> Option<PathBuf> {
+    let places = crate::places::Places::from_env().ok()?;
+    places
+        .caches()
+        .is_dir()
+        .then(|| compile_lock::root(&places))
+}
+
+/// `compile`, holding the lock of the compile's key under <locks> while it
+/// runs, when it has a key (`compile_lock::key`).
+fn compile_locked(
+    program: &OsStr,
+    args: &[OsString],
+    folder: &Path,
+    added: Option<OsString>,
+    (store, locks): (Option<&Path>, Option<&Path>),
+) -> Result<u8> {
+    let manifest = std::env::var_os("CARGO_MANIFEST_DIR").map(PathBuf::from);
+    let _lock = locks.and_then(|root| {
+        let key = compile_lock::key(args, folder, manifest.as_deref())?;
+        compile_lock::take(root, &key)
+    });
+    compile(program, args, folder, added, store)
+}
+
+/// Deletes the compile locks that no compile took for a day (prune.rs).
+pub fn prune_locks(tool: &crate::tool::Tool, run: crate::prune::Run) {
+    crate::prune::prune_lock_files(
+        tool,
+        run,
+        &compile_lock::root(&tool.places),
+        "compile lock files, not taken for a day",
+    );
+}
+
 /// Runs sccache with <args> (the compiler, then its arguments), the remap of
 /// the current folder and what `added_arg` adds for the OUT_DIR in this
-/// process's environment, with the current folder as sccache's base folder.
-/// When it succeeds, shares the outputs through the clone store. Returns
-/// sccache's exit code, and fails only when it cannot start sccache.
+/// process's environment, with the current folder as sccache's base folder,
+/// holding the compile's lock (`compile_lock`). When it succeeds, shares the
+/// outputs through the clone store. Returns sccache's exit code, and fails
+/// only when it cannot start sccache.
 pub fn run(args: &[OsString]) -> Result<std::process::ExitCode> {
     let folder = std::env::current_dir().context(|| "reading the current folder".to_string())?;
     let out_dir = std::env::var_os("OUT_DIR").map(PathBuf::from);
     let added = added_arg(out_dir.as_deref())?;
     crate::output::finish();
-    let store = store();
-    let code = compile(OsStr::new(SCCACHE), args, &folder, added, store.as_deref())?;
+    let (store, locks) = (store(), locks());
+    let code = compile_locked(
+        OsStr::new(SCCACHE),
+        args,
+        &folder,
+        added,
+        (store.as_deref(), locks.as_deref()),
+    )?;
     crate::output::finish();
     Ok(std::process::ExitCode::from(code))
 }
 
 #[cfg(test)]
 mod tests {
+    use super::compile_lock::key;
     use super::*;
     use crate::capped_store;
     use crate::testing::Scratch;
@@ -390,5 +440,134 @@ mod tests {
             1,
             "no temporary file"
         );
+    }
+
+    /// A stand-in for sccache that appends `start <name>` to the file after
+    /// `--log`, sleeps a second, and appends `end <name>`, `<name>` being
+    /// the word after `--crate-name`.
+    fn slow_sccache(scratch: &Scratch) -> PathBuf {
+        let script = scratch.dir.join("slow-sccache");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n\
+             case \"$1\" in --log) log=$2;; --crate-name) name=$2;; esac\n\
+             shift\ndone\n\
+             echo \"start $name\" >> \"$log\"\nsleep 1\necho \"end $name\" >> \"$log\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        script
+    }
+
+    /// The lines the stand-in logged when <runs> (crate name, crate type)
+    /// ran at once through the wrapper with the locks in `locks`.
+    fn logged(scratch: &Scratch, runs: &[(&str, &str)]) -> Vec<String> {
+        let program = slow_sccache(scratch);
+        let (folder, locks) = (scratch.dir.join("checkout"), scratch.dir.join("locks"));
+        std::fs::create_dir_all(&folder).unwrap();
+        let log = scratch.dir.join("log");
+        std::thread::scope(|scope| {
+            for (name, kind) in runs {
+                let (program, folder, locks, log) = (&program, &folder, &locks, &log);
+                scope.spawn(move || {
+                    let args: Vec<OsString> = [
+                        "rustc",
+                        "--crate-name",
+                        name,
+                        "--crate-type",
+                        kind,
+                        "--log",
+                        &log.to_string_lossy(),
+                    ]
+                    .iter()
+                    .map(OsString::from)
+                    .collect();
+                    compile_locked(
+                        program.as_os_str(),
+                        &args,
+                        folder,
+                        None,
+                        (None, Some(locks)),
+                    )
+                    .unwrap();
+                });
+            }
+        });
+        std::fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn two_compiles_of_one_crate_at_once_run_one_after_the_other() {
+        let scratch = Scratch::new("rustc-wrapper-lock-same");
+        let lines = logged(&scratch, &[("x", "lib"), ("x", "lib")]);
+        assert_eq!(lines, ["start x", "end x", "start x", "end x"]);
+    }
+
+    #[test]
+    fn compiles_of_different_crates_run_at_once() {
+        let scratch = Scratch::new("rustc-wrapper-lock-different");
+        let lines = logged(&scratch, &[("x", "lib"), ("y", "lib")]);
+        assert!(
+            lines[0].starts_with("start") && lines[1].starts_with("start"),
+            "both started before either ended: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_compile_sccache_does_not_cache_takes_no_lock() {
+        let scratch = Scratch::new("rustc-wrapper-lock-bin");
+        let lines = logged(&scratch, &[("x", "bin"), ("x", "bin")]);
+        assert!(
+            lines[0].starts_with("start") && lines[1].starts_with("start"),
+            "both started before either ended: {lines:?}"
+        );
+        let args = |words: &[&str]| -> Vec<OsString> { words.iter().map(OsString::from).collect() };
+        let folder = Path::new("/f");
+        for kind in ["dylib", "cdylib", "proc-macro", "bin"] {
+            assert_eq!(key(&args(&["--crate-type", kind]), folder, None), None);
+        }
+        assert_eq!(key(&args(&["--crate-name", "x"]), folder, None), None);
+        assert_eq!(
+            key(
+                &args(&["--crate-type", "lib", "-C", "incremental=/t/inc"]),
+                folder,
+                None
+            ),
+            None
+        );
+        assert!(key(&args(&["--crate-type", "lib"]), folder, None).is_some());
+    }
+
+    #[test]
+    fn the_key_ignores_the_checkouts_path_and_follows_sources_and_externs() {
+        let scratch = Scratch::new("rustc-wrapper-lock-key");
+        let make = |name: &str, source: &str, dep: &str| -> (PathBuf, Vec<OsString>) {
+            let folder = scratch.dir.join(name);
+            std::fs::create_dir_all(folder.join("src")).unwrap();
+            std::fs::create_dir_all(folder.join("target/debug")).unwrap();
+            std::fs::write(folder.join("src/lib.rs"), source).unwrap();
+            std::fs::write(folder.join("target/debug/junk"), name).unwrap();
+            std::fs::write(folder.join("target/debug/libd.rlib"), dep).unwrap();
+            let args = [
+                "--crate-type".to_string(),
+                "lib".to_string(),
+                "--extern".to_string(),
+                format!("d={}/target/debug/libd.rlib", folder.display()),
+            ];
+            (folder, args.iter().map(OsString::from).collect())
+        };
+        let keyed = |name: &str, source: &str, dep: &str| {
+            let (folder, args) = make(name, source, dep);
+            key(&args, &folder, Some(&folder)).unwrap()
+        };
+        let one = keyed("one", "a", "d1");
+        assert_eq!(one, keyed("two", "a", "d1"), "the path is not in the key");
+        assert_ne!(one, keyed("three", "b", "d1"), "a source changes it");
+        assert_ne!(one, keyed("four", "a", "d2"), "an extern changes it");
     }
 }
