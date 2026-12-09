@@ -57,7 +57,7 @@ h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
 .fig.line .v { font-size: 16px; }
 .fig.line .h { white-space: nowrap; }
 /* The hosts, one row each: a grid whose columns line up from host to host, each figure a small label above its value. */
-.fig.hostrow { display: grid; grid-template-columns: 52px 176px 48px 54px 76px 52px 56px 60px; column-gap: 12px; width: max-content; align-items: center; padding: 8px 14px; white-space: nowrap; }
+.fig.hostrow { flex: 0 0 auto; display: grid; grid-template-columns: 52px 176px 48px 54px 76px 52px 56px 60px; column-gap: 12px; width: max-content; align-items: center; padding: 8px 14px; white-space: nowrap; }
 .hostrow .it { display: flex; flex-direction: column; gap: 2px; }
 .hostrow .it.name { margin-right: -10px; }
 .hostrow .lb { font-size: 11px; color: var(--muted-2); }
