@@ -870,18 +870,19 @@ at the same time.
 A build with a step that stays on this Mac (a `here` line, such as the signed
 Mac app) runs only on this Mac. Any other build, the iOS app's included, goes
 to a Mac that can show its windows and has the floor plus 20 GiB free (DISK),
-and, when its first step starts now on any (the things the step uses are free
-there and no job ahead waits there for one of them, CORES), to one of those.
-Among them it waits for a core in each Mac's token pool at once, as its first
-step, and goes to the Mac where that step would finish first (THE TOKEN
-POOL). The M1 keeps no simulators, so an iOS build there runs its steps in the
+and, when the first of its steps that run in its worktree starts now on any
+(the things the step uses are free there and no job ahead waits there for one
+of them, CORES), to one of those. Among them it waits for a core in each Mac's
+token pool at once, as that step, and goes to the Mac where that step would
+finish first (THE TOKEN POOL). The M1 keeps no simulators, so an iOS build there runs its steps in the
 simulator on this Mac, after builds copies its `built` folders here (below).
 While builds is paused, a build that is not the person's places nothing and
 goes to the Mac whose token pool has the most free tokens, less the tokens
 that hungry jobs there wait for, a Mac whose memory pressure is not normal
 last and this Mac on a tie, as it does when no pool takes its placement.
 A stored step (one with `stored` lines, such as a bridge) that the store does
-not answer here is placed on its own, among the build's Mac and the other: it
+not answer here is placed on its own, among the build's Mac and the other, as
+a build is (the Macs where the things it uses are free now, when any are): it
 runs where it would finish first, counting a cold tree on a Mac that has not
 run it in 7 days and the copy of its outputs, in the build's job worktree
 there, and its declared outputs come back to the build's worktree. Every other
