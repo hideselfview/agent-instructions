@@ -57,12 +57,12 @@ h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
 .fig.line .v { font-size: 16px; }
 .fig.line .h { white-space: nowrap; }
 /* The hosts, one row each: a grid whose columns line up from host to host, each figure a small label above its value. */
-.fig.hostrow { flex: 0 0 auto; display: grid; grid-auto-flow: column; grid-auto-columns: max-content; column-gap: 10px; width: max-content; align-items: center; padding: 8px 12px; white-space: nowrap; }
+.fig.hostrow { flex: 0 0 auto; display: grid; grid-auto-flow: column; grid-auto-columns: max-content; column-gap: 8px; width: max-content; align-items: center; padding: 8px 10px; white-space: nowrap; }
 .hostrow .it { display: flex; flex-direction: column; gap: 2px; }
-.hostrow .it.name { margin-right: 4px; }
+.hostrow .it.name { margin-right: 0; }
 .hostrow .lb { font-size: 11px; color: var(--muted-2); }
 .hostrow .lb.bad { color: var(--bad); font-weight: 600; }
-.hostrow .vl { font: 500 14px var(--mono); color: var(--text); display: flex; align-items: center; gap: 8px; height: 20px; }
+.hostrow .vl { font: 500 13px var(--mono); color: var(--text); display: flex; align-items: center; gap: 5px; height: 20px; }
 .hostrow .vl small { font: 400 11px var(--sans); color: var(--muted-2); margin-left: 2px; }
 .hostrow .vl small.held { font: 400 11px var(--mono); margin-left: 0; }
 .hostrow .nm { font: 600 14px var(--sans); }
@@ -1058,7 +1058,7 @@ function hostFigure(name, load, host, rates, memory, volume, simulator) {
     const width = 120, height = 28;
     const points = load.history;
     const top = Math.max(load.cores * 1.25, ...points.map(p => p[1]), 1);
-    const line = svg("svg", {width: "48", height: String(height), viewBox: "0 0 " + width + " " + height, role: "img",
+    const line = svg("svg", {width: "36", height: String(height), viewBox: "0 0 " + width + " " + height, role: "img",
       "aria-label": "load over the last ten minutes"});
     const y = v => (height - 1 - (height - 2) * v / top).toFixed(1);
     line.append(svg("line", {class: "cores", x1: "0", x2: String(width), y1: y(load.cores), y2: y(load.cores)}));
