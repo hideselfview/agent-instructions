@@ -74,6 +74,7 @@ mod cargo_run_return;
 mod cargo_run_unit;
 mod cargo_token_runner;
 mod cargo_update;
+mod cc_wrapper;
 mod changelog_check;
 mod checkout;
 mod checks;

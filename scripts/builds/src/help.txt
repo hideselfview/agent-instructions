@@ -633,8 +633,16 @@ step of an app build stands where its build started.
     whatever the younger job's cargo has started. rustc takes its extra code
     generation threads from the job's pipe. With BUILDS_TOKENS unset, or with
     no pool socket beside the job's pipe, the wrapper compiles with no token.
-  - The pool does not cover what cargo's build scripts start (cc and the
-    like): they run under cargo's own -j limit, not the pool.
+  - Each C and C++ compile that a cargo build script starts asks the pool for
+    a token in the same way. builds gives cargo CC_<target> and CXX_<target>
+    for this host's target and each --target, which the cc crate and the
+    cmake crate read first. Each names a script in ~/.local/lib/builds-cc that
+    runs the compiler the cc crate would otherwise use through builds-cc,
+    which takes the token, runs the compiler and gives the token back. When no
+    variable names the compiler of a target other than this host's and
+    Apple's iOS, tvOS, watchOS and visionOS targets, the cc crate searches for
+    it, and its compiles take no token. What a build script does in its own
+    process, such as bindgen's parse of C headers, takes no token either.
 The pool hands out no token while macOS's memory pressure level
 (kern.memorystatus_vm_pressure_level) is not normal, and takes back each token
 that a process gives back meanwhile; a process that holds a token keeps it

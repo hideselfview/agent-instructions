@@ -1,6 +1,7 @@
 //! A request for one core token over the token pool's socket
 //! (token_pool.rs): how the compiler wrapper (rustc_wrapper.rs) takes the
-//! token of each crate it compiles.
+//! token of each crate it compiles, and the C compiler wrapper
+//! (cc_wrapper.rs) the token of each compile a build script starts.
 //!
 //! The wrapper learns the job it runs for from `BUILDS_TOKENS`, the FIFO of
 //! the job its `builds cargo` run joined, which is in the jobs folder of the

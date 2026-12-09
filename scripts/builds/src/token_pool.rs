@@ -52,9 +52,9 @@
 //! extra code generation threads from the job's FIFO (`MAKEFLAGS`), with the
 //! granted token as its own.
 //!
-//! The pool does not cover what cargo's build scripts start (cc and the
-//! like): they run under cargo's own `-j` limit, as cargo gives them its
-//! jobserver, and take no token of the pool.
+//! The C and C++ compilers that cargo's build scripts start ask for their
+//! tokens in the same way, through the wrapper `builds cargo` names in the
+//! variables the cc crate reads (cc_wrapper.rs).
 //!
 //! The pool hands out no token while the host's memory pressure
 //! (host_memory.rs) is not normal, and takes back each token that comes

@@ -550,7 +550,7 @@ pub fn cmd_cargo(
                 build_runner_here(&places, checkout.as_ref(), runner, &env, &variables)
             })
             .and_then(|runner| {
-                let setup = CargoSetup::read(&places, checkout.as_ref(), &env)?
+                let setup = CargoSetup::read(&places, checkout.as_ref(), args, &env)?
                     .with_runner(runner)
                     .with_reservation(&reservation, &env);
                 run_here(
@@ -1328,12 +1328,17 @@ pub fn reserve_here(
 
 /// What cargo gets from the checkout's role and from the caller's
 /// environment on this Mac, whatever it runs: cargo's settings (`--config`
-/// words), the linker's, and the compiler wrappers.
+/// words), the linker's, the compiler wrappers, and the variables that name
+/// the build scripts' C and C++ compilers.
 struct CargoSetup {
     config: Vec<String>,
     linker: Vec<String>,
     wrapper: Option<std::path::PathBuf>,
     workspace_wrapper: Option<std::path::PathBuf>,
+    /// `CC_<target>` and `CXX_<target>` for each target the run builds,
+    /// naming the scripts that run the compilers through `builds-cc`
+    /// (`cc_wrapper::cargo_env`).
+    compilers: Vec<(String, std::path::PathBuf)>,
     /// The variable that names the Lean runner and its path
     /// (`build_runner_here`).
     runner: Option<(String, std::path::PathBuf)>,
@@ -1345,13 +1350,16 @@ struct CargoSetup {
 }
 
 impl CargoSetup {
-    /// What <checkout>'s role and <env> give cargo; builds' own rustc wrapper
-    /// unless <env> names another (`rustc_wrapper::cargo_env`), and the
-    /// workspace wrapper as the key's build of the tool it links to
-    /// (`built_tools::cargo_workspace_wrapper`).
+    /// What <checkout>'s role and <env> give a cargo run of <args>; builds'
+    /// own rustc wrapper unless <env> names another
+    /// (`rustc_wrapper::cargo_env`), the workspace wrapper as the key's build
+    /// of the tool it links to (`built_tools::cargo_workspace_wrapper`), and
+    /// the build scripts' compilers through `builds-cc` for each target the
+    /// run builds (`cc_wrapper::cargo_env`).
     fn read(
         places: &Places,
         checkout: Option<&Checkout>,
+        args: &[String],
         env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
     ) -> Result<CargoSetup> {
         let workspace_wrapper = match (checkout, env("RUSTC_WORKSPACE_WRAPPER")) {
@@ -1368,6 +1376,11 @@ impl CargoSetup {
             linker: crate::linker::cargo_config(&places.home),
             wrapper: crate::rustc_wrapper::cargo_env(env("RUSTC_WRAPPER").as_deref(), &places.home),
             workspace_wrapper,
+            compilers: {
+                let host = crate::cc_wrapper::host_target();
+                let targets = crate::cc_wrapper::targets(args, &host);
+                crate::cc_wrapper::cargo_env(&places.home, &targets, &host, env)?
+            },
             runner: None,
             variables: Vec::new(),
         })
@@ -1414,6 +1427,11 @@ impl CargoSetup {
                     .iter()
                     .map(|wrapper| ("RUSTC_WORKSPACE_WRAPPER", wrapper)),
             )
+            .chain(
+                self.compilers
+                    .iter()
+                    .map(|(name, script)| (name.as_str(), script)),
+            )
     }
 }
 
@@ -1439,7 +1457,7 @@ fn run_mutants_here(
     reservation: &Reserved,
     env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
 ) -> Result<Exited> {
-    let setup = CargoSetup::read(places, checkout, env)?;
+    let setup = CargoSetup::read(places, checkout, args, env)?;
     let guard = crate::units::hold_guard(places, checkout)?;
     let settings = crate::cargo_mutants::cargo_args(
         setup
@@ -1701,6 +1719,7 @@ mod tests {
                 linker: Vec::new(),
                 wrapper: None,
                 workspace_wrapper: None,
+                compilers: Vec::new(),
                 runner: None,
                 variables: Vec::new(),
             }

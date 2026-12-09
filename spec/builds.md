@@ -349,10 +349,23 @@ The spec uses these words:
   sets no limit on the job's other threads: the code generation threads of each
   rustc that sccache's server runs for it, an app under test and a simulator
   device. `.app-build` lists no `cores` line, and builds refuses one.
-  - The pool does not cover what a build script starts (cc and the like), which
-    runs under cargo's own `-j` limit, as cargo gives it its jobserver. A crate
-    whose compile sccache answers from its cache takes a token for the moment
-    the wrapper takes to run.
+  - Each C and C++ compile that a build script starts takes a token from the
+    pool as a request of the job, as a crate's compile does. builds gives cargo
+    `CC_<target>` and `CXX_<target>` for this host's target and each target that
+    `--target` names, which the cc crate, and the cmake crate through it, read
+    before every other compiler variable. Each names a script that runs, through
+    builds' C compiler wrapper, the compiler that the cc crate would otherwise
+    use: the one the first of `CC_<target>`, `CC_<target with underscores>`,
+    `HOST_CC` or `TARGET_CC`, and `CC` names, as the caller set them, and else
+    `cc` and `c++` for this host's target and `clang` and `clang++` for Apple's
+    iOS, tvOS, watchOS and visionOS targets. The cc crate searches for the
+    compiler of any other target that the caller names no compiler for, and such
+    a compile takes no token. The compiler runs with `BUILDS_TOKEN_HELD` set, so
+    a wrapped tool it starts takes no second token. What a build script does in
+    its own process, such as bindgen's parse of C headers, and the archiver it
+    runs take no token: they run under cargo's own `-j` limit. A crate whose
+    compile sccache answers from its cache takes a token for the moment the
+    wrapper takes to run.
   - A cargo run that a step or a job started joins nothing and reserves nothing:
     it takes its tokens from that job's pipe. It fails, naming the job's
     reservation and `BUILDS_TOKENS`, when it descends from a reservation and a

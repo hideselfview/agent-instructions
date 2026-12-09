@@ -19,7 +19,11 @@ pub struct Link {
 }
 
 /// Every name builds runs under besides its own.
-pub const LINKS: [Link; 2] = [
+pub const LINKS: [Link; 3] = [
+    Link {
+        name: crate::cc_wrapper::NAME,
+        run: crate::cc_wrapper::run,
+    },
     Link {
         name: crate::linker::NAME,
         run: |args| crate::linker::run(args).map(|never| match never {}),
