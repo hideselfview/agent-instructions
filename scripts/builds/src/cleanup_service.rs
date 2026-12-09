@@ -240,10 +240,11 @@ fn service(builds: &Path, log: &Path) -> String {
     )
 }
 
-/// systemd's timer for the service.
+/// systemd's timer for the service: the same times of day as launchd's
+/// (`calendar_times`), and a time the host was down for runs once it is up.
 fn timer() -> String {
     format!(
-        "# Written by builds install.\n[Unit]\nDescription=Runs the builds cleanup every {CLEANUP_HOURS} hours\n\n[Timer]\nOnBootSec=10min\nOnUnitActiveSec={CLEANUP_HOURS}h\nUnit={}\n\n[Install]\nWantedBy=timers.target\n",
+        "# Written by builds install.\n[Unit]\nDescription=Runs the builds cleanup every {CLEANUP_HOURS} hours\n\n[Timer]\nOnCalendar=*-*-* 00/{CLEANUP_HOURS}:00:00\nPersistent=true\nUnit={}\n\n[Install]\nWantedBy=timers.target\n",
         service_name()
     )
 }

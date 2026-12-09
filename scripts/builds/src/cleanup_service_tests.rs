@@ -38,6 +38,11 @@ fn the_systemd_job_is_a_oneshot_service_with_a_timer() {
             .text
             .contains("Type=oneshot\nExecStart=/h/.local/bin/builds cleanup\n")
     );
-    assert!(files[1].text.contains("OnUnitActiveSec=6h"));
+    assert!(
+        files[1]
+            .text
+            .contains("OnCalendar=*-*-* 00/6:00:00\nPersistent=true\n")
+    );
+    assert!(!files[1].text.contains("OnUnitActiveSec"));
     assert!(files[1].text.contains("Unit=local.builds-cleanup.service"));
 }
