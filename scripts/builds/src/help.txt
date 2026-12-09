@@ -826,7 +826,10 @@ A repo's `.app-build` at its root says what its app builds run, one line each:
                     builds puts the kept outputs in place, writing only the
                     files whose bytes differ, and runs nothing: on this Mac,
                     before the step books cores or memory, so it books and
-                    waits for nothing. An output
+                    waits for nothing. While another run of the same key runs
+                    the step, builds waits on a lock of the key
+                    (caches/step-locks) before it books, then uses the
+                    outputs that run kept. An output
                     with a `*` in a path segment names every match. A step
                     whose inputs differ from HEAD runs and builds keeps
                     nothing. After a run, a file that a deps file (make's

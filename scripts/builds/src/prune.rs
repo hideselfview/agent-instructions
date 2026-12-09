@@ -406,6 +406,27 @@ pub fn prune_listed(run: Run, what: &str, listing: std::result::Result<Vec<PathB
     }
 }
 
+/// Deletes the lock files, in the folders directly under <root>, that no run
+/// took for a day: a run touches its lock file's time each time it takes the
+/// lock, and a lock file holds no bytes. The <what> names them.
+pub fn prune_lock_files(tool: &Tool, run: Run, root: &Path, what: &str) {
+    let listing = (|| {
+        let folders: Vec<PathBuf> = match std::fs::read_dir(root) {
+            Ok(entries) => entries
+                .filter_map(|entry| entry.ok())
+                .map(|entry| entry.path())
+                .filter(|path| path.is_dir())
+                .collect(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(format!("{}: {error}", root.display())),
+        };
+        old_entries(&folders, 1, tool.places.uid, tool.now, |_, meta| {
+            meta.is_file()
+        })
+    })();
+    prune_listed(run, what, listing);
+}
+
 /// The entries directly in <folders> nothing wrote to for more than <days>
 /// days, owned by <uid>, that <pick> picks.
 pub fn old_entries(

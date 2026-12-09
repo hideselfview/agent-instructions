@@ -1035,13 +1035,19 @@ trait StepRunner {
     /// record (as `ready_simulator`), once the step that ran in it ends.
     fn end_simulator_apps(&mut self, host: &str, device: &str, udid: &str) -> Result<()>;
 
-    /// Puts in place the outputs a stored step's inputs kept (step_store.rs),
-    /// where the step would run, and returns the line that says so; None when
-    /// the step is no stored step, the store lacks its key, or the runner
-    /// leaves the look to the step's own command (a checkout on a host). The
-    /// run books nothing for a step it returns a line for.
-    fn reuse_stored(&mut self, _step: &Step) -> Result<Option<String>> {
-        Ok(None)
+    /// Looks in the store for the outputs a stored step's inputs kept
+    /// (step_store.rs `look`), where the step would run, before the step
+    /// books anything. A hit puts the outputs in place, and the run books
+    /// nothing. A miss waits for the lock of the step's key, since another
+    /// run of the key may keep its outputs meanwhile, and returns the lock,
+    /// which the run keeps until the step ends. A runner that leaves the look
+    /// to the step's own command (a checkout on a host) and a step that is no
+    /// stored step miss with no lock.
+    fn reuse_stored(&mut self, _step: &Step) -> Result<crate::step_store::Look> {
+        Ok(crate::step_store::Look::Absent {
+            key: None,
+            lock: None,
+        })
     }
 
     /// Runs <step> (of <kind>) for at most <limit>, in the simulator devices
@@ -1159,6 +1165,14 @@ fn ready_here(
     )
 }
 
+/// What a look finds for a step that is no stored step.
+fn no_stored_step() -> Result<crate::step_store::Look> {
+    Ok(crate::step_store::Look::Absent {
+        key: None,
+        lock: None,
+    })
+}
+
 /// The steps that run in the checkout <top> here, with the Xcode settings file
 /// that the checkout needs (xcode_cache.rs), and the programs that act on
 /// this Mac (system.rs).
@@ -1211,15 +1225,19 @@ impl StepRunner for LocalSteps<'_> {
         )
     }
 
-    fn reuse_stored(&mut self, step: &Step) -> Result<Option<String>> {
+    fn reuse_stored(&mut self, step: &Step) -> Result<crate::step_store::Look> {
         let Some((name, stored, command)) = crate::step_store::Stored::unwrap(&step.command) else {
-            return Ok(None);
+            return no_stored_step();
         };
         let root = crate::step_store::root(&Places::from_env()?);
-        match crate::step_store::look(&root, self.top, &name, &stored, &command)? {
-            crate::step_store::Look::Reused(line) => Ok(Some(line)),
-            crate::step_store::Look::Absent(_) => Ok(None),
-        }
+        crate::step_store::look(
+            &root,
+            self.top,
+            &name,
+            &stored,
+            &command,
+            crate::step_store::Lock::Take,
+        )
     }
 
     /// A shots run compares with its before run, read where the cache holds
@@ -1489,19 +1507,36 @@ fn run_steps_with(
         // A stored step whose inputs another run kept the outputs of puts
         // them in place here and books nothing: it asks for no cores and
         // waits for none.
+        // A step that misses waits for the lock of its key before it books,
+        // so it holds no cores while another run makes the same outputs, and
+        // keeps the lock until it ends.
+        let (mut _key_lock, mut locked) = (None, None);
         if kind == StepKind::Step && step.tests.is_none() {
             let timer = Timer::start();
-            if let Some(line) = runner.reuse_stored(step)? {
-                note(line);
-                log.push(timer.finish(
-                    &step.name,
-                    kind,
-                    &format!("{} reused", step.work),
-                    StepResult::Passed,
-                ));
-                continue;
+            match runner.reuse_stored(step)? {
+                crate::step_store::Look::Reused(line) => {
+                    note(line);
+                    log.push(timer.finish(
+                        &step.name,
+                        kind,
+                        &format!("{} reused", step.work),
+                        StepResult::Passed,
+                    ));
+                    continue;
+                }
+                crate::step_store::Look::Absent {
+                    lock: Some(lock), ..
+                } => {
+                    _key_lock = Some(lock);
+                    locked = Some(Step {
+                        command: crate::step_store::Stored::locked(&step.command),
+                        ..step.clone()
+                    });
+                }
+                crate::step_store::Look::Absent { lock: None, .. } => {}
             }
         }
+        let step = locked.as_ref().unwrap_or(step);
         // The step asks the checkout's host's record once for its cores, its
         // memory and the things it uses, and holds them while it runs. Its
         // commands get the cores in `BUILDS_CORES` and the reservation's id,

@@ -253,11 +253,19 @@ impl StepRunner for KeptOutputs {
     fn end_simulator_apps(&mut self, _host: &str, _device: &str, _udid: &str) -> Result<()> {
         unreachable!("no step runs in the simulator")
     }
-    fn reuse_stored(&mut self, step: &Step) -> Result<Option<String>> {
-        Ok(self
-            .kept
-            .contains(&step.name.as_str())
-            .then(|| format!("step {} {}", step.name, crate::step_store::REUSED)))
+    fn reuse_stored(&mut self, step: &Step) -> Result<crate::step_store::Look> {
+        Ok(if self.kept.contains(&step.name.as_str()) {
+            crate::step_store::Look::Reused(format!(
+                "step {} {}",
+                step.name,
+                crate::step_store::REUSED
+            ))
+        } else {
+            crate::step_store::Look::Absent {
+                key: None,
+                lock: None,
+            }
+        })
     }
     fn run(
         &mut self,

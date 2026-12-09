@@ -33,6 +33,15 @@
 //! the file system makes one (APFS), so a kept output shares its blocks with
 //! the checkouts that use it.
 //!
+//! Two runs of one key at once run the step once: the run that finds no kept
+//! entry takes an exclusive `flock` on `caches/step-locks/<step>/<key>`, looks
+//! again once it holds the lock, and a run that waited then finds the entry
+//! the other run kept. `builds app-build` takes the lock before the step books
+//! anything and keeps it while the step runs, which it tells the wrapped
+//! command with `--locked`, so a step that waits for the lock holds no cores.
+//! The OS frees the lock when its process ends, so a killed run leaves none,
+//! and the prune deletes lock files that no run took for a day.
+//!
 //! The store is `caches/steps/<step>/<key>` on the build volume, a capped
 //! store (capped_store.rs) that `prune` holds under `CAP_KIB`, deleting the
 //! least recently used keys first.
@@ -54,6 +63,10 @@ use crate::tool::Tool;
 
 /// The hidden command that runs a stored step (main.rs).
 pub const COMMAND: &str = "__stored-step";
+
+/// The word after a step's declaration that says the caller holds the lock of
+/// the step's key, so the command takes none (`locked`).
+const LOCKED: &str = "--locked";
 
 /// What the line a step prints when it put kept outputs in place and ran
 /// nothing says, by which app_build.rs records the run as reused work, so
@@ -95,6 +108,16 @@ impl Stored {
             "--".to_string(),
         ];
         words.extend(command.iter().cloned());
+        words
+    }
+
+    /// The words <wrapped>, which `wrap` made, with the word that says the
+    /// caller holds the lock of the step's key.
+    pub fn locked(wrapped: &[String]) -> Vec<String> {
+        let mut words = wrapped.to_vec();
+        if let Some(at) = words.iter().position(|word| word == "--") {
+            words.insert(at, LOCKED.to_string());
+        }
         words
     }
 
@@ -158,8 +181,15 @@ pub fn run_command(args: &[std::ffi::OsString]) -> Result<i32> {
         };
         words.push(word.to_string());
     }
-    let [step, declaration, dashes, command @ ..] = words.as_slice() else {
+    let [step, declaration, rest @ ..] = words.as_slice() else {
         fail!("{COMMAND} needs a step, its declaration, -- and its command");
+    };
+    let (lock, rest) = match rest {
+        [word, rest @ ..] if word == LOCKED => (Lock::Held, rest),
+        rest => (Lock::Take, rest),
+    };
+    let [dashes, command @ ..] = rest else {
+        fail!("{COMMAND} needs -- and the step's command after its declaration");
     };
     if dashes != "--" || command.is_empty() {
         fail!("{COMMAND} needs -- and the step's command after its declaration");
@@ -169,7 +199,7 @@ pub fn run_command(args: &[std::ffi::OsString]) -> Result<i32> {
     let top =
         std::env::current_dir().context(|| format!("{COMMAND}: reading the current folder"))?;
     let places = Places::from_env()?;
-    run(&root(&places), &top, step, &stored, command)
+    run(&root(&places), &top, step, &stored, command, lock)
 }
 
 /// What a look into the store found for a step.
@@ -178,21 +208,40 @@ pub enum Look {
     /// The store held the key: the outputs are in place, and this is the line
     /// that says so (`REUSED`).
     Reused(String),
-    /// The store lacks the key (None when the inputs differ from HEAD, which
-    /// have no key); the step has to run.
-    Absent(Option<String>),
+    /// The store lacks the key, so the step has to run. <key> is None when
+    /// the inputs differ from HEAD, which have no key. <lock> is the key's
+    /// lock, which the look took and the caller keeps until the step has
+    /// kept its outputs; None when the key has no lock, or the caller already
+    /// held it (`Lock::Held`).
+    Absent {
+        key: Option<String>,
+        lock: Option<std::fs::File>,
+    },
+}
+
+/// Who holds the lock of a step's key while a look runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lock {
+    /// The look takes it, waiting while another run holds it.
+    Take,
+    /// The caller that started the step holds it already (`LOCKED`).
+    Held,
 }
 
 /// Looks for the outputs kept for step <step> with <command> in <top>, and
-/// puts them in place when the store holds them. The look runs before a step
-/// books anything (app_build.rs) and again in the step's own command, and
-/// this one function computes the key for both.
+/// puts them in place when the store holds them. When it finds none, it takes
+/// the key's lock (`Lock::Take`), waiting while another run of the same key
+/// holds it, and looks again, since that run may have kept the outputs
+/// meanwhile. The look runs before a step books anything (app_build.rs), so
+/// a step that waits for the lock holds no cores, and again in the step's own
+/// command; this one function computes the key for both.
 pub fn look(
     root: &Path,
     top: &Path,
     step: &str,
     stored: &Stored,
     command: &[String],
+    lock: Lock,
 ) -> Result<Look> {
     let key = match key(top, step, stored, command)? {
         Key::Of(key) => key,
@@ -200,37 +249,101 @@ pub fn look(
             note(format!(
                 "step {step} runs and builds keeps nothing of it: inputs differ from HEAD ({changed})"
             ));
-            return Ok(Look::Absent(None));
+            return Ok(Look::Absent {
+                key: None,
+                lock: None,
+            });
         }
     };
-    let short = &key[..12];
-    let entry = root.join(step).join(&key);
-    let _reading = capped_store::writing(root)?;
-    if entry.join(USED).is_file() {
-        let changed = put_in_place(&entry.join(FILES), top, &stored.outputs)?;
-        capped_store::mark_used(&entry.join(USED))?;
-        return Ok(Look::Reused(format!(
-            "step {step} {REUSED} ({short}), {changed} files changed, and ran nothing"
-        )));
+    if let Some(line) = reuse(root, top, step, stored, &key)? {
+        return Ok(Look::Reused(line));
     }
-    Ok(Look::Absent(Some(key)))
+    if lock == Lock::Held {
+        return Ok(Look::Absent {
+            key: Some(key),
+            lock: None,
+        });
+    }
+    let held = lock_key(root, step, &key)?;
+    if let Some(line) = reuse(root, top, step, stored, &key)? {
+        return Ok(Look::Reused(line));
+    }
+    Ok(Look::Absent {
+        key: Some(key),
+        lock: Some(held),
+    })
 }
 
-/// Runs <command> of step <step> in <top> through the store at <root>.
+/// Puts the outputs kept under <key> in place when the store holds them, and
+/// returns the line that says so.
+fn reuse(
+    root: &Path,
+    top: &Path,
+    step: &str,
+    stored: &Stored,
+    key: &str,
+) -> Result<Option<String>> {
+    let entry = root.join(step).join(key);
+    let _reading = capped_store::writing(root)?;
+    if !entry.join(USED).is_file() {
+        return Ok(None);
+    }
+    let changed = put_in_place(&entry.join(FILES), top, &stored.outputs)?;
+    capped_store::mark_used(&entry.join(USED))?;
+    Ok(Some(format!(
+        "step {step} {REUSED} ({}), {changed} files changed, and ran nothing",
+        &key[..12]
+    )))
+}
+
+/// The folder of the lock files of keys, beside the store: a file in the
+/// store would be a step's loose file, which the prune deletes.
+fn locks_folder(root: &Path) -> PathBuf {
+    root.with_file_name("step-locks")
+}
+
+/// Takes the exclusive lock on <key> of step <step>, waiting while another run
+/// holds it. The file's time says when a run last took it (`prune_locks`),
+/// and the OS frees the lock when the process ends, so a killed run leaves
+/// none.
+fn lock_key(root: &Path, step: &str, key: &str) -> Result<std::fs::File> {
+    let folder = locks_folder(root).join(step);
+    std::fs::create_dir_all(&folder).context(|| format!("creating {}", folder.display()))?;
+    let path = folder.join(key);
+    let file = crate::flock::wait_for(
+        &path,
+        libc::LOCK_EX,
+        &format!(
+            "runs step {step} for the same inputs, so this one waits and then uses its outputs"
+        ),
+        &|words| note(words),
+    )?;
+    file.set_modified(std::time::SystemTime::now())
+        .context(|| format!("marking {} used", path.display()))?;
+    Ok(file)
+}
+
+/// Runs <command> of step <step> in <top> through the store at <root>, whose
+/// key's lock is held as <lock> says.
 pub fn run(
     root: &Path,
     top: &Path,
     step: &str,
     stored: &Stored,
     command: &[String],
+    lock: Lock,
 ) -> Result<i32> {
-    let key = match look(root, top, step, stored, command)? {
+    // The lock, if this run took it, lasts until the outputs are kept.
+    let (key, _lock) = match look(root, top, step, stored, command, lock)? {
         Look::Reused(line) => {
             note(line);
             return Ok(0);
         }
-        Look::Absent(None) => return execute(top, command),
-        Look::Absent(Some(key)) => key,
+        Look::Absent { key: None, .. } => return execute(top, command),
+        Look::Absent {
+            key: Some(key),
+            lock,
+        } => (key, lock),
     };
     let short = &key[..12];
     let entry = root.join(step).join(&key);
@@ -783,6 +896,12 @@ pub fn prune(tool: &Tool, run: Run) -> Result<()> {
 /// `prune` with the cap <cap_kib>.
 pub fn prune_to(tool: &Tool, run: Run, cap_kib: u64) -> Result<()> {
     let root = root(&tool.places);
+    crate::prune::prune_lock_files(
+        tool,
+        run,
+        &locks_folder(&root),
+        "lock files of stored steps, not taken for a day",
+    );
     if !root.is_dir() {
         return Ok(());
     }

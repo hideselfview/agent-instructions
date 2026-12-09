@@ -5,12 +5,17 @@ use crate::testing::{Scratch, git, repo};
 /// and `gen/*.kt`, by running `make.sh`, which counts its runs in `runs`
 /// (ignored).
 fn checkout(top: &Path) -> (Stored, Vec<String>) {
+    checkout_running(top, "echo run >> runs")
+}
+
+/// `checkout` whose `make.sh` runs <count> where it counts its run.
+fn checkout_running(top: &Path, count: &str) -> (Stored, Vec<String>) {
     repo(top, "out\ngen\nruns\n");
     std::fs::create_dir_all(top.join("src")).unwrap();
     std::fs::write(top.join("src/a.rs"), "one").unwrap();
     std::fs::write(
         top.join("make.sh"),
-        "#!/bin/sh\nset -e\necho run >> runs\nmkdir -p out gen\ncat src/a.rs > out/lib\necho k > gen/A.kt\necho k > gen/B.kt\n",
+        format!("#!/bin/sh\nset -e\n{count}\nmkdir -p out gen\ncat src/a.rs > out/lib\necho k > gen/A.kt\necho k > gen/B.kt\n"),
     )
     .unwrap();
     std::fs::set_permissions(
@@ -42,11 +47,17 @@ fn a_second_checkout_with_the_same_inputs_puts_the_kept_outputs_in_place_and_run
     let (one, two) = (scratch.dir.join("one"), scratch.dir.join("two"));
     let (stored, command) = checkout(&one);
     checkout(&two);
-    assert_eq!(run(&root, &one, "bridge", &stored, &command).unwrap(), 0);
+    assert_eq!(
+        run(&root, &one, "bridge", &stored, &command, Lock::Take).unwrap(),
+        0
+    );
     assert_eq!(runs(&one), 1);
     std::fs::create_dir_all(two.join("gen")).unwrap();
     std::fs::write(two.join("gen/Stale.kt"), "old").unwrap();
-    assert_eq!(run(&root, &two, "bridge", &stored, &command).unwrap(), 0);
+    assert_eq!(
+        run(&root, &two, "bridge", &stored, &command, Lock::Take).unwrap(),
+        0
+    );
     assert_eq!(runs(&two), 0, "the second checkout ran nothing");
     assert_eq!(std::fs::read_to_string(two.join("out/lib")).unwrap(), "one");
     assert!(two.join("gen/A.kt").is_file() && two.join("gen/B.kt").is_file());
@@ -63,12 +74,12 @@ fn a_change_to_an_input_makes_a_new_key_and_the_step_runs() {
     let top = scratch.dir.join("one");
     let (stored, command) = checkout(&top);
     let first = key(&top, "bridge", &stored, &command).unwrap();
-    run(&root, &top, "bridge", &stored, &command).unwrap();
+    run(&root, &top, "bridge", &stored, &command, Lock::Take).unwrap();
     std::fs::write(top.join("src/a.rs"), "two").unwrap();
     git(&top, &["commit", "-q", "-am", "Change"]);
     let second = key(&top, "bridge", &stored, &command).unwrap();
     assert_ne!(first, second);
-    run(&root, &top, "bridge", &stored, &command).unwrap();
+    run(&root, &top, "bridge", &stored, &command, Lock::Take).unwrap();
     assert_eq!(runs(&top), 2);
     assert_eq!(std::fs::read_to_string(top.join("out/lib")).unwrap(), "two");
 }
@@ -84,7 +95,7 @@ fn an_input_that_differs_from_head_runs_the_step_and_keeps_nothing() {
         key(&top, "bridge", &stored, &command).unwrap(),
         Key::Changed(_)
     ));
-    run(&root, &top, "bridge", &stored, &command).unwrap();
+    run(&root, &top, "bridge", &stored, &command, Lock::Take).unwrap();
     assert_eq!(runs(&top), 1);
     assert!(!root.join("bridge").exists(), "nothing is kept");
 }
@@ -96,7 +107,10 @@ fn a_failed_step_keeps_nothing_and_ends_with_its_code() {
     let top = scratch.dir.join("one");
     let (stored, _) = checkout(&top);
     let command = vec!["sh".to_string(), "-c".to_string(), "exit 3".to_string()];
-    assert_eq!(run(&root, &top, "bridge", &stored, &command).unwrap(), 3);
+    assert_eq!(
+        run(&root, &top, "bridge", &stored, &command, Lock::Take).unwrap(),
+        3
+    );
     assert!(!root.join("bridge").exists());
 }
 
@@ -121,12 +135,15 @@ fn a_dependency_file_that_names_a_tracked_file_outside_the_inputs_fails_the_step
     std::fs::create_dir_all(scratch.dir.join("dist-release/lib")).unwrap();
     std::os::unix::fs::symlink(scratch.dir.join("dist-release"), top.join("dist")).unwrap();
     stored.deps = vec!["out/lib.d".into()];
-    let error = run(&root, &top, "bridge", &stored, &command)
+    let error = run(&root, &top, "bridge", &stored, &command, Lock::Take)
         .unwrap_err()
         .text();
     assert!(error.contains("extra.toml"), "{error}");
     stored.inputs.push("extra.toml".into());
-    assert_eq!(run(&root, &top, "bridge", &stored, &command).unwrap(), 0);
+    assert_eq!(
+        run(&root, &top, "bridge", &stored, &command, Lock::Take).unwrap(),
+        0
+    );
 }
 
 #[test]
@@ -172,8 +189,8 @@ fn an_output_that_is_a_link_keeps_and_fills_the_folder_it_points_at() {
         std::fs::create_dir_all(scratch.dir.join(volume)).unwrap();
         std::os::unix::fs::symlink(scratch.dir.join(volume), top.join("out")).unwrap();
     }
-    run(&root, &one, "bridge", &stored, &command).unwrap();
-    run(&root, &two, "bridge", &stored, &command).unwrap();
+    run(&root, &one, "bridge", &stored, &command, Lock::Take).unwrap();
+    run(&root, &two, "bridge", &stored, &command, Lock::Take).unwrap();
     assert_eq!(runs(&two), 0);
     assert!(two.join("out").is_symlink(), "the link stays");
     assert_eq!(
@@ -199,9 +216,9 @@ fn putting_outputs_in_place_makes_the_folder_of_a_link_above_them() {
     let (one, two) = (scratch.dir.join("one"), scratch.dir.join("two"));
     let (stored, command) = checkout(&one);
     checkout(&two);
-    run(&root, &one, "bridge", &stored, &command).unwrap();
+    run(&root, &one, "bridge", &stored, &command, Lock::Take).unwrap();
     std::os::unix::fs::symlink(scratch.dir.join("emptied-volume/out"), two.join("out")).unwrap();
-    run(&root, &two, "bridge", &stored, &command).unwrap();
+    run(&root, &two, "bridge", &stored, &command, Lock::Take).unwrap();
     assert_eq!(runs(&two), 0);
     assert_eq!(
         std::fs::read_to_string(scratch.dir.join("emptied-volume/out/lib")).unwrap(),
@@ -216,12 +233,12 @@ fn an_output_file_that_is_a_link_is_replaced_and_its_target_left_alone() {
     let (one, two) = (scratch.dir.join("one"), scratch.dir.join("two"));
     let (stored, command) = checkout(&one);
     checkout(&two);
-    run(&root, &one, "bridge", &stored, &command).unwrap();
+    run(&root, &one, "bridge", &stored, &command, Lock::Take).unwrap();
     let elsewhere = scratch.dir.join("persons-lib");
     std::fs::write(&elsewhere, "the person's").unwrap();
     std::fs::create_dir_all(two.join("out")).unwrap();
     std::os::unix::fs::symlink(&elsewhere, two.join("out/lib")).unwrap();
-    run(&root, &two, "bridge", &stored, &command).unwrap();
+    run(&root, &two, "bridge", &stored, &command, Lock::Take).unwrap();
     assert_eq!(runs(&two), 0);
     assert!(!two.join("out/lib").is_symlink(), "the link is replaced");
     assert_eq!(std::fs::read_to_string(two.join("out/lib")).unwrap(), "one");
@@ -235,11 +252,16 @@ fn a_look_puts_kept_outputs_in_place_and_wrapped_commands_unwrap() {
     let (one, two) = (scratch.dir.join("one"), scratch.dir.join("two"));
     let (stored, command) = checkout(&one);
     checkout(&two);
-    let Look::Absent(Some(_)) = look(&root, &one, "bridge", &stored, &command).unwrap() else {
+    let Look::Absent {
+        key: Some(_),
+        lock: Some(_),
+    } = look(&root, &one, "bridge", &stored, &command, Lock::Take).unwrap()
+    else {
         panic!("nothing is kept yet");
     };
-    run(&root, &one, "bridge", &stored, &command).unwrap();
-    let Look::Reused(line) = look(&root, &two, "bridge", &stored, &command).unwrap() else {
+    run(&root, &one, "bridge", &stored, &command, Lock::Take).unwrap();
+    let Look::Reused(line) = look(&root, &two, "bridge", &stored, &command, Lock::Take).unwrap()
+    else {
         panic!("the outputs are kept");
     };
     assert!(line.contains(REUSED));
@@ -251,4 +273,54 @@ fn a_look_puts_kept_outputs_in_place_and_wrapped_commands_unwrap() {
         Some(("bridge".to_string(), stored, command))
     );
     assert_eq!(Stored::unwrap(&["make".to_string()]), None);
+}
+
+#[test]
+fn two_runs_of_one_key_at_once_run_the_command_once() {
+    let scratch = Scratch::new("step-store-lock");
+    let root = scratch.dir.join("store");
+    let counter = scratch.dir.join("starts");
+    let script = format!("echo start >> {}; sleep 1", counter.display());
+    let (one, two) = (scratch.dir.join("one"), scratch.dir.join("two"));
+    let (stored, command) = checkout_running(&one, &script);
+    checkout_running(&two, &script);
+    std::thread::scope(|scope| {
+        for top in [&one, &two] {
+            let (root, stored, command) = (&root, &stored, &command);
+            scope.spawn(move || {
+                assert_eq!(
+                    run(root, top, "bridge", stored, command, Lock::Take).unwrap(),
+                    0
+                );
+            });
+        }
+    });
+    let starts = std::fs::read_to_string(&counter).unwrap();
+    assert_eq!(starts.lines().count(), 1, "the command ran once");
+    for top in [&one, &two] {
+        assert_eq!(std::fs::read_to_string(top.join("out/lib")).unwrap(), "one");
+    }
+}
+
+#[test]
+fn a_command_that_the_caller_locked_takes_no_lock_of_its_own() {
+    let scratch = Scratch::new("step-store-held");
+    let root = scratch.dir.join("store");
+    let top = scratch.dir.join("one");
+    let (stored, command) = checkout(&top);
+    let Look::Absent {
+        lock: Some(_held), ..
+    } = look(&root, &top, "bridge", &stored, &command, Lock::Take).unwrap()
+    else {
+        panic!("the look takes the lock");
+    };
+    // The caller holds the key's lock, as app_build does while the step runs.
+    assert_eq!(
+        run(&root, &top, "bridge", &stored, &command, Lock::Held).unwrap(),
+        0
+    );
+    assert_eq!(runs(&top), 1);
+    let wrapped = Stored::locked(&stored.wrap("bridge", &command));
+    assert!(wrapped.contains(&"--locked".to_string()));
+    assert_eq!(wrapped.last(), command.last());
 }
