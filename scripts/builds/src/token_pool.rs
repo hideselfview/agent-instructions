@@ -523,12 +523,18 @@ struct Asked {
 impl Asked {
     /// The tokens the pool counts for it beyond those it borrows.
     fn own(&self) -> u32 {
+        self.count - self.lent_by().map_or(0, |(_, tokens)| tokens)
+    }
+
+    /// The granted request it borrows from and the tokens it borrows, when
+    /// it borrows from one.
+    fn lent_by(&self) -> Option<(Request, u32)> {
         match self.loan {
             Some(Loan {
                 tokens,
-                from: Lender::Request(_),
-            }) => self.count - tokens,
-            _ => self.count,
+                from: Lender::Request(lender),
+            }) => Some((lender, tokens)),
+            _ => None,
         }
     }
 
@@ -538,9 +544,12 @@ impl Asked {
         self.loan.map_or(0, |loan| loan.tokens)
     }
 
-    /// Whether it borrows from <lender>.
-    fn borrows_from_request(&self, lender: Request) -> bool {
-        matches!(self.loan, Some(Loan { from: Lender::Request(from), .. }) if from == lender)
+    /// The tokens it borrows from <lender>.
+    fn borrowed_from(&self, lender: Request) -> u32 {
+        match self.lent_by() {
+            Some((from, tokens)) if from == lender => tokens,
+            _ => 0,
+        }
     }
 }
 
@@ -666,13 +675,7 @@ impl<P: Pipe> Job<P> {
             .requests
             .get_mut(&borrower)
             .expect("a borrower is asked");
-        let before = match asked.loan {
-            Some(Loan {
-                tokens,
-                from: Lender::Request(from),
-            }) if from == lender => tokens,
-            _ => 0,
-        };
+        let before = asked.borrowed_from(lender);
         if before + lent > 0 {
             asked.loan = Some(Loan {
                 tokens: before + lent,
@@ -1127,17 +1130,14 @@ impl<P: Pipe> Pool<P> {
         let Some(asked) = job.requests.remove(&request) else {
             return;
         };
-        let (lender, mut passing) = match asked.loan {
-            Some(Loan {
-                tokens,
-                from: Lender::Request(lender),
-            }) => (Some(lender), tokens),
-            _ => (None, 0),
+        let (lender, mut passing) = match asked.lent_by() {
+            Some((lender, tokens)) => (Some(lender), tokens),
+            None => (None, 0),
         };
         let borrowers: Vec<Request> = job
             .requests
             .iter()
-            .filter(|(_, borrower)| borrower.borrows_from_request(request))
+            .filter(|(_, borrower)| borrower.borrowed_from(request) > 0)
             .map(|(borrower, _)| *borrower)
             .collect();
         for borrower in borrowers {
