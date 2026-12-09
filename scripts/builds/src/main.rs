@@ -280,6 +280,7 @@ mod worktree;
 mod worktree_removal;
 mod xcode;
 mod xcode_cache;
+mod xcode_toolchain;
 
 use std::process::ExitCode;
 

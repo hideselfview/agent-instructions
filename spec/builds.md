@@ -443,6 +443,20 @@ The spec uses these words:
   - The comparison program that builds starts to compare a cached run's pictures
     again (`builds shots recheck`, which `builds shots check-program` and the
     cache lookups start) runs under `builds token --` and holds one token.
+- Every xcodebuild that a builds job runs builds with the settings file that
+  `XCODE_XCCONFIG_FILE` names, which selects the toolchain
+  `fm.bae.builds.tokens` (`TOOLCHAINS`). builds makes that toolchain in
+  `~/Library/Developer/Toolchains` from the selected Xcode's own: each of its
+  tools is a link to the real tool, except `swiftc`, `swift-frontend`, `clang`
+  and `ld`, which are scripts that run the real tool under `builds token --`.
+  Each Swift compile, C compile and link then holds one token while it runs, and
+  a compile that Xcode's compilation cache answers starts no tool and takes
+  none. A wrapped tool that another wrapped tool starts, such as the `ld` that
+  `clang` starts, takes no token of its own (`BUILDS_TOKEN_HELD`). builds makes
+  the toolchain again when the selected Xcode's path or version, or the path of
+  `builds`, changes. Settings that name the wrappers (`SWIFT_EXEC`, `CC`, `LD`)
+  are not used: Xcode then turns explicit modules off, and it ignores a
+  toolchain named by a path.
 - `builds install` writes an init script to `~/.gradle/init.d`, which every
   Gradle run reads. When `BUILDS_TOKENS` is set, each task takes one token when
   its own work starts and returns it when Gradle reports the task finished,

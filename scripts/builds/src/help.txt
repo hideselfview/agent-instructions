@@ -705,6 +705,16 @@ through the runner.
 The comparison program that builds starts to compare a cached run's pictures
 again (`builds shots recheck`) runs under `builds token --` and holds one token.
 
+Every xcodebuild that a builds job runs reads the settings file that
+XCODE_XCCONFIG_FILE names, which selects the toolchain fm.bae.builds.tokens.
+builds makes it in ~/Library/Developer/Toolchains from the selected Xcode's own:
+each tool is a link to the real one, except swiftc, swift-frontend, clang and
+ld, which run the real tool under `builds token --`. Each Swift compile, C
+compile and link then holds one token while it runs; a compile that Xcode's
+cache answers starts no tool and takes none, and a wrapped tool started by
+another wrapped tool takes none of its own. builds makes the toolchain again
+when the selected Xcode or the path of builds changes.
+
 `builds install` also writes an init script to ~/.gradle/init.d, which every
 Gradle run reads. With BUILDS_TOKENS set, each Gradle task that has an action
 of its own takes one token when it starts and returns it when Gradle reports

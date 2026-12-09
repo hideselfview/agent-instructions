@@ -12,7 +12,8 @@
 //! file named by `XCODE_XCCONFIG_FILE` as a layer of build settings for every
 //! xcodebuild it starts, so the app builds set that variable for the steps they
 //! run (app_build.rs on this Mac, `builds programs hold` on a host) and no repo
-//! script passes the settings. The shared cache `xcode-cas` (manifest.rs) caps
+//! script passes the settings. The same file selects the toolchain whose
+//! compiles and links take core tokens (xcode_toolchain.rs). The shared cache `xcode-cas` (manifest.rs) caps
 //! the store, which `builds prune` deletes whole when it is over the cap.
 
 use std::path::{Path, PathBuf};
@@ -54,6 +55,13 @@ pub fn cas_dir(places: &Places) -> PathBuf {
 /// (measured 2026-11-21).
 const MAPPING_FROM: (u32, u32) = (27, 2);
 
+/// The Xcode a machine has, as `xcodebuild -version` says.
+pub struct Xcode {
+    /// Everything `xcodebuild -version` printed.
+    text: String,
+    version: (u32, u32),
+}
+
 /// The version in the first line `xcodebuild -version` prints ("Xcode 27.2"),
 /// None for any other text.
 fn parse_xcode_version(text: &str) -> Option<(u32, u32)> {
@@ -64,18 +72,17 @@ fn parse_xcode_version(text: &str) -> Option<(u32, u32)> {
     Some((major, minor))
 }
 
-/// Whether <system>'s Xcode builds with path mapping: false when the
-/// machine has no xcodebuild or its version is older than `MAPPING_FROM`; an
+/// The Xcode <system> has: None when the machine has no xcodebuild; an
 /// error when xcodebuild fails or prints what the function cannot read, since
 /// such an Xcode would build without mapping and nothing would say why.
-pub fn xcode_maps_paths(system: &crate::system::System) -> Result<bool> {
+pub fn installed(system: &crate::system::System) -> Result<Option<Xcode>> {
     let out = match system
         .command(crate::system::Program::Xcodebuild)?
         .arg("-version")
         .output()
     {
         Ok(out) => out,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => fail!("running xcodebuild -version: {error}"),
     };
     let said = String::from_utf8_lossy(&out.stdout);
@@ -88,9 +95,40 @@ pub fn xcode_maps_paths(system: &crate::system::System) -> Result<bool> {
         );
     }
     match parse_xcode_version(&said) {
-        Some(version) => Ok(version >= MAPPING_FROM),
+        Some(version) => Ok(Some(Xcode {
+            text: said.into_owned(),
+            version,
+        })),
         None => fail!(
             "xcodebuild -version printed no Xcode version: {}",
+            said.trim()
+        ),
+    }
+}
+
+/// The folder of the Xcode's own toolchain, the one `xcodebuild` builds with
+/// unless `TOOLCHAINS` says otherwise: the folder above the `usr/bin` that
+/// `xcrun` finds clang in.
+fn default_toolchain(system: &crate::system::System) -> Result<PathBuf> {
+    let out = system
+        .command(crate::system::Program::Xcrun)?
+        .args(["--toolchain", "XcodeDefault", "--find", "clang"])
+        .output()
+        .context(|| "running xcrun --find clang".to_string())?;
+    let said = String::from_utf8_lossy(&out.stdout);
+    if !out.status.success() {
+        fail!(
+            "xcrun --find clang failed ({}): {}{}",
+            out.status,
+            said.trim(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    let clang = PathBuf::from(said.trim());
+    match clang.ancestors().nth(3) {
+        Some(toolchain) if clang.ends_with("usr/bin/clang") => Ok(toolchain.to_path_buf()),
+        _ => fail!(
+            "xcrun --find clang printed {}, not a toolchain's usr/bin/clang",
             said.trim()
         ),
     }
@@ -107,20 +145,40 @@ pub fn settings_for(
     let Some(checkout) = Checkout::at(folder)? else {
         fail!("{} is in no git checkout", folder.display());
     };
-    ensure(places, &checkout, xcode_maps_paths(system)?)
+    let Some(xcode) = installed(system)? else {
+        return ensure(places, &checkout, false, None);
+    };
+    let builds = std::env::current_exe().context(|| "finding this builds".to_string())?;
+    crate::xcode_toolchain::ensure(places, &default_toolchain(system)?, &xcode.text, &builds)?;
+    ensure(
+        places,
+        &checkout,
+        xcode.version >= MAPPING_FROM,
+        Some(crate::xcode_toolchain::IDENTIFIER),
+    )
 }
 
-/// The settings file's text: caching on, with the host's store. With
+/// The settings file's text: caching on, with the host's store, and the
+/// toolchain <toolchain> whose compiles and links take core tokens. With
 /// <maps> it also maps the checkout's own folders (its working tree <top> and
 /// its folder <build> in the build volume) to the same names in every
 /// checkout, so that the compile commands, and with them the cache's keys,
 /// are the same in each. Xcode takes a mapping as `from=to` words, so a path
 /// with a space cannot be one.
-pub fn config_text(cas: &Path, top: &Path, build: &Path, maps: bool) -> Result<String> {
+pub fn config_text(
+    cas: &Path,
+    top: &Path,
+    build: &Path,
+    maps: bool,
+    toolchain: Option<&str>,
+) -> Result<String> {
     let mut text = format!(
         "COMPILATION_CACHE_ENABLE_CACHING = YES\nCOMPILATION_CACHE_CAS_PATH = {}\n",
         cas.display()
     );
+    if let Some(toolchain) = toolchain {
+        text.push_str(&format!("TOOLCHAINS = {toolchain}\n"));
+    }
     if !maps {
         return Ok(text);
     }
@@ -141,16 +199,28 @@ pub fn config_text(cas: &Path, top: &Path, build: &Path, maps: bool) -> Result<S
 
 /// Makes the store's folder and the checkout's settings file when they differ
 /// from what they should hold, and returns the file's path, for `ENV`.
-/// <maps> says whether this machine's Xcode builds with path mapping
-/// (`xcode_maps_paths`).
-pub fn ensure(places: &Places, checkout: &Checkout, maps: bool) -> Result<PathBuf> {
+/// <maps> says whether this machine's Xcode builds with path mapping, and
+/// <toolchain> is the identifier of the toolchain whose tools take core
+/// tokens (xcode_toolchain.rs), None when the machine has no Xcode.
+pub fn ensure(
+    places: &Places,
+    checkout: &Checkout,
+    maps: bool,
+    toolchain: Option<&str>,
+) -> Result<PathBuf> {
     let cas = cas_dir(places);
     std::fs::create_dir_all(&cas).context(|| format!("creating {}", cas.display()))?;
     let file = config_file(places, checkout);
     if let Some(folder) = file.parent() {
         std::fs::create_dir_all(folder).context(|| format!("creating {}", folder.display()))?;
     }
-    let text = config_text(&cas, &checkout.top, &checkout.build_root(places), maps)?;
+    let text = config_text(
+        &cas,
+        &checkout.top,
+        &checkout.build_root(places),
+        maps,
+        toolchain,
+    )?;
     if std::fs::read_to_string(&file).ok().as_deref() != Some(text.as_str()) {
         crate::whole_file::write(&file, text)?;
     }
