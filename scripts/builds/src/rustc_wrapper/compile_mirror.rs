@@ -225,7 +225,7 @@ fn run(places: &Places, sender: &str) -> Result<()> {
         .is_dir()
         .then(|| super::clone_store::root(places));
     receive(&mut input, &mirror, store.as_deref())?;
-    let toolchains = rustup_home(places).join("toolchains");
+    let toolchains = places.rustup_home.join("toolchains");
     let mapping = Mapping::of(&request, &mirror, &toolchains);
     let (program, args) = request
         .args
@@ -325,20 +325,23 @@ fn dep_info_as_sender(file: &Path, mapping: &Mapping) -> Result<()> {
         .context(|| format!("setting the time of {}", file.display()))
 }
 
-/// This host's rustup folder: `RUSTUP_HOME`, else `~/.rustup`.
-fn rustup_home(places: &Places) -> PathBuf {
-    std::env::var_os("RUSTUP_HOME")
-        .filter(|home| !home.is_empty())
-        .map_or_else(|| places.home.join(".rustup"), PathBuf::from)
-}
-
 /// Unpacks the tar archive on <input>, the sender's files under their paths
-/// from `/`, into a folder of its own in <mirror>, then renames each file to
-/// its place in the mirror, and shares them through the clone <store> when
+/// from `/`, into <mirror>, and shares them through the clone <store> when
 /// there is one.
 fn receive(input: &mut impl Read, mirror: &Path, store: Option<&Path>) -> Result<()> {
     std::fs::create_dir_all(mirror).context(|| format!("creating {}", mirror.display()))?;
-    let staging = mirror.join(format!(
+    let placed = unpack(input, mirror, "the compile's files")?;
+    if let Some(store) = store {
+        super::clone_store::share(store, &placed);
+    }
+    Ok(())
+}
+
+/// Unpacks the tar archive on <input>, <what>, into a folder of its own in
+/// <into>, then renames each file to the same path under <into>, so that a
+/// compile never reads one half written. Returns the files it placed.
+pub fn unpack(input: &mut impl Read, into: &Path, what: &str) -> Result<Vec<PathBuf>> {
+    let staging = into.join(format!(
         ".staging-{}-{}",
         std::process::id(),
         crate::job_claim::now_nanos()
@@ -354,25 +357,24 @@ fn receive(input: &mut impl Read, mirror: &Path, store: Option<&Path>) -> Result
         let copied = std::io::copy(input, tar.stdin.as_mut().expect("stdin was piped"));
         drop(tar.stdin.take());
         let status = tar.wait().context(|| "waiting for tar".to_string())?;
-        copied.context(|| "receiving the compile's files".to_string())?;
+        copied.context(|| format!("receiving {what}"))?;
         if !status.success() {
-            fail!("unpacking the compile's files failed ({status})");
+            fail!("unpacking {what} failed ({status})");
         }
         let mut placed = Vec::new();
-        place(&staging, &staging, mirror, &mut placed)?;
-        if let Some(store) = store {
-            super::clone_store::share(store, &placed);
-        }
-        Ok(())
+        place(&staging, &staging, into, &mut placed)?;
+        Ok(placed)
     })();
     let removed =
         std::fs::remove_dir_all(&staging).context(|| format!("removing {}", staging.display()));
-    unpacked.and(removed)
+    let placed = unpacked?;
+    removed?;
+    Ok(placed)
 }
 
 /// Renames each file under <folder>, a part of <staging>, to the same path
-/// under <mirror>, adding each to <placed>.
-fn place(folder: &Path, staging: &Path, mirror: &Path, placed: &mut Vec<PathBuf>) -> Result<()> {
+/// under <into>, adding each to <placed>.
+fn place(folder: &Path, staging: &Path, into: &Path, placed: &mut Vec<PathBuf>) -> Result<()> {
     for entry in std::fs::read_dir(folder).context(|| format!("reading {}", folder.display()))? {
         let entry = entry.context(|| format!("reading {}", folder.display()))?;
         let path = entry.path();
@@ -380,16 +382,14 @@ fn place(folder: &Path, staging: &Path, mirror: &Path, placed: &mut Vec<PathBuf>
             .file_type()
             .context(|| format!("reading {}", path.display()))?;
         if kind.is_dir() {
-            place(&path, staging, mirror, placed)?;
+            place(&path, staging, into, placed)?;
             continue;
         }
         let relative = path
             .strip_prefix(staging)
             .expect("under the staging folder");
-        let target = mirror.join(relative);
-        let parent = target
-            .parent()
-            .expect("a file in the mirror is in a folder");
+        let target = into.join(relative);
+        let parent = target.parent().expect("a placed file is in a folder");
         std::fs::create_dir_all(parent).context(|| format!("creating {}", parent.display()))?;
         std::fs::rename(&path, &target)
             .context(|| format!("moving {} to {}", path.display(), target.display()))?;

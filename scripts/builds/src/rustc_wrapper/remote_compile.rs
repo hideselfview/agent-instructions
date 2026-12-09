@@ -169,34 +169,13 @@ pub fn plan(
 
 /// Whether <args> compile only a library, or why the compile stays.
 fn only_a_library(args: &[OsString]) -> std::result::Result<(), String> {
-    let words: Vec<String> = args
-        .iter()
-        .map(|arg| arg.to_string_lossy().into_owned())
-        .collect();
-    let mut types = Vec::new();
-    for (at, word) in words.iter().enumerate() {
-        let value = |flag: &str| {
-            if word == flag {
-                words.get(at + 1).cloned()
-            } else {
-                word.strip_prefix(&format!("{flag}=")).map(str::to_string)
-            }
-        };
-        if let Some(kinds) = value("--crate-type") {
-            types.extend(kinds.split(',').map(str::to_string));
-        }
-        if word == "--test" {
-            return Err("it compiles tests, which link".to_string());
-        }
-        if word.starts_with("-Cincremental=")
-            || (word == "-C"
-                && words
-                    .get(at + 1)
-                    .is_some_and(|setting| setting.starts_with("incremental=")))
-        {
-            return Err("it compiles incrementally, from files only this Mac holds".to_string());
-        }
+    if args.iter().any(|arg| arg == "--test") {
+        return Err("it compiles tests, which link".to_string());
     }
+    if super::incremental(args) {
+        return Err("it compiles incrementally, from files only this Mac holds".to_string());
+    }
+    let types = super::crate_types(args);
     if types.is_empty() {
         return Err("it names no crate type".to_string());
     }
@@ -207,24 +186,6 @@ fn only_a_library(args: &[OsString]) -> std::result::Result<(), String> {
         Some(kind) => Err(format!("it compiles a {kind}, which links")),
         None => Ok(()),
     }
-}
-
-/// The value of rustc's flag <flag> in <args>, as `--flag value` or
-/// `--flag=value`, each time it comes.
-fn values(args: &[OsString], flag: &str) -> Vec<String> {
-    let words: Vec<String> = args
-        .iter()
-        .map(|arg| arg.to_string_lossy().into_owned())
-        .collect();
-    let mut found = Vec::new();
-    for (at, word) in words.iter().enumerate() {
-        if word == flag {
-            found.extend(words.get(at + 1).cloned());
-        } else if let Some(value) = word.strip_prefix(&format!("{flag}=")) {
-            found.push(value.to_string());
-        }
-    }
-    found
 }
 
 /// The files the compile of <args> in <folder> reads, which the host needs
@@ -280,12 +241,12 @@ pub fn inputs(
         }
     }
     found.extend(sources);
-    for library in values(args, "--extern") {
+    for library in super::flag_values(args, "--extern") {
         if let Some((_, path)) = library.split_once('=') {
             found.push(absolute(path));
         }
     }
-    for search in values(args, "-L") {
+    for search in super::flag_values(args, "-L") {
         if let Some(dir) = search.strip_prefix("dependency=") {
             let dir = absolute(dir);
             // cargo's older layout names one folder of every crate's
@@ -511,7 +472,7 @@ pub fn send(
     let request = Request {
         folder: folder.display().to_string(),
         prefixes: prefixes(places, folder),
-        toolchains: rustup_toolchains(places).display().to_string(),
+        toolchains: places.rustup_home.join("toolchains").display().to_string(),
         args: args
             .iter()
             .map(|arg| arg.to_string_lossy().into_owned())
@@ -694,59 +655,28 @@ fn prefixes(places: &Places, folder: &Path) -> Vec<String> {
         .collect()
 }
 
-/// This Mac's folder of Rust toolchains.
-fn rustup_toolchains(places: &Places) -> PathBuf {
-    std::env::var_os("RUSTUP_HOME")
-        .filter(|home| !home.is_empty())
-        .map_or_else(|| places.home.join(".rustup"), PathBuf::from)
-        .join("toolchains")
-}
-
 /// Unpacks the outputs of the compile of <args>, which <ran> names, from the
-/// tar archive on <from> into a folder of their own in the compile's output
-/// folder, and renames each into place, so that cargo never reads one half
-/// written. Returns the bytes of the outputs.
+/// tar archive on <from> into the compile's output folder, each put in place
+/// by a rename (compile_mirror.rs `unpack`), so that cargo never reads one
+/// half written. Returns the bytes of the outputs.
 fn bring_back(from: &mut impl Read, args: &[OsString], ran: &Ran) -> Result<u64> {
     let out_dir = super::out_dir(args)
         .ok_or_else(|| crate::fail::Fail::Message("the compile names no output folder".into()))?;
-    let staging = out_dir.join(format!(
-        ".from-host-{}-{}",
-        std::process::id(),
-        crate::job_claim::now_nanos()
-    ));
-    std::fs::create_dir_all(&staging).context(|| format!("creating {}", staging.display()))?;
-    let placed = (|| -> Result<u64> {
-        let mut tar = Command::new("tar")
-            .args(["-xf", "-", "-C"])
-            .arg(&staging)
-            .stdin(Stdio::piped())
-            .spawn()
-            .context(|| "running tar".to_string())?;
-        let copied = std::io::copy(from, tar.stdin.as_mut().expect("stdin was piped"));
-        drop(tar.stdin.take());
-        let status = tar.wait().context(|| "waiting for tar".to_string())?;
-        copied.context(|| "receiving the compile's outputs".to_string())?;
-        if !status.success() {
-            fail!("unpacking the compile's outputs failed ({status})");
-        }
-        let mut bytes = 0;
-        for name in &ran.outputs {
-            let path = staging.join(name);
-            bytes += std::fs::metadata(&path)
-                .context(|| format!("reading {}", path.display()))?
-                .len();
-        }
-        for name in &ran.outputs {
-            let (path, target) = (staging.join(name), out_dir.join(name));
-            std::fs::rename(&path, &target)
-                .context(|| format!("moving {} to {}", path.display(), target.display()))?;
-        }
-        Ok(bytes)
-    })();
-    let removed =
-        std::fs::remove_dir_all(&staging).context(|| format!("removing {}", staging.display()));
-    let bytes = placed?;
-    removed?;
+    let mut placed = super::compile_mirror::unpack(from, &out_dir, "the compile's outputs")?;
+    let mut named: Vec<PathBuf> = ran.outputs.iter().map(|name| out_dir.join(name)).collect();
+    placed.sort();
+    named.sort();
+    if placed != named {
+        fail!(
+            "the compile's outputs that came back, {placed:?}, are not those it named, {named:?}"
+        );
+    }
+    let mut bytes = 0;
+    for path in &placed {
+        bytes += std::fs::metadata(path)
+            .context(|| format!("reading {}", path.display()))?
+            .len();
+    }
     Ok(bytes)
 }
 

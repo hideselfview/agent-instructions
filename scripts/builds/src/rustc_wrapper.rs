@@ -187,39 +187,66 @@ pub fn dep_info(args: &[OsString]) -> Option<PathBuf> {
     Some(out_dir(args)?.join(format!("{name}{extra}.d")))
 }
 
-/// The last value of rustc's flag <flag> in <args>, given as `<flag> value`
-/// or `<flag>=value`.
-fn flag_value(args: &[OsString], flag: &str) -> Option<String> {
-    let mut found = None;
+/// Every value of rustc's flag <flag> in <args>, in order, each given as
+/// `<flag> value` or `<flag>=value`.
+pub fn flag_values(args: &[OsString], flag: &str) -> Vec<String> {
+    let mut found = Vec::new();
     let mut words = args.iter().map(|arg| arg.to_string_lossy().into_owned());
     while let Some(word) = words.next() {
         if word == flag {
-            found = words.next();
+            found.extend(words.next());
         } else if let Some(value) = word.strip_prefix(&format!("{flag}=")) {
-            found = Some(value.to_string());
+            found.push(value.to_string());
         }
     }
     found
 }
 
+/// The last value of rustc's flag <flag> in <args> (`flag_values`).
+pub fn flag_value(args: &[OsString], flag: &str) -> Option<String> {
+    flag_values(args, flag).pop()
+}
+
+/// Every code generation setting in <args>, in order, each given as
+/// `-C setting` or `-Csetting`.
+pub fn codegen_settings(args: &[OsString]) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut words = args.iter().map(|arg| arg.to_string_lossy().into_owned());
+    while let Some(word) = words.next() {
+        if word == "-C" {
+            found.extend(words.next());
+        } else if let Some(setting) = word.strip_prefix("-C") {
+            found.push(setting.to_string());
+        }
+    }
+    found
+}
+
+/// The crate types that <args> name, each `--crate-type` split at its
+/// commas.
+pub fn crate_types(args: &[OsString]) -> Vec<String> {
+    flag_values(args, "--crate-type")
+        .iter()
+        .flat_map(|kinds| kinds.split(',').map(str::to_string))
+        .collect()
+}
+
+/// Whether <args> compile incrementally (`-C incremental=<folder>`).
+pub fn incremental(args: &[OsString]) -> bool {
+    codegen_settings(args)
+        .iter()
+        .any(|setting| setting.starts_with("incremental="))
+}
+
 /// The `-C extra-filename` of rustc's arguments <args>, empty when they set
 /// none.
 fn extra_filename(args: &[OsString]) -> String {
-    let mut extra = String::new();
-    let mut words = args.iter().map(|arg| arg.to_string_lossy().into_owned());
-    while let Some(word) = words.next() {
-        let setting = if word == "-C" {
-            words.next().unwrap_or_default()
-        } else if let Some(setting) = word.strip_prefix("-C") {
-            setting.to_string()
-        } else {
-            continue;
-        };
-        if let Some(value) = setting.strip_prefix("extra-filename=") {
-            extra = value.to_string();
-        }
-    }
-    extra
+    codegen_settings(args)
+        .iter()
+        .rev()
+        .find_map(|setting| setting.strip_prefix("extra-filename="))
+        .unwrap_or_default()
+        .to_string()
 }
 
 /// The files a compile of rustc's arguments <args> wrote in its `--out-dir`:
@@ -678,6 +705,33 @@ mod tests {
         assert_eq!(recorded.len(), 1);
         assert_eq!(recorded[0].host, crate::host::LOCAL);
         assert_eq!(recorded[0].out_bytes, 100_000);
+    }
+
+    /// rustc's flags read in each of their forms, and a flag's value is no
+    /// flag of its own.
+    #[test]
+    fn a_flag_reads_in_each_of_its_forms() {
+        let args: Vec<OsString> = [
+            "rustc",
+            "--crate-type",
+            "lib",
+            "--crate-type=rlib,dylib",
+            "-C",
+            "opt-level=1",
+            "-Cincremental=/t/inc",
+            "--cfg",
+            "-C",
+        ]
+        .iter()
+        .map(OsString::from)
+        .collect();
+        assert_eq!(crate_types(&args), ["lib", "rlib", "dylib"]);
+        assert_eq!(flag_value(&args, "--crate-type").unwrap(), "rlib,dylib");
+        assert_eq!(
+            codegen_settings(&args),
+            ["opt-level=1", "incremental=/t/inc"]
+        );
+        assert!(incremental(&args));
     }
 
     /// The dep-info of a compile is its crate's name and extra filename in

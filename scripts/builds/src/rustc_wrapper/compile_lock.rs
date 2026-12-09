@@ -44,36 +44,12 @@ pub fn key(args: &[OsString], folder: &Path, manifest_dir: Option<&Path>) -> Opt
         .iter()
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
-    let mut types = Vec::new();
-    let mut externs = Vec::new();
-    let mut incremental = false;
-    let mut at = 0;
-    while at < words.len() {
-        let word = words[at].as_str();
-        let mut value_of = |flag: &str| -> Option<String> {
-            if word == flag {
-                at += 1;
-                words.get(at).cloned()
-            } else {
-                word.strip_prefix(&format!("{flag}=")).map(str::to_string)
-            }
-        };
-        if let Some(value) = value_of("--crate-type") {
-            types.extend(value.split(',').map(str::to_string));
-        } else if let Some(value) = value_of("--extern") {
-            if let Some((_, path)) = value.split_once('=') {
-                externs.push(path.to_string());
-            }
-        } else if word == "-C" {
-            at += 1;
-            incremental |= words
-                .get(at)
-                .is_some_and(|setting| setting.starts_with("incremental="));
-        } else if word.starts_with("-Cincremental=") {
-            incremental = true;
-        }
-        at += 1;
-    }
+    let types = super::crate_types(args);
+    let externs: Vec<String> = super::flag_values(args, "--extern")
+        .iter()
+        .filter_map(|library| library.split_once('=').map(|(_, path)| path.to_string()))
+        .collect();
+    let incremental = super::incremental(args);
     if incremental || types.is_empty() || types.iter().any(|kind| UNCACHED.contains(&kind.as_str()))
     {
         return None;

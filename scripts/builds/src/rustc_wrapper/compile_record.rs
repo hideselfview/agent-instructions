@@ -49,40 +49,16 @@ impl Key {
     /// version <env> reads from `CARGO_PKG_VERSION`; None when <args> name
     /// no crate.
     pub fn of(args: &[OsString], env: &dyn Fn(&str) -> Option<OsString>) -> Option<Key> {
-        let words: Vec<String> = args
+        let name = super::flag_value(args, "--crate-name");
+        let mut types = super::flag_values(args, "--crate-type");
+        let emit = super::flag_value(args, "--emit");
+        let test = args.iter().any(|arg| arg == "--test");
+        let opt = super::codegen_settings(args)
             .iter()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect();
-        let (mut name, mut types, mut emit, mut test, mut opt) =
-            (None, Vec::new(), None, false, "0".to_string());
-        let mut at = 0;
-        while at < words.len() {
-            let word = words[at].as_str();
-            let mut value_of = |flag: &str| -> Option<String> {
-                if word == flag {
-                    at += 1;
-                    words.get(at).cloned()
-                } else {
-                    word.strip_prefix(&format!("{flag}=")).map(str::to_string)
-                }
-            };
-            if let Some(value) = value_of("--crate-name") {
-                name = Some(value);
-            } else if let Some(value) = value_of("--crate-type") {
-                types.push(value);
-            } else if let Some(value) = value_of("--emit") {
-                emit = Some(value);
-            } else if word == "--test" {
-                test = true;
-            } else if let Some(setting) = value_of("-C") {
-                if let Some(level) = setting.strip_prefix("opt-level=") {
-                    opt = level.to_string();
-                }
-            } else if let Some(level) = word.strip_prefix("-Copt-level=") {
-                opt = level.to_string();
-            }
-            at += 1;
-        }
+            .rev()
+            .find_map(|setting| setting.strip_prefix("opt-level="))
+            .unwrap_or("0")
+            .to_string();
         let version = env("CARGO_PKG_VERSION")
             .map(|version| version.to_string_lossy().into_owned())
             .unwrap_or_default();
