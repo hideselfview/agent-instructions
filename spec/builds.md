@@ -1101,26 +1101,27 @@ The spec uses these words:
   row for each job joined to a host's token pool and each job that waits in the
   ledger for a host, each project's rows together and oldest first within it:
   the project (the one a worktree's claim names, else the one project that holds
-  the job's repo, else other), the host, the agent (the worktree or app
-  checkout), the job (the command or step, with no path), the cores its
-  processes hold, its status (running, or waiting when it holds no core and
-  wants one) and how long it waited (so far while it waits, else before its
-  first core); the Jobs heading's row draws each host's cores as one cell per
-  core, filled for each core a job holds, with the count held of the total. A
-  lane card names the title of the item, worktree and branch of the build that
-  holds a checkout and says whether its step runs or waits, and a list names
-  every job of the ledger, those that wait first, with the same fields, the host
-  it runs on, and for a waiting job how long it has waited and what it waits for
-  on each host that can take it. A waiting job's record in the ledger carries,
-  for each of its hosts, the reason its latest look found (as for the reasons
-  above); the job rewrites the record when one of these changes, and leaves it
-  as it is after a look that changes none. The dashboard names each host's
-  reason: "waits 4m for the windows on m1", and for the other reasons "for the
-  Gradle lock", "for a simulator device", "behind a job ahead of it", "for a
-  lock outside builds" and "until builds resumes". When the reasons differ by
-  host, it names each host's: "waits 4m: m1 for a simulator device, local for
-  the windows". A job that has not looked yet reads "waits 0m for its first look
-  at m1 or local". Its buttons that change state work only from this Mac.
+  the job's repo, else other, and other for a worktree whose lists the dashboard
+  cannot choose), the host, the agent (the worktree or app checkout), the job
+  (the command or step, with no path), the cores its processes hold, its status
+  (running, or waiting when it holds no core and wants one) and how long it
+  waited (so far while it waits, else before its first core); the Jobs heading's
+  row draws each host's cores as one cell per core, filled for each core a job
+  holds, with the count held of the total. A lane card names the title of the
+  item, worktree and branch of the build that holds a checkout and says whether
+  its step runs or waits, and a list names every job of the ledger, those that
+  wait first, with the same fields, the host it runs on, and for a waiting job
+  how long it has waited and what it waits for on each host that can take it. A
+  waiting job's record in the ledger carries, for each of its hosts, the reason
+  its latest look found (as for the reasons above); the job rewrites the record
+  when one of these changes, and leaves it as it is after a look that changes
+  none. The dashboard names each host's reason: "waits 4m for the windows on
+  m1", and for the other reasons "for the Gradle lock", "for a simulator
+  device", "behind a job ahead of it", "for a lock outside builds" and "until
+  builds resumes". When the reasons differ by host, it names each host's: "waits
+  4m: m1 for a simulator device, local for the windows". A job that has not
+  looked yet reads "waits 0m for its first look at m1 or local". Its buttons
+  that change state work only from this Mac.
 
 ## Shared compile cache
 

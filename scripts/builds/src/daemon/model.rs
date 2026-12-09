@@ -1695,12 +1695,16 @@ impl Model {
         // agent-instructions, gives a job no project unless a claim names one.
         let (_, snapshot) = self.lists.current();
         let mut project_of_path = std::collections::HashMap::new();
+        // A worktree whose lists cannot be chosen (its card says why) puts its
+        // jobs under no project, never under another project of its repo.
         for root in &state.roots {
-            if let Some(live) = &root.live
-                && let Ok(Some(lists)) = checkout_lists(&snapshot, live, &live.repo())
-            {
-                project_of_path.insert(root.top.display().to_string(), lists.project.clone());
-            }
+            let Some(live) = &root.live else { continue };
+            let project = match checkout_lists(&snapshot, live, &live.repo()) {
+                Ok(Some(lists)) => lists.project.clone(),
+                Ok(None) => continue,
+                Err(_) => super::pool_jobs::OTHER.to_string(),
+            };
+            project_of_path.insert(root.top.display().to_string(), project);
         }
         let mut project_of_repo = std::collections::HashMap::new();
         for repo in repo_of_path.values() {
