@@ -456,7 +456,8 @@ impl Compile {
             root: &self.root,
             cap_kib: CAP_KIB,
         };
-        let units = || crate::store_room::units_held_through(record_folders(&self.root)?, RECORD);
+        let units =
+            || crate::store_room::units_used_through(record_folders(&self.root)?, RECORD, held);
         match room.add(staging, units, |staging| staging.place())? {
             crate::store_room::Added::Put => Ok(()),
             crate::store_room::Added::NoRoom { kib } => fail!(
@@ -567,16 +568,16 @@ fn record_folders(root: &Path) -> Result<Vec<PathBuf>> {
     Ok(folders)
 }
 
-/// The store as the cap sees it: one group of every record, each held
-/// through its `compile.json`.
+/// The record <folder>, which a hit holds through its `compile.json`.
+fn held(folder: PathBuf) -> capped_store::Folder {
+    capped_store::held_through(folder, RECORD)
+}
+
+/// The store as the cap sees it: one group of every record.
 fn group(root: &Path) -> Result<Option<Group>> {
     let folders = record_folders(root)?;
-    capped_store::group_held_through(
-        root,
-        folders,
-        RECORD,
-        ("compile record", "a compile's record"),
-    )
+    let named = ("compile record", "a compile's record");
+    capped_store::group_used_through(root, folders, (RECORD, held), named)
 }
 
 /// Deletes the least recently used records while the store is over

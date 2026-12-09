@@ -158,10 +158,11 @@ fn a_held_unit_that_lacks_its_file_fails_the_listing() {
     let scratch = Scratch::new("store-room-held");
     let root = scratch.dir.join("store");
     unit(&root, "u1", 1);
-    let held = units_held_through(vec![root.join("u1")], "f").unwrap();
+    let held_through = |folder| crate::capped_store::held_through(folder, "f");
+    let held = units_used_through(vec![root.join("u1")], "f", held_through).unwrap();
     assert_eq!(held[0].folder.reader_lock, Some(root.join("u1/f")));
     std::fs::remove_file(root.join("u1/f")).unwrap();
-    let Err(failed) = units_held_through(vec![root.join("u1")], "f") else {
+    let Err(failed) = units_used_through(vec![root.join("u1")], "f", held_through) else {
         panic!("the listing of a unit that lacks its file passed");
     };
     let failed = failed.text();

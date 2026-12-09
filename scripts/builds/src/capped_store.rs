@@ -285,14 +285,15 @@ pub fn held_through(folder: PathBuf, file: &str) -> Folder {
     }
 }
 
-/// The group <root> of the units <folders> as the cap sees them, each held
-/// through its file <file> (`held_through`) and named <what> in the reason
-/// its deletion gives; None when the prune's plan is lost. Fails on a unit
-/// that lacks its file, naming it as a published <unit> (`published_use`).
-pub fn group_held_through(
+/// The group <root> of the units <folders> as the cap sees them, each last
+/// used when its file <file> was written, made a unit's folder by <folder_of>
+/// (such as `held_through`) and named <what> in the reason its deletion
+/// gives; None when the prune's plan is lost. Fails on a unit that lacks its
+/// file, naming it as a published <unit> (`published_use`).
+pub fn group_used_through(
     root: &Path,
     folders: Vec<PathBuf>,
-    file: &str,
+    (file, folder_of): (&str, impl Fn(PathBuf) -> Folder),
     (unit, what): (&str, &'static str),
 ) -> Result<Option<Group>> {
     let mut kept = Vec::new();
@@ -303,7 +304,7 @@ pub fn group_held_through(
             Published::PlanLost => return Ok(None),
         };
         kept.push(Kept::Folder {
-            folder: held_through(folder, file),
+            folder: folder_of(folder),
             last_use: Use::At(last_use),
             what,
         });

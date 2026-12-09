@@ -84,7 +84,7 @@ impl Texts {
         };
         let added = room.add(
             staging,
-            || crate::store_room::units_held_through(run_folders(&self.root)?, USED),
+            || crate::store_room::units_used_through(run_folders(&self.root)?, USED, held),
             |staging| staging.place(),
         )?;
         if added != crate::store_room::Added::Put {
@@ -137,12 +137,18 @@ fn run_folders(root: &Path) -> Result<Vec<PathBuf>> {
     Ok(folders)
 }
 
+/// The run <folder>, which a reader holds through its `used` file.
+fn held(folder: PathBuf) -> capped_store::Folder {
+    capped_store::held_through(folder, USED)
+}
+
 /// The review texts as the cap sees them: one group, every project's run
-/// folders, each held through its `used` file.
+/// folders.
 fn group(places: &Places) -> Result<Option<Group>> {
     let root = root(places);
     let folders = run_folders(&root)?;
-    capped_store::group_held_through(&root, folders, USED, ("review run", "a run's review texts"))
+    let named = ("review run", "a run's review texts");
+    capped_store::group_used_through(&root, folders, (USED, held), named)
 }
 
 /// Deletes the oldest runs' texts that keep the folder over `CAP_KIB`

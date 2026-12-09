@@ -49,12 +49,17 @@ pub struct Unit {
     pub last_use: Use,
 }
 
-/// The units <folders>, each held through its file <file>
-/// (`capped_store::held_through`), as an add makes room among them. An add
+/// The units <folders>, each last used when its file <file> was written and
+/// made a unit's folder by <folder_of> (such as
+/// `capped_store::held_through`), as an add makes room among them. An add
 /// lists them while it holds the room lock and the store's writing lock, so
 /// neither another add nor the prune removes a unit meanwhile, and a unit
 /// that lacks its file is damaged: the listing fails on it.
-pub fn units_held_through(folders: Vec<PathBuf>, file: &str) -> Result<Vec<Unit>> {
+pub fn units_used_through(
+    folders: Vec<PathBuf>,
+    file: &str,
+    folder_of: impl Fn(PathBuf) -> Folder,
+) -> Result<Vec<Unit>> {
     let mut units = Vec::new();
     for folder in folders {
         let used = folder.join(file);
@@ -62,7 +67,7 @@ pub fn units_held_through(folders: Vec<PathBuf>, file: &str) -> Result<Vec<Unit>
             crate::fail!("{} lacks its {}", folder.display(), file);
         };
         units.push(Unit {
-            folder: crate::capped_store::held_through(folder, file),
+            folder: folder_of(folder),
             last_use: Use::At(at),
         });
     }

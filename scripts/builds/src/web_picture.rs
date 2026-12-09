@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use shots::{WEB_SETTLE_LIMIT, WebPage, WebPicture, WebPictureError};
 
 use crate::args::Args;
-use crate::capped_store::{self, Group, Kept, Use};
+use crate::capped_store::{self, Group};
 use crate::fail;
 use crate::fail::{Context, Result};
 use crate::host::Host;
@@ -161,43 +161,34 @@ pub fn cmd(places: &Places, system: &System, args: &Args) -> Result<()> {
     Ok(())
 }
 
-/// Each picture's folder that holds its picture, which an add makes room
-/// among (store_room.rs). The command that keeps a picture prints its path
-/// and the agent reads it later, holding no lock, so an add may delete a
-/// picture that an agent has yet to read; it deletes the newest picture only
-/// once newer ones fill the cap.
+/// Each picture's folder, which an add makes room among (store_room.rs).
+/// The command that keeps a picture prints its path and the agent reads it
+/// later, holding no lock, so an add may delete a picture that an agent has
+/// yet to read; it deletes the newest picture only once newer ones fill the
+/// cap.
 fn room_units(root: &Path) -> Result<Vec<crate::store_room::Unit>> {
-    let mut units = Vec::new();
-    for (_, folder) in capped_store::tops_in(root)? {
-        if let Some(at) = capped_store::written_at(&folder.join(PICTURE))? {
-            units.push(crate::store_room::Unit {
-                folder: capped_store::Folder::unpinned(folder),
-                last_use: Use::At(at),
-            });
-        }
-    }
-    Ok(units)
+    let folders = picture_folders(root)?;
+    crate::store_room::units_used_through(folders, PICTURE, capped_store::Folder::unpinned)
 }
 
 /// The pictures as the cap sees them: one group, a folder for each picture.
 fn group(root: &Path) -> Result<Option<Group>> {
-    let mut kept = Vec::new();
-    for (_, folder) in capped_store::tops_in(root)? {
-        let last_use = match capped_store::published_use(root, &folder, PICTURE, "web picture")? {
-            capped_store::Published::Used(at) => at,
-            capped_store::Published::Gone => continue,
-            capped_store::Published::PlanLost => return Ok(None),
-        };
-        kept.push(Kept::Folder {
-            folder: capped_store::Folder::unpinned(folder),
-            last_use: Use::At(last_use),
-            what: "a web page's picture",
-        });
-    }
-    Ok(Some(Group {
-        folder: root.to_path_buf(),
-        kept,
-    }))
+    let folders = picture_folders(root)?;
+    let named = ("web picture", "a web page's picture");
+    capped_store::group_used_through(
+        root,
+        folders,
+        (PICTURE, capped_store::Folder::unpinned),
+        named,
+    )
+}
+
+/// Each picture's folder in the store at <root>.
+fn picture_folders(root: &Path) -> Result<Vec<PathBuf>> {
+    Ok(capped_store::tops_in(root)?
+        .into_iter()
+        .map(|(_, folder)| folder)
+        .collect())
 }
 
 /// Deletes the oldest pictures that keep the folder over `CAP_KIB`
