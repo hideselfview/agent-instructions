@@ -345,7 +345,6 @@ pub fn prune_shared(tool: &Tool, run: Run) -> Result<()> {
     crate::shared_cache::prune(tool, run)?;
     crate::shots_cache::prune(tool, run)?;
     crate::step_store::prune(tool, run)?;
-    crate::rustc_wrapper::clone_store::prune(tool, run)?;
     crate::rustc_wrapper::prune_locks(tool, run);
     crate::rustc_wrapper::compile_record::prune(tool, run);
     crate::rustc_wrapper::compile_mirror::prune(tool, run);
@@ -888,9 +887,12 @@ pub fn clean(
     prune_agents(tool, run)?;
     // Read again: the roots of the checkouts that are gone were deleted above.
     prune_tools_and_floor(tool, &tool.roots()?, &unreadable, run)?;
+    // The folders deleted above may hold the last clones of stored files, so
+    // the clone store goes last, once they are removed.
     if !run.dry() {
-        empty_trash(tool)?;
+        crate::trash::empty_now(&tool.places, &tool.deleted)?;
     }
+    crate::rustc_wrapper::clone_store::prune(tool, run)?;
     crate::sizes::forget_unrooted(&tool.places)?;
     Ok(Cleaned {
         folders: tool.deleted.folders() - before,
@@ -934,11 +936,6 @@ fn prune_hosts(
         }
     }
     Ok(())
-}
-
-/// Starts removing everything in the trash in the background.
-pub fn empty_trash(tool: &Tool) -> Result<()> {
-    crate::trash::empty_background(&tool.places, &tool.deleted)
 }
 
 #[cfg(test)]

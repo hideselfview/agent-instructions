@@ -1647,7 +1647,9 @@ Files of the same bytes share disk blocks through the clone store
 (caches/clones): each rustc output of at least 64 KiB when its compile ends,
 and each file of at least 64 KiB that an app step wrote in its worktree's
 build folders when the step ends, except a file that a process holds open.
-The step prints how many files became clones.
+The step prints how many files became clones. The store has no cap: a stored
+file that a build file is a clone of takes no room of its own, and the
+cleanup deletes each stored file that no other file is a clone of.
 
 The volume keeps a free-space floor of 30 GiB (BUILDS_FREE_FLOOR_GIB). Under
 it, the cleanup deletes idle folders, the least recently written first, until

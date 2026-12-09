@@ -83,6 +83,81 @@ pub fn extents(path: &Path, size: u64) -> Option<Vec<(i64, u64)>> {
     if found.is_empty() { None } else { Some(found) }
 }
 
+/// What APFS says of the clones of one file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Clones {
+    /// How many files share every block of this one, this one included: 1
+    /// for a file no other file is a full clone of.
+    pub count: u32,
+    /// The bytes that deleting the file would free: those no clone or
+    /// snapshot shares.
+    pub private: u64,
+}
+
+/// The clones of the file at <path>, through no link (getattrlist's
+/// ATTR_CMNEXT_CLONE_REFCNT and ATTR_CMNEXT_PRIVATESIZE); None when the
+/// volume reports neither.
+#[cfg(target_os = "macos")]
+pub fn clones_of(path: &Path) -> Result<Option<Clones>> {
+    use std::os::unix::ffi::OsStrExt;
+    #[repr(C, packed(4))]
+    struct Answer {
+        length: u32,
+        returned: libc::attribute_set_t,
+        private: libc::off_t,
+        count: u32,
+    }
+    // sys/attr.h's ATTR_CMNEXT_CLONE_REFCNT, which the libc crate lacks.
+    const ATTR_CMNEXT_CLONE_REFCNT: libc::attrgroup_t = 0x0000_1000;
+    let wanted = libc::ATTR_CMNEXT_PRIVATESIZE | ATTR_CMNEXT_CLONE_REFCNT;
+    let mut list = libc::attrlist {
+        bitmapcount: libc::ATTR_BIT_MAP_COUNT,
+        reserved: 0,
+        commonattr: libc::ATTR_CMN_RETURNED_ATTRS,
+        volattr: 0,
+        dirattr: 0,
+        fileattr: 0,
+        forkattr: wanted,
+    };
+    let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        fail!("{} has a NUL in its name", path.display());
+    };
+    // SAFETY: zeroed is a valid value of this plain C struct.
+    let mut answer: Answer = unsafe { std::mem::zeroed() };
+    // SAFETY: <c> is a NUL-terminated path, <list> a valid request and
+    // <answer> holds the bytes the call is told it may write.
+    let rc = unsafe {
+        libc::getattrlist(
+            c.as_ptr(),
+            (&mut list as *mut libc::attrlist).cast(),
+            (&mut answer as *mut Answer).cast(),
+            std::mem::size_of::<Answer>(),
+            libc::FSOPT_ATTR_CMN_EXTENDED | libc::FSOPT_NOFOLLOW,
+        )
+    };
+    if rc != 0 {
+        fail!(
+            "reading the clones of {}: {}",
+            path.display(),
+            std::io::Error::last_os_error()
+        );
+    }
+    let returned = answer.returned.forkattr;
+    if returned & wanted != wanted {
+        return Ok(None);
+    }
+    Ok(Some(Clones {
+        count: answer.count,
+        private: answer.private.max(0) as u64,
+    }))
+}
+
+/// Off macOS no volume reports clones.
+#[cfg(not(target_os = "macos"))]
+pub fn clones_of(_path: &Path) -> Result<Option<Clones>> {
+    Ok(None)
+}
+
 /// The sets one measurement counts each inode and extent once across.
 #[derive(Default)]
 pub struct Seen {

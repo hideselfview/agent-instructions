@@ -45,13 +45,6 @@ fn lock_folder(dir: &Path) -> Result<File> {
     Ok(file)
 }
 
-/// <dir> opened, with its exclusive lock taken, or None when another
-/// process holds it.
-fn try_lock_folder(dir: &Path) -> Result<Option<File>> {
-    let file = File::open(dir).context(|| format!("opening {}", dir.display()))?;
-    Ok(crate::flock::try_lock(&file, libc::LOCK_EX, dir)?.then_some(file))
-}
-
 /// A slot in the trash, locked while it is removed.
 pub struct Slot {
     pub path: PathBuf,
@@ -241,36 +234,6 @@ pub fn empty_now(places: &Places, deleted: &crate::evict::Deleted) -> Result<()>
                 folder.display()
             ));
         }
-    }
-    Ok(())
-}
-
-/// Starts emptying the trash in the background. A slot another process is
-/// removing is left to it.
-pub fn empty_background(places: &Places, deleted: &crate::evict::Deleted) -> Result<()> {
-    for folder in take_out(places)? {
-        let mut paths = Vec::new();
-        let mut holds = Vec::new();
-        for slot in entries(&folder)? {
-            if slot.is_dir() {
-                match try_lock_folder(&slot) {
-                    Ok(Some(hold)) => {
-                        if !deleted.made_slot(&slot) {
-                            deleted.count();
-                        }
-                        holds.push(hold);
-                        paths.push(slot);
-                    }
-                    Ok(None) => {}
-                    Err(_) if !slot.exists() => {}
-                    Err(error) => return Err(error),
-                }
-            } else {
-                paths.push(slot);
-            }
-        }
-        let held: Vec<&File> = holds.iter().collect();
-        spawn_rm(&places.root, &paths, Some(&folder), &held)?;
     }
     Ok(())
 }

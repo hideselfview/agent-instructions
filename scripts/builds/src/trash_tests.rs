@@ -128,26 +128,6 @@ fn a_folder_a_killed_emptier_left_is_emptied_by_the_next() {
 }
 
 #[test]
-fn a_background_emptier_leaves_a_slot_being_removed_to_its_remover() {
-    let scratch = Scratch::new("trash-background");
-    let places = scratch.places();
-    let busy = places.trash().join("evict.busy");
-    fill(&busy.join("blob"), 4);
-    let _lock = lock_folder(&busy).unwrap();
-    empty_background(&places, &crate::evict::Deleted::default()).unwrap();
-    assert!(!places.trash().exists());
-    let moved: Vec<PathBuf> = emptying_folders(&places);
-    assert_eq!(moved.len(), 1);
-    assert!(
-        moved[0]
-            .join(busy.file_name().unwrap())
-            .join("blob")
-            .exists(),
-        "a slot being removed was started on again"
-    );
-}
-
-#[test]
 fn an_emptier_counts_each_slot_an_earlier_process_left() {
     let scratch = Scratch::new("trash-count");
     let places = scratch.places();

@@ -8,9 +8,15 @@
 //! checkouts and commits take disk once.
 //!
 //! The store is `caches/clones/<first two hex digits>/<sha256>` on the build
-//! volume. It is a capped store (capped_store.rs): a stored file is a unit,
-//! and its modification time is the time a compile last used it. Deleting a
-//! stored file stops future sharing and frees nothing a clone still uses.
+//! volume. A stored file that another file is a full clone of takes no disk
+//! of its own: its blocks are the build folders' too. A stored file that no
+//! other file is a clone of is the store's only cost, and it saves nothing
+//! either, since the next output with its bytes would be stored in its place
+//! and take the same room. So the store has no size cap: the cleanup deletes
+//! each stored file that APFS counts no clone of (`prune`), after it has
+//! removed the build folders it deletes, whose files may have been the last
+//! clones. A writer that finds its stored file gone meanwhile stores its
+//! output in its place.
 //!
 //! An output ends as either the file the compiler wrote or a clone with the
 //! same bytes and the same modification time (cargo reads the time to decide
@@ -25,7 +31,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use crate::capped_store::{self, Group, Kept};
+use crate::capped_store;
 use crate::fail;
 use crate::fail::{Context, Result};
 use crate::places::Places;
@@ -34,11 +40,6 @@ use crate::tool::Tool;
 
 /// The store's folder in the build volume's `caches`.
 pub const FOLDER: &str = "clones";
-
-/// How much the store may hold. Its files share blocks with the outputs
-/// cloned from them, so the cap bounds what the store alone would keep once
-/// every checkout deletes its target.
-pub const CAP_KIB: u64 = 16 * 1024 * 1024;
 
 /// A file smaller than this is not shared: it saves too little to be worth
 /// hashing and storing.
@@ -129,27 +130,28 @@ pub fn share_one(store: &Path, file: &Path) -> Result<Shared> {
             std::fs::rename(&temp, file)
                 .context(|| format!("moving {} over {}", temp.display(), file.display()))
         });
-        if let Err(fail) = placed {
-            let _ = std::fs::remove_file(&temp);
-            return Err(fail);
+        match placed {
+            Ok(()) => return Ok(Shared::Replaced),
+            Err(fail) => {
+                let _ = std::fs::remove_file(&temp);
+                // The cleanup deleted the stored file meanwhile (`prune`):
+                // this output takes its place.
+                if entry.exists() {
+                    return Err(fail);
+                }
+            }
         }
-        // The use time is advisory: a failure to record it only makes the
-        // cap delete the file sooner.
-        let _ = set_modified_now(&entry);
-        Ok(Shared::Replaced)
-    } else {
-        let temp = folder.join(format!(".{hash}.{suffix}"));
-        let placed = clone(file, &temp).and_then(|()| {
-            std::fs::rename(&temp, &entry)
-                .context(|| format!("moving {} to {}", temp.display(), entry.display()))
-        });
-        if let Err(fail) = placed {
-            let _ = std::fs::remove_file(&temp);
-            return Err(fail);
-        }
-        let _ = set_modified_now(&entry);
-        Ok(Shared::Stored)
     }
+    let temp = folder.join(format!(".{hash}.{suffix}"));
+    let placed = clone(file, &temp).and_then(|()| {
+        std::fs::rename(&temp, &entry)
+            .context(|| format!("moving {} to {}", temp.display(), entry.display()))
+    });
+    if let Err(fail) = placed {
+        let _ = std::fs::remove_file(&temp);
+        return Err(fail);
+    }
+    Ok(Shared::Stored)
 }
 
 /// The lowercase hex SHA-256 of the bytes of <file>.
@@ -214,16 +216,6 @@ fn set_modified(path: &Path, secs: i64, nanos: i64) -> Result<()> {
     )
 }
 
-fn set_modified_now(path: &Path) -> Result<()> {
-    set_times(
-        path,
-        libc::timespec {
-            tv_sec: 0,
-            tv_nsec: libc::UTIME_NOW as _,
-        },
-    )
-}
-
 fn set_times(path: &Path, modified: libc::timespec) -> Result<()> {
     let times = [
         libc::timespec {
@@ -242,46 +234,62 @@ fn set_times(path: &Path, modified: libc::timespec) -> Result<()> {
     fail!("setting the time of {}: {error}", path.display())
 }
 
-/// The store as the cap sees it: one group of every stored file, each its own
-/// unit used when it was last cloned from or stored; a file a writer left
-/// half written is loose.
-fn group(root: &Path) -> Result<Group> {
-    let mut kept = Vec::new();
-    for (_, prefix) in capped_store::tops_in(root)? {
-        for (name, file) in capped_store::entries_in(&prefix)? {
-            if name.starts_with('.') {
-                kept.push(Kept::Loose { file });
-                continue;
-            }
-            let Some(last_use) = capped_store::written_at(&file)? else {
-                continue;
-            };
-            kept.push(Kept::Files {
-                files: vec![file],
-                last_use,
-                what: "a stored compiler output",
-            });
-        }
-    }
-    Ok(Group {
-        folder: root.to_path_buf(),
-        kept,
-    })
-}
-
-/// Deletes the least recently used stored files while the store is over
-/// `CAP_KIB` (prune.rs).
+/// Deletes each stored file that APFS counts no clone of (module doc), and
+/// says what that freed. While no writer holds the store (`share` and
+/// step_clones.rs hold its `.writing` lock shared), it also deletes each
+/// temporary file, named with a dot, that a writer which ended left. A file
+/// whose clones the volume does not report stays, and so does one whose
+/// clones cannot be read, which the prune names.
 pub fn prune(tool: &Tool, run: Run) -> Result<()> {
-    prune_to(tool, run, CAP_KIB)
-}
-
-/// `prune` with the cap <cap_kib>.
-pub fn prune_to(tool: &Tool, run: Run, cap_kib: u64) -> Result<()> {
     let root = root(&tool.places);
     if !root.is_dir() {
         return Ok(());
     }
-    capped_store::prune(tool, run, &root, cap_kib, || Ok(Some(vec![group(&root)?])))
+    let alone = capped_store::alone(&root)?;
+    let (mut files, mut freed) = (0usize, 0u64);
+    let mut unread = Vec::new();
+    for (_, prefix) in capped_store::tops_in(&root)? {
+        for (name, file) in capped_store::entries_in(&prefix)? {
+            let bytes = if name.starts_with('.') {
+                if alone.is_none() {
+                    continue;
+                }
+                capped_store::file_kib(&file)? * 1024
+            } else {
+                match crate::usage::clones_of(&file) {
+                    Ok(Some(clones)) if clones.count <= 1 => clones.private,
+                    Ok(_) => continue,
+                    Err(fail) => {
+                        unread.push(fail.text());
+                        continue;
+                    }
+                }
+            };
+            if !run.dry() {
+                crate::whole_file::remove_if_present(&file)?;
+            }
+            files += 1;
+            freed += bytes;
+        }
+    }
+    if files > 0 {
+        crate::output::note(format!(
+            "{} {} in {} that no other file is a clone of, which {} {}",
+            run.deleted(),
+            crate::text::counted(files, "file", "files"),
+            root.display(),
+            if run.dry() { "would free" } else { "freed" },
+            crate::text::human(freed / 1024)
+        ));
+    }
+    if let Some(first) = unread.first() {
+        crate::output::note(format!(
+            "kept {} in {} whose clones could not be read, the first: {first}",
+            crate::text::counted(unread.len(), "file", "files"),
+            root.display()
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

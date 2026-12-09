@@ -348,9 +348,16 @@ The spec uses these words:
   so cargo still finds it fresh. Otherwise it clones the output into the store.
   It does this only on macOS and only when the output and the store are on one
   volume. A step that fails leaves the output as the compiler wrote it and
-  prints one line why. The prune keeps the store under 16 GiB and deletes the
-  stored files least recently used first, which stops future sharing and frees
-  no blocks a clone still uses.
+  prints one line why. The store has no size cap. A stored file that another
+  file is a full clone of takes no disk of its own, since its blocks are the
+  build folders' too, and deleting it would free nothing and keep the next
+  output of its bytes from sharing them. A stored file that no other file is a
+  clone of is the store's only cost, and it saves nothing, since the next output
+  with its bytes would go into the store in its place and take the same room. So
+  each cleanup deletes every stored file that APFS counts no clone of, last,
+  once it has removed the build folders it deleted, whose files may have been
+  the last clones. A compile that finds its stored file gone meanwhile stores
+  its output in its place.
 - Files that an app step writes in its worktree's build folders share disk
   blocks through the same store. Xcode writes each compile its cache answers as
   a new file, and Gradle unpacks each task its build cache answers, so each
@@ -1384,7 +1391,7 @@ The spec uses these words:
   step that adds a run never sees.
 - Besides those, the cleanup deletes the folders of worktrees that are gone,
   idle folders, what the floor needs, what a writer left half made, and the
-  clone store's least recently used files while it is over its cap.
+  clone store's files that no other file is a clone of.
 - Disk is never a question for the person: under the floor, the coordinator
   starts no new work until builds frees room.
 

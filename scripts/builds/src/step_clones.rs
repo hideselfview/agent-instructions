@@ -71,7 +71,9 @@ pub fn share(places: &Places, folder: &Path, since: SystemTime) -> Result<Summar
         return Ok(summary);
     }
     let store = clone_store::root(places);
-    std::fs::create_dir_all(&store).context(|| format!("creating {}", store.display()))?;
+    // Held while the files go into the store, so that the cleanup deletes
+    // no temporary file this share is about to place (`clone_store::prune`).
+    let _writing = crate::capped_store::writing(&store)?;
     let root = checkout.build_root(places);
     let mut written = Vec::new();
     for dir in crate::manifest::build_dirs(&checkout.top)? {

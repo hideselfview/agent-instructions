@@ -78,6 +78,13 @@ pub fn writing(root: &Path) -> Result<std::fs::File> {
     Ok(shared)
 }
 
+/// <root>'s `WRITING` lock held exclusively, taken without waiting, so that
+/// no writer or reader works in <root> while the file is open; None while
+/// one does.
+pub(crate) fn alone(root: &Path) -> Result<Option<std::fs::File>> {
+    crate::flock::try_lock_creating(&root.join(WRITING), libc::LOCK_EX)
+}
+
 /// Starts storing a unit at <into>, under <root>: an empty staging folder at
 /// the top of <root>, named for <tag>, that the writer fills
 /// (`Staging::dir`) before `Staging::place` puts it in place.

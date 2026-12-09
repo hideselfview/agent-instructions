@@ -50,11 +50,6 @@ fn a_second_output_with_the_same_bytes_becomes_a_clone_with_its_own_time() {
         "cargo reads the output's own time"
     );
     assert_eq!(std::fs::metadata(&first).unwrap().mtime(), 1_000_000_000);
-    let stored = std::fs::metadata(&stored_files(&store)[0]).unwrap();
-    assert!(
-        stored.mtime() > 1_100_000_000,
-        "a use marks the stored file used"
-    );
     let left: Vec<_> = capped_store::entries_in(second.parent().unwrap()).unwrap();
     assert_eq!(left.len(), 1, "no temporary file stays beside the output");
 }
@@ -124,23 +119,24 @@ fn a_failed_clone_leaves_the_output_as_written() {
 }
 
 #[test]
-fn the_cap_deletes_the_least_recently_used_stored_file_first() {
+fn the_prune_deletes_each_stored_file_that_no_other_file_is_a_clone_of() {
     let scratch = Scratch::new("rustc-wrapper-clone-prune");
     let tool = scratch.tool(1);
     let store = root(&tool.places);
     std::fs::create_dir_all(&store).unwrap();
-    for (byte, secs) in [(1u8, 1_000_000_000i64), (2, 1_100_000_000)] {
-        let file = scratch.dir.join(format!("out{byte}/libx.rlib"));
-        output(&file, byte, 100_000, 1_000_000_000);
-        share_one(&store, &file).unwrap();
-        for stored in stored_files(&store) {
-            if std::fs::read(&stored).unwrap()[0] == byte {
-                set_modified(&stored, secs, 0).unwrap();
-            }
-        }
+    let (kept, gone) = (
+        scratch.dir.join("out1/libx.rlib"),
+        scratch.dir.join("out2/libx.rlib"),
+    );
+    for (byte, file) in [(1u8, &kept), (2, &gone)] {
+        output(file, byte, 100_000, 1_000_000_000);
+        share_one(&store, file).unwrap();
     }
-    prune_to(&tool, Run::Real, 100).unwrap();
+    std::fs::remove_file(&gone).unwrap();
+    prune(&tool, Run::Dry).unwrap();
+    assert_eq!(stored_files(&store).len(), 2, "a dry run deleted");
+    prune(&tool, Run::Real).unwrap();
     let left = stored_files(&store);
     assert_eq!(left.len(), 1);
-    assert_eq!(std::fs::read(&left[0]).unwrap()[0], 2);
+    assert_eq!(std::fs::read(&left[0]).unwrap()[0], 1);
 }
