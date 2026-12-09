@@ -151,6 +151,7 @@ mod host_sample;
 mod host_scan;
 mod host_setting_stack;
 mod host_setup;
+mod host_spare;
 mod host_usage;
 mod inbox;
 mod install;

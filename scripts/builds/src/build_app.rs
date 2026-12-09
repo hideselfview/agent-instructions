@@ -68,17 +68,13 @@ impl Target {
     }
 
     /// Which of the lane's checkouts the build may take: the Mac build, on
-    /// any host's too, since the build copies its app back here, unless the
-    /// rule runs every app build on this Mac (<apps_here>) or its command is
+    /// any host's too, since the build copies its app back here, unless its command is
     /// one a `here` line names (a step only this Mac can run, such
     /// as the signed app); the Android build installs the app on the device
     /// of the Mac it runs on.
-    fn allowed(self, apps_here: bool, config: &Config) -> Result<Where> {
+    fn allowed(self, config: &Config) -> Result<Where> {
         match self.install {
-            Install::CopiedApp => Ok(place_of(
-                apps_here,
-                std::slice::from_ref(self.step(config)?),
-            )),
+            Install::CopiedApp => Ok(place_of(std::slice::from_ref(self.step(config)?))),
             Install::OnDevice => Ok(Where::Here),
             Install::None => fail!(
                 "{} is an app on the {} platform, which has no build-app",
@@ -335,7 +331,7 @@ fn build_app(tool: &Tool, args: &crate::args::Args) -> Result<()> {
         platform.word()
     ));
     let rule = crate::reservations::Rule::live(places)?;
-    let allowed = platform.allowed(rule.apps_on_this_mac, &first_config)?;
+    let allowed = platform.allowed(&first_config)?;
     // The build goes to a host where its step starts.
     let need = crate::app_build::ask_of(platform.step(&first_config)?).things;
     if allowed == Where::Here {

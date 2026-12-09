@@ -453,8 +453,8 @@ fn a_build_that_runs_here_never_takes_a_checkout_on_a_host() {
     held.release();
 }
 
-/// A checkout on a host goes before one on this Mac, which is the person's
-/// own, while the first step's things are free on both, and a checkout on a
+/// With no token pool to tell the hosts apart, a checkout on this Mac goes
+/// first while the first step's things are free on both, and a checkout on a
 /// host where they are held goes after one where they are free.
 #[test]
 fn a_checkout_on_a_host_where_the_first_step_starts_goes_first() {
@@ -474,7 +474,7 @@ fn a_checkout_on_a_host_where_the_first_step_starts_goes_first() {
         assert!(skipped.is_empty());
         ordered
     };
-    assert_eq!(ordered(STEP), ["m1:app-1", "app-2"]);
+    assert_eq!(ordered(STEP), ["app-2", "m1:app-1"]);
     // A job ahead in line waits for m1's windows alone.
     crate::reservations::Reservation::window_wait_for_test(&places, "m1");
     let windows = crate::reservations::Things {
@@ -482,7 +482,7 @@ fn a_checkout_on_a_host_where_the_first_step_starts_goes_first() {
         ..STEP
     };
     assert_eq!(ordered(windows), ["app-2", "m1:app-1"]);
-    assert_eq!(ordered(STEP), ["m1:app-1", "app-2"]);
+    assert_eq!(ordered(STEP), ["app-2", "m1:app-1"]);
 }
 
 #[test]
@@ -1266,15 +1266,15 @@ mod owner_fallbacks {
         lent.release();
     }
 
-    /// When the first step starts on this Mac and on a host, a build goes to
-    /// the host, since this Mac is the person's own.
+    /// When the first step starts on this Mac and on a host and no token pool
+    /// tells them apart, a build goes to this Mac.
     #[test]
-    fn a_build_goes_to_the_host_when_its_first_step_starts_on_both() {
+    fn a_build_goes_to_this_mac_when_its_first_step_starts_on_both_and_no_pool_answers() {
         let scratch = Scratch::new("lock-room-tie");
         let places = places_with_host(&scratch, "app-1\nm1:app-1\n");
         let ssh = ssh_with_cores(&scratch.dir.join("tie"));
         let taken = take_where(&places, &ssh, "demo", Lane::ANDROID, Where::Anywhere, 0).unwrap();
-        assert_eq!(taken.checkout, "m1:app-1");
+        assert_eq!(taken.checkout, "app-1");
         taken.release();
     }
 

@@ -277,14 +277,6 @@ pub struct Capacity {
 /// (`Rule::live`), or another that the rule's words name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rule {
-    /// Whether every app build runs on this Mac alone: no app checkout is
-    /// added on a host, a host's checkouts take no build, and the prune
-    /// removes them (lock.rs `Where::Here`, lane_size.rs, prune.rs).
-    pub apps_on_this_mac: bool,
-    /// Whether a cargo run goes to a host other than this Mac whenever one
-    /// can take it, whichever host is warm, and to this Mac only when no
-    /// other can (cargo_place.rs `choose`, `place`).
-    pub cargo_off_this_mac: bool,
     /// The simulator devices (`builds-1` on) builds keeps booted on each
     /// host that keeps devices, which its jobs in the simulator use
     /// (`HostNow::devices_to_try`). The person sets it with `builds simulator
@@ -334,23 +326,10 @@ impl LaneCaps {
 }
 
 impl Rule {
-    /// The app checkouts a build may take under this rule: only those on this
-    /// Mac when every app build runs here, else any.
-    pub fn checkouts_usable(&self) -> crate::lock::Where {
-        if self.apps_on_this_mac {
-            crate::lock::Where::Here
-        } else {
-            crate::lock::Where::Anywhere
-        }
-    }
-
-    /// The rule that every word of a rule's name changes: app builds run on
-    /// any host, a cargo run goes where it is warm, a host keeps one device
-    /// booted, and each lane has 4 app checkouts: the rule builds ran under
-    /// before 2026-12-08.
+    /// The rule that every word of a rule's name changes: a host keeps one
+    /// device booted, and each lane has 4 app checkouts: the rule builds ran
+    /// under before 2026-12-08.
     pub const BASE: Rule = Rule {
-        apps_on_this_mac: false,
-        cargo_off_this_mac: false,
         devices_max: 1,
         // On 2026-11-16, the busiest day recorded (85 android and 101 mac
         // runs), 4 builds at once, waiting or building, covered 97% of the
@@ -364,11 +343,10 @@ impl Rule {
     };
 
     /// The name of the rule live builds runs under when the file
-    /// `Places::live_rule_file` does not exist: every app build on this Mac,
-    /// a cargo run on m1 whenever it can take it, 1 device booted, and 2 app
+    /// `Places::live_rule_file` does not exist: 1 device booted, and 2 app
     /// checkouts for each lane.
     pub const DEFAULT_NAME: &'static str =
-        "apps-local+cargo-m1+devices-1+checkouts-mac-2+checkouts-ios-2+checkouts-android-2";
+        "devices-1+checkouts-mac-2+checkouts-ios-2+checkouts-android-2";
 
     /// The rule that <name> names: `BASE` with each word of the name, joined
     /// with `+`, applied in order (`change`).
@@ -393,9 +371,7 @@ impl Rule {
     }
 
     /// This rule with the words of <changes>, joined with `+`, applied in
-    /// order: `apps-local` and `apps-anywhere`, `cargo-m1` and
-    /// `cargo-anywhere`: where app builds run and where a cargo run prefers
-    /// (`Rule`); `devices-N`: builds keeps N devices booted on each host that
+    /// order: `devices-N`: builds keeps N devices booted on each host that
     /// keeps devices;
     /// `checkouts-<platform>-N`: a lane of the platform (mac, ios, android or
     /// web) has at most N app checkouts; `before-2026-12-08`: the settings
@@ -409,10 +385,6 @@ impl Rule {
 
     fn change(&mut self, word: &str) -> Result<()> {
         match word {
-            "apps-local" => self.apps_on_this_mac = true,
-            "apps-anywhere" => self.apps_on_this_mac = false,
-            "cargo-m1" => self.cargo_off_this_mac = true,
-            "cargo-anywhere" => self.cargo_off_this_mac = false,
             "before-2026-12-08" => *self = Rule::BASE,
             _ => {
                 let number = |digits: &str| digits.parse::<usize>().ok();
@@ -432,7 +404,7 @@ impl Rule {
                 {
                 } else {
                     fail!(
-                        "a rule's name is words joined with +: apps-local, apps-anywhere, cargo-m1, cargo-anywhere, devices-<N>, checkouts-<mac|ios|android|web>-<N>, before-2026-12-08; not {word:?}"
+                        "a rule's name is words joined with +: devices-<N>, checkouts-<mac|ios|android|web>-<N>, before-2026-12-08; not {word:?}"
                     )
                 }
             }
@@ -1594,9 +1566,7 @@ enum Decision {
 /// in the order of `Request::hosts`): while builds is <paused>, only a
 /// person's job starts; a job takes no host that a job ahead of it keeps it
 /// off (`HostNow::kept_by`), and starts on the first of the others whose
-/// things it takes, the preferred host first, and for a cargo run under a
-/// rule that sends it off this Mac (`Rule::cargo_off_this_mac`), this Mac
-/// last.
+/// things it takes, the preferred host first.
 fn decide(
     places: &Places,
     (request, what): (&Request, &str),
@@ -1617,14 +1587,7 @@ fn decide(
     if !stopped {
         let mut order: Vec<&HostNow> = now.iter().filter(|host| open(host)).collect();
         // A stable sort keeps the order of the hosts on a tie.
-        order.sort_by_key(|host| {
-            (
-                request.preferred != Some(host.name()),
-                host.rule.cargo_off_this_mac
-                    && request.job == Job::Cargo
-                    && host.name() == crate::host::LOCAL,
-            )
-        });
+        order.sort_by_key(|host| request.preferred != Some(host.name()));
         for host in order {
             match take(places, what, request, host)? {
                 Taken::All(holds) => return Ok(Decision::Starts(host.name().to_string(), holds)),

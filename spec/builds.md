@@ -234,13 +234,13 @@ The spec uses these words:
   on the host where they finish first, which may be another Mac or a Linux host,
   with the same output and exit status as on this Mac. A host whose memory
   pressure is not normal comes after every host whose pressure is, since its
-  token pool hands out no token (below). Among the others, under the live rule
-  (below), a run goes to m1 whenever m1 answers and has disk above the floor,
-  whichever host is warm, and to this Mac when m1 cannot take it. Under a rule
-  without `cargo-m1`, a run goes to its warm host, else to the host whose cores
-  were least in use over the last second, and to another host before this Mac
-  when they are the same, so that both Macs take work at once. A run that has
-  started stays where it is. A command that needs this Mac stays here.
+  token pool hands out no token (below). Among the others, a run goes to the
+  host whose token pool has the most free tokens when the run starts, less the
+  tokens that hungry jobs there already wait for, so a host with waiting jobs
+  counts as fuller. On a tie it goes to the host that ran the checkout's last
+  run of the same subcommand, whose build folder is warm, then to this Mac. A
+  host whose pool does not answer comes after the hosts whose pools do. A run
+  that has started stays where it is. A command that needs this Mac stays here.
 - A crate compiled through `builds cargo` writes the same bytes in every
   checkout: builds' compiler wrapper has rustc write the folder it compiles in
   as `.`, and a build script's output folder as `/OUT_DIR`. sccache strips that
@@ -544,19 +544,18 @@ The spec uses these words:
 - Live builds runs under one rule, named by the first line of the file
   `live-rule` beside the lists' folder, or by the default name when the file
   does not exist:
-  `apps-local+cargo-m1+devices-1+checkouts-mac-2+checkouts-ios-2+checkouts-android-2`.
+  `devices-1+checkouts-mac-2+checkouts-ios-2+checkouts-android-2`.
   Each operation, such as taking an app checkout, reserving a step's place or a
   simulator round, reads the file when its ask starts, and a job keeps the rule
   its ask read while it waits; an edit applies to the next ask. A word sets one
-  setting: where app builds run (`apps-local`, `apps-anywhere`) and where a
-  cargo run prefers (`cargo-m1`, `cargo-anywhere`); the simulator devices each
-  host that keeps devices keeps booted, which its jobs use (`devices-N`;
-  `builds simulator devices <count>` writes it); and how many app checkouts a
-  lane of a platform has (`checkouts-<platform>-N`). A file that names no rule
-  fails every job that reads it, naming the file. `before-2026-12-08` names the
-  rule builds ran under before 2026-12-08. The install that took the booking of
-  cores and memory out of builds' state took the words of its settings out of
-  the file too, and kept the file's other words and lines.
+  setting: the simulator devices each host that keeps devices keeps booted,
+  which its jobs use (`devices-N`; `builds simulator devices <count>` writes
+  it); and how many app checkouts a lane of a platform has
+  (`checkouts-<platform>-N`). A file that names no rule fails every job that
+  reads it, naming the file. `before-2026-12-08` names the rule builds ran under
+  before 2026-12-08. The install that took the booking of cores and memory out
+  of builds' state took the words of its settings out of the file too, and kept
+  the file's other words and lines.
 - A step of an app build and a `builds cargo` run of its own install the
   checkout's toolchain, run its prepare programs and put its tools in place
   before they reserve their place, so they hold no place and no core token while
@@ -696,39 +695,39 @@ The spec uses these words:
   input covers, as its declared dependency files say, fails, so a key never
   leaves out a file the outputs depend on. The prune holds the store under 16 GB
   on each host, deleting the least recently used keys first.
-- Under the live rule (`apps-local`), every app build runs only on this Mac, in
-  an app checkout that builds hands to no agent. builds adds app checkouts while
-  builds wait on this Mac alone, on the terms below for this Mac (disk room
-  above the removal target, and the cleanup when the disk lacks it), and gives
-  no build a checkout on another host: a build never takes one, and
-  `builds prune` removes each checkout on a host other than this Mac, whatever
-  the host's disk holds and whenever a build last used it, except a lane's last
-  and one a build holds, which the next prune removes. A lane has at most the
-  checkouts its rule counts for its platform (`checkouts-mac-N`,
-  `checkouts-ios-N`, `checkouts-android-N`), the agents' own included, and under
-  a rule that runs every app build on this Mac only the checkouts on this Mac
-  count, since no build takes another. The live rule counts 2 for each lane; the
-  person raised android from 1 to 2 on 2026-12-08, once this Mac's build volume
-  had about 109 GiB free. The first counts came from this Mac's disk: on
-  2026-12-08 its build volume had 40 GiB free against the removal target of 50
-  GiB (floor 30 plus margin 20), with its 6 checkouts of bae taking 165.0 GiB
-  (android 28.4, ios 22.3 and 21.6, mac 29.4, 32.0 and 31.3). Counting each lane
-  at its largest checkout, 2 mac checkouts take 64.0 GiB, 2 ios take 44.6 and 1
-  android takes 28.4, 137.0 GiB in all, which leaves 40 + 165.0 - 137.0 = 68.0
-  GiB free, 18.0 GiB above the target. A mac checkout has grown to 42 GiB; if
-  both did, the 2 take 84 GiB, 157.0 GiB in all, and 48.0 GiB stay free, 2.0 GiB
-  under the target, where the prune would remove a checkout that no build used
-  in the last 24 hours and never a lane's last. A rule that counts more
-  checkouts, such as one more for the mac lane (about 32 GiB), takes the volume
-  under the target at once, so the disk decides the counts the search may try.
-  The rest of the paragraph below states what a rule without `apps-local` does,
-  and the terms for this Mac's disk that both share.
-- App builds run in app checkouts that builds hands to no agent. Under a rule
-  without `apps-local`, builds adds app checkouts while builds wait, on the
-  build host with the most free disk left above the removal target, of the hosts
-  with disk room for the checkout (below). This Mac takes a checkout only when
-  no host can. No count of the checkouts a host keeps stops it from taking one,
-  since a checkout that no build uses takes only disk. A build that joins a
+- A lane has at most the checkouts its rule counts for its platform
+  (`checkouts-mac-N`, `checkouts-ios-N`, `checkouts-android-N`), the agents' own
+  included; a build that runs only on this Mac counts only the checkouts on this
+  Mac. The live rule counts 2 for each lane; the person raised android from 1 to
+  2 on 2026-12-08, once this Mac's build volume had about 109 GiB free. The
+  first counts came from this Mac's disk: on 2026-12-08 its build volume had 40
+  GiB free against the removal target of 50 GiB (floor 30 plus margin 20), with
+  its 6 checkouts of bae taking 165.0 GiB (android 28.4, ios 22.3 and 21.6, mac
+  29.4, 32.0 and 31.3). Counting each lane at its largest checkout, 2 mac
+  checkouts take 64.0 GiB, 2 ios take 44.6 and 1 android takes 28.4, 137.0 GiB
+  in all, which leaves 40 + 165.0 - 137.0 = 68.0 GiB free, 18.0 GiB above the
+  target. A mac checkout has grown to 42 GiB; if both did, the 2 take 84 GiB,
+  157.0 GiB in all, and 48.0 GiB stay free, 2.0 GiB under the target, where the
+  prune would remove a checkout that no build used in the last 24 hours and
+  never a lane's last. A rule that counts more checkouts, such as one more for
+  the mac lane (about 32 GiB), takes the volume under the target at once, so the
+  disk decides the counts the search may try.
+- Where an app build runs. The iOS lane's builds, and a build with a step that
+  stays on this Mac (a `here` line of `.app-build`, such as the signed Mac app),
+  run only on this Mac, in a checkout on this Mac that builds hands to no agent,
+  and builds adds such checkouts on this Mac alone: the M1 has 16 GB and keeps
+  no simulators. The other builds (Android steps, and Mac test and shots steps)
+  may run on either Mac. Such a build goes to a Mac where its first step starts
+  now (the things it uses are free there), that has a free app checkout of the
+  lane and can show windows, and among those to the Mac whose token pool has the
+  most free tokens, less the tokens that hungry jobs there wait for; a Mac whose
+  memory pressure is not normal comes last, and a tie goes to this Mac.
+- App builds run in app checkouts that builds hands to no agent. For a build
+  that may run on either Mac, builds adds app checkouts while builds wait, on
+  the build host with the most free disk left above the removal target, of the
+  hosts with disk room for the checkout (below). This Mac takes a checkout only
+  when no host can. No count of the checkouts a host keeps stops it from taking
+  one, since a checkout that no build uses takes only disk. A build that joins a
   lane's queue and must wait looks for room at once, and looks again whenever a
   job's things free up or a cleanup ends, so a lane adds a checkout when that
   room appears while builds wait, not only when a build joins. Only the look at
@@ -752,18 +751,18 @@ The spec uses these words:
   checkout here. A build in a lane with no checkout adds one. Both Macs take
   builds at once, and neither waits for the other to fill: a build runs on a Mac
   where its first step starts now (the things the step uses are free there and
-  no job ahead waits there for one of them), another Mac, such as m1, before
-  this Mac. Each agent keeps one app checkout per lane on each Mac it builds on,
-  so each Mac keeps its build output, its later builds there are incremental,
-  and they wait in no queue. On the first such Mac, the build runs in the
-  agent's free checkout, or when the agent has no checkout there, in a free
-  checkout that no waiting build needs, which the agent keeps beside its others;
-  when that Mac has neither, the build tries the next such Mac. When none has
-  one, the build waits in the agent's checkout on a Mac where its first step
-  starts, for its other build there, and when the step starts on no Mac, in the
-  agent's first checkout in that order. A new app checkout starts at once from a
-  clone of the lane's warmest checkout on its host that no build uses, or cold
-  when every one is building.
+  no job ahead waits there for one of them), the Mac that the token pools rank
+  first. Each agent keeps one app checkout per lane on each Mac it builds on, so
+  each Mac keeps its build output, its later builds there are incremental, and
+  they wait in no queue. On the first such Mac, the build runs in the agent's
+  free checkout, or when the agent has no checkout there, in a free checkout
+  that no waiting build needs, which the agent keeps beside its others; when
+  that Mac has neither, the build tries the next such Mac. When none has one,
+  the build waits in the agent's checkout on a Mac where its first step starts,
+  for its other build there, and when the step starts on no Mac, in the agent's
+  first checkout in that order. A new app checkout starts at once from a clone
+  of the lane's warmest checkout on its host that no build uses, or cold when
+  every one is building.
 - Nobody edits in an app checkout. A build of a dirty app checkout fails, and so
   does a build whose steps change a file of the commit it builds. git never
   counts a link that builds makes to a build folder or a tool as a change, at

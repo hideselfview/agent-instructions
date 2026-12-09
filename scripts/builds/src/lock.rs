@@ -968,6 +968,9 @@ impl<T: Clone> Asked<'_, T> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Room {
     starts: bool,
+    /// How this host ranks for a new job by what its token pool has to give
+    /// (host_spare.rs).
+    rank: crate::host_spare::Rank,
 }
 
 impl Room {
@@ -997,8 +1000,14 @@ impl Rooms<'_> {
                 host: known.name.clone(),
                 cores: probe.cores,
             };
+            // A pool that does not answer ranks after those that do.
+            let spare = crate::host_spare::on(places, ssh, known).ok();
+            let pressed = probe.memory.pressure != crate::host_memory::Pressure::Normal;
             crate::reservations::starts_on(places, &capacity, things, rule)
-                .map(|starts| Room { starts })
+                .map(|starts| Room {
+                    starts,
+                    rank: crate::host_spare::Rank::of(pressed, spare),
+                })
                 .map_err(|error| error.text())
         })
     }
@@ -1091,8 +1100,9 @@ impl Screens<'_> {
 
 /// <entries> in the order a build tries their locks: the checkouts on a host
 /// where a step that uses <need> starts now (`Room::starts`) first, then
-/// those on another host than this Mac, which is the person's own (the order recorded breaks a
-/// tie), with no asking when every entry is on this Mac. An entry whose host
+/// those on the host whose token pool has the most free tokens less those
+/// that hungry jobs wait for, a host whose memory pressure is not normal
+/// last, and this Mac on a tie (host_spare.rs), with no asking when every entry is on this Mac. An entry whose host
 /// does not answer is left out, and named in the second list. The third list
 /// has the room of each host asked.
 fn by_room(
@@ -1119,9 +1129,9 @@ fn by_room(
             Err(error) => skipped.push(format!("{entry} (host {host}: {error})")),
         }
     }
-    ranked.sort_by_key(|(room, entry)| {
-        std::cmp::Reverse((room.starts, host_of(entry) != host::LOCAL))
-    });
+    // A host where the step starts now first, then the best by what its
+    // pool has to give, then this Mac on a tie.
+    ranked.sort_by_key(|(room, entry)| (!room.starts, room.rank, host_of(entry) != host::LOCAL));
     (
         ranked.into_iter().map(|(_, entry)| entry).collect(),
         skipped,
@@ -1577,8 +1587,7 @@ enum Placed {
 
 /// Where the build of <owner>, which owns the checkouts <owns> of the lane,
 /// runs, given what the hosts have (<can>). A build runs on a host where its
-/// first step starts now (`Usable::fits`), in the order of `by_room`, which
-/// puts another host before this Mac, so that both Macs take builds at once,
+/// first step starts now (`Usable::fits`), in the order of `by_room`, so that both Macs take builds at once,
 /// and in the agent's checkout on that host when it has one, where it builds
 /// incrementally:
 ///
@@ -1778,7 +1787,7 @@ fn acquire(
                 }
                 let mut cleaning = crate::lane_size::Cleaning::May;
                 queue.wait_for_turn_watching(&ticket.name, &folders, || {
-                    let looked = look_for_room(at, &growth, cleaning);
+                    let looked = look_for_room(at, &growth, &takes.allowed, cleaning);
                     cleaning = crate::lane_size::Cleaning::Not;
                     looked
                 })?;
@@ -1802,12 +1811,14 @@ fn acquire(
 fn look_for_room(
     at: RepoLane,
     growth: &Growth,
+    allowed: &Where,
     cleaning: crate::lane_size::Cleaning,
 ) -> Result<()> {
     growth.fall_back(
         crate::lane_size::grow(
             at,
             &growth.rule,
+            allowed,
             growth.target_kib,
             crate::app_timing::now(),
         )?,
@@ -1977,7 +1988,7 @@ pub fn take_first<'a>(
     growth: Growth<'a>,
     need: crate::reservations::Things,
 ) -> Result<Held> {
-    let grows = (allowed != Where::Here || growth.rule.apps_on_this_mac).then_some(growth);
+    let grows = Some(growth);
     take_in(
         RepoLane {
             places,
@@ -2035,7 +2046,7 @@ pub fn take_where_owning<'a>(
     growth: Growth<'a>,
     (owner, need): (Option<&Owner>, crate::reservations::Things),
 ) -> Result<Held> {
-    let grows = (allowed != Where::Here || growth.rule.apps_on_this_mac).then_some(growth);
+    let grows = Some(growth);
     take_in(
         RepoLane {
             places,
@@ -2121,7 +2132,7 @@ fn take_in(
         // The lane lost its checkouts (builds removes an idle one), so the
         // build adds one as a waiting build does, on any host with the disk.
         lacks = growth.fall_back(
-            crate::lane_size::grow_empty(at, &growth.rule, growth.target_kib, now)?,
+            crate::lane_size::grow_empty(at, &growth.rule, &allowed, growth.target_kib, now)?,
             crate::lane_size::Cleaning::May,
         )?;
     }

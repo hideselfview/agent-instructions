@@ -27,9 +27,8 @@
 //!
 //! `--host <name>` on either form runs the build's steps on that host (`local`
 //! for this Mac): the lane's lock is one of that host's checkouts, and one is
-//! added there when the lane has none (lane_size.rs `ensure_on`). Under a
-//! rule that runs every app build on this Mac (reservations.rs
-//! `Rule::apps_on_this_mac`), any other `--host` fails.
+//! added there when the lane has none (lane_size.rs `ensure_on`). A build that
+//! must run on this Mac (`place_of`) fails any other `--host`.
 //!
 //! `--test <lane> <Class>` and `--shots <lane> <prefix>` (any number of each,
 //! in any order, after the steps) add, to the end of that lane's steps, the
@@ -715,18 +714,10 @@ fn capture_step(
 
 /// Where a lane's checkout must be to run all of <steps>, on the host the
 /// caller chose when it chose one: this Mac for the name of this Mac, else the
-/// host. Fails when a step the repo keeps on this Mac cannot run there.
-pub fn place_for(apps_here: bool, steps: &[Step], host: Option<&str>) -> Result<lock::Where> {
-    if apps_here
-        && let Some(name) = host
-        && name != crate::host::LOCAL
-    {
-        fail!(
-            "--host {name} is not this Mac: the live rule runs every app build only on this Mac (--host {} or none)",
-            crate::host::LOCAL
-        );
-    }
-    let required = place_of(apps_here, steps);
+/// host. Fails when a step that stays on this Mac (`place_of`) cannot run
+/// there.
+pub fn place_for(steps: &[Step], host: Option<&str>) -> Result<lock::Where> {
+    let required = place_of(steps);
     let Some(name) = host else {
         return Ok(required);
     };
@@ -734,22 +725,29 @@ pub fn place_for(apps_here: bool, steps: &[Step], host: Option<&str>) -> Result<
     if required == lock::Where::Here && chosen != lock::Where::Here {
         let kept: Vec<&str> = steps
             .iter()
-            .filter(|step| step.place == lock::Where::Here)
+            .filter(|step| step_stays_here(step))
             .map(|step| step.name.as_str())
             .collect();
         fail!(
-            "--host {name} cannot run {}: {CONFIG} keeps it on this Mac (a `here` line)",
+            "--host {name} cannot run {}: they stay on this Mac ({CONFIG} keeps a step there with a `here` line, and this Mac alone keeps the iOS simulators)",
             kept.join(", ")
         );
     }
     Ok(chosen)
 }
 
-/// Where a lane's checkout must be to run all of <steps>: on this Mac when
-/// the rule runs every app build there (<apps_here>) or any of them runs only
-/// there, else anywhere.
-pub fn place_of(apps_here: bool, steps: &[Step]) -> lock::Where {
-    if apps_here || steps.iter().any(|step| step.place == lock::Where::Here) {
+/// Whether <step> runs only on this Mac: the repo keeps it there (a `here`
+/// line, such as the signed app), or it runs in the iOS simulator, which
+/// only this Mac keeps (the other Mac has 16 GB and no simulators).
+fn step_stays_here(step: &Step) -> bool {
+    step.place == lock::Where::Here || crate::app_platform::of(step.lane).uses_simulator()
+}
+
+/// Where a lane's checkout must be to run all of <steps>: on this Mac when any
+/// of them stays there (`step_stays_here`), else anywhere, by the token pools
+/// of the Macs that have a free checkout (lock.rs `by_room`).
+pub fn place_of(steps: &[Step]) -> lock::Where {
+    if steps.iter().any(step_stays_here) {
         lock::Where::Here
     } else {
         lock::Where::Anywhere
@@ -3409,7 +3407,7 @@ fn build_lane(
     // A step the repo keeps on this Mac (`here` lines) keeps the build off
     // the hosts' checkouts.
     let rule = crate::reservations::Rule::live(places)?;
-    let allowed = place_for(rule.apps_on_this_mac, &steps, request.of.host)?;
+    let allowed = place_for(&steps, request.of.host)?;
     if allowed == lock::Where::Here {
         crate::worktree::ensure_local_app_checkout(tool, &ssh, (repo, lane), &rule)?;
     }

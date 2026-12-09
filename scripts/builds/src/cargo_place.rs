@@ -3,19 +3,18 @@
 //!
 //! The caller notices nothing: the same command prints the same output as it
 //! runs, and its exit status is cargo's. A command that only compiles and
-//! runs tests or lints goes to the host that ran the checkout's last run of
-//! the same subcommand, while that host can take it and its memory pressure
-//! is normal (`Warm`): each host keeps
-//! a build folder of its own for the checkout, and only that host's folder
-//! holds the build the run starts from. Another host's folder for the
-//! checkout may be cold, and there cargo compiles again everything that
-//! changed since that host's last build of it. A
-//! command that no host ran for the checkout before, or whose host cannot
-//! take it now, goes to the reachable host whose cores were least in use
-//! over the last second, of those whose memory pressure is normal
-//! (`room_order`; another host wins a tie against this Mac). The command
-//! reserves its place there (reservations.rs), which it gets at once unless
-//! builds is paused, and its processes take their cores from that host's
+//! runs tests or lints goes to the host whose token pool has the most free
+//! tokens when the run starts, less the tokens that hungry jobs there wait
+//! for (host_spare.rs); a host whose memory pressure is not normal comes after
+//! every host whose pressure is, since its pool hands out no token. On a tie
+//! the run goes to the host that ran the checkout's last run of the same
+//! subcommand (`Warm`), whose build folder for the checkout holds the build
+//! the run starts from, then to this Mac: each host keeps a build folder of
+//! its own for the checkout, and another host's folder may be cold, where
+//! cargo compiles again everything that changed since that host's last build
+//! of it. The command reserves its place there (reservations.rs), which it
+//! gets at once unless builds is paused, and its processes take their cores
+//! from that host's
 //! token pool (token_pool.rs). The host
 //! builds what a build here would: the checkout's HEAD plus its working tree
 //! (`What::Working`), in a worktree of its own clone with a warm `target`
@@ -47,6 +46,7 @@ use crate::checkout::Checkout;
 use crate::fail;
 use crate::fail::{Context, Fail, Result};
 use crate::host::{self, Host, Ssh};
+use crate::host_spare;
 use crate::output::note;
 use crate::places::Places;
 use crate::procs::{Place, Processes, live_args, place_of_process};
@@ -832,10 +832,8 @@ pub struct Placing<'a> {
 /// Chooses where the command, run by this process, runs, and reserves its
 /// place there (reservations.rs): the host <wanted> names when it can take
 /// the command, else the first of the hosts that can take it in the order of
-/// `room_order`, with the warm host first among those as room goes, and
-/// under a rule that sends cargo runs off this Mac
-/// (`Rule::cargo_off_this_mac`), every other host before this Mac whichever
-/// is warm. A job that builds <macos>, a package part of whose code compiles
+/// `order_by_spare`, with the warm host the first of those with equal spare
+/// tokens. A job that builds <macos>, a package part of whose code compiles
 /// only for macOS (cargo_needs.rs), goes only to a Mac. The caller has
 /// already found that the command may leave this Mac (`may_leave`). The
 /// reservation lasts until the value returned drops.
@@ -848,25 +846,40 @@ pub fn choose(
 ) -> Result<(Choice, reservations::Reservation)> {
     let Candidates {
         hosts: mut candidates,
-        why,
+        mut why,
     } = candidates(places, ssh, floor_kib, placing)?;
     let warm = match placing.wanted {
         Wanted::Warm(warm) => Some(warm.host),
         Wanted::Named(_) | Wanted::Room => None,
     };
-    let off = placing.rule.cargo_off_this_mac;
-    // A stable sort keeps the order of the hosts on a tie.
-    candidates.sort_by_key(|(host, probe)| {
-        let (pressed, busy, here) = room_order(host, probe.as_ref());
-        let local = host.target.is_none();
-        (
-            pressed,
-            off && local,
-            !off && warm != Some(host.name.as_str()),
-            busy,
-            here,
-        )
-    });
+    if candidates.len() > 1 {
+        let asked: Vec<Host> = candidates.iter().map(|(host, _)| host.clone()).collect();
+        let spares = host_spare::on_each(places, ssh, &asked);
+        let mut ranked: Vec<(Host, Option<host::Probe>, Option<host_spare::Spare>)> = candidates
+            .into_iter()
+            .zip(spares)
+            .map(|((host, probe), spare)| (host, probe, spare.ok()))
+            .collect();
+        order_by_spare(&mut ranked, warm);
+        why.push_str(&format!(
+            "; token pools: {}",
+            ranked
+                .iter()
+                .map(|(host, _, spare)| match spare {
+                    Some(spare) => format!(
+                        "{} has {} free and {} waiting",
+                        host.name, spare.free, spare.waiting
+                    ),
+                    None => format!("{} did not say", host.name),
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+        candidates = ranked
+            .into_iter()
+            .map(|(host, probe, _)| (host, probe))
+            .collect();
+    }
     let hosts: Vec<(Host, u32)> = candidates
         .iter()
         .map(|(host, probe)| {
@@ -897,6 +910,30 @@ pub fn choose(
         _ => Choice::Here(why),
     };
     Ok((choice, reserved))
+}
+
+/// Puts <hosts>, each with the probe and the spare tokens of its pool when
+/// they answered, in the order a movable cargo run tries them: the host whose
+/// pool has the most free tokens less those hungry jobs wait for first
+/// (`host_spare::Rank`), a host whose memory pressure is not normal after
+/// every host whose pressure is, then on a tie the <warm> host, whose build
+/// folder for the checkout holds the run's start, then this Mac. A host
+/// whose pool did not answer comes after the hosts whose pools did.
+pub fn order_by_spare(
+    hosts: &mut [(Host, Option<host::Probe>, Option<host_spare::Spare>)],
+    warm: Option<&str>,
+) {
+    // A stable sort keeps the order of the hosts on a tie.
+    hosts.sort_by_key(|(host, probe, spare)| {
+        let pressed = probe
+            .as_ref()
+            .is_some_and(|probe| probe.memory.pressure != crate::host_memory::Pressure::Normal);
+        (
+            host_spare::Rank::of(pressed, *spare),
+            warm != Some(host.name.as_str()),
+            host.target.is_some(),
+        )
+    });
 }
 
 /// How a job ranks <host>, which answered <probe> (None for a host builds

@@ -13,10 +13,9 @@
 //! checkout (`DiskRoom`) that keeps the most free disk above the target once
 //! its checkouts grow, while the lane has fewer checkouts than its rule
 //! allows (`Rule::lane_checkouts`). This Mac, the person's own, takes one only
-//! when no host can (`grow_here`). Under a rule that runs every app build on
-//! this Mac (`Rule::apps_on_this_mac`), no host takes one: this Mac does, and
-//! the prune removes the checkouts on the other hosts
-//! (`remove_checkouts_on`). No count of a host's checkouts limits it:
+//! when no host can (`grow_here`). A build that may run only on this Mac (a
+//! `here` step, or an iOS build, whose simulators this Mac alone keeps) adds
+//! its checkout here, and counts only the checkouts here. No count of a host's checkouts limits it:
 //! a checkout no build holds takes only disk, which `DiskRoom` judges, and a
 //! build's processes take their cores from the host's token pool
 //! (token_pool.rs). builds names the new checkout
@@ -451,20 +450,33 @@ pub enum Grew {
 /// (`DiskRoom`). <now> is the time the
 /// checkout's record gives, in seconds since 1970. When builds adds none, it
 /// says why.
-pub fn grow(at: RepoLane, rule: &Rule, target_kib: u64, now: i64) -> Result<Grew> {
-    grow_by(at, rule, target_kib, now, false)
+pub fn grow(at: RepoLane, rule: &Rule, allowed: &Where, target_kib: u64, now: i64) -> Result<Grew> {
+    grow_by(at, rule, allowed, target_kib, now, false)
 }
 
 /// `grow` for a build that finds its lane with no checkout at all: the lane
 /// needs one whatever the queue says, and gets one only while it has none, so
 /// two builds that find it empty at once add one between them.
-pub fn grow_empty(at: RepoLane, rule: &Rule, target_kib: u64, now: i64) -> Result<Grew> {
-    grow_by(at, rule, target_kib, now, true)
+pub fn grow_empty(
+    at: RepoLane,
+    rule: &Rule,
+    allowed: &Where,
+    target_kib: u64,
+    now: i64,
+) -> Result<Grew> {
+    grow_by(at, rule, allowed, target_kib, now, true)
 }
 
 /// `grow`, or `grow_empty` when <empty> is set: the lane's demand is its lack
 /// of a checkout, not the builds that wait.
-fn grow_by(at: RepoLane, rule: &Rule, target_kib: u64, now: i64, empty: bool) -> Result<Grew> {
+fn grow_by(
+    at: RepoLane,
+    rule: &Rule,
+    allowed: &Where,
+    target_kib: u64,
+    now: i64,
+    empty: bool,
+) -> Result<Grew> {
     let RepoLane {
         places,
         ssh,
@@ -483,7 +495,7 @@ fn grow_by(at: RepoLane, rule: &Rule, target_kib: u64, now: i64, empty: bool) ->
                 lane.word()
             ))
         } else {
-            demand(queue, lane, cap, &rule.checkouts_usable())?
+            demand(queue, lane, cap, allowed)?
         };
         Ok(match demanded {
             Demand::None => None,
@@ -500,9 +512,9 @@ fn grow_by(at: RepoLane, rule: &Rule, target_kib: u64, now: i64, empty: bool) ->
             return Ok(Grew::Unneeded);
         }
     }
-    // Under a rule that runs every app build on this Mac, no host takes a
-    // checkout: the caller adds one here (`grow_here`).
-    let apps_here = rule.apps_on_this_mac;
+    // A build that may run only on this Mac gets no checkout on a host: the
+    // caller adds one here (`grow_here`).
+    let apps_here = *allowed == Where::Here;
     let probes = if apps_here {
         Vec::new()
     } else {
@@ -768,15 +780,15 @@ pub fn grow_here(
     Ok(None)
 }
 
-/// Why <repo>'s <lane> may not take another checkout: it has the most its
-/// rule allows (`Rule::lane_checkouts`),
-/// the checkouts that agents own counted. None when it may.
+/// Why <repo>'s <lane> may not take another checkout on this Mac: it has the
+/// most its rule allows there (`Rule::lane_checkouts`), the checkouts that
+/// agents own counted. None when it may.
 pub fn lane_cap_lack(
     places: &Places,
     rule: &Rule,
     (repo, lane): (&str, Lane),
 ) -> Result<Option<String>> {
-    let size = Queue::of(places, repo, lane).lane_size(&rule.checkouts_usable())?;
+    let size = Queue::of(places, repo, lane).lane_size(&Where::Here)?;
     let cap = rule.lane_checkouts.of(lane);
     if size >= cap {
         return Ok(Some(format!(
@@ -1287,34 +1299,6 @@ pub fn relieve(
     Ok(removed)
 }
 
-/// Removes the app checkouts on <host>, a host other than this Mac, whatever
-/// its disk holds and however recently a build used them, under a rule that
-/// runs every app build on this Mac (`Rule::apps_on_this_mac`): no build
-/// takes one. Returns the line for each checkout it removed or kept, such as
-/// one a build holds, which the next prune removes. With <run> dry it removes
-/// nothing. <now> is the time the removal record gives, in seconds since 1970.
-pub fn remove_checkouts_on(
-    places: &Places,
-    ssh: &Ssh,
-    host: &Host,
-    (now, run): (i64, Run),
-) -> Result<Vec<String>> {
-    let on_host = |entry: &str| split(entry).is_some_and(|(on, _)| on == host.name);
-    let mut lines = Vec::new();
-    for checkout in removable(places, ssh, &on_host)? {
-        let why = format!(
-            "every app build runs only on this Mac, so host {} keeps no app checkout, and {}{}",
-            host.name,
-            checkout.unused(now),
-            checkout.owner_note()
-        );
-        match remove_for_floor((places, ssh), &checkout, (&why, now), run)? {
-            Ok(line) | Err(line) => lines.push(line),
-        }
-    }
-    Ok(lines)
-}
-
 /// `relieve` to <target_kib> on <host>: the line for each checkout it removed
 /// or kept.
 pub fn relieve_host(
@@ -1339,9 +1323,8 @@ pub fn relieve_host(
 }
 
 /// For every recorded host, for `builds prune`, after each host's own prune:
-/// under a rule that runs every app build on this Mac, removes the host's app
-/// checkouts (`remove_checkouts_on`); else `relieve_host` to <target_kib>,
-/// the target that additions keep above (`DiskRoom`). Prints what it did.
+/// `relieve_host` to <target_kib>, the target that additions keep above
+/// (`DiskRoom`). Prints what it did.
 pub fn relieve_hosts(
     places: &Places,
     ssh: &Ssh,
@@ -1349,14 +1332,8 @@ pub fn relieve_hosts(
     run: Run,
     now: i64,
 ) -> Result<()> {
-    let apps_here = crate::reservations::Rule::live(places)?.apps_on_this_mac;
     for host in host::read_remote(places)? {
-        let lines = if apps_here {
-            remove_checkouts_on(places, ssh, &host, (now, run))?
-        } else {
-            relieve_host(places, ssh, &host, (target_kib, now), run)?
-        };
-        for line in lines {
+        for line in relieve_host(places, ssh, &host, (target_kib, now), run)? {
             note(line);
         }
     }

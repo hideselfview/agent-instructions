@@ -845,8 +845,6 @@ fn the_move_to_format_15_takes_the_bookings_words_out_of_the_live_rule() {
     assert_eq!(
         Rule::named(Rule::DEFAULT_NAME).unwrap(),
         Rule {
-            apps_on_this_mac: true,
-            cargo_off_this_mac: true,
             devices_max: 1,
             lane_checkouts: LaneCaps {
                 mac: 2,
@@ -857,6 +855,10 @@ fn the_move_to_format_15_takes_the_bookings_words_out_of_the_live_rule() {
         }
     );
     assert!(Rule::named("mem-50").is_err());
+    // Placement follows the token pools, so no word sets it.
+    for word in ["apps-local", "apps-anywhere", "cargo-m1", "cargo-anywhere"] {
+        assert!(Rule::named(word).is_err(), "{word}");
+    }
     let scratch = Scratch::new("ledger-live-rule-move");
     let places = scratch.places();
     drop_booking_words(&places).unwrap();
@@ -865,17 +867,17 @@ fn the_move_to_format_15_takes_the_bookings_words_out_of_the_live_rule() {
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(
         &file,
-        "apps-local+cargo-m1+devices-2+never-shut+idle-2048m+checkouts-mac-2+p70+mem-50+job-max-4g\nset by hand\n",
+        "devices-2+never-shut+idle-2048m+checkouts-mac-2+p70+mem-50+job-max-4g\nset by hand\n",
     )
     .unwrap();
     assert!(Rule::live(&places).is_err());
     drop_booking_words(&places).unwrap();
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
-        "apps-local+cargo-m1+devices-2+checkouts-mac-2\nset by hand\n"
+        "devices-2+checkouts-mac-2\nset by hand\n"
     );
     assert_eq!(
         Rule::live(&places).unwrap(),
-        Rule::named("apps-local+cargo-m1+devices-2+checkouts-mac-2").unwrap()
+        Rule::named("devices-2+checkouts-mac-2").unwrap()
     );
 }

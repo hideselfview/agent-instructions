@@ -527,12 +527,13 @@ CARGO_INCREMENTAL=1.
 In a side worktree, `builds cargo` runs test, clippy, check, doc and nextest
 run|list on the host where it finishes first. A host whose memory pressure is
 not normal comes after every host whose pressure is, since its token pool
-hands out no token. Among the others, under the live rule (CORES, "The live
-rule"), it goes to m1 whenever m1 can take it, whichever host ran the
-checkout's last run, and to this Mac when m1 cannot; under a rule without
-`cargo-m1`, it goes to the host that ran the checkout's last run of the same
-subcommand, else the host whose cores were least in use over the last second
-(another host before this Mac on a tie). Its processes take their cores from
+hands out no token. Among the others, it goes to the host whose token pool has
+the most free tokens when the run starts, less the tokens that hungry jobs
+there already wait for (`builds token-pool jobs`), so a host with waiting jobs
+counts as fuller. On a tie it goes to the host that ran the checkout's last run
+of the same subcommand, whose build folder is warm, then to this Mac. A host
+whose pool does not answer comes after the hosts whose pools do. One stderr
+line names each host's free and waiting tokens. Its processes take their cores from
 that host's token pool. It
 sends the checkout's HEAD plus its
 working tree (staged and unstaged edits, deletions and untracked files),
@@ -808,13 +809,13 @@ only in main and in its app checkouts: worktrees, here or on another host,
 that builds hands to no agent, one or more per lane. A lane (mac, ios,
 android) is the part of a repo's app builds that shares no build output with
 the others, with its own app checkouts and queue, so a Mac build and an
-Android build never wait on each other. Under the live rule (CORES, "The live
-rule") every app build runs only on this Mac: builds adds app checkouts on this
-Mac alone while builds wait in a lane's queue, gives the checkouts on another
-host no build, and `builds prune` removes them whatever the host's disk holds.
-A lane has at most as many checkouts as the rule counts for its platform
-(`checkouts-mac-N`, `checkouts-ios-N`, `checkouts-android-N`), the agents' own
-included. Under a rule without `apps-local`, builds adds a checkout on the
+Android build never wait on each other. The iOS lane's builds, and any build
+with a step that stays on this Mac (a `here` line, such as the signed Mac
+app), run only on this Mac, in a checkout on this Mac: the M1 has 16 GB and
+keeps no simulators. A lane has at most as many checkouts as the rule counts
+for its platform (`checkouts-mac-N`, `checkouts-ios-N`, `checkouts-android-N`),
+the agents' own included. For the other builds (Android steps, and Mac test and
+shots steps with no `here` step), builds adds a checkout on the
 build host with the most free disk left above the removal target (below);
 this Mac takes one only when no host can. No count of the checkouts a host
 keeps stops it from taking one. A build looks for room when it joins the
@@ -834,16 +835,19 @@ by hand. Every side worktree builds host output only. A
 worktree's name says what it is: side-N for a side worktree, any other name
 for an app checkout.
 
-Under a rule without `apps-local`, a build runs on a Mac where its first step
-starts now: the things the step uses are free there and no job ahead waits
-there for one of them (CORES); under the live rule it runs on this Mac.
+A build that may run on either Mac runs on a Mac where its first step starts
+now (the things the step uses are free there and no job ahead waits there for
+one of them, CORES), that has a free app checkout of the lane and can show
+windows. Among those it goes to the Mac whose token pool has the most free
+tokens, less the tokens that hungry jobs there wait for; a Mac whose memory
+pressure is not normal comes last, and a tie goes to this Mac.
 Each agent's Claude Code session keeps one app checkout in each lane on each
 Mac it builds on, so each Mac keeps the agent's build output and every build
 there is incremental. Its first `builds app-build` in a lane, from a side
 worktree, takes a checkout from the lane's pool, and its later builds in the
-lane run without waiting in the queue. Under a rule without `apps-local`, both
-Macs take builds at once: a build goes to a Mac where its first step starts,
-another Mac, such as m1, before this Mac. There it runs in the agent's free
+lane run without waiting in the queue. Both
+Macs take builds at once: a build goes to the Mac that the token pools rank
+first among those where its first step starts. There it runs in the agent's free
 checkout, or, when the agent keeps none on that Mac, in a free checkout of the
 pool that no waiting build needs, which the agent then keeps too, and the
 build says so. When that Mac has neither, the build tries the next Mac where
@@ -1424,15 +1428,13 @@ and which jobs wait for it.
 THE LIVE RULE. Live builds runs under one rule, the first line of the file
 `live-rule` beside the lists' folder, or this one when the file does not exist:
 
-  apps-local+cargo-m1+devices-1+checkouts-mac-2+checkouts-ios-2+checkouts-android-2
+  devices-1+checkouts-mac-2+checkouts-ios-2+checkouts-android-2
 
-Each word sets one setting: where app builds run (`apps-local`, or
-`apps-anywhere`), where a cargo run prefers (`cargo-m1`, or
-`cargo-anywhere`), the simulator devices a host keeps booted, which its
+Each word sets one setting: the simulator devices a host keeps booted, which its
 jobs use (`devices-N`, set by `builds simulator devices`), and how many app checkouts a lane of a platform has
 (`checkouts-<mac|ios|android|web>-N`). `before-2026-12-08` names the rule
 builds ran under before 2026-12-08. The install that took cores and memory
-out of builds' state took their words out of the file too.
+out of builds' state took their words out of the file too. Where a cargo run or an app build goes is no setting: the token pools decide it (CARGO, APP BUILDS).
 
 `builds app-build ... --person` and `builds cargo --person ...` mark one command
 as the person's, for each step it runs, until it ends; the dashboard's shots

@@ -215,23 +215,20 @@ fn the_mac_build_may_take_a_hosts_checkout_unless_it_runs_a_here_step() {
     let mac = "mac build ./run.sh --no-open\nmac app out.app\nmac bundle demo.test\nstep mac signed ./run.sh --no-open\n";
     let free = parse_config(mac).unwrap();
     assert_eq!(
-        Target::of(Lane::MAC).allowed(false, &free).unwrap(),
+        Target::of(Lane::MAC).allowed(&free).unwrap(),
         Where::Anywhere
     );
 
     let here = parse_config(&format!("{mac}here signed\n")).unwrap();
-    assert_eq!(
-        Target::of(Lane::MAC).allowed(false, &here).unwrap(),
-        Where::Here
-    );
+    assert_eq!(Target::of(Lane::MAC).allowed(&here).unwrap(), Where::Here);
 
     let other = parse_config(&format!("{mac}step mac other ./other.sh\nhere other\n")).unwrap();
     assert_eq!(
-        Target::of(Lane::MAC).allowed(false, &other).unwrap(),
+        Target::of(Lane::MAC).allowed(&other).unwrap(),
         Where::Anywhere
     );
     assert_eq!(
-        Target::of(Lane::ANDROID).allowed(false, &free).unwrap(),
+        Target::of(Lane::ANDROID).allowed(&free).unwrap(),
         Where::Here
     );
 }
@@ -366,16 +363,4 @@ fn a_mac_build_that_no_step_names_is_refused() {
 #[test]
 fn an_android_build_that_no_step_names_is_refused() {
     assert_a_build_that_no_step_names_is_refused(Lane::ANDROID);
-}
-
-#[test]
-fn under_apps_local_the_mac_build_takes_only_this_macs_checkout() {
-    let config = parse_config(
-        "mac build ./run.sh --no-open\nmac app out.app\nmac bundle demo.test\nstep mac signed ./run.sh --no-open\n",
-    )
-    .unwrap();
-    assert_eq!(
-        Target::of(Lane::MAC).allowed(true, &config).unwrap(),
-        Where::Here
-    );
 }

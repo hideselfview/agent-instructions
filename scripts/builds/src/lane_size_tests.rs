@@ -135,7 +135,13 @@ fn none_booked(hosts: &[&str]) -> Vec<(String, Booked)> {
 
 /// Whether `grow` added a checkout.
 fn grow(at: RepoLane, floor_kib: u64, now: i64) -> Result<bool> {
-    Ok(super::grow(at, &crate::testing::live_rule(at.places), floor_kib, now)? == Grew::Added)
+    Ok(super::grow(
+        at,
+        &crate::testing::live_rule(at.places),
+        &Where::Anywhere,
+        floor_kib,
+        now,
+    )? == Grew::Added)
 }
 
 /// The time the sizing tests pass as now, in seconds since 1970.
@@ -643,16 +649,12 @@ fn a_lane_has_at_most_the_checkouts_its_rules_count_for_its_platform() {
     );
 }
 
-/// Under a rule that runs every app build on this Mac, the checkouts on a
-/// host count for neither a lane's cap nor its pool: no build takes them.
+/// The checkouts on a host count for no lane's cap on this Mac, which only
+/// the checkouts here fill.
 #[test]
-fn under_apps_local_the_checkouts_on_a_host_count_for_no_lane_cap() {
+fn the_checkouts_on_a_host_count_for_no_lane_cap_on_this_mac() {
     let world = World::new("size-cap-host", "app-1\nm1:app-2\n");
-    std::fs::write(
-        world.places.live_rule_file(),
-        "apps-local+checkouts-android-2\n",
-    )
-    .unwrap();
+    std::fs::write(world.places.live_rule_file(), "checkouts-android-2\n").unwrap();
     assert_eq!(
         lane_cap_lack(
             &world.places,
@@ -662,24 +664,13 @@ fn under_apps_local_the_checkouts_on_a_host_count_for_no_lane_cap() {
         .unwrap(),
         None
     );
-    std::fs::write(world.places.live_rule_file(), "checkouts-android-2\n").unwrap();
-    assert!(
-        lane_cap_lack(
-            &world.places,
-            &crate::testing::live_rule(&world.places),
-            ("demo", Lane::ANDROID),
-        )
-        .unwrap()
-        .is_some()
-    );
 }
 
-/// Under a rule that runs every app build on this Mac, a waiting build asks
-/// for a checkout on this Mac alone: no host takes one, whatever its room.
+/// A waiting build that may run only on this Mac asks for a checkout on this
+/// Mac alone: no host takes one, whatever its room.
 #[test]
-fn under_apps_local_a_waiting_build_asks_this_mac_and_no_host_takes_a_checkout() {
-    let world = World::new("size-grow-apps-local", "m1:app-1\n");
-    std::fs::write(world.places.live_rule_file(), "apps-local\n").unwrap();
+fn a_waiting_build_that_stays_on_this_mac_asks_this_mac_and_no_host_takes_a_checkout() {
+    let world = World::new("size-grow-here", "m1:app-1\n");
     let (said, heard) = channel();
     let free = world.build_on_thread(said);
     heard.recv_timeout(Duration::from_secs(30)).unwrap();
@@ -691,6 +682,7 @@ fn under_apps_local_a_waiting_build_asks_this_mac_and_no_host_takes_a_checkout()
     let Grew::NoHost { reason, lacks, .. } = super::grow(
         world.at(Lane::ANDROID),
         &crate::testing::live_rule(&world.places),
+        &Where::Here,
         0,
         NOW,
     )
@@ -701,50 +693,6 @@ fn under_apps_local_a_waiting_build_asks_this_mac_and_no_host_takes_a_checkout()
     assert!(lacks.is_empty(), "{lacks:?}");
     assert_eq!(world.entries(), ["m1:app-1"]);
     free.send(()).unwrap();
-}
-
-/// Under a rule that runs every app build on this Mac, the prune removes the
-/// app checkouts on a host other than this Mac, whatever its disk holds and
-/// whenever a build last used them, except the lane's last.
-#[test]
-fn under_apps_local_the_checkouts_on_another_host_are_removed_whatever_its_disk_holds() {
-    let world = World::new("size-remove-host", "app-1\nm1:app-2\nm1:app-3\n");
-    let places = &world.places;
-    std::fs::write(places.live_rule_file(), "apps-local\n").unwrap();
-    std::fs::create_dir_all(places.app_locks_dir("demo", Lane::ANDROID)).unwrap();
-    for (entry, hours) in [("m1:app-2", 1), ("m1:app-3", 30)] {
-        std::fs::write(
-            places.app_lock_ended_file("demo", Lane::ANDROID, entry),
-            hours_ago(hours).to_string(),
-        )
-        .unwrap();
-    }
-    let host_home = world.scratch.dir.join("host-home");
-    for entry in ["app-2", "app-3"] {
-        std::fs::create_dir_all(host_home.join("dev/demo-worktrees").join(entry)).unwrap();
-    }
-    world.host_has(10, 2.0, 900 * (1 << 20));
-    let host = crate::host::read_remote(places).unwrap().remove(0);
-    let lines = remove_checkouts_on(places, &world.ssh, &host, (NOW, Run::Dry)).unwrap();
-    assert_eq!(lines.len(), 2, "{lines:?}");
-    assert_eq!(world.entries(), ["app-1", "m1:app-2", "m1:app-3"]);
-    let lines = remove_checkouts_on(places, &world.ssh, &host, (NOW, Run::Real)).unwrap();
-    assert_eq!(world.entries(), ["app-1"], "{lines:?}");
-    assert!(
-        lines.iter().all(|line| line.starts_with("removed m1:app-")
-            && line.contains("every app build runs only on this Mac")),
-        "{lines:?}"
-    );
-    assert!(!host_home.join("dev/demo-worktrees/app-2").exists());
-    // `builds prune` removes them under the rule, and relieves the host's
-    // disk instead under the rule before.
-    std::fs::write(
-        places.app_checkouts_file("demo", Lane::ANDROID),
-        "app-1\nm1:app-4\n",
-    )
-    .unwrap();
-    relieve_hosts(places, &world.ssh, 0, Run::Real, NOW).unwrap();
-    assert_eq!(world.entries(), ["app-1"]);
 }
 
 #[test]
@@ -761,6 +709,7 @@ fn a_waiting_build_asks_this_mac_only_when_no_host_can_take_a_checkout() {
     let Grew::NoHost { reason, .. } = super::grow(
         world.at(Lane::ANDROID),
         &crate::testing::live_rule(&world.places),
+        &Where::Anywhere,
         30 << 20,
         NOW,
     )
@@ -775,6 +724,7 @@ fn a_waiting_build_asks_this_mac_only_when_no_host_can_take_a_checkout() {
         super::grow(
             world.at(Lane::ANDROID),
             &crate::testing::live_rule(&world.places),
+            &Where::Anywhere,
             30 << 20,
             NOW,
         )
@@ -941,6 +891,7 @@ fn a_build_that_finds_its_lane_with_no_checkout_adds_one_and_a_second_build_adds
         super::grow_empty(
             world.at(Lane::ANDROID),
             &crate::testing::live_rule(&world.places),
+            &Where::Anywhere,
             0,
             NOW,
         )
@@ -952,6 +903,7 @@ fn a_build_that_finds_its_lane_with_no_checkout_adds_one_and_a_second_build_adds
         super::grow_empty(
             world.at(Lane::ANDROID),
             &crate::testing::live_rule(&world.places),
+            &Where::Anywhere,
             0,
             NOW,
         )
@@ -1107,7 +1059,14 @@ fn three_lanes_that_add_at_once_add_one_checkout_when_the_disk_covers_one() {
                 let at = world.at(lane);
                 scope.spawn(move || {
                     start.wait();
-                    super::grow(at, &crate::testing::live_rule(at.places), target, NOW).unwrap()
+                    super::grow(
+                        at,
+                        &crate::testing::live_rule(at.places),
+                        &Where::Anywhere,
+                        target,
+                        NOW,
+                    )
+                    .unwrap()
                 })
             })
             .collect();
@@ -1241,6 +1200,7 @@ fn a_checkout_and_its_booking_are_recorded_in_one_write() {
     let failed = super::grow(
         world.at(Lane::ANDROID),
         &crate::testing::live_rule(&world.places),
+        &Where::Anywhere,
         0,
         NOW,
     );
