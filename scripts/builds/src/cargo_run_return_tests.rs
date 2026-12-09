@@ -89,36 +89,3 @@ fn rows_record_as_runs_on_the_host_that_ran_them() {
         .unwrap();
     assert_eq!(crates, 1);
 }
-
-/// A run whose checkout's run before it ran on another host counts as cold,
-/// one whose run before ran on the same host as warm, and the first run of a
-/// checkout as neither: a cold folder adds the difference of their averages.
-#[test]
-fn a_cold_folder_adds_the_difference_of_cold_and_warm_runs() {
-    let scratch = crate::testing::Scratch::new("cargo-run-cold-extra");
-    let path = scratch.dir.join(crate::db::DATABASE);
-    let at = |host: &str, seconds: u64, started_at: i64| {
-        let mut row = row("check", &[]);
-        row.run.took = Duration::from_secs(seconds);
-        row.run.started_at = started_at;
-        (host.to_string(), row)
-    };
-    for (host, row) in [
-        at("local", 100, 1_790_000_001),
-        at("local", 50, 1_790_000_002),
-        at("m1", 150, 1_790_000_003),
-        at("m1", 60, 1_790_000_004),
-    ] {
-        record(&path, &host, vec![row]).unwrap();
-    }
-    let conn = crate::db::open_reader(&path).unwrap().unwrap();
-    assert_eq!(
-        crate::cargo_run::cold_extra(&conn, "check", &path).unwrap(),
-        Duration::from_secs(95)
-    );
-    assert_eq!(
-        crate::cargo_run::cold_extra(&conn, "clippy", &path).unwrap(),
-        Duration::ZERO,
-        "no run of the subcommand: no time to add"
-    );
-}

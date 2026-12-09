@@ -390,12 +390,7 @@ pub fn cmd_cargo(
                         None => {
                             warm = warm_host(&places, checkout, key, project.as_deref());
                             match &warm {
-                                Some((host, cold)) => {
-                                    cargo_place::Wanted::Warm(cargo_place::Warm {
-                                        host,
-                                        cold: *cold,
-                                    })
-                                }
+                                Some(host) => cargo_place::Wanted::Warm(host),
                                 None => cargo_place::Wanted::Room,
                             }
                         }
@@ -758,28 +753,24 @@ struct Leaving {
 }
 
 /// The host that ran the last recorded run of <key> in <checkout>, whose
-/// build folder for the checkout holds that build, and how much longer a
-/// run of the key's subcommand takes in a cold folder (`cold_extra`), from
-/// the store of its project; None for a repo in no project or a checkout with
-/// no such run. When the store cannot be read, builds says so on stderr and
-/// places the run with no warm host.
+/// build folder for the checkout holds that build, from the store of its
+/// project: a tie goes to it (cargo_place.rs `choose`). None for a repo in
+/// no project or a checkout with no such run. When the store cannot be
+/// read, builds says so on stderr and places the run with no warm host.
 fn warm_host(
     places: &Places,
     checkout: &Checkout,
     key: &RunKey,
     project: Option<&str>,
-) -> Option<(String, std::time::Duration)> {
-    let read = || -> Result<Option<(String, std::time::Duration)>> {
+) -> Option<String> {
+    let read = || -> Result<Option<String>> {
         let Some(path) = crate::lists::store::database_of(places, checkout, project)? else {
             return Ok(None);
         };
         let Some(conn) = crate::db::open_reader(&path)? else {
             return Ok(None);
         };
-        let Some(host) = last_host(&conn, key, &path)? else {
-            return Ok(None);
-        };
-        Ok(Some((host, cold_extra(&conn, &key.subcommand, &path)?)))
+        last_host(&conn, key, &path)
     };
     read().unwrap_or_else(|error| {
         crate::output::note(format!(
@@ -789,38 +780,6 @@ fn warm_host(
         ));
         None
     })
-}
-
-/// How many recent runs `cold_extra` reads.
-const COLD_RUNS: u32 = 500;
-
-/// How much longer a run of cargo's <subcommand> takes in a build folder that
-/// is cold for it, by the last `COLD_RUNS` runs of it that the database at
-/// <path> records that no hook check started: the average time of a run
-/// whose checkout's run of the same subcommand before it ran on another
-/// host, less that of one whose run before it ran on the same host. Zero
-/// while either kind has no run, or the cold ones took no longer.
-pub fn cold_extra(conn: &Connection, subcommand: &str, path: &Path) -> Result<std::time::Duration> {
-    let (cold, warm): (Option<f64>, Option<f64>) = conn
-        .query_row(
-            "WITH recent AS (
-                 SELECT ms, host, LAG(host) OVER (
-                     PARTITION BY worktree ORDER BY started_at, id) AS before
-                 FROM builds_cargo_runs
-                 WHERE subcommand = ?1 AND hook_started_at IS NULL
-                 ORDER BY started_at DESC, id DESC LIMIT ?2)
-             SELECT AVG(CASE WHEN before <> host THEN ms END),
-                    AVG(CASE WHEN before = host THEN ms END)
-             FROM recent",
-            params![subcommand, COLD_RUNS],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .context(|| format!("reading {}", path.display()))?;
-    let extra = match (cold, warm) {
-        (Some(cold), Some(warm)) if cold > warm => cold - warm,
-        _ => 0.0,
-    };
-    Ok(std::time::Duration::from_millis(extra as u64))
 }
 
 /// The host of the newest run of <key> that the database at <path> records,

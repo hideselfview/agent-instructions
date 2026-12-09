@@ -687,12 +687,7 @@ fn the_host_of_the_checkouts_last_run_takes_the_run() {
     // m1 whenever it can take it.
     std::fs::write(places.live_rule_file(), "before-2026-12-08\n").unwrap();
     two_hosts(&places);
-    let warm = |host| {
-        Wanted::Warm(Warm {
-            host,
-            cold: std::time::Duration::ZERO,
-        })
-    };
+    let warm = Wanted::Warm;
     assert!(matches!(
         chosen(&places, &r.ssh, warm("local"), Runs::Cargo).unwrap(),
         Choice::Here(_)

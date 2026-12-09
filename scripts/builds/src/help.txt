@@ -520,12 +520,9 @@ Mac's checkout and build root, before the host's worktree goes back to the
 host. The run waits for a core token
 on every host that can take it at once (a placement in each pool, THE TOKEN
 POOL), oldest job first across the hosts, and starts on the host where it
-would finish first: the moment that host's pool grants it a token, plus, on a
-host other than the one that ran the checkout's last run of the same
-subcommand, the time a cold build folder adds. builds reads that time from the
-runs it recorded: the average of the last 500 runs of the subcommand whose run
-before in the same checkout ran on another host, less that of those whose run
-before ran on the same host. While a host that has not granted a token could
+would finish first: the moment that host's pool grants it a token. A cold
+build folder on a host adds nothing: the host's folders warm up by the runs it
+takes. While a host that has not granted a token could
 still finish the run sooner, the run waits for it, holding the best token it
 has. On a tie it goes to the host with the most free tokens less those that
 hungry jobs wait for, then the warm host, then this Mac. A host whose memory
@@ -903,9 +900,8 @@ last and this Mac on a tie, as it does when no pool takes its placement.
 A stored step (one with `stored` lines, such as a bridge) that the store does
 not answer here is placed on its own, among the build's Mac and the other, as
 a build is (the Macs where the things it uses are free now, when any are): it
-runs where it would finish first, counting a cold tree when its worktree there
-has not run it in 7 days and the copy of its outputs, in the build's job worktree
-there, and its declared outputs come back to the build's worktree. Every other
+runs where it would finish first, counting the copy of its outputs and no
+time for a cold worktree, in the build's job worktree there, and its declared outputs come back to the build's worktree. Every other
 step reads the compile tree of the steps before it, so it runs in the build's
 worktree.
 When a Mac fails a build for a reason that is not the code (below), or holds

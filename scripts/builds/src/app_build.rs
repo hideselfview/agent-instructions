@@ -1074,22 +1074,6 @@ trait StepRunner {
         false
     }
 
-    /// The tree on <host> where a stored step of the build in the tree
-    /// <tree> (its run's name for it) runs (app_step_place.rs `Tree`).
-    fn away_tree(
-        &self,
-        _tree: &str,
-        _host: &crate::host::Host,
-    ) -> Result<crate::app_step_place::Tree> {
-        fail!("this build's steps have no tree on another Mac")
-    }
-
-    /// The project's store, whose recorded steps say how long a step takes
-    /// in a cold tree (app_step_place.rs); None for a build of no project.
-    fn store_database(&self) -> Option<PathBuf> {
-        None
-    }
-
     /// The bytes of what the output patterns <outputs> match in the
     /// checkout, from its last run of the step; None when they match
     /// nothing yet.
@@ -1344,36 +1328,6 @@ impl StepRunner for LocalSteps<'_> {
         self.other.is_some() && host.target.is_some()
     }
 
-    /// The build's tree on <host> when an earlier step claimed it, else the
-    /// job worktree of this checkout that a claim takes first (remote.rs
-    /// `pinned_name`); a claim takes `<name>.<n>` only while another job
-    /// holds that one, which no placement can know before it claims.
-    fn away_tree(
-        &self,
-        tree: &str,
-        host: &crate::host::Host,
-    ) -> Result<crate::app_step_place::Tree> {
-        let claimed = self
-            .other
-            .iter()
-            .flat_map(|other| &other.remotes)
-            .find(|remote| remote.host.name == host.name)
-            .map(|remote| remote.tree());
-        let checkout = match claimed {
-            Some(claimed) => claimed,
-            None => crate::app_job::tree_name(host, &crate::remote::pinned_name(self.top)?),
-        };
-        Ok(crate::app_step_place::Tree {
-            checkout,
-            away_of: tree.to_string(),
-            host: host.name.clone(),
-        })
-    }
-
-    fn store_database(&self) -> Option<PathBuf> {
-        self.other.as_ref().and_then(|other| other.with.database())
-    }
-
     fn home_bytes(&self, outputs: &[String]) -> Result<Option<u64>> {
         crate::app_step_place::outputs_bytes(self.top, outputs)
     }
@@ -1577,24 +1531,6 @@ impl StepRunner for RemoteSteps<'_> {
     /// tree's copy here (`DeviceCopy`).
     fn can_run_away_on(&self, host: &crate::host::Host) -> bool {
         host.target.is_none()
-    }
-
-    /// The tree's copy here (`DeviceCopy`), which no build runs in but its
-    /// stored and simulator steps.
-    fn away_tree(
-        &self,
-        tree: &str,
-        host: &crate::host::Host,
-    ) -> Result<crate::app_step_place::Tree> {
-        Ok(crate::app_step_place::Tree {
-            checkout: self.remote.copy_name(),
-            away_of: tree.to_string(),
-            host: host.name.clone(),
-        })
-    }
-
-    fn store_database(&self) -> Option<PathBuf> {
-        self.with.database()
     }
 
     fn home_bytes(&self, outputs: &[String]) -> Result<Option<u64>> {
@@ -1835,7 +1771,7 @@ fn run_steps_with(
                 held.place_step(
                     (&step.name, ask_of(step).things),
                     &|host| runner.can_run_away_on(host),
-                    &|other| {
+                    &|_| {
                         let bytes = match bytes.get() {
                             Some(measured) => *measured,
                             None => {
@@ -1844,11 +1780,7 @@ fn run_steps_with(
                                 measured
                             }
                         };
-                        crate::app_step_place::away_extra(
-                            runner.store_database().as_deref(),
-                            (&step.name, &runner.away_tree(&held.tree, other)?),
-                            bytes,
-                        )
+                        Ok(crate::app_step_place::away_extra(bytes))
                     },
                 )?
             }
@@ -2300,25 +2232,6 @@ struct StepsWith<'a> {
     /// Where the project's store is, which records a step's `builds cargo`
     /// runs.
     places: &'a Places,
-}
-
-impl StepsWith<'_> {
-    /// The project's store, which records the build's steps; None for a
-    /// build of no project, and when the project's store cannot be named,
-    /// which this says.
-    fn database(&self) -> Option<PathBuf> {
-        let project = self.project?;
-        match crate::lists::store::Store::named(self.places, project) {
-            Ok(store) => Some(store.database()),
-            Err(error) => {
-                note(format!(
-                    "builds places the build's stored steps with no record of their cold trees: {}",
-                    error.text()
-                ));
-                None
-            }
-        }
-    }
 }
 
 /// Runs <step> (of <kind>) in the checkout on a host under the build's

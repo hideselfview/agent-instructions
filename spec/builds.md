@@ -236,22 +236,20 @@ The spec uses these words:
   waits for a core token on every host that can take it at once (a placement in
   each host's token pool, below), oldest job first across the hosts, and starts
   on the host where it would finish first: the moment that host's pool grants it
-  a token, plus the time a cold build folder adds on a host other than the one
-  that ran the checkout's last run of the same subcommand. builds reads that
-  time from the runs it recorded: the average time of the last 500 runs of the
-  subcommand whose checkout's run before ran on another host, less that of those
-  whose run before ran on the same host. While a host that has not granted a
-  token could still finish the run sooner, were it to grant one then, the run
-  waits for it, holding the best token it has; once none could, it starts on the
-  best. On a tie it goes to the host whose pool had the most free tokens less
-  those that hungry jobs waited for, then the warm host, then this Mac. A host
-  whose memory pressure is not normal grants no token (below), and a host whose
-  pool takes no placement takes no part; when no pool takes one, the run goes to
-  the warm host, else this Mac. While builds is paused, a run waits in line for
-  the first of those hosts that takes it, and places nothing. A run that has
-  started stays where it is, though single crates' compiles of a run that stays
-  on this Mac may go to another Mac (below). A command that needs this Mac stays
-  here.
+  a token. A cold build folder adds nothing, though a host's folder for the
+  checkout may lack what changed since its last build there: the host's folders
+  warm up by the runs it takes, and a time for them would keep work from a host
+  whose tokens are free. While a host that has not granted a token could still
+  finish the run sooner, were it to grant one then, the run waits for it,
+  holding the best token it has; once none could, it starts on the best. On a
+  tie it goes to the host whose pool had the most free tokens less those that
+  hungry jobs waited for, then the warm host, then this Mac. A host whose memory
+  pressure is not normal grants no token (below), and a host whose pool takes no
+  placement takes no part; when no pool takes one, the run goes to the warm
+  host, else this Mac. While builds is paused, a run waits in line for the first
+  of those hosts that takes it, and places nothing. A run that has started stays
+  where it is, though single crates' compiles of a run that stays on this Mac
+  may go to another Mac (below). A command that needs this Mac stays here.
 - A `cargo build` or `cargo rustc` run moves as a test does, but only to a host
   of this Mac's system and processor, since the caller then runs or links what
   it made. Once it passes, builds copies the files cargo made for the checkout's
@@ -942,17 +940,12 @@ The spec uses these words:
   own store; then builds copies the outputs its `stored` lines declare to the
   build's worktree. On the other Mac the step's time grows by the copy of its
   outputs, at the rate the link copies (1.7 GB of the iOS bridge's outputs in
-  2.1 s), and, when the worktree it would run in there has not run the step in
-  the last 7 days (each worktree compiles into its own build folders, so another
-  worktree on the same Mac does not count), by what a cold tree adds: the
-  average of the step's first run in a worktree, less that of a run after the
-  same worktree ran it, over its last 500 passed runs. A step the repo keeps
-  here, one that opens windows and one in the simulator does not move on its
-  own. Every other step reads the compile tree of the steps before it, such as
-  the dependency files Xcode wrote that the screen field check reads, which no
-  line of `.app-build` declares, so it runs in the build's worktree: on the
-  other Mac it would find a cold tree, and the soonest finish would keep it with
-  the steps before it anyway.
+  2.1 s); a cold worktree there adds nothing, as for a cargo run. A step the
+  repo keeps here, one that opens windows and one in the simulator does not move
+  on its own. Every other step reads the compile tree of the steps before it,
+  such as the dependency files Xcode wrote that the screen field check reads,
+  which no line of `.app-build` declares, so it runs in the build's worktree,
+  where that tree is.
 - A build whose steps change a file of the commit it builds, or add one that no
   ignore rule covers, fails and names the files; in a job worktree builds also
   puts the worktree back on its commit, and in the worktree it was run from

@@ -6,15 +6,14 @@
 //! runs tests or lints may run on any host that can take it, and it waits for
 //! a core token on all of them at once, oldest job first across the hosts,
 //! and starts on the host where it would finish first (token_place.rs): the
-//! moment that host's token pool grants it a token, plus the time a cold
-//! build folder adds on a host other than the one that ran the checkout's
-//! last run of the same subcommand (`Warm`). Each host keeps a build folder
-//! of its own for the checkout, and another host's folder may be cold, where
-//! cargo compiles again everything that changed since that host's last build
-//! of it, which the runs that builds recorded give a time for
-//! (cargo_run.rs `cold_extra`). On a tie the run goes to the host with the
-//! most free tokens less those that hungry jobs wait for, then the warm host,
-//! then this Mac. A host
+//! moment that host's token pool grants it a token. Each host keeps a build
+//! folder of its own for the checkout, and another host's folder may be
+//! cold, where cargo compiles again everything that changed since that
+//! host's last build of it; placement counts no time for that, so a free
+//! host gets work and its folders warm up. On a tie the run goes to the host
+//! with the most free tokens less those that hungry jobs wait for, then the
+//! warm host, the one that ran the checkout's last run of the same
+//! subcommand, then this Mac. A host
 //! whose memory pressure is not normal frees no token, since its pool hands
 //! out none. The command reserves its place there (reservations.rs), which it
 //! gets at once unless builds is paused, and its processes take their cores
@@ -840,25 +839,16 @@ fn has_clone(
         .map_err(|error| error.text())
 }
 
-/// The host that ran the checkout's last run of the same subcommand, whose
-/// build folder for the checkout holds the build this run starts from, and
-/// how much longer a run of the subcommand takes on a host whose folder is
-/// cold for it (cargo_run.rs `cold_extra`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Warm<'a> {
-    pub host: &'a str,
-    pub cold: std::time::Duration,
-}
-
 /// The host a command asks for before room decides.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wanted<'a> {
     /// `HOST_VARIABLE` names it: the command runs there, or fails when that
     /// host cannot take it.
     Named(&'a str),
-    /// The command runs on the warm host when that host can take it, and
-    /// on the host with the most room otherwise.
-    Warm(Warm<'a>),
+    /// The host that ran the checkout's last run of the same subcommand,
+    /// whose build folder for the checkout holds the build this run starts
+    /// from: a tie goes to it.
+    Warm(&'a str),
     /// The host with the most room.
     Room,
 }
@@ -889,9 +879,8 @@ pub struct Placing<'a> {
 /// place there (reservations.rs): the host <wanted> names when it can take
 /// the command, else the host among those that can take it where it would
 /// finish first (token_place.rs `place_among`): the moment its token pool
-/// grants a token, plus, on a host other than the warm one, the time a run
-/// of the subcommand takes longer in a cold build folder (`Warm::cold`); on
-/// a tie, the warm host, then this Mac. A job that builds <macos>, a package part
+/// grants a token, with no time for a cold build folder; on a tie, the warm
+/// host (`Wanted::Warm`), then this Mac. A job that builds <macos>, a package part
 /// of whose code compiles only for macOS (cargo_needs.rs), goes only to a
 /// Mac. The caller has already found that the command may leave this Mac
 /// (`may_leave`). When no pool takes its placement, the job goes to the
@@ -921,7 +910,7 @@ pub fn choose(
         })
         .collect();
     let warm = match placing.wanted {
-        Wanted::Warm(warm) => Some(warm.host),
+        Wanted::Warm(warm) => Some(warm),
         Wanted::Named(_) | Wanted::Room => None,
     };
     // The order for a tie: the warm host, whose build folder for the
@@ -933,12 +922,9 @@ pub fn choose(
     if candidates.len() > 1 && !paused {
         let hosts: Vec<Host> = candidates.iter().map(|(host, _)| host.clone()).collect();
         let name = crate::token_place::new_name();
-        // A run on a host other than the warm one compiles again what its
-        // folder there lacks.
-        let extra = |host: &Host| match placing.wanted {
-            Wanted::Warm(warm) if warm.host != host.name => crate::token_place::Extra(warm.cold),
-            _ => crate::token_place::Extra::default(),
-        };
+        // A cold build folder adds nothing: a host's folder warms by the
+        // runs it takes, and a penalty would keep work from a host that is
+        // free.
         let ways = hosts
             .iter()
             .map(|host| {
@@ -948,7 +934,7 @@ pub fn choose(
                     host,
                     (&name, placing.started_ms, placing.what),
                 )
-                .map(|way| (way, extra(host)))
+                .map(|way| (way, crate::token_place::Extra::default()))
             })
             .collect::<Result<Vec<_>>>()?;
         match crate::token_place::place_among(ways, (&name, placing.started_ms, placing.what), say)?

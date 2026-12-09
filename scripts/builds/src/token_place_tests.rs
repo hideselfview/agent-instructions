@@ -238,10 +238,11 @@ fn a_tie_goes_to_the_host_with_more_to_give_then_the_first() {
     assert_eq!(best_and_until(&hosts, placed, placed).0, Some(0));
 }
 
-/// A job holds a cold host's token while the warm host may still free one
-/// soon enough, and starts on the warm host when it does.
+/// A job holds a token of a host that adds time (the copy of a stored step's
+/// outputs) while the host that adds none may still free one soon enough,
+/// and starts on that host when it does.
 #[test]
-fn a_warm_host_that_frees_a_token_in_time_wins_over_a_cold_free_one() {
+fn a_host_that_adds_nothing_and_frees_a_token_in_time_wins_over_a_free_one_that_adds_time() {
     let warm = running("tpl-warm", 1);
     let cold = running("tpl-cold", 4);
     let holder = Joined::join(&warm.dir, 1_000, "holder").unwrap();
@@ -261,10 +262,11 @@ fn a_warm_host_that_frees_a_token_in_time_wins_over_a_cold_free_one() {
     assert_eq!(placed.at, 0);
 }
 
-/// A job whose warm host frees no token soon enough starts on the cold host
-/// that granted one, once the warm host could no longer finish first.
+/// A job whose host that adds nothing frees no token soon enough starts on
+/// the host that adds time and granted one, once the other could no longer
+/// finish first.
 #[test]
-fn a_cold_free_host_wins_once_the_warm_one_could_no_longer_finish_first() {
+fn a_free_host_that_adds_time_wins_once_the_other_could_no_longer_finish_first() {
     let warm = running("tpl-late", 1);
     let cold = running("tpl-early", 4);
     let holder = Joined::join(&warm.dir, 1_000, "holder").unwrap();
@@ -346,4 +348,25 @@ fn a_request_wins_when_its_jobs_pool_frees_a_token_first() {
 #[test]
 fn a_placement_wins_when_its_pool_frees_a_token_first() {
     a_request_races_a_placement(1, "1");
+}
+
+/// A cargo run whose checkout's last run was on a host with no free token
+/// goes at once to another host with a free token: a cold build folder there
+/// adds nothing (cargo_place.rs `choose`), so the job waits for no token of
+/// the warm host.
+#[test]
+fn a_run_goes_at_once_to_a_free_host_whose_folder_is_cold() {
+    let warm = running("tpl-full", 1);
+    let cold = running("tpl-free", 4);
+    let holder = Joined::join(&warm.dir, 1_000, "holder").unwrap();
+    let _token = take(&holder);
+    let started = Instant::now();
+    let placed = place_among(ways(&[&warm, &cold]), (&new_name(), 2_000, "job"), &|_| {})
+        .unwrap()
+        .unwrap();
+    assert_eq!(placed.at, 1);
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "the job waited for the warm host"
+    );
 }
