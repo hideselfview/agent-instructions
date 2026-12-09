@@ -992,6 +992,7 @@ fn run_steps(
             xcode_settings,
             system,
             programs,
+            prepared: false,
         },
     )
 }
@@ -1034,6 +1035,16 @@ trait StepRunner {
     /// <udid>, and uninstalls its apps that are not Apple's, on <host>'s
     /// record (as `ready_simulator`), once the step that ran in it ends.
     fn end_simulator_apps(&mut self, host: &str, device: &str, udid: &str) -> Result<()>;
+
+    /// Installs the toolchain the checkout pins, runs its `prepare` programs
+    /// and puts in place its built tools, where the steps run, before the
+    /// run books anything for its first step: the waits for the locks of that
+    /// work (rust_toolchain.rs, built_tools.rs) hold no cores, and the
+    /// `builds cargo` runs of the steps prepare nothing. A runner whose steps
+    /// run on a host leaves this to the host's own `builds cargo` runs.
+    fn prepare(&mut self) -> Result<()> {
+        Ok(())
+    }
 
     /// Looks in the store for the outputs a stored step's inputs kept
     /// (step_store.rs `look`), where the step would run, before the step
@@ -1187,6 +1198,9 @@ struct LocalSteps<'a> {
     /// The folder of the build's programs, under whose `builds programs hold`
     /// each step runs (programs.rs).
     programs: &'a Path,
+    /// Whether `prepare` ran: the steps' variables then name the checkout
+    /// (`cargo_run::PREPARED_VARIABLE`).
+    prepared: bool,
 }
 
 impl StepRunner for LocalSteps<'_> {
@@ -1223,6 +1237,21 @@ impl StepRunner for LocalSteps<'_> {
             device,
             udid,
         )
+    }
+
+    fn prepare(&mut self) -> Result<()> {
+        if let Some(checkout) = crate::checkout::Checkout::at_keeping_env(self.top)? {
+            let places = Places::from_env()?;
+            crate::cargo_run::prepare_before_booking(
+                &places,
+                &self.system.ssh(&places.root),
+                &checkout,
+                self.top,
+                &|name: &str| std::env::var_os(name),
+            )?;
+        }
+        self.prepared = true;
+        Ok(())
     }
 
     fn reuse_stored(&mut self, step: &Step) -> Result<crate::step_store::Look> {
@@ -1289,7 +1318,16 @@ impl StepRunner for LocalSteps<'_> {
             keep,
             self.xcode_settings,
             self.checkout,
-            &step_variables(reservation, simulator, uses_gradle(step, kind)),
+            &{
+                let mut variables = step_variables(reservation, simulator, uses_gradle(step, kind));
+                if self.prepared {
+                    variables.push((
+                        crate::cargo_run::PREPARED_VARIABLE,
+                        top.to_string_lossy().into_owned(),
+                    ));
+                }
+                variables
+            },
             self.programs,
         );
         if kind == StepKind::Shots {
@@ -1422,6 +1460,7 @@ impl StepRunner for RemoteSteps<'_, '_> {
                 xcode_settings: &copy.settings,
                 system: &system,
                 programs: with.programs.dir(),
+                prepared: false,
             }
             .run(
                 step,
@@ -1479,6 +1518,9 @@ fn run_steps_with(
     // The lane's capture step ran: it counted the screenshots, so the shots
     // runs after it only read them from the picture folder.
     let mut capture_ran = false;
+    // The runner prepared the checkout, which it does before the first step
+    // that books.
+    let mut prepared = false;
     for step in steps {
         if step.window.is_some() {
             match held.hold_display(&step.name)? {
@@ -1537,6 +1579,12 @@ fn run_steps_with(
             }
         }
         let step = locked.as_ref().unwrap_or(step);
+        // The checkout's toolchain, prepare programs and tools come before the
+        // first booking, so that the waits for their locks hold no cores.
+        if !prepared {
+            runner.prepare()?;
+            prepared = true;
+        }
         // The step asks the checkout's host's record once for its cores, its
         // memory and the things it uses, and holds them while it runs. Its
         // commands get the cores in `BUILDS_CORES` and the reservation's id,

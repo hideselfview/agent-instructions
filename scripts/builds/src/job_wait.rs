@@ -3,6 +3,11 @@
 //! while the process waits (reservations.rs `lend`), so that other jobs run
 //! on them, and takes them back before the process goes on
 //! (`Lent::take_back`). A process in no job's reservation waits as it is.
+//!
+//! An app build's step and a `builds cargo` run that books its own cores wait
+//! for these locks before they book (`cargo_run::prepare_before_booking`), so
+//! they reach no wait here with cores booked. A process that does is inside a
+//! job that started it, such as a `builds cargo` run in a `builds run` job.
 
 use std::fs::File;
 use std::path::Path;

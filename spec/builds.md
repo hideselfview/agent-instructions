@@ -526,21 +526,28 @@ The spec uses these words:
   parallelism when they start, and a job that comes later waits for its cores as
   any job does: a running step gives cores back only while it waits for another
   builds job (below).
-- A job gives its cores back while one of its processes on this Mac waits for a
-  lock that another builds job holds: the lock of a Rust toolchain that a job
-  holds while it runs a checkout's prepare programs or builds a repo's tool, the
-  lock of a toolchain's install, the lock of a repo's tool that another job
-  copies or builds, or the cleanup of the build volume. builds then counts none
-  of the job's cores as reserved, so other jobs start on them, and the process
-  says so. Once it has the lock, the process takes the cores back before it goes
-  on: at once when they are free or another process of the job took them back
-  first, and else in line, for all of them, ahead of each job that asked for
-  cores after the job started. It takes them through a pause, since the job runs
-  already, and a person's job takes them as it took them at its start, from the
-  jobs it suspends. The job keeps its memory and its things meanwhile. When the
-  process ends before it takes them back, the job's other processes hold the
-  cores again. A job's process on another host keeps its cores while it waits,
-  since only this Mac keeps the record.
+- A step of an app build and a `builds cargo` run that books its own cores
+  install the checkout's toolchain, run its prepare programs and put its tools
+  in place before they book, so they hold no cores while they wait for the locks
+  of that work, and the `builds cargo` runs inside a step do none of it again.
+  `builds app-build` does it once for a checkout, before the first step it
+  admits that its store of kept outputs does not already serve.
+- A job that has booked cores gives them back while one of its processes on this
+  Mac waits for a lock that another builds job holds, as when a `builds cargo`
+  run inside a `builds run` job reaches such a lock: the lock of a Rust
+  toolchain that a job holds while it runs a checkout's prepare programs or
+  builds a repo's tool, the lock of a toolchain's install, the lock of a repo's
+  tool that another job copies or builds, or the cleanup of the build volume.
+  builds then counts none of the job's cores as reserved, so other jobs start on
+  them, and the process says so. Once it has the lock, the process takes the
+  cores back before it goes on: at once when they are free or another process of
+  the job took them back first, and else in line, for all of them, ahead of each
+  job that asked for cores after the job started. It takes them through a pause,
+  since the job runs already, and a person's job takes them as it took them at
+  its start, from the jobs it suspends. The job keeps its memory and its things
+  meanwhile. When the process ends before it takes them back, the job's other
+  processes hold the cores again. A job's process on another host keeps its
+  cores while it waits, since only this Mac keeps the record.
 - builds keeps one record for each host of its cores, its memory, each of its
   simulator devices by name, its Gradle daemons and its windows, and of who
   holds each. A job asks the record once for everything it needs (its cores, its

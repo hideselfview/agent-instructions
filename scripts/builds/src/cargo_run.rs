@@ -432,6 +432,15 @@ pub fn cmd_cargo(
             },
         )
     };
+    // A run that books cores prepares its checkout first, so that it waits
+    // for the toolchain's locks and a tool's build holding no cores.
+    let prepared = match (&own, &checkout) {
+        (Cores::Books(_), Some(checkout)) => {
+            prepare_before_booking(&places, &ssh, checkout, &dir, &env)?;
+            true
+        }
+        _ => false,
+    };
     // A run that books cores takes its build folder first, so that a run that
     // waits for another's compile books nothing meanwhile.
     let (choice, mut reservation, host_args) = match (&own, &checkout) {
@@ -514,43 +523,59 @@ pub fn cmd_cargo(
     }
     let exited = match (job, &format) {
         // Only cargo-mutants has no message format.
-        (None, None) => prepare_here(&places, &ssh, checkout.as_ref(), &dir, &env, &variables)
-            .and_then(|()| run_before_here(checkout.as_ref(), &env, &variables))
-            .and_then(|()| {
-                let args = mutants_args(given, cores);
-                let measure = usage_watch(&reservation, checkout.as_ref(), &env)?;
-                run_mutants_here(
-                    &places,
-                    checkout.as_ref(),
-                    &args,
-                    &reservation,
-                    &env,
-                    measure,
-                )
-            })?,
+        (None, None) => prepared_here(
+            prepared,
+            &places,
+            &ssh,
+            checkout.as_ref(),
+            &dir,
+            &env,
+            &variables,
+        )
+        .and_then(|()| run_before_here(checkout.as_ref(), &env, &variables))
+        .and_then(|()| {
+            let args = mutants_args(given, cores);
+            let measure = usage_watch(&reservation, checkout.as_ref(), &env)?;
+            run_mutants_here(
+                &places,
+                checkout.as_ref(),
+                &args,
+                &reservation,
+                &env,
+                measure,
+            )
+        })?,
         (None, Some(format)) => {
             // The reservation lasts until cargo has exited.
-            prepare_here(&places, &ssh, checkout.as_ref(), &dir, &env, &variables)
-                .and_then(|()| run_before_here(checkout.as_ref(), &env, &variables))
-                .and_then(|()| {
-                    let runner = runner.as_ref();
-                    build_runner_here(&places, checkout.as_ref(), runner, &env, &variables)
-                })
-                .and_then(|runner| {
-                    let setup = CargoSetup::read(&places, checkout.as_ref(), &env)?
-                        .with_runner(runner)
-                        .with_reservation(&reservation, &env);
-                    let measure = usage_watch(&reservation, checkout.as_ref(), &env)?;
-                    run_here(
-                        &places,
-                        checkout.as_ref(),
-                        subcommand,
-                        format,
-                        args,
-                        &setup,
-                        (&watch, measure),
-                    )
-                })?
+            prepared_here(
+                prepared,
+                &places,
+                &ssh,
+                checkout.as_ref(),
+                &dir,
+                &env,
+                &variables,
+            )
+            .and_then(|()| run_before_here(checkout.as_ref(), &env, &variables))
+            .and_then(|()| {
+                let runner = runner.as_ref();
+                build_runner_here(&places, checkout.as_ref(), runner, &env, &variables)
+            })
+            .and_then(|runner| {
+                let setup = CargoSetup::read(&places, checkout.as_ref(), &env)?
+                    .with_runner(runner)
+                    .with_reservation(&reservation, &env);
+                let measure = usage_watch(&reservation, checkout.as_ref(), &env)?;
+                run_here(
+                    &places,
+                    checkout.as_ref(),
+                    subcommand,
+                    format,
+                    args,
+                    &setup,
+                    (&watch, measure),
+                )
+            })?
         }
         (Some(job), _) => cargo_place::finish(job, &watch)?,
     };
@@ -910,20 +935,96 @@ fn prepare_here(
     let Some(checkout) = checkout else {
         return Ok(());
     };
+    // The step that started this run prepared the checkout before it booked
+    // its cores (`PREPARED_VARIABLE`), so this run waits for no prepare lock
+    // while it holds them.
+    if prepared_by_caller(checkout, env) {
+        return Ok(());
+    }
+    prepare_with(
+        places,
+        ssh,
+        checkout,
+        dir,
+        env,
+        run,
+        &crate::built_tools::Cores::Run(run),
+    )
+}
+
+/// `prepare_here` for a run that books its own cores, before it books them,
+/// so that its waits for the toolchain's locks and for a tool's build hold no
+/// cores. A tool's build books the cores a `builds cargo build` in
+/// <checkout> would get (`built_tools::Cores::Own`). `builds app-build` runs
+/// it for a checkout before the first step it admits (app_build.rs).
+pub fn prepare_before_booking(
+    places: &Places,
+    ssh: &Ssh,
+    checkout: &Checkout,
+    dir: &Path,
+    env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+) -> Result<()> {
+    prepare_with(
+        places,
+        ssh,
+        checkout,
+        dir,
+        env,
+        &[],
+        &crate::built_tools::Cores::Own { checkout, env },
+    )
+}
+
+/// The variable by which a step of an app build tells the `builds cargo` runs
+/// it starts that it prepared the checkout it names (`prepare_before_booking`):
+/// they install, prepare and build nothing there.
+pub const PREPARED_VARIABLE: &str = "BUILDS_PREPARED_CHECKOUT";
+
+/// Whether the caller of this run prepared <checkout> (`PREPARED_VARIABLE`).
+fn prepared_by_caller(
+    checkout: &Checkout,
+    env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+) -> bool {
+    env(PREPARED_VARIABLE).is_some_and(|named| Path::new(&named) == checkout.top)
+}
+
+/// The steps of `prepare_here` with the tools' builds taking their cores from
+/// <cores> and the prepare programs running with the variables <run>.
+fn prepare_with(
+    places: &Places,
+    ssh: &Ssh,
+    checkout: &Checkout,
+    dir: &Path,
+    env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+    run: &[(&str, String)],
+    cores: &crate::built_tools::Cores,
+) -> Result<()> {
     crate::rust_toolchain::ensure_in(places, ssh.system(), &checkout.top, dir)?;
     if in_hook(env) {
         return Ok(());
     }
     crate::setup::prepare(places, ssh, &checkout.top, run)?;
     if env(crate::built_tools::WORK_VARIABLE).is_none() {
-        crate::built_tools::ensure_all(
-            places,
-            ssh,
-            &checkout.top,
-            &crate::built_tools::Cores::Run(run),
-        )?;
+        crate::built_tools::ensure_all(places, ssh, &checkout.top, cores)?;
     }
     Ok(())
+}
+
+/// `prepare_here`, unless the run prepared its checkout (<prepared>) before it
+/// booked its cores.
+fn prepared_here(
+    prepared: bool,
+    places: &Places,
+    ssh: &Ssh,
+    checkout: Option<&Checkout>,
+    dir: &Path,
+    env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+    run: &[(&str, String)],
+) -> Result<()> {
+    match prepared {
+        true => Ok(()),
+        false => prepare_here(places, ssh, checkout, dir, env, run),
+    }
 }
 
 /// <args> with the patches that the run which started this one gave
@@ -2076,6 +2177,35 @@ mod tests {
         // A run a hook check started runs none.
         let hook = |name: &str| (name == HOOK_CHECK_VARIABLE).then(|| "1700000000:2".into());
         prepare_here(&places, &ssh, checkout.as_ref(), &top, &hook, &[]).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(top.join("prepared.txt")).unwrap(),
+            "ran\n"
+        );
+    }
+
+    #[test]
+    fn a_run_inside_a_step_that_prepared_the_checkout_prepares_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = Scratch::new("cargo-prepared-by-step");
+        let places = scratch.places();
+        let ssh = crate::testing::no_ssh();
+        let top = scratch.dir.join("demo");
+        repo(&top, "target 1G\nprepare prepare.sh\n");
+        let program = top.join("prepare.sh");
+        std::fs::write(&program, "#!/bin/sh\necho ran >> prepared.txt\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let checkout = Checkout::at(&top).unwrap().unwrap();
+        let named = top.clone();
+        let step = |name: &str| (name == PREPARED_VARIABLE).then(|| named.clone().into());
+        prepare_here(&places, &ssh, Some(&checkout), &top, &step, &[]).unwrap();
+        assert!(!top.join("prepared.txt").exists());
+        // Another checkout's name prepares as usual.
+        let other = |name: &str| (name == PREPARED_VARIABLE).then(|| "/elsewhere".into());
+        prepare_here(&places, &ssh, Some(&checkout), &top, &other, &[]).unwrap();
+        assert!(top.join("prepared.txt").exists());
+        std::fs::remove_file(top.join("prepared.txt")).unwrap();
+        // A run that books its own cores prepares before it books them.
+        prepare_before_booking(&places, &ssh, &checkout, &top, &|_| None).unwrap();
         assert_eq!(
             std::fs::read_to_string(top.join("prepared.txt")).unwrap(),
             "ran\n"

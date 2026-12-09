@@ -226,6 +226,8 @@ struct KeptOutputs {
     folder: PathBuf,
     kept: Vec<&'static str>,
     ran: Vec<String>,
+    /// What the run did, in order: `prepare` and `run <step>`.
+    events: Vec<String>,
 }
 
 impl StepRunner for KeptOutputs {
@@ -253,6 +255,10 @@ impl StepRunner for KeptOutputs {
     fn end_simulator_apps(&mut self, _host: &str, _device: &str, _udid: &str) -> Result<()> {
         unreachable!("no step runs in the simulator")
     }
+    fn prepare(&mut self) -> Result<()> {
+        self.events.push("prepare".to_string());
+        Ok(())
+    }
     fn reuse_stored(&mut self, step: &Step) -> Result<crate::step_store::Look> {
         Ok(if self.kept.contains(&step.name.as_str()) {
             crate::step_store::Look::Reused(format!(
@@ -279,6 +285,7 @@ impl StepRunner for KeptOutputs {
         _overrun: &lock::OverrunWatch,
     ) -> Result<Within> {
         self.ran.push(step.name.clone());
+        self.events.push(format!("run {}", step.name));
         Ok(Within::Ran(Ran::Finished))
     }
 }
@@ -306,6 +313,7 @@ fn a_stored_step_with_kept_outputs_books_nothing_and_a_step_without_is_admitted(
         folder: scratch.dir.clone(),
         kept: vec!["kept"],
         ran: Vec::new(),
+        events: Vec::new(),
     };
     let mut log = Vec::new();
     let ended = run_steps_with(
@@ -330,6 +338,40 @@ fn a_stored_step_with_kept_outputs_books_nothing_and_a_step_without_is_admitted(
     );
     assert_eq!(log[1].work, "step missing");
     assert!(log[1].granted.is_some(), "the step without is admitted");
+    assert_eq!(
+        runner.events,
+        ["prepare", "run missing"],
+        "the checkout is prepared once, before the first step that books"
+    );
+}
+
+#[test]
+fn a_build_whose_steps_all_have_kept_outputs_prepares_nothing() {
+    let scratch = crate::testing::Scratch::new("app-build-kept-only");
+    let held = held_in(&scratch);
+    let step = Step {
+        work: "step kept".to_string(),
+        name: "kept".to_string(),
+        lane: Lane::MAC,
+        command: vec!["true".to_string()],
+        limit: None,
+        scenes: None,
+        place: lock::Where::Anywhere,
+        window: None,
+        ci_only: false,
+        booking: crate::testing::booking(),
+        simulator: None,
+        tests: None,
+    };
+    let mut runner = KeptOutputs {
+        shots: any_store(&scratch),
+        folder: scratch.dir.clone(),
+        kept: vec!["kept"],
+        ran: Vec::new(),
+        events: Vec::new(),
+    };
+    run_steps_with(&held, &[step], &mut Vec::new(), false, &mut runner).unwrap();
+    assert!(runner.events.is_empty(), "{:?}", runner.events);
 }
 
 /// In a lane that builds with Xcode, a step that fails after xcodebuild said
@@ -1853,7 +1895,7 @@ fn a_lane_is_told_the_ref_the_caller_named_beside_the_commit_it_builds() {
 /// A git repo at <dir> with a `.app-build` that has a shots line, and itself
 /// as its `origin`, fetched, so origin/main is its main.
 fn shots_repo(dir: &std::path::Path) {
-    crate::testing::repo(dir, "target\n");
+    crate::testing::repo(dir, "target 1G\n");
     std::fs::write(
         dir.join(CONFIG),
         crate::testing::listed(
@@ -2674,7 +2716,7 @@ fn plans_over_a_base_without_the_lanes_shots(base_config: Option<&str>) {
     let scratch = crate::testing::Scratch::new("shots-base-declares-none");
     let places = scratch.places();
     let top = scratch.dir.join("repo");
-    crate::testing::repo(&top, "target\n");
+    crate::testing::repo(&top, "target 1G\n");
     if let Some(text) = base_config {
         std::fs::write(top.join(CONFIG), crate::testing::listed(text)).unwrap();
         crate::testing::git(&top, &["add", CONFIG]);

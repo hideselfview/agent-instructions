@@ -587,7 +587,11 @@ the command.
       is no JSON (human, short): builds reads cargo's JSON messages to record
       the build copies cargo uses.
       Before cargo it installs the checkout's toolchain, runs its `prepare`
-      programs and puts its tools in place, unless a hook check runs it.
+      programs and puts its tools in place, unless a hook check runs it. A run
+      that books its own cores does this before it books them, and `builds
+      app-build` does it for a checkout before its first step that books, so
+      neither holds cores while it waits for the locks of that work; a
+      `builds cargo` run inside such a step does none of it again.
       BUILDS_CARGO_BEFORE=<path> [<args>] runs a program of the checkout in
       its top folder before cargo, on whichever host runs cargo, and its
       failure stops the command.
@@ -1272,11 +1276,14 @@ A `builds cargo` run takes a lock on its checkout's build folder before it
 books cores, and keeps the lock until cargo reports it has compiled, so a run
 that waits for another run's compile in the same folder books no cores while it
 waits and says so.
-A job gives its cores back while one of its processes on this Mac waits for a
-lock that another builds job holds (a Rust toolchain's lock while a job runs a
-checkout's prepare programs or builds a repo's tool, a toolchain's install, a
-tool that another job copies or builds, or the cleanup of the build volume), so
-other jobs start on them,
+A step of an app build and a `builds cargo` run that books its own cores wait
+for the locks of the toolchain and the tools before they book (above), and
+hold no cores while they wait. A job that has booked cores still gives them
+back while one of its processes on this Mac waits for a lock that another
+builds job holds (a `builds cargo` run inside a `builds run` job that waits for
+a Rust toolchain's lock, a toolchain's install or a tool that another job
+copies or builds, or the cleanup of the build volume), so other jobs start on
+them,
 and the process says so. Once the process has the lock, it takes the cores
 back before it goes on: when they are not free, it waits in line for all of
 them, ahead of each job that asked for cores after the job started, through a
