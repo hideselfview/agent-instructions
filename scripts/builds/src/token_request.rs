@@ -107,12 +107,8 @@ impl Stop {
         // A process that holds a `Stop` while it runs a command, as `builds
         // token` does, gives the command neither end.
         for end in [&wake_read, &wake_write] {
-            // SAFETY: sets a flag of a descriptor this function owns.
-            if unsafe { libc::fcntl(end.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
-                fail!(
-                    "marking the pipe that stops a request close-on-exec: {}",
-                    std::io::Error::last_os_error()
-                );
+            if let Err(error) = crate::flock::close_on_exec(end.as_raw_fd()) {
+                fail!("marking the pipe that stops a request close-on-exec: {error}");
             }
         }
         Ok(Stop {
