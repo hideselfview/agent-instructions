@@ -51,7 +51,10 @@ fn a_job_is_named_by_its_agent_and_command_and_grouped_by_project() {
         )],
         &[],
         &paths,
-        &projects,
+        &Projects {
+            of_path: &HashMap::new(),
+            of_repo: &projects,
+        },
     );
     let seen: Vec<String> = page
         .projects
@@ -109,7 +112,10 @@ fn a_projects_jobs_come_oldest_first_across_hosts_with_the_ledgers_waiting_jobs(
         ],
         &[waiter],
         &paths,
-        &projects,
+        &Projects {
+            of_path: &HashMap::new(),
+            of_repo: &projects,
+        },
     );
     let rows: Vec<(&str, &str, u32, bool)> = page.projects[0]
         .jobs
@@ -137,7 +143,10 @@ fn a_host_whose_pool_cannot_be_read_is_an_error_not_a_pool() {
         }],
         &[],
         &paths,
-        &projects,
+        &Projects {
+            of_path: &HashMap::new(),
+            of_repo: &projects,
+        },
     );
     assert_eq!(page.errors, vec!["m1: no token pool".to_string()]);
     assert!(page.pools.is_empty() && page.projects.is_empty());
@@ -171,7 +180,10 @@ fn a_project_has_one_heading_and_the_projects_keep_a_stable_order() {
         ],
         &[],
         &paths,
-        &projects,
+        &Projects {
+            of_path: &HashMap::new(),
+            of_repo: &projects,
+        },
     );
     let names: Vec<&str> = page.projects.iter().map(|p| p.project.as_str()).collect();
     assert_eq!(names, vec!["bae", "builds", OTHER]);
@@ -187,4 +199,45 @@ fn a_project_has_one_heading_and_the_projects_keep_a_stable_order() {
         .map(|j| j.host.as_str())
         .collect();
     assert_eq!(builds, vec!["local", "m1"]);
+}
+
+/// A job in a claimed worktree goes under the claim's project, and one in a
+/// repo that two projects hold, with no claim, goes under neither.
+#[test]
+fn a_claimed_worktree_gives_its_jobs_project_and_a_shared_repo_gives_none() {
+    let paths = HashMap::from([
+        ("/w/side-10".to_string(), "agent-instructions".to_string()),
+        ("/w/main".to_string(), "agent-instructions".to_string()),
+    ]);
+    let claimed = HashMap::from([("/w/side-10".to_string(), "builds".to_string())]);
+    let page = page(
+        &[pool(
+            "local",
+            14,
+            vec![
+                job("builds cargo clippy in /w/side-10", 1_000, 3, false, 0),
+                job("builds cargo check in /w/main", 2_000, 1, false, 0),
+            ],
+        )],
+        &[],
+        &paths,
+        &Projects {
+            of_path: &claimed,
+            of_repo: &HashMap::new(),
+        },
+    );
+    let names: Vec<(&str, Vec<&str>)> = page
+        .projects
+        .iter()
+        .map(|p| {
+            (
+                p.project.as_str(),
+                p.jobs.iter().map(|j| j.agent.as_str()).collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        names,
+        vec![("builds", vec!["side-10"]), (OTHER, vec!["main"])]
+    );
 }

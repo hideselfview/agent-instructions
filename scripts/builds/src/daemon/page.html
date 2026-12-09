@@ -24,13 +24,13 @@ body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 var
 .left { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
 .hdr { display: flex; flex-direction: column; gap: 12px; position: sticky; top: 0; z-index: 5; background: var(--bg); padding: var(--page-top, 24px) 0 12px; border-bottom: 1px solid transparent; max-height: 60vh; overflow: auto; }
 .hdr.stuck { border-bottom-color: var(--line); }
-.hdr .title { display: flex; align-items: center; gap: 20px; }
+.hdr .title { display: flex; flex-wrap: nowrap; align-items: center; gap: 20px; white-space: nowrap; }
 .hdr .title .top { flex: 1 1 auto; min-width: 0; }
 h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
 .conn { color: var(--bad); font-size: 13px; font-weight: 600; margin-top: -6px; }
 .conn[hidden] { display: none; }
 .side-toggle { position: absolute; top: var(--page-top, 24px); right: 0; display: inline-flex; align-items: center; gap: 6px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; font: 600 13px var(--sans); color: var(--muted); cursor: pointer; }
-/* The Lists button floats at the top right; while it shows, the title row leaves room for it, so the figures wrap before they reach it. */
+/* The Lists button floats at the top right; while it shows, the title row leaves room for it. The title row never wraps. */
 .page.no-lists .hdr .title { padding-right: 92px; }
 .side-toggle:hover { color: var(--text); border-color: var(--muted-2); }
 .side-toggle.show { display: none; }
@@ -56,7 +56,7 @@ h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
 .fig.line .v { font-size: 16px; }
 .fig.line .h { white-space: nowrap; }
 /* The hosts, one row each: a grid whose columns line up from host to host, each figure a small label above its value. */
-.fig.hostrow { display: grid; grid-template-columns: 52px 204px 56px 58px 90px 56px 48px; column-gap: 20px; width: max-content; align-items: center; padding: 8px 14px; white-space: nowrap; }
+.fig.hostrow { display: grid; grid-template-columns: 52px 204px 56px 58px 90px 56px 64px 88px; column-gap: 20px; width: max-content; align-items: center; padding: 8px 14px; white-space: nowrap; }
 .hostrow .it { display: flex; flex-direction: column; gap: 2px; }
 .hostrow .it.name { margin-right: -10px; }
 .hostrow .lb { font-size: 11px; color: var(--muted-2); }
@@ -69,7 +69,12 @@ h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
 .hostrow .vl.bad, .hostrow .bad { color: var(--bad); }
 .hostrow .warn { color: var(--warn); }
 .attn { display: flex; flex-direction: column; gap: 12px; background: var(--you-bg); border-radius: 10px; padding: 12px 14px 14px; }
-.attn > h2 { margin: 0; font-size: 16px; font-weight: 700; }
+.attn > summary { margin: 0; font-size: 16px; font-weight: 700; cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; }
+.attn > summary::-webkit-details-marker { display: none; }
+.attn > summary::before { content: ""; width: 0; height: 0; border-left: 5px solid currentColor; border-top: 4px solid transparent; border-bottom: 4px solid transparent; transition: transform .15s; }
+.attn[open] > summary::before { transform: rotate(90deg); }
+.attn > summary .n { font: 500 13px var(--mono); color: var(--muted); }
+.attn:not([open]) { gap: 0; }
 .attn-list { display: flex; flex-direction: column; gap: 6px; }
 .attn-list > h3 { margin: 0; font-size: 13px; font-weight: 700; color: var(--muted); }
 .attn-list.leftover > h3 { color: var(--you); }
@@ -204,9 +209,14 @@ h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
 .lane-now .use { font: 12px var(--mono); }
 /* The jobs table: each job joined to a host's token pool, under its project's heading. */
 .jobs-box { display: flex; flex-direction: column; gap: 6px; }
-.jobs-box h2 { margin: 0; font-size: 15px; font-weight: 600; }
-.jobs-sum { color: var(--muted); font-size: 12px; }
-.jobs-sum b { color: var(--text); font: 500 12px var(--mono); }
+.jobs-box h2, .section-head { margin: 0; font-size: 15px; font-weight: 600; }
+.jobs-sum { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 28px; margin: 4px 0 12px; }
+.pool { display: flex; align-items: center; gap: 10px; }
+.pool .name { font: 500 12px var(--mono); color: var(--text); min-width: 44px; }
+.pool .cells { display: flex; gap: 3px; }
+.pool .cell { width: 10px; height: 16px; border-radius: 2px; border: 1px solid var(--line); }
+.pool .cell.held { background: var(--accent); border-color: var(--accent); }
+.pool .count { font: 500 12px var(--mono); color: var(--muted); }
 table.jobs { border-collapse: collapse; width: 100%; font-size: 12.5px; }
 .jobs th { text-align: left; font-weight: 600; color: var(--muted); padding: 6px 16px 6px 0; border-bottom: 1px solid var(--line); }
 .jobs td { padding: 7px 16px 7px 0; border-top: 1px solid var(--line-soft); vertical-align: baseline; }
@@ -215,7 +225,6 @@ table.jobs { border-collapse: collapse; width: 100%; font-size: 12.5px; }
 .jobs .st { font-size: 11.5px; font-weight: 600; padding: 2px 7px; border-radius: 6px; background: var(--line-soft); }
 .jobs .st.run { color: var(--accent); }
 .jobs .st.wait { color: var(--muted); }
-.jobs tr.grp td { font: 600 13px var(--sans); color: var(--text); padding-top: 16px; border-top: none; }
 .lane-now .procs { font: 12px var(--mono); overflow-wrap: anywhere; }
 .lane-now .step { font: 500 12px var(--mono); overflow-wrap: anywhere; }
 .lane-now .waited { font-size: 12px; color: var(--muted); }
@@ -348,9 +357,10 @@ a.l-ref:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; b
   </div>
   <div class="conn" id="conn" hidden>Lost the connection to the daemon. This page reconnects by itself.</div>
 </header>
-<section id="findings" class="attn"></section>
+<details id="findings" class="attn"></details>
 <div id="errors"></div>
 <div id="jobs" class="jobs-box"></div>
+<h2 class="section-head" id="worktrees-head">Worktrees</h2>
 <main id="view"><div class="loading">Reading the checkouts</div></main>
 </div>
 <aside class="lists" id="lists" aria-label="Lists">
@@ -790,9 +800,9 @@ function stepWords(step) {
   if (looks[0].reason === "Paused") return waits + " " + phrases[0];
   return waits + " " + phrases[0] + " on " + looks.map(look => look.host).join(" or ");
 }
-// The jobs table: each job joined to a host's token pool (state.jobs), under
-// a heading for its project, in the pool's order, with one line above it that
-// says how many tokens each host's pool holds out of its total.
+// The jobs table: each job joined to a host's token pool (state.jobs), in one
+// table with its project in a column, each project's rows together in the pool's order, with one line above it that
+// shows each host's cores, one cell per core, filled for each core a job holds.
 function waitedWords(ms) {
   return ms < 1000 ? "\u2014" : span(ms);
 }
@@ -801,17 +811,18 @@ function jobsView() {
   const box = document.getElementById("jobs");
   const shown = jobs.projects.length > 0;
   if (!shown && !jobs.errors.length) { box.replaceChildren(); return; }
-  const sum = jobs.pools.map((pool, at) => h("span", {}, pool.host + " ", h("b", {}, String(pool.held)), " of " + pool.total + (at === 0 ? " tokens held" : "")));
-  const sumLine = h("p", {class: "jobs-sum"});
-  sum.forEach((part, at) => { if (at) sumLine.append(" \u00b7 "); sumLine.append(part); });
-  const row = job => h("tr", {},
-    h("td", {}, job.host), h("td", {}, job.agent), h("td", {title: job.job}, job.job),
+  const sumLine = h("div", {class: "jobs-sum"}, ...jobs.pools.map(pool => h("div", {class: "pool", title: pool.held + " of " + pool.total + " cores in use"},
+    h("span", {class: "name"}, pool.host),
+    h("span", {class: "cells"}, ...Array.from({length: pool.total}, (_, at) => h("span", {class: "cell" + (at < pool.held ? " held" : "")}))),
+    h("span", {class: "count"}, pool.held + " / " + pool.total))));
+  const row = (project, job) => h("tr", {},
+    h("td", {}, project), h("td", {}, job.host), h("td", {}, job.agent), h("td", {title: job.job}, job.job),
     h("td", {class: "num"}, String(job.tokens)),
     h("td", {}, h("span", {class: "st " + (job.waiting ? "wait" : "run")}, job.waiting ? "waiting" : "running")),
-    h("td", {class: "num", title: job.waiting ? "How long the job has waited for a token" : "How long the job waited for its first token"}, waitedWords(job.waited_ms)));
+    h("td", {class: "num", title: job.waiting ? "How long the job has waited for a core" : "How long the job waited for its first core"}, waitedWords(job.waited_ms)));
   const table = shown ? h("table", {class: "jobs"},
-    h("tr", {}, h("th", {}, "host"), h("th", {}, "agent"), h("th", {}, "job"), h("th", {class: "num"}, "tokens"), h("th", {}, "status"), h("th", {class: "num"}, "waiting")),
-    ...jobs.projects.flatMap(p => [h("tr", {class: "grp"}, h("td", {colspan: "6"}, p.project)), ...p.jobs.map(row)])) : null;
+    h("tr", {}, h("th", {}, "project"), h("th", {}, "host"), h("th", {}, "agent"), h("th", {}, "job"), h("th", {class: "num"}, "cores"), h("th", {}, "status"), h("th", {class: "num"}, "waiting")),
+    ...jobs.projects.flatMap(p => p.jobs.map(job => row(p.project, job)))) : null;
   box.replaceChildren(h("h2", {}, "Jobs"), ...jobs.errors.map(e => h("div", {class: "error"}, "Token pool of " + e)), shown ? sumLine : null, table);
 }
 function checkoutNow(ab) {
@@ -1025,7 +1036,7 @@ function figure(cls, title, ...kids) { return h("div", {class: "fig" + (cls ? " 
 // went wrong as the title. <rates> is the host's row of the state's
 // compile_cache.
 function gigabytes(bytes) { return (bytes / 1073741824).toFixed(1) + "G"; }
-function hostFigure(name, load, host, rates, memory, volume) {
+function hostFigure(name, load, host, rates, memory, volume, simulator) {
   const cores = load ? load.cores : host ? host.cores : null;
   const item = (label, value, title, cls) =>
     h("div", {class: "it" + (cls ? " " + cls : ""), title}, h("span", {class: "lb"}, label), value);
@@ -1091,7 +1102,9 @@ function hostFigure(name, load, host, rates, memory, volume) {
     nameItem, loadItem,
     item("sccache", cache, cacheTitle), item("memory", pressure, pressureTitle),
     item("compressor", compressor, compressorTitle), item("swapping", swapping, swappingTitle),
-    item("free", free, freeTitle));
+    item("free", free, freeTitle),
+    simulator ? item("ios sims", h("span", {class: "vl"}, String(simulator.booted), h("small", {class: "held"}, simulator.waiting + " waiting")),
+      "iOS simulator devices booted on " + name + ", and the steps that wait for one now. `builds simulator devices <count>` sets how many stay booted.") : h("div"));
 }
 
 // ---- The app build wait figures: per lane, the median queue wait and a bar
@@ -1136,13 +1149,6 @@ function waitLanes() {
     }
   }
   return out;
-}
-// The iOS simulator figure, after the host rows: the devices booted now and
-// the steps that wait for one now.
-function simulatorFigure(simulator) {
-  return figure("line", "Simulator devices booted now on every host that keeps them, and the steps that wait for one now. `builds simulator devices <count>` sets how many stay booted.",
-    h("div", {class: "row"}, h("span", {class: "h"}, "iOS simulator"),
-      h("span", {class: "v"}, simulator.booted + " booted · " + simulator.waiting + " waiting")));
 }
 function stepRow(s, top) {
   const width = Math.max(1, Math.round(s.total_ms / top * 75));
@@ -1208,7 +1214,8 @@ function findingsView() {
   const parked = parkedRows().map(r =>
     h("div", {class: "attn-row"}, h("span", {class: "attn-name", title: r.name}, r.name), h("span", {class: "k", title: r.wait}, r.wait)));
   const lists = [attnList("leftover", "Leftover work", leftover), attnList("parked", "Parked", parked)].filter(Boolean);
-  box.replaceChildren(...(lists.length ? [h("h2", {}, "Needs attention"), ...lists] : []));
+  // A details box, closed until the person opens it; render keeps it as the person left it.
+  box.replaceChildren(...(lists.length ? [h("summary", {}, "Needs attention", h("span", {class: "n"}, String(leftover.length + parked.length))), ...lists] : []));
 }
 
 function tick() {
@@ -1224,10 +1231,9 @@ function render() {
   document.getElementById("errors").replaceChildren(...errors.map(e => h("div", {class: "error"}, e)));
   if (!state) return;
   const rateOf = name => state.compile_cache.find(r => r.host === name);
-  const hostRows = [hostFigure("local", state.load, null, rateOf("local"), state.local_memory, state.volume),
+  const hostRows = [hostFigure("local", state.load, null, rateOf("local"), state.local_memory, state.volume, state.simulator),
     ...state.hosts.map(host => hostFigure(host.name, host.load && {now: host.load, cores: host.cores, history: host.history}, host, rateOf(host.name), host.memory, null))];
   document.getElementById("top").replaceChildren(...hostRows,
-    simulatorFigure(state.simulator),
     ...state.warm_stop_errors.map(([host, why]) => figure("bad line", why, h("div", {class: "row"}, h("span", {class: "h"}, host), h("span", {class: "v"}, "cannot stop unused devices or daemons")))),
     ...(state.compile_cache_error ? [figure("bad line", state.compile_cache_error, h("div", {class: "row"}, h("span", {class: "h"}, "cache"), h("span", {class: "v"}, "history not readable")))] : []));
   jobsView();

@@ -146,15 +146,21 @@ fn named(what: &str) -> Named {
     }
 }
 
+/// Where a job's project comes from: the project a worktree's claim names,
+/// by the worktree's path, else the one project that holds its repo.
+pub struct Projects<'a> {
+    pub of_path: &'a HashMap<String, String>,
+    pub of_repo: &'a HashMap<String, String>,
+}
+
 /// The page's jobs table from the pools <pools>, the jobs <waiting> in the
 /// core ledger that no pool has yet, and where each name leads: <repo_of_path>
-/// gives the repo of a worktree's path, and <project_of_repo> the project of
-/// a repo.
+/// gives the repo of a worktree's path, and <projects> the project of a job.
 pub fn page(
     pools: &[HostPool],
     waiting: &[crate::reservations::Waiter],
     repo_of_path: &HashMap<String, String>,
-    project_of_repo: &HashMap<String, String>,
+    projects: &Projects,
 ) -> JobsPage {
     let mut page = JobsPage::default();
     // (when it started, ms since 1970, its project, its row)
@@ -167,8 +173,12 @@ pub fn page(
                 .and_then(|path| repo_of_path.get(path))
                 .cloned()
         });
-        let project = repo
-            .and_then(|repo| project_of_repo.get(&repo).cloned())
+        let project = who
+            .path
+            .as_ref()
+            .and_then(|path| projects.of_path.get(path))
+            .or_else(|| repo.and_then(|repo| projects.of_repo.get(&repo)))
+            .cloned()
             .unwrap_or_else(|| OTHER.to_string());
         all.push((
             started_ms,

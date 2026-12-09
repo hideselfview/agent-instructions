@@ -1749,10 +1749,13 @@ STATUS, FIXES AND THE DASHBOARD
       is newer than a project's pin, and keeps every checkout's state
       current. The page shows each host's name and
       cores, load, sccache hit rate over the last hour, memory pressure,
-      compressor size, swapping and free space,
-      in one band with the title; a Needs attention box (work with
-      commits waiting to land and no claim, and each held or kept worktree);
-      each repo's app build lanes with their queues and Build buttons and its
+      compressor size, swapping, free space and, for this Mac, the iOS
+      simulator devices booted and waited for, in one band with the title
+      that never wraps; a Needs attention box, closed until the person opens
+      it (work with commits waiting to land and no claim, and each held or
+      kept worktree); the Jobs section, with each host's cores in use and one
+      table of every job with its project; under a Worktrees heading, each
+      repo's app build lanes with their queues and Build buttons and its
       worktree cards; and the lists: Waiting on you (the stack, in the order
       it asks, and a line that says no coordinator listens while the project
       has work for one), Queue and Backlog, each with its sort, filters and a

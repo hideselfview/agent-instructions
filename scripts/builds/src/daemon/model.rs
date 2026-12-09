@@ -1689,19 +1689,41 @@ impl Model {
                     .map(|checkout| (checkout.path.clone(), repo.name.clone()))
             })
             .collect();
-        let mut project_of_repo = std::collections::HashMap::new();
+        // A repo in two projects, such as agent-instructions, has no project
+        // of its own: a job there goes under its worktree's claimed project.
+        let mut projects_of_repo: std::collections::HashMap<String, Vec<String>> =
+            std::collections::HashMap::new();
         for store in crate::lists::store::stores(&self.places)? {
             for repo in store.repos()? {
-                project_of_repo
+                projects_of_repo
                     .entry(repo)
-                    .or_insert_with(|| store.project.clone());
+                    .or_default()
+                    .push(store.project.clone());
+            }
+        }
+        let project_of_repo = projects_of_repo
+            .into_iter()
+            .filter_map(|(repo, projects)| match projects.as_slice() {
+                [project] => Some((repo, project.clone())),
+                _ => None,
+            })
+            .collect();
+        let mut project_of_path = std::collections::HashMap::new();
+        for root in &state.roots {
+            if let Some(live) = &root.live
+                && let Some(project) = live.claimed_project()?
+            {
+                project_of_path.insert(root.top.display().to_string(), project);
             }
         }
         let jobs = super::pool_jobs::page(
             &state.pools,
             &ledger.waiting,
             &repo_of_path,
-            &project_of_repo,
+            &super::pool_jobs::Projects {
+                of_path: &project_of_path,
+                of_repo: &project_of_repo,
+            },
         );
         let health = last_health.map(|health| health.as_ref().clone());
         Ok(Page {
