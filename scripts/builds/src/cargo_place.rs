@@ -148,14 +148,13 @@ pub enum Choice {
 /// directory in <checkout>, from which cargo reads a relative path, and <env>
 /// reads the caller's environment.
 ///
-/// - Only subcommands that compile for the checkout's own files and print
-///   verdicts go: `test`, `clippy`, `check`, `doc`, `nextest run|list` and
-///   `mutants`.
-///   `build`, `rustc` and `rustdoc` leave products in this Mac's `target`
-///   that the caller then links, installs or runs (the apps' bridge
-///   builds); `run` starts a program that acts on this Mac (the person's
-///   app, a server, files outside the checkout); `bench` measures this
-///   Mac; `install` puts programs in this Mac's `~/.cargo`.
+/// - Only subcommands that compile for the checkout's own files go: `test`,
+///   `clippy`, `check`, `doc`, `build`, `rustc`, `nextest run|list` and
+///   `mutants`. A `build` or `rustc` run's products come back to this Mac's
+///   checkout (cargo_run_product.rs), unless an argument names another path
+///   for them (`output_elsewhere`). `run` starts a program that acts on this
+///   Mac (the person's app, a server, files outside the checkout); `bench`
+///   measures this Mac; `install` puts programs in this Mac's `~/.cargo`.
 /// - An argument that `host_args` keeps here: one whose output the caller
 ///   reads, a target a host may lack, or a path outside the checkout.
 /// - A compiler wrapper given as a path, a target directory or an FFmpeg
@@ -180,14 +179,20 @@ pub fn may_leave(
     };
     let subcommand = args.first().map(String::as_str).unwrap_or("");
     let goes = match tool {
-        CargoTool::Cargo => matches!(subcommand, "test" | "clippy" | "check" | "doc"),
+        CargoTool::Cargo => matches!(
+            subcommand,
+            "test" | "clippy" | "check" | "doc" | "build" | "rustc"
+        ),
         CargoTool::Nextest => matches!(args.get(1).map(String::as_str), Some("run" | "list")),
         CargoTool::Mutants => true,
     };
     if !goes {
         return Ok(Err(format!(
-            "cargo {subcommand} leaves products on this Mac, acts on it or measures it"
+            "cargo {subcommand} acts on this Mac, measures it, or writes files that builds does not bring back from a host"
         )));
+    }
+    if let Some(why) = output_elsewhere(args) {
+        return Ok(Err(why));
     }
     let host_args = match host_args(args, checkout, dir, env)? {
         Ok(host_args) => host_args,
@@ -220,6 +225,38 @@ pub fn may_leave(
         }
     }
     Ok(Ok(host_args))
+}
+
+/// Why a run with <args> leaves a product where builds cannot bring it back
+/// from a host (cargo_run_product.rs), or None: cargo's `--out-dir` and
+/// `--artifact-dir`, and, after `--`, rustc's `-o`, `--out-dir` and an
+/// `--emit` kind given a path (`--emit=asm=out.s`), each name a path the
+/// caller chose.
+fn output_elsewhere(args: &[String]) -> Option<String> {
+    let mut after = false;
+    let mut emit_next = false;
+    for arg in args {
+        if emit_next && arg.contains('=') {
+            return Some(format!("rustc's --emit {arg} names a path for a product"));
+        }
+        emit_next = after && arg == "--emit";
+        if arg == "--" {
+            after = true;
+            continue;
+        }
+        let name = arg.split_once('=').map_or(arg.as_str(), |(name, _)| name);
+        let names_path = if after {
+            name == "--out-dir"
+                || (arg.starts_with("-o") && !arg.starts_with("--"))
+                || (name == "--emit" && arg.matches('=').count() > 1)
+        } else {
+            matches!(name, "--out-dir" | "--artifact-dir")
+        };
+        if names_path {
+            return Some(format!("{arg} names a path for a product"));
+        }
+    }
+    None
 }
 
 /// The arguments of a cargo run as a host runs them, which only `may_leave`
@@ -633,13 +670,15 @@ pub fn of_run(command: &mut std::process::Command, run: &[(&str, String)]) {
 
 /// Removes from <command> the variables that ask something of the one `builds
 /// cargo` run they were set for: `BEFORE_VARIABLE`, the Lean runner's
-/// variable and `ASK_VARIABLE`. A `builds cargo` asked for its units prints
-/// figures that the run on the other machine reads as its own.
+/// variable and the `ASK_VARIABLE`s of the units and the products. A `builds
+/// cargo` asked for its units or products prints what the run on the other
+/// machine reads as its own.
 fn without_requests(command: &mut std::process::Command) -> &mut std::process::Command {
     command
         .env_remove(BEFORE_VARIABLE)
         .env_remove(crate::lake_run::RUNNER_VARIABLE)
         .env_remove(crate::cargo_run_unit::ASK_VARIABLE)
+        .env_remove(crate::cargo_run_product::ASK_VARIABLE)
 }
 
 /// Removes from <command>, which runs cargo, what builds alone reads of its
@@ -720,6 +759,10 @@ pub fn host_command(
             .map(|(name, value)| format!("{name}={value}")),
     );
     forwarded.push(format!("{}=1", crate::cargo_run_unit::ASK_VARIABLE));
+    // A build's products come back to this Mac (cargo_run_product.rs).
+    if makes_products(args.words()) {
+        forwarded.push(format!("{}=1", crate::cargo_run_product::ASK_VARIABLE));
+    }
     let joined = crate::token_pool_job::joined_there(
         started_ms,
         what,
@@ -826,6 +869,9 @@ pub struct Placing<'a> {
     pub wanted: Wanted<'a>,
     pub runs: host::Runs,
     pub macos: Option<&'a str>,
+    /// Whether the command makes products that this Mac then runs or links
+    /// (`makes_products`), which only a host of this Mac's platform makes.
+    pub products: bool,
     pub standing: reservations::Standing,
     /// What the command is, for the lines that name the jobs.
     pub what: &'a str,
@@ -1035,6 +1081,7 @@ fn candidates(places: &Places, ssh: &Ssh, floor_kib: u64, placing: &Placing) -> 
         wanted,
         runs,
         macos,
+        products,
         ..
     } = *placing;
     let hosts = host::all(places)?;
@@ -1056,7 +1103,9 @@ fn candidates(places: &Places, ssh: &Ssh, floor_kib: u64, placing: &Placing) -> 
         if let Err(why) = host::has_what_runs_needs(&found, &probe, runs) {
             fail!("{HOST_VARIABLE} names host {name}, which cannot run this: {why}");
         }
-        if let Some(why) = needs_mac(&found, &probe, macos) {
+        if let Some(why) =
+            needs_mac(&found, &probe, macos).or_else(|| needs_platform(&found, &probe, products))
+        {
             fail!("{HOST_VARIABLE} names host {name}, which cannot run this: {why}");
         }
         if let Err(error) = has_clone(places, ssh, &found, repo) {
@@ -1080,11 +1129,9 @@ fn candidates(places: &Places, ssh: &Ssh, floor_kib: u64, placing: &Placing) -> 
     let probes: Vec<_> = answers
         .into_iter()
         .filter(|(host, probe)| {
-            match probe
-                .as_ref()
-                .ok()
-                .and_then(|probe| needs_mac(host, probe, macos))
-            {
+            match probe.as_ref().ok().and_then(|probe| {
+                needs_mac(host, probe, macos).or_else(|| needs_platform(host, probe, products))
+            }) {
                 Some(why) => {
                     kept_off.push(why);
                     false
@@ -1132,6 +1179,30 @@ fn needs_mac(host: &Host, probe: &host::Probe, macos: Option<&str>) -> Option<St
             probe.platform.os.word()
         )
     })
+}
+
+/// Why <host>, which answered <probe>, cannot run a job whose <products>
+/// this Mac then runs or links; None when it can: the job makes none, or the
+/// host has this Mac's system and processor.
+fn needs_platform(host: &Host, probe: &host::Probe, products: bool) -> Option<String> {
+    let here = crate::host_platform::Platform::here();
+    (products && probe.platform != here).then(|| {
+        format!(
+            "{} runs {} on {}, and this job makes products that this Mac, {} on {}, runs or links",
+            host.name,
+            probe.platform.os.word(),
+            probe.platform.arch,
+            here.os.word(),
+            here.arch
+        )
+    })
+}
+
+/// Whether a run of a host's <words> (`HostArgs::words`) makes products the
+/// caller then runs, links or packages on this Mac: `build` and `rustc`,
+/// whose products come back (cargo_run_product.rs).
+pub fn makes_products(words: &[String]) -> bool {
+    matches!(words.first().map(String::as_str), Some("build" | "rustc"))
 }
 
 /// Starts `builds <command>` where <choice> says. On a host, that sends
@@ -1186,14 +1257,29 @@ pub fn start<'a>(
 
 /// Runs the started cargo job, passing the output through and giving each
 /// line to <watch>, and returns cargo's exit status with how long cargo
-/// waited for its file locks there. A host that stops answering fails the
-/// command, naming it.
+/// waited for its file locks there. With <back>, the top and the build root
+/// of this Mac's checkout, the products the host's run made come back there
+/// once it passes (cargo_run_product.rs). A host that stops answering fails
+/// the command, naming it.
 pub fn finish(
     job: Job,
     watch: &crate::cargo_run_outcome::Watch,
+    back: Option<(&Path, &Path)>,
 ) -> Result<crate::cargo_run::Exited> {
     let host = job.host_name().to_string();
-    let (code, lock_wait) = job.run_timing_locks(watch)?;
+    let bring = |send: &dyn Fn(&str) -> Result<std::process::Command>| -> Result<()> {
+        let Some(into) = back else {
+            return Ok(());
+        };
+        match watch.hosted_products() {
+            Some(Ok(products)) => crate::cargo_run_product::bring_back(&products, into, send),
+            Some(Err(why)) => fail!("{why}"),
+            None => fail!(
+                "host {host}'s builds cargo printed no products, so builds cannot bring them back"
+            ),
+        }
+    };
+    let (code, lock_wait) = job.run_timing_locks(watch, Some(&bring))?;
     answered(&host, code)?;
     Ok(crate::cargo_run::Exited {
         code,

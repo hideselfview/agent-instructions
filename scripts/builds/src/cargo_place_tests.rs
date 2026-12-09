@@ -79,12 +79,10 @@ fn only_commands_that_compile_and_report_leave_this_mac() {
         assert_eq!(stays(words, &side), None, "{words:?}");
     }
     for (words, why) in [
-        (&["build", "-p", "demo"][..], "leaves products"),
-        (&["rustc", "-p", "demo", "--lib"], "leaves products"),
-        (&["run", "-p", "bae-shots"], "acts on it"),
+        (&["run", "-p", "bae-shots"][..], "acts on this Mac"),
         (&["bench"], "measures it"),
-        (&["install", "x"], "leaves products"),
-        (&["nextest", "archive"], "leaves products"),
+        (&["install", "x"], "does not bring back"),
+        (&["nextest", "archive"], "does not bring back"),
     ] {
         let said = stays(words, &side).unwrap_or_else(|| panic!("{words:?} went"));
         assert!(said.contains(why), "{words:?}: {said}");
@@ -522,7 +520,7 @@ fn run_in(
         env,
     )? {
         Some(job) => {
-            finish(job, &crate::cargo_run_outcome::Watch::default()).map(|exited| exited.code)
+            finish(job, &crate::cargo_run_outcome::Watch::default(), None).map(|exited| exited.code)
         }
         None => panic!("host {} refused the job", host.name),
     }
@@ -598,6 +596,7 @@ fn chosen_with(
             wanted,
             runs,
             macos: None,
+            products: false,
             standing: crate::reservations::Standing::waits(crate::reservations::Priority::Normal),
             what: "a test",
             worktree: None,
@@ -1107,6 +1106,60 @@ fn a_job_that_builds_a_macos_package_stays_off_linux_hosts() {
         "{why}"
     );
     assert_eq!(needs_mac(&host, &probe, None), None, "no such package");
+}
+
+/// A build's products come back from a host, so `build` and `rustc` may
+/// leave this Mac.
+#[test]
+fn a_build_and_a_rustc_run_may_leave_this_mac() {
+    let scratch = Scratch::new("place-products");
+    let (_, side) = checkouts(&scratch);
+    for words in [
+        &["build", "-p", "demo"][..],
+        &["rustc", "-p", "demo", "--lib"],
+    ] {
+        let left = may_leave(
+            &args(words),
+            CargoTool::Cargo,
+            Some(&side),
+            &side.top,
+            &no_env,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(makes_products(left.words()), "{words:?}");
+    }
+}
+
+/// A product at a path the caller names cannot come back, so its run stays.
+#[test]
+fn a_product_at_a_named_path_keeps_the_run_here() {
+    assert_eq!(output_elsewhere(&args(&["build", "-p", "demo"])), None);
+    assert!(output_elsewhere(&args(&["build", "--artifact-dir", "out"])).is_some());
+    assert!(output_elsewhere(&args(&["rustc", "--", "-o", "x"])).is_some());
+    assert!(output_elsewhere(&args(&["rustc", "--", "--emit", "asm=x.s"])).is_some());
+    assert_eq!(
+        output_elsewhere(&args(&["rustc", "--", "--emit", "asm"])),
+        None,
+        "an --emit kind with no path goes to cargo's own folder"
+    );
+}
+
+/// A job whose products this Mac runs goes only to a host of this Mac's
+/// system and processor.
+#[test]
+fn a_job_that_makes_products_goes_only_to_a_host_of_this_platform() {
+    let host = Host {
+        name: "box".to_string(),
+        target: Some("user@box".to_string()),
+        cores: 10,
+    };
+    let mut probe = probe(0.0).unwrap();
+    probe.platform = crate::host_platform::Platform::here();
+    assert_eq!(needs_platform(&host, &probe, true), None);
+    probe.platform.arch = "x86_64-elsewhere".to_string();
+    assert!(needs_platform(&host, &probe, true).is_some());
+    assert_eq!(needs_platform(&host, &probe, false), None, "no products");
 }
 
 #[test]

@@ -230,26 +230,34 @@ The spec uses these words:
 
 ## Builds
 
-- Every cargo command runs through `builds cargo`. Tests, lints and checks run
-  on the host where they finish first, which may be another Mac or a Linux host,
-  with the same output and exit status as on this Mac. Such a run waits for a
-  core token on every host that can take it at once (a placement in each host's
-  token pool, below), oldest job first across the hosts, and starts on the host
-  where it would finish first: the moment that host's pool grants it a token,
-  plus the time a cold build folder adds on a host other than the one that ran
-  the checkout's last run of the same subcommand. builds reads that time from
-  the runs it recorded: the average time of the last 500 runs of the subcommand
-  whose checkout's run before ran on another host, less that of those whose run
-  before ran on the same host. While a host that has not granted a token could
-  still finish the run sooner, were it to grant one then, the run waits for it,
-  holding the best token it has; once none could, it starts on the best. On a
-  tie it goes to the host whose pool had the most free tokens less those that
-  hungry jobs waited for, then the warm host, then this Mac. A host whose memory
-  pressure is not normal grants no token (below), and a host whose pool takes no
-  placement takes no part; when no pool takes one, the run goes to the warm
-  host, else this Mac. While builds is paused, a run waits in line for the first
-  of those hosts that takes it, and places nothing. A run that has started stays
-  where it is. A command that needs this Mac stays here.
+- Every cargo command runs through `builds cargo`. Tests, lints, checks and
+  builds run on the host where they finish first, which may be another Mac or a
+  Linux host, with the same output and exit status as on this Mac. Such a run
+  waits for a core token on every host that can take it at once (a placement in
+  each host's token pool, below), oldest job first across the hosts, and starts
+  on the host where it would finish first: the moment that host's pool grants it
+  a token, plus the time a cold build folder adds on a host other than the one
+  that ran the checkout's last run of the same subcommand. builds reads that
+  time from the runs it recorded: the average time of the last 500 runs of the
+  subcommand whose checkout's run before ran on another host, less that of those
+  whose run before ran on the same host. While a host that has not granted a
+  token could still finish the run sooner, were it to grant one then, the run
+  waits for it, holding the best token it has; once none could, it starts on the
+  best. On a tie it goes to the host whose pool had the most free tokens less
+  those that hungry jobs waited for, then the warm host, then this Mac. A host
+  whose memory pressure is not normal grants no token (below), and a host whose
+  pool takes no placement takes no part; when no pool takes one, the run goes to
+  the warm host, else this Mac. While builds is paused, a run waits in line for
+  the first of those hosts that takes it, and places nothing. A run that has
+  started stays where it is. A command that needs this Mac stays here.
+- A `cargo build` or `cargo rustc` run moves as a test does, but only to a host
+  of this Mac's system and processor, since the caller then runs or links what
+  it made. Once it passes, builds copies the files cargo made for the checkout's
+  own packages, as cargo's `compiler-artifact` messages name them, from the host
+  to the same paths in this Mac's checkout and build root, before the host's
+  worktree goes back to the host. A run whose argument names another path for a
+  product (`--out-dir`, `--artifact-dir`, or rustc's `-o`, `--out-dir` or
+  `--emit <kind>=<path>`) stays here.
 - A crate compiled through `builds cargo` writes the same bytes in every
   checkout: builds' compiler wrapper has rustc write the folder it compiles in
   as `.`, and a build script's output folder as `/OUT_DIR`. sccache strips that
@@ -509,8 +517,8 @@ The spec uses these words:
   configuration that read the path would miss Gradle's configuration cache in
   every job, and its tasks would get build cache keys that runs outside jobs
   never share. A task takes one token for each thread it runs at once, and the
-  script counts them as the task starts. The script leaves `--max-workers` as
-  it is.
+  script counts them as the task starts. The script leaves `--max-workers` as it
+  is.
   - A Kotlin compile takes 4 tokens, and the script starts the Kotlin compiler
     daemon with `-XX:ActiveProcessorCount=4` (added to the daemon's own
     `kotlin.daemon.jvmargs`, else `org.gradle.jvmargs`), so the compiler's
@@ -519,11 +527,11 @@ The spec uses these words:
     D8 on the thread that calls it, and a dex build or dex merge runs one Gradle
     worker for each bucket of its classes. A dex build takes one token for each
     bucket (the task's `numberOfBuckets`, which `android.dexingNumberOfBuckets`
-    sets and which is half the processors unless it is set). The one JVM
-    setting that caps the threads of Gradle's own daemon, where the Android
-    tasks run (`-XX:ActiveProcessorCount` in `org.gradle.jvmargs`), can only be
-    set for the whole daemon in a properties file, where it slows dex building
-    to a third of its speed at 4.
+    sets and which is half the processors unless it is set). The one JVM setting
+    that caps the threads of Gradle's own daemon, where the Android tasks run
+    (`-XX:ActiveProcessorCount` in `org.gradle.jvmargs`), can only be set for
+    the whole daemon in a properties file, where it slows dex building to a
+    third of its speed at 4.
   - A dex merge's buckets are mostly empty, and a merge in one bucket runs D8 on
     a pool of every processor that no setting caps. Resource merging compiles on
     the plugin's aapt2 pool, which the whole build shares. Each takes the most

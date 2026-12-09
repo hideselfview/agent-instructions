@@ -511,8 +511,13 @@ Every checkout but main builds without incremental compilation. To turn
 incremental on in a profile, set profile.dev.incremental in Cargo.toml, never
 CARGO_INCREMENTAL=1.
 
-In a side worktree, `builds cargo` runs test, clippy, check, doc and nextest
-run|list on the host where it finishes first. The run waits for a core token
+In a side worktree, `builds cargo` runs test, clippy, check, doc, build,
+rustc and nextest run|list on the host where it finishes first. A build or
+rustc run goes only to a host of this Mac's system and processor, and once it
+passes, builds copies the files cargo made for the checkout's own packages
+(cargo's compiler-artifact messages) from the host to the same paths in this
+Mac's checkout and build root, before the host's worktree goes back to the
+host. The run waits for a core token
 on every host that can take it at once (a placement in each pool, THE TOKEN
 POOL), oldest job first across the hosts, and starts on the host where it
 would finish first: the moment that host's pool grants it a token, plus, on a
@@ -538,8 +543,10 @@ stops cargo on the host. A connection that fails mid-run fails the command,
 naming the host and any sleep either Mac recorded meanwhile; builds never runs
 the command again here. These stay on this Mac:
 
-  - every other subcommand (build, rustc, run, bench, install, update, and
-    the reads)
+  - every other subcommand (run, bench, install, update, and the reads)
+  - a build or rustc run whose argument names a path for a product
+    (--out-dir, --artifact-dir, or rustc's -o, --out-dir or --emit
+    <kind>=<path> after --)
   - a command with --message-format, whose output names the paths of the
     machine that ran cargo
   - a command with an argument that names a place outside the checkout: an

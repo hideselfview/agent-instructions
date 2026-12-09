@@ -1329,6 +1329,10 @@ pub fn start_job<'a>(
     Ok(Start::Refused(said))
 }
 
+/// What runs on this Mac once a job's command passes on its host, before the
+/// job's worktree goes back: it gets the way to run a shell script there.
+pub type AfterPass<'a> = &'a dyn Fn(&dyn Fn(&str) -> Result<Command>) -> Result<()>;
+
 impl Job<'_> {
     /// The name of the host the job runs on.
     pub fn host_name(&self) -> &str {
@@ -1338,17 +1342,20 @@ impl Job<'_> {
     /// Runs the job's command on its host, passing its output through,
     /// removes the job's ref and claim, and returns the command's exit status.
     pub fn run(self) -> Result<i32> {
-        Ok(self.run_with(None)?.0)
+        Ok(self.run_with(None, None)?.0)
     }
 
     /// Runs a cargo command like `run` and also returns how long cargo waited
     /// for its file locks on the host, which builds reads from cargo's
     /// messages as they pass through.
+    /// When the command passes, <then> runs before the job's worktree goes
+    /// back to the host, with the command that runs a shell script there.
     pub fn run_timing_locks(
         self,
         watch: &crate::cargo_run_outcome::Watch,
+        then: Option<AfterPass>,
     ) -> Result<(i32, Duration)> {
-        let (code, waited) = self.run_with(Some(watch))?;
+        let (code, waited) = self.run_with(Some(watch), then)?;
         Ok((
             code,
             waited.expect("run_command relays the command's stderr when it times locks"),
@@ -1371,13 +1378,19 @@ impl Job<'_> {
     fn run_with(
         self,
         cargo: Option<&crate::cargo_run_outcome::Watch>,
+        then: Option<AfterPass>,
     ) -> Result<(i32, Option<Duration>)> {
         let transport = Transport {
             places: self.places,
             ssh: self.ssh,
             host: &self.host,
         };
-        let ran = run_command(&transport, &self.worktree, &self.command, cargo);
+        let ran = run_command(&transport, &self.worktree, &self.command, cargo).and_then(|ran| {
+            if let (0, Some(then)) = (ran.0, then) {
+                then(&|script| transport.command(script))?;
+            }
+            Ok(ran)
+        });
         let released = self.release();
         let ran = match ran {
             Ok(ran) => ran,

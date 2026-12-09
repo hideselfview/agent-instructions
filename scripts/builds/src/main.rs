@@ -70,6 +70,7 @@ mod cargo_run;
 mod cargo_run_commit;
 mod cargo_run_crate;
 mod cargo_run_outcome;
+mod cargo_run_product;
 mod cargo_run_return;
 mod cargo_run_unit;
 mod cargo_token_runner;

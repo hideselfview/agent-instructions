@@ -410,6 +410,7 @@ pub fn cmd_cargo(
                             wanted,
                             runs: tool.runs(&key.subcommand),
                             macos: macos.as_deref(),
+                            products: cargo_place::makes_products(host_args.words()),
                             standing,
                             what: &what,
                             worktree: worktree.as_deref(),
@@ -470,6 +471,9 @@ pub fn cmd_cargo(
         cargo_place::CargoTool::Mutants => host_args.mutants_capped(cores),
         _ => host_args,
     });
+    let makes_products = host_args
+        .as_ref()
+        .is_some_and(|host_args| cargo_place::makes_products(host_args.words()));
     let job = match (checkout.as_ref(), host_args) {
         (Some(checkout), Some(host_args)) => cargo_place::start(
             &places,
@@ -590,7 +594,19 @@ pub fn cmd_cargo(
                 )
             })?
         }
-        (Some(job), _) => cargo_place::finish(job, &watch)?,
+        (Some(job), _) => {
+            // A build's products come back to this checkout.
+            let back = checkout
+                .as_ref()
+                .filter(|_| makes_products)
+                .map(|checkout| (checkout.top.clone(), checkout.build_root(&places)));
+            cargo_place::finish(
+                job,
+                &watch,
+                back.as_ref()
+                    .map(|(top, root)| (top.as_path(), root.as_path())),
+            )?
+        }
     };
     // A host's `builds cargo` that a run here started tells that run what
     // cargo's output said of the units it compiled.
@@ -599,6 +615,19 @@ pub fn cmd_cargo(
             == Some("1")
     {
         crate::output::answer_line_on_stderr(units.line());
+    }
+    // And, when that run asked, the products cargo made for the checkout's
+    // packages, which it copies back (cargo_run_product.rs).
+    if let (Reserved::Inherited(_), Some(checkout), 0) = (&reservation, &checkout, exited.code)
+        && cargo_place::text_variable(&env, crate::cargo_run_product::ASK_VARIABLE)?.as_deref()
+            == Some("1")
+    {
+        let products = crate::cargo_run_product::Products::of(
+            &watch.made_in(&checkout.top),
+            &checkout.top,
+            &checkout.build_root(&places),
+        )?;
+        crate::output::answer_line_on_stderr(products.line());
     }
     let tree = tree.and_then(|read| match read.join().expect("the read does not panic") {
         Ok(tree) => Some(tree),

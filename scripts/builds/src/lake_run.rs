@@ -81,6 +81,7 @@ pub fn cmd_lake(system: &crate::system::System, args: &[String], changed: &Chang
                 },
                 runs: Runs::Lake,
                 macos: None,
+                products: false,
                 standing,
                 what: &what,
                 worktree: worktree.as_deref(),

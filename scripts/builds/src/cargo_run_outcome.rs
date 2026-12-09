@@ -4,6 +4,7 @@
 //! through (`Tee`), and cargo_run.rs writes the outcome with the run.
 
 use std::io::Write;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use rusqlite::{Connection, params};
@@ -49,6 +50,11 @@ struct Read {
     units: Option<crate::cargo_run_unit::Reader>,
     /// The units a host's `builds cargo` printed it had read.
     hosted_units: Option<std::result::Result<crate::cargo_run_unit::Units, String>>,
+    /// The files each of cargo's `compiler-artifact` messages named, with
+    /// the manifest of the package it made them for.
+    made: Vec<(PathBuf, Vec<PathBuf>)>,
+    /// The products a host's `builds cargo` printed it had made.
+    hosted_products: Option<std::result::Result<crate::cargo_run_product::Products, String>>,
 }
 
 /// Reads cargo's output line by line, from every stream builds passes
@@ -116,6 +122,10 @@ impl Watch {
             read.hosted_units = Some(hosted);
             return;
         }
+        if let Some(hosted) = crate::cargo_run_product::Products::in_line(text) {
+            read.hosted_products = Some(hosted);
+            return;
+        }
         if compiled(text)
             && let Some(then) = read.when_compiled.take()
         {
@@ -156,8 +166,54 @@ impl Watch {
                 )),
             },
             Some("build-finished") => self.line(line),
+            Some("compiler-artifact") => {
+                let files: Vec<PathBuf> = message["filenames"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .chain(message.get("executable"))
+                    .filter_map(|file| file.as_str())
+                    .map(PathBuf::from)
+                    .collect();
+                if let Some(manifest) = message["manifest_path"].as_str() {
+                    self.0
+                        .lock()
+                        .expect("no panic holding it")
+                        .made
+                        .push((PathBuf::from(manifest), files));
+                }
+            }
             _ => {}
         }
+    }
+
+    /// The files cargo made for the packages whose manifests are in the
+    /// checkout <top>, from its `compiler-artifact` messages.
+    pub fn made_in(&self, top: &std::path::Path) -> Vec<PathBuf> {
+        let read = self.0.lock().expect("no panic holding it");
+        let mut files: Vec<PathBuf> = Vec::new();
+        for (manifest, made) in &read.made {
+            if manifest.starts_with(top) {
+                for file in made {
+                    if !files.contains(file) {
+                        files.push(file.clone());
+                    }
+                }
+            }
+        }
+        files
+    }
+
+    /// What a host's `builds cargo` printed of the products it made; None
+    /// when it printed none, and an error when they did not read.
+    pub fn hosted_products(
+        &self,
+    ) -> Option<std::result::Result<crate::cargo_run_product::Products, String>> {
+        self.0
+            .lock()
+            .expect("no panic holding it")
+            .hosted_products
+            .clone()
     }
 
     /// The tests the run reported finished, with their times, in the order
@@ -306,8 +362,11 @@ impl<W: Write> Tee<W> {
 
 impl<W: Write> Write for Tee<W> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        // The units a host read are for builds, not for the caller.
-        if buf.starts_with(crate::cargo_run_unit::MARKER.as_bytes()) {
+        // The units a host read, and the products it made, are for builds,
+        // not for the caller.
+        if buf.starts_with(crate::cargo_run_unit::MARKER.as_bytes())
+            || buf.starts_with(crate::cargo_run_product::MARKER.as_bytes())
+        {
             self.watch_bytes(buf);
             return Ok(buf.len());
         }
