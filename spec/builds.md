@@ -1370,8 +1370,10 @@ The spec uses these words:
   to a later run. A run that fails or is stopped counts as a run.
 - Each host's cleanup service runs a cleanup every 6 hours, at the same times of
   day (0:00, 6:00, 12:00 and 18:00), and whenever a builds command asks for one.
-  An install that loads the service again moves none of those times, and a host
-  that slept or was down through one runs the cleanup when it wakes.
+  An install that loads the service again moves none of those times. A Mac that
+  slept through one runs the cleanup when it wakes, and a Linux host that was
+  down through one runs it once it is up; a Mac that was shut down through one
+  runs the next.
 - A checkout whose `.build-dirs` does not read, such as a worktree on a commit
   from before the file's format changed, stops no cleanup: the cleanup says so,
   leaves that checkout's build folders alone, and prunes every other folder and
