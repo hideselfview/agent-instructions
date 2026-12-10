@@ -205,6 +205,7 @@ fn the_least_recently_used_goes_first_and_the_floor_stops_at_the_target() {
         tool: &tool,
         run: Run::Real,
         kib: 0,
+        counted: BTreeMap::new(),
     };
     let users = Users {
         retiring: &retiring,
@@ -215,6 +216,47 @@ fn the_least_recently_used_goes_first_and_the_floor_stops_at_the_target() {
     assert!(!oldest.exists(), "the least recently used folder was kept");
     assert!(older.exists(), "the floor deleted past its target");
     assert!(recent.exists());
+}
+
+/// A dry run counts a build copy once: a folder deleted whole after its
+/// copies takes only the rest of its measure, as a real run would read it.
+#[test]
+fn a_dry_run_counts_a_folders_copies_once() {
+    let scratch = Scratch::new("floor-dry-count");
+    let tool = scratch.tool(0);
+    let folder = scratch.dir.join("side-3/target");
+    let copy = Candidate {
+        what: What::Copy {
+            folder: folder.clone(),
+            paths: vec![folder.join("debug/.fingerprint/a-0123")],
+        },
+        kib: 600,
+        used: 0,
+    };
+    let whole = Candidate {
+        what: What::Folder {
+            path: folder.clone(),
+            recreate: Recreate::Yes,
+        },
+        kib: 1000,
+        used: 0,
+    };
+    let mut free = Free {
+        tool: &tool,
+        run: Run::Dry,
+        kib: 0,
+        counted: BTreeMap::new(),
+    };
+    assert_eq!(free.takes(&copy), 600);
+    assert_eq!(free.takes(&whole), 400, "the folder counted its copy again");
+    let mut real = Free {
+        tool: &tool,
+        run: Run::Real,
+        kib: 0,
+        counted: BTreeMap::new(),
+    };
+    assert_eq!(real.takes(&copy), 600);
+    assert_eq!(real.takes(&whole), 1000, "a real run measures what is left");
 }
 
 /// A cargo folder loses its least recently used build copies one by one, and

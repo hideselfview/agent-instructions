@@ -88,6 +88,22 @@ struct Candidate {
     used: i64,
 }
 
+impl Candidate {
+    /// The path that holds everything deleting the candidate deletes: a
+    /// free worktree's build root, or the copy's, folder's, entry's, file's
+    /// or unit's own path.
+    fn path(&self, places: &crate::places::Places) -> PathBuf {
+        match &self.what {
+            What::Free(checkout) => checkout.build_root(places),
+            What::Copy { folder, paths } => paths.first().unwrap_or(folder).clone(),
+            What::Folder { path, .. } | What::Entry { path, .. } | What::File { path, .. } => {
+                path.clone()
+            }
+            What::Unit { folder, .. } => folder.path.clone(),
+        }
+    }
+}
+
 /// What a candidate is, and so how the floor deletes it.
 enum What {
     /// A free side worktree, which the floor retires whole with what is left
@@ -219,6 +235,10 @@ struct Free<'a> {
     tool: &'a Tool,
     run: Run,
     kib: u64,
+    /// On a dry run, what each path the run would delete takes, so that a
+    /// folder or worktree that holds paths it already counted counts only
+    /// the rest.
+    counted: BTreeMap<PathBuf, u64>,
 }
 
 impl Free<'_> {
@@ -234,6 +254,27 @@ impl Free<'_> {
         crate::rustc_wrapper::clone_store::prune(self.tool, self.run)?;
         self.kib = self.tool.free_kib()?;
         Ok(())
+    }
+
+    /// What deleting <candidate> takes: its measure, less on a dry run what
+    /// the run already counted inside it, which a real run deleted before
+    /// it measures the candidate's folder.
+    fn takes(&mut self, candidate: &Candidate) -> u64 {
+        if !self.run.dry() {
+            return candidate.kib;
+        }
+        let path = candidate.path(&self.tool.places);
+        let inside: u64 = self
+            .counted
+            .iter()
+            .filter(|(counted, _)| counted.starts_with(&path))
+            .map(|(_, kib)| kib)
+            .sum();
+        let kib = candidate.kib.saturating_sub(inside);
+        self.counted
+            .retain(|counted, _| !counted.starts_with(&path));
+        self.counted.insert(path, candidate.kib);
+        kib
     }
 }
 
@@ -495,7 +536,7 @@ fn delete_lru(
         let mut deleted = 0;
         for candidate in &chosen {
             if delete(tool, free.run, &mut batch, candidate)? {
-                deleted += candidate.kib;
+                deleted += free.takes(candidate);
             }
         }
         say(free.run, &batch);
@@ -646,7 +687,12 @@ fn keep_floor_with(
 ) -> Result<()> {
     let floor = tool.rules.floor_kib;
     let target = tool.rules.floor_target_kib();
-    let mut free = Free { tool, run, kib: 0 };
+    let mut free = Free {
+        tool,
+        run,
+        kib: 0,
+        counted: BTreeMap::new(),
+    };
     // Every cleanup sweeps the store, whose unreferenced files are no one's
     // build output, so the floor reads what deleting build output can free.
     if !run.dry() {
