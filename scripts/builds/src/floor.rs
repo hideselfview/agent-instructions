@@ -22,16 +22,20 @@
 //! than the target free:
 //!   1. the build roots of checkouts that are gone, which nothing builds in;
 //!   2. among what no claim, agent or job holds, the least recently used
-//!      first, each on its own: a free side worktree (free_worktrees.rs),
-//!      retired whole with its build root, last used by its last build; a
-//!      DerivedData entry; a shared cache's entry (cache_entries.rs); and, in
-//!      each other side or job worktree, each of cargo's build copies, each Xcode tree or SwiftPM build inside
-//!      a folder (trees.rs), and each build folder that holds neither;
+//!      first, each on its own: a DerivedData entry; a shared cache's entry
+//!      (cache_entries.rs); and, in each side or job worktree, the free ones
+//!      among them, each of cargo's build copies, each Xcode tree or SwiftPM
+//!      build inside a folder (trees.rs), and each build folder that holds
+//!      neither;
 //!   3. what is left of those worktrees' build folders, each folder whole,
 //!      the least recently written first;
-//!   4. the same, in the side and job worktrees that a claim, an agent or a
-//!      job holds: the copies, builds and plain folders, then the folders
-//!      whole.
+//!   4. each free side worktree (free_worktrees.rs), retired whole with what
+//!      is left of its build root, the least recently built first, so a
+//!      shortfall smaller than a worktree takes its oldest builds before the
+//!      worktree;
+//!   5. the same as steps 2 and 3, in the side and job worktrees that a
+//!      claim, an agent or a job holds: the copies, builds and plain folders,
+//!      then the folders whole.
 //!
 //! It never deletes what was written or used in the last FLOOR_IDLE_MINUTES
 //! (a build between two of its steps holds no file open), what a build or a
@@ -73,8 +77,8 @@ struct Candidate {
 
 /// What a candidate is, and so how the floor deletes it.
 enum What {
-    /// A free side worktree, which the floor retires whole with its build
-    /// root.
+    /// A free side worktree, which the floor retires whole with what is left
+    /// of its build root.
     Free(Checkout),
     /// One of cargo's build copies in the build folder <folder>.
     Copy {
@@ -88,24 +92,24 @@ enum What {
     Entry { cache: PathBuf, path: PathBuf },
 }
 
-/// The side and job worktrees among <roots> whose build folders the floor
-/// may delete, split by whether a claim, an agent or a job holds them, with
-/// their build folders; the free side worktrees it retires whole are none of
-/// them. A main checkout and any other worktree are neither.
+/// The build folders of the side and job worktrees among <roots>, which the
+/// floor may delete, split by whether a claim, an agent or a job holds their
+/// worktree; a free side worktree's are unclaimed. A main checkout's and any
+/// other worktree's are neither.
 struct Worktrees {
     unclaimed: Vec<PathBuf>,
     claimed: Vec<PathBuf>,
 }
 
 impl Worktrees {
-    fn read(roots: &[Root], retiring: &Retiring, free: &[PathBuf]) -> Result<Worktrees> {
+    fn read(roots: &[Root], retiring: &Retiring) -> Result<Worktrees> {
         let mut worktrees = Worktrees {
             unclaimed: Vec::new(),
             claimed: Vec::new(),
         };
         for root in roots {
             let Some(checkout) = &root.live else { continue };
-            if !(checkout.is_side() || checkout.is_job()) || free.contains(&checkout.top) {
+            if !(checkout.is_side() || checkout.is_job()) {
                 continue;
             }
             let folders = build_dirs(&checkout.top)?
@@ -412,24 +416,15 @@ fn delete_lru(
 }
 
 /// The candidates of the floor's step that no claim, agent or job holds
-/// (module doc, step 2): the <free> side worktrees, DerivedData's entries
-/// but those of a workspace in one of the main checkouts <mains>, the shared
-/// caches' entries and the parts of <worktrees>' unclaimed build folders.
+/// (module doc, step 2): DerivedData's entries but those of a workspace in
+/// one of the main checkouts <mains>, the shared caches' entries and the
+/// parts of <worktrees>' unclaimed build folders.
 fn unclaimed_parts(
     tool: &Tool,
-    free: Vec<FreeWorktree>,
     worktrees: &Worktrees,
     mains: &[PathBuf],
 ) -> Result<Vec<Candidate>> {
     let mut candidates = Vec::new();
-    for worktree in free {
-        let root = worktree.checkout.build_root(&tool.places);
-        candidates.push(Candidate {
-            kib: tool.measure(&root)?.kib,
-            used: worktree.built.unwrap_or(0),
-            what: What::Free(worktree.checkout),
-        });
-    }
     let (_, entries) = derived_data(tool)?;
     for entry in entries {
         if let Some(workspace) = &entry.workspace
@@ -458,6 +453,24 @@ fn unclaimed_parts(
     }
     candidates.extend(parts_of(tool, &worktrees.unclaimed)?);
     Ok(candidates)
+}
+
+/// The <free> side worktrees as candidates to retire whole (module doc, step
+/// 4), each with what is left of its build root, last used by its last build.
+fn to_retire(tool: &Tool, free: Vec<FreeWorktree>) -> Result<Vec<Candidate>> {
+    let roots: Vec<PathBuf> = free
+        .iter()
+        .map(|worktree| worktree.checkout.build_root(&tool.places))
+        .collect();
+    Ok(free
+        .into_iter()
+        .zip(tool.measure_all(&roots)?)
+        .map(|(worktree, measured)| Candidate {
+            kib: measured.kib,
+            used: worktree.built.unwrap_or(0),
+            what: What::Free(worktree.checkout),
+        })
+        .collect())
 }
 
 /// Brings the volume's free space up to the target, the floor plus its
@@ -506,11 +519,7 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
     let retiring = Retiring::read(tool, roots)?;
     let build_roots: Vec<PathBuf> = roots.iter().map(|root| root.path.clone()).collect();
     let free_worktrees = retiring.free_worktrees(tool, roots)?;
-    let free_tops: Vec<PathBuf> = free_worktrees
-        .iter()
-        .map(|worktree| worktree.checkout.top.clone())
-        .collect();
-    let worktrees = Worktrees::read(roots, &retiring, &free_tops)?;
+    let worktrees = Worktrees::read(roots, &retiring)?;
     let mains: Vec<PathBuf> = roots
         .iter()
         .filter_map(|root| root.live.as_ref())
@@ -518,12 +527,16 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
         .map(|checkout| checkout.top.clone())
         .collect();
     if free.kib < target {
-        let parts = unclaimed_parts(tool, free_worktrees, &worktrees, &mains)?;
+        let parts = unclaimed_parts(tool, &worktrees, &mains)?;
         delete_lru(tool, (&retiring, &build_roots), &mut free, target, parts)?;
     }
     if free.kib < target {
         let whole = folders_whole(tool, &worktrees.unclaimed, Recreate::Yes)?;
         delete_lru(tool, (&retiring, &build_roots), &mut free, target, whole)?;
+    }
+    if free.kib < target {
+        let retired = to_retire(tool, free_worktrees)?;
+        delete_lru(tool, (&retiring, &build_roots), &mut free, target, retired)?;
     }
     if free.kib < target {
         let parts = parts_of(tool, &worktrees.claimed)?;

@@ -1778,12 +1778,13 @@ floor plus 20 GiB (BUILDS_FLOOR_MARGIN_GIB) is free. It first deletes the
 clone store's files that no other file is a clone of, and does so again after
 each batch of deletions, so it reads what each deletion really freed. It
 deletes the build roots of checkouts that are gone first. Then, among what no
-claim, agent or job holds, the least recently used first: free side
-worktrees, each retired whole; DerivedData entries; the shared caches'
-entries; and in the other side and job worktrees, cargo's build copies, the
-Xcode trees and SwiftPM builds inside a folder, and the folders that hold
-neither. Then the rest of those worktrees' folders, each whole. Only then the
-same in the worktrees that a claim, an agent or a job holds. A cache entry is
+claim, agent or job holds, the least recently used first: DerivedData
+entries; the shared caches' entries; and in the side and job worktrees, free
+ones included, cargo's build copies, the Xcode trees and SwiftPM builds
+inside a folder, and the folders that hold neither. Then the rest of those
+worktrees' folders, each whole. Then the free side worktrees, each retired
+whole, the least recently built first. Only then the same as the first two
+steps in the worktrees that a claim, an agent or a job holds. A cache entry is
 a part of a cache that its tool fetches or makes again when it is missing,
 such as a Gradle module version or a Swift packages folder: builds never
 replaces a cache with an empty folder, and sccache keeps its own cache under

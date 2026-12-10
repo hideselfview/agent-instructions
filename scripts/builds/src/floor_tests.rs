@@ -167,7 +167,7 @@ fn claimed_worktrees_come_after_the_rest() {
     job_worktrees(&scratch, &tool);
     let roots = all_roots(&tool.places).unwrap();
     let retiring = Retiring::read(&tool, &roots).unwrap();
-    let worktrees = Worktrees::read(&roots, &retiring, &[]).unwrap();
+    let worktrees = Worktrees::read(&roots, &retiring).unwrap();
     let root = tool.places.root.join("demo");
     assert_eq!(worktrees.unclaimed, [root.join("remote-side-1/target")]);
     assert_eq!(worktrees.claimed, [root.join("remote-side-2/target")]);
@@ -363,4 +363,40 @@ fn cache_entries_stay_while_a_build_runs() {
         !module.exists(),
         "the floor kept an idle entry once no build ran"
     );
+}
+
+/// A free side worktree's build folders are parts of the floor's second step
+/// like any unclaimed worktree's, so its old builds go one by one, and the
+/// floor retires the worktree only in a later step.
+#[test]
+fn a_free_worktrees_builds_go_before_the_worktree() {
+    let scratch = Scratch::new("floor-free-parts");
+    let tool = scratch.tool(0);
+    three_checkouts(&scratch, &tool);
+    let roots = all_roots(&tool.places).unwrap();
+    let retiring = Retiring::read(&tool, &roots).unwrap();
+    let free = retiring.free_worktrees(&tool, &roots).unwrap();
+    assert_eq!(free.len(), 1, "side-2 is free");
+    let worktrees = Worktrees::read(&roots, &retiring).unwrap();
+    let side2 = tool.places.root.join("demo/side-2/target");
+    assert!(worktrees.unclaimed.contains(&side2));
+    let parts = unclaimed_parts(&tool, &worktrees, &[]).unwrap();
+    assert!(
+        parts
+            .iter()
+            .any(|part| matches!(&part.what, What::Folder { path, .. } if *path == side2)),
+        "side-2's folder is no part of the second step"
+    );
+    assert!(
+        !parts.iter().any(|part| matches!(part.what, What::Free(_))),
+        "the second step retires a worktree"
+    );
+    let retired = to_retire(&tool, free).unwrap();
+    assert!(matches!(
+        &retired[..],
+        [Candidate {
+            what: What::Free(_),
+            ..
+        }]
+    ));
 }

@@ -1733,14 +1733,17 @@ The spec uses these words:
   the floor plus its margin free:
   - the build roots of checkouts that are gone;
   - among what no claim, agent or job holds, the least recently used first: each
-    free side worktree, retired whole with its build root; each DerivedData
-    entry; each shared cache's entry; and in each other side or job worktree,
-    each of cargo's build copies, each Xcode tree or SwiftPM build inside a
-    build folder, and each build folder that holds neither;
+    DerivedData entry; each shared cache's entry; and in each side or job
+    worktree, free side worktrees included, each of cargo's build copies, each
+    Xcode tree or SwiftPM build inside a build folder, and each build folder
+    that holds neither;
   - what is left of those worktrees' build folders, each folder whole, the least
     recently written first;
-  - the same two steps in the side and job worktrees that a claim, an agent or a
-    job holds.
+  - each free side worktree, retired whole with what is left of its build root,
+    the least recently built first, so a shortfall smaller than a worktree takes
+    the worktree's oldest builds and leaves the worktree;
+  - the first two steps again in the side and job worktrees that a claim, an
+    agent or a job holds.
 - The floor never deletes what something wrote or used in the last 30 minutes,
   what a build or a process uses, sccache's cache, or a main checkout's builds,
   which the person runs and tests. A main checkout's builds include each
