@@ -5129,6 +5129,12 @@ pub fn app_build(tool: &Tool, args: &crate::args::Args, purpose: Purpose) -> Res
         return Err(usage());
     };
     let flag = args.value("project")?;
+    if purpose == Purpose::Check && !args.switch("lane") {
+        // Before the ref resolves to a commit, so the build is of the rebased
+        // branch.
+        let source = crate::app_remote::local_source(places, repo)?;
+        crate::app_build_rebase::rebase_onto_base(places, repo, &source, commit)?;
+    }
     if let Some(word) = args.value("lane")? {
         let named = args.require("built-ref")?;
         // The request that started the lane chose the project, and a claim

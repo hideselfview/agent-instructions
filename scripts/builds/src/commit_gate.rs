@@ -113,6 +113,24 @@ pub fn take(
     Ok(gate)
 }
 
+/// Takes <repo>'s gate on the branch <branch> for <lane> at once, for the
+/// work <what> names, when no build holds it: the gate, or the words that
+/// name the build that holds it. A holder keeps every build of the branch
+/// out, so the worktree of a build that runs is never rebased.
+pub fn try_take_branch(
+    places: &Places,
+    repo: &str,
+    lane: Lane,
+    branch: &str,
+    what: &str,
+) -> Result<std::result::Result<Gate, String>> {
+    crate::host_lock::try_hold(
+        &Of::Branch(branch).file(places, repo, lane),
+        what,
+        (Access::Exclusive, Descriptor::Closed),
+    )
+}
+
 /// Deletes the files in <folder> other than <kept> that no build took the
 /// gate of for a week before <now>, with their records: no build waits on one.
 fn sweep(folder: &Path, kept: &Path, now: SystemTime) {

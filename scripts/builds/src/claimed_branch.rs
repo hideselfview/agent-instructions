@@ -50,7 +50,7 @@ fn require_claimed_branch(
     let Some(checkout) = Checkout::at_keeping_env(dir)? else {
         return Ok(());
     };
-    if !checkout.is_side() || rewriting_history(&checkout) {
+    if !checkout.is_side() || checkout.detaching_operation().is_some() {
         return Ok(());
     }
     let Some(claim) = Claim::read(&checkout.claim_file())? else {
@@ -74,19 +74,6 @@ fn require_claimed_branch(
         Some(text) => fail!("{text}"),
         None => Ok(()),
     }
-}
-
-/// Does git hold a rebase, cherry-pick or revert open in <checkout>? Each
-/// moves HEAD off the claimed branch while it runs.
-fn rewriting_history(checkout: &Checkout) -> bool {
-    [
-        "rebase-merge",
-        "rebase-apply",
-        "CHERRY_PICK_HEAD",
-        "REVERT_HEAD",
-    ]
-    .iter()
-    .any(|name| checkout.git_dir.join(name).exists())
 }
 
 /// The refusal for a worktree at <path> claimed by <claim>, whose running

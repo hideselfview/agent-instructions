@@ -24,6 +24,7 @@ mod app_build;
 mod app_build_base_misses;
 mod app_build_commit;
 mod app_build_purpose;
+mod app_build_rebase;
 mod app_build_requested_commit;
 mod app_build_reused_shots;
 mod app_build_step_cpu;
@@ -51,6 +52,7 @@ mod awake;
 mod branch_end;
 mod brief;
 mod build_app;
+mod build_base;
 mod build_folder;
 #[cfg(test)]
 #[path = "../build_source.rs"]

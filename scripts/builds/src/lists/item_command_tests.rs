@@ -2124,6 +2124,40 @@ fn a_refused_take_with_a_repo_leaves_no_claimed_worktree_or_branch() {
     assert_eq!(demo.state(), before);
 }
 
+/// A take for an item that waits on work landed past the build base moves the
+/// base to origin/main before it branches, and a take whose waits are in the
+/// base leaves it.
+#[test]
+fn a_take_whose_waits_landed_past_the_base_moves_the_base() {
+    let demo = demo("item-take-base");
+    add(&demo, FIVE, &[]).unwrap();
+    add(&demo, "Do the second thing now", &[]).unwrap();
+    item(&demo, &["wait", "2", "--on", "item:1"]).unwrap();
+    let base = crate::build_base::current(&demo.tool.places, "demo", &demo.main).unwrap();
+    let landed = demo.commit(&demo.main, "landed.txt");
+    crate::testing::git(&demo.main, &["push", "-q", "origin", "main"]);
+    let db = crate::db::open(&demo.store.database(), crate::db::Make::Never).unwrap();
+    crate::lists::record::close(
+        &db,
+        Id(1),
+        crate::lists::How::Landed(vec![landed.clone()]),
+        &crate::lists::fixtures::stamp(NOON),
+    )
+    .unwrap();
+    drop(db);
+    let brief = demo.brief("b.md");
+    item(&demo, &repo_take(&brief, "2", "work")).unwrap();
+    let moved = crate::build_base::current(&demo.tool.places, "demo", &demo.main).unwrap();
+    assert_ne!(moved, base);
+    assert_eq!(moved, landed);
+    assert_eq!(
+        crate::git::text(&demo.main, &["rev-parse", "refs/heads/work"])
+            .unwrap()
+            .trim(),
+        landed
+    );
+}
+
 #[test]
 fn take_with_a_repo_refuses_a_branch_that_exists_and_a_worktree_named_too() {
     let demo = demo("item-take-repo-args");

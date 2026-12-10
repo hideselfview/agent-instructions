@@ -419,8 +419,8 @@ them), Open findings or Unreviewed changes. A commit waits to land while
 origin/main has no commit with the same change.
 
   {new}
-      Hands out a free side worktree with a fresh branch from origin/main, or
-      adds the next side-N when none is free, and claims it for <who>
+      Hands out a free side worktree with a fresh branch from the repo's build
+      base (below), or adds the next side-N when none is free, and claims it for <who>
       (default "builds new"). A free worktree has no claim, no agent that
       builds started still running in it (an agent keeps running after it
       lands, to write its report), no item running in or keeping it, a clean
@@ -982,6 +982,35 @@ One build of a branch, and one of a commit, runs at a time in an app: a
 second build of the same branch or commit waits for the first and says which
 build it waits for, then reuses the shots the first one cached. To run
 several shots prefixes, name each with --shots in one build.
+
+Build base: builds keeps one build base for each repo, a commit of
+origin/main that it stores beside the lists, not in the repo. Branches that
+build on the same base share the stored steps whose keys cover the commit they
+build on (a bridge, for example), so builds that start close together compile
+once. New branches start from the base (`builds new`, `builds item take
+--repo`), and `builds app-build <repo> <branch>` of a branch that a worktree
+has checked out rebases the branch onto the base first, in that worktree:
+  - It rebases when the branch starts at or before the base and lacks commits
+    of the base, and only when the worktree has nothing uncommitted and no
+    rebase, merge, cherry-pick or revert in progress. Otherwise it builds the
+    branch as it is and prints one line that says why.
+  - A branch that holds commits of origin/main past the base needs a newer
+    base: builds rebases it onto origin/main, then moves the base there, and
+    prints that it moved the base. The base never moves backward, and only a
+    branch that needs a newer one moves it.
+  - When the rebase conflicts, builds aborts it, leaves the branch as it was,
+    leaves the base where it was (the same conflict would happen on any newer
+    main), and refuses the build with a message that tells the agent to
+    rebase onto origin/main and resolve the conflicts.
+  - It prints the base and how many commits the rebase brought in, and builds
+    the rebased commit. A rebase that keeps every line the branch changes
+    keeps its review.
+  - A ref that is no branch, a branch no worktree has checked out, and main
+    build as they are and move nothing.
+`builds item take --repo` moves the base to origin/main first when an item it
+takes waits on an item that landed a commit the base lacks. `builds agent
+resume` and a take of a kept worktree tell the agent to rebase a branch that
+lacks commits of its base. `builds land` rebases onto the newest origin/main.
 
 Commit on your branch in your own worktree, then run `builds app-build` there.
 Put everything that needs the build (its tests, launching the app) in that

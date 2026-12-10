@@ -142,18 +142,23 @@ fn a_resume_message_adds_the_new_items_the_land_command_and_the_trailer() {
     );
 }
 
-/// A resumed agent whose branch origin/main moved past reads, right after
+/// A resumed agent whose branch the build base moved past reads, right after
 /// the coordinator's words, that it rebases before it builds.
 #[test]
-fn a_resume_message_says_to_rebase_a_branch_behind_main_first() {
+fn a_resume_message_says_to_rebase_a_branch_behind_the_base_first() {
     let places = [Place {
         worktree: "/w/side-3".into(),
         branch: "work".into(),
     }];
-    let rebase = [crate::restart_rebase::line("/w/side-3", "work", 4).unwrap()];
+    let plan = crate::build_base::Plan {
+        target: "0123456789abcdef".into(),
+        moves_base: false,
+        lacking: 4,
+    };
+    let rebase = [crate::restart_rebase::line("/w/side-3", "work", &plan).unwrap()];
     assert_eq!(
         resume_message("demo", "Go on.", &rebase, &places, &[7], &[], "T"),
-        "Go on.\n\nBranch work in /w/side-3 lacks 4 commits of origin/main: rebase it on origin/main before your first build or test run, so its builds reuse the cache of main's builds.\n"
+        "Go on.\n\nBranch work in /w/side-3 lacks 4 commits of the build base (0123456789ab): rebase it on 0123456789ab before your first build or test run, so its builds reuse the cache of the builds on that base.\n"
     );
 }
 

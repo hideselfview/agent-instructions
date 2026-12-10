@@ -103,6 +103,32 @@ pub struct Checkout {
 }
 
 impl Checkout {
+    /// The history-rewriting operation git has open in the checkout, as a
+    /// rebase, merge, cherry-pick or revert, each of which moves HEAD or
+    /// leaves files half changed while it runs; None when none is open.
+    pub fn operation_in_progress(&self) -> Option<&'static str> {
+        self.detaching_operation().or_else(|| {
+            self.git_dir
+                .join("MERGE_HEAD")
+                .exists()
+                .then_some("a merge")
+        })
+    }
+
+    /// The operation open in the checkout that moves HEAD off its branch
+    /// while it runs, as a rebase, cherry-pick or revert; None when none is.
+    pub fn detaching_operation(&self) -> Option<&'static str> {
+        [
+            ("rebase-merge", "a rebase"),
+            ("rebase-apply", "a rebase"),
+            ("CHERRY_PICK_HEAD", "a cherry-pick"),
+            ("REVERT_HEAD", "a revert"),
+        ]
+        .into_iter()
+        .find(|(name, _)| self.git_dir.join(name).exists())
+        .map(|(_, what)| what)
+    }
+
     /// The checkout <path> is in, or None when it is in none.
     pub fn at(path: &Path) -> Result<Option<Checkout>> {
         Checkout::asking_git(path, &[])

@@ -148,6 +148,20 @@ impl ForeignItem {
     }
 }
 
+/// The commits that <project>'s item <id> landed, as the store in folder
+/// <lists> holds them; none when the item did not land. Fails when the store
+/// or the item cannot be read.
+pub fn landed_commits(lists: &Path, project: &str, id: Id) -> Result<Vec<String>> {
+    let conn = match open_project(lists, project) {
+        Ok(conn) => conn,
+        Err(why) => fail!("{why}"),
+    };
+    Ok(match record::standing(&conn, id)? {
+        Some((Kind::Item, Some(How::Landed(commits)))) => commits,
+        _ => Vec::new(),
+    })
+}
+
 /// <project>'s items <ids>, in order, as the store in folder <lists> holds
 /// them now, read through one connection.
 fn read_items(lists: &Path, project: &str, ids: &[Id]) -> Vec<ForeignItem> {

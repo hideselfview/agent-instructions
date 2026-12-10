@@ -36,9 +36,9 @@ fn run_checked(command: &mut std::process::Command, what: &str) -> Result<()> {
 /// `builds new [<repo>] [-b <branch> | --resume <branch>] [--for <who>]
 /// [--project P]`: claims for <who> (default "builds new"), records the
 /// project P the work is in (which a repo two projects hold requires) and
-/// hands out a free side worktree (`find_free`) checked out afresh from
-/// origin/main, or adds the next side-N when none is free; links it, runs its
-/// post-checkout, and prints its path. --resume checks out the existing
+/// hands out a free side worktree (`find_free`) checked out afresh from the
+/// repo's build base (build_base.rs), or adds the next side-N when none is
+/// free; links it, runs its post-checkout, and prints its path. --resume checks out the existing
 /// branch instead, one no worktree checks out: work left on a branch goes
 /// back into a worktree this way. When a step after the claim fails, `new`
 /// undoes what it made (the claim, a worktree it added with its branch and
@@ -91,7 +91,7 @@ impl Handed {
 
 /// Claims a side worktree of the repo at <repo_path> for <who>, set up with
 /// <start> checked out, and records <project> as the project of its work:
-/// a free worktree (`find_free`) checked out afresh from origin/main, or the
+/// a free worktree (`find_free`) checked out afresh from the repo's build base, or the
 /// next side-N when none is free. When a step after the claim fails, it
 /// undoes what it made and returns that step's error.
 pub(crate) fn hand_out(
@@ -120,12 +120,13 @@ pub(crate) fn hand_out(
         fail!("new: project {project} holds no repo {repo}");
     }
     require_project_named(&tool.places, &repo, project)?;
+    let base = crate::build_base::current(&tool.places, &repo, &main)?;
     let (checkout, added) = match find_free(tool, &main)? {
         Some(free) => {
             let mut switched = false;
             let started = write_claim(&free, who, tool.now, Some(Note::Starting))
                 .and_then(|()| set_project(&tool.places, &free, project))
-                .and_then(|()| reuse(&free, &start))
+                .and_then(|()| reuse(&free, &start, &base))
                 .and_then(|()| {
                     switched = true;
                     prepare(tool, ssh, &free)
@@ -136,7 +137,7 @@ pub(crate) fn hand_out(
             (free, false)
         }
         None => {
-            let dir = add_new(tool, &main, &start, side_name, &[])?;
+            let dir = add_new(tool, &main, &start, &base, side_name, &[])?;
             let started = Checkout::find(&dir.display().to_string()).and_then(|checkout| {
                 write_claim(&checkout, who, tool.now, Some(Note::Starting))?;
                 set_project(&tool.places, &checkout, project)?;
@@ -227,7 +228,7 @@ fn undo_add(tool: &Tool, main: &Path, dir: &Path, start: &Start) -> Result<()> {
 
 /// What a handed-out worktree checks out.
 pub(crate) enum Start {
-    /// origin/main, on a new branch of this name or detached.
+    /// The repo's build base, on a new branch of this name or detached.
     Fresh(Option<String>),
     /// An existing branch no worktree checks out.
     Resume(String),
@@ -286,6 +287,7 @@ fn add_new(
     tool: &Tool,
     main: &Path,
     start: &Start,
+    base: &str,
     name_of: impl Fn(usize) -> String,
     taken: &[String],
 ) -> Result<std::path::PathBuf> {
@@ -307,24 +309,24 @@ fn add_new(
     let mut add = git(main);
     add.args(["-c", "core.hooksPath=/dev/null", "worktree", "add", "-q"]);
     match start {
-        Start::Fresh(Some(branch)) => add.arg("-b").arg(branch).arg(&dir).arg("origin/main"),
-        Start::Fresh(None) => add.arg("--detach").arg(&dir).arg("origin/main"),
+        Start::Fresh(Some(branch)) => add.arg("-b").arg(branch).arg(&dir).arg(base),
+        Start::Fresh(None) => add.arg("--detach").arg(&dir).arg(base),
         Start::Resume(branch) => add.arg(&dir).arg(branch),
     };
     run_checked(&mut add, "git worktree add")?;
     Ok(dir)
 }
 
-/// Checks <start> out in the free worktree <free>: a new branch at
-/// origin/main, HEAD detached there when the caller names no branch, or the
+/// Checks <start> out in the free worktree <free>: a new branch at the
+/// build base <base>, HEAD detached there when the caller names no branch, or the
 /// branch to resume. The checkout loses nothing: a free worktree is clean
 /// and holds no commit missing from origin/main.
-fn reuse(free: &Checkout, start: &Start) -> Result<()> {
+fn reuse(free: &Checkout, start: &Start, base: &str) -> Result<()> {
     let mut checkout = git(&free.top);
     checkout.args(["-c", "core.hooksPath=/dev/null", "checkout", "-q"]);
     match start {
-        Start::Fresh(Some(branch)) => checkout.arg("-b").arg(branch).arg("origin/main"),
-        Start::Fresh(None) => checkout.arg("--detach").arg("origin/main"),
+        Start::Fresh(Some(branch)) => checkout.arg("-b").arg(branch).arg(base),
+        Start::Fresh(None) => checkout.arg("--detach").arg(base),
         Start::Resume(branch) => checkout.arg(branch).arg("--"),
     };
     run_checked(&mut checkout, "git checkout")

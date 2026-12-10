@@ -107,7 +107,8 @@ worktree, is the unit of work.
     coordinator included, and `builds land` fast-forwards it after each
     landing (LANDING).
   - side-1 is the long-lived side worktree for background work: each feature
-    or fix is a new branch from origin/main there. It stays built, so never
+    or fix is a new branch from the repo's build base there (`builds help`, APP
+    BUILDS). It stays built, so never
     delete or recreate it.
   - Extra side worktrees (side-2 and on) are for agents that work at the same
     time. An agent works in the worktree its brief names, or one it gets from
@@ -278,12 +279,19 @@ WHAT AN IMPLEMENTING AGENT DOES
      settle, such as a difference between a bae app and its board, goes back
      to no one: the agent settles it as the project file says and names it in
      the report (step 11).
-  2. Branch from origin/main in its claimed worktree. Work that restarts on a
-     branch that origin/main moved past, as after `builds agent resume` or a
-     take of a worktree the item kept, rebases on origin/main before its first
-     build or test run, so its builds reuse the cache of main's builds. builds
+  2. Branch from the repo's build base in its claimed worktree (`builds new`
+     and `builds item take --repo` do). The build base is a commit of
+     origin/main that builds keeps for each repo, so that branches share the
+     stored steps of its builds. Work that restarts on a branch that the base
+     moved past, as after `builds agent resume` or a take of a worktree the
+     item kept, rebases on the base before its first build or test run. builds
      says so, with how many commits the branch lacks, in the message of the
-     resume and in the take's output.
+     resume and in the take's output. `builds app-build` of a branch rebases
+     it onto the base in its worktree when the worktree has nothing
+     uncommitted and no operation in progress, so a build can move the
+     branch: a clean rebase keeps the branch's review, and a rebase that
+     conflicts leaves the branch as it was and refuses the build (`builds
+     help`, APP BUILDS).
   3. Implement the brief. When the work fits something to an existing set,
      such as tokens, components or a pattern, give each value with no exact
      match the nearest one, and list each such choice in the report (step 11).
@@ -778,7 +786,7 @@ no message to them.
 When an agent ends, the coordinator keeps work moving: it starts ready work,
 unblocks stopped items and answers agents. An agent it resumes, or a fresh
 agent that takes the worktree an ended agent kept, rebases its branch on
-origin/main before it builds (WHAT AN IMPLEMENTING AGENT DOES, step 2).
+the build base before it builds (WHAT AN IMPLEMENTING AGENT DOES, step 2).
 
 It proposes an improvement only when the records show the same waste more than
 once, how much time it cost, and its cause, confirmed in the code or the logs.

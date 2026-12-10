@@ -90,8 +90,8 @@ The spec uses these words:
 
 ## Worktrees and claims
 
-- builds hands an agent a side worktree with a fresh branch from origin/main,
-  and claims it for the agent so no other session takes it. Two agents never get
+- builds hands an agent a side worktree with a fresh branch from the repo's
+  build base, and claims it for the agent so no other session takes it. Two agents never get
   the same worktree. A build that starts in an empty cargo build folder
   (`target` and the apps' `target-*` folders) starts from a clone of the same
   folder of a warm checkout of the repo that no build uses, or cold when every
@@ -143,14 +143,41 @@ The spec uses these words:
   session whose item runs in another folder, naming the agent and both folders,
   because a running session cannot move: the caller stops the agent and resumes
   it.
-- Work that restarts on a branch that origin/main moved past rebases on
-  origin/main before its first build or test run, so its builds reuse the cache
-  of main's builds. `builds agent resume` fetches origin in each worktree of the
-  agent, and for each branch that lacks commits of origin/main, its message
-  tells the agent to rebase the branch first and says how many commits it lacks.
-  `builds item take` of a worktree it did not make, one that the item kept or
-  that `--worktree` names, prints the same line for that worktree. A fetch that
-  fails fails the command.
+- builds keeps one build base for each repo: a commit of origin/main, stored in
+  builds' state beside the lists and never in the repo. Branches that start from
+  or are rebased onto the same base share the stored steps whose keys cover the
+  commit they build on, so app builds that start close together compile one
+  bridge, not one each. The base moves only when a branch needs a newer one, and
+  never backward.
+  - `builds new` and `builds item take --repo` start a new branch from the base.
+    When the item waits on an item that landed a commit of the repo that the
+    base lacks, the take moves the base to the current origin/main first.
+  - `builds app-build` of a branch that a worktree has checked out rebases the
+    branch onto the base in that worktree, before it picks its commit, when the
+    branch starts at or before the base and lacks commits of the base. It
+    rebases only when the worktree has nothing uncommitted and no rebase, merge,
+    cherry-pick or revert in progress; otherwise it builds the branch as it is
+    and prints one line that says why.
+  - A branch that holds commits of origin/main past the base needs a newer base:
+    builds rebases it onto origin/main, moves the base there, and prints that it
+    moved the base.
+  - When the rebase conflicts, builds aborts it, leaves the branch as it was and
+    the base where it was, and refuses the build with a message that tells the
+    agent to rebase onto origin/main and resolve the conflicts.
+  - It prints the base and how many commits the rebase brought in, and builds
+    the rebased commit. A rebase that keeps every line the branch changes keeps
+    its review, and the message says so.
+  - A ref that is not a branch, a branch no worktree has checked out, and main
+    build as they are and move nothing. `builds land` rebases onto the newest
+    origin/main.
+  - Work that restarts on a branch that the base moved past rebases on the base
+    before its first build or test run, under the same rules.
+    `builds agent resume` fetches origin in each worktree of the agent, and for
+    each branch that lacks commits of its target, its message tells the agent to
+    rebase the branch first and says how many commits it lacks.
+    `builds item take` of a worktree it did not make, one that the item kept or
+    that `--worktree` names, prints the same line for that worktree. A fetch
+    that fails fails the command.
 
 ## The lists
 
