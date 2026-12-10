@@ -170,23 +170,6 @@ fn a_scheduler_that_is_not_ready_refuses_the_build() {
     assert!(said.contains("gives no answer at 127.0.0.1:9"), "{said}");
 }
 
-#[test]
-fn the_commands_that_built_before_bazel_name_builds_bazel() {
-    let said = no_longer_builds("cargo", "").text();
-    assert_eq!(
-        said,
-        "builds cargo no longer builds or tests: run `builds bazel test //<package>:<target> [--test_arg=<name>]` (`builds help`, BAZEL)"
-    );
-    let system = crate::system::System::from_setting(None).unwrap();
-    let said = crate::cargo::cmd_cargo(&system, &["test".to_string()])
-        .unwrap_err()
-        .text();
-    assert!(
-        said.starts_with("builds cargo no longer builds or tests"),
-        "{said}"
-    );
-}
-
 /// An invocation's file names who runs it while it runs and goes when it
 /// ends; `sweep` deletes one whose process is gone, keeps a running one, and
 /// names a file that is no invocation's.

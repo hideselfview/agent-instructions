@@ -1,4 +1,3 @@
-use std::ffi::OsString;
 use std::time::Duration;
 
 use super::*;
@@ -60,14 +59,6 @@ impl Reader for Host {
 
     fn usage(&self, pid: i32) -> Option<Usage> {
         self.usage.get(&pid).copied()
-    }
-
-    fn args(&self, _pid: i32) -> std::result::Result<Option<Vec<String>>, String> {
-        Ok(None)
-    }
-
-    fn environment(&self, _pid: i32) -> Option<Vec<OsString>> {
-        None
     }
 }
 

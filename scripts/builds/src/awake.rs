@@ -9,25 +9,18 @@
 //! the Mac from sleeping because nobody uses it, on battery as on power, and
 //! PreventSystemSleep, which on power also keeps it awake with its lid closed
 //! and through maintenance wakes, where the first has no effect. A
-//! job that runs on a host for another Mac (`builds remote run`, `builds
-//! cargo`) has no builds process of its own there, so the script that runs it
-//! starts one that holds the host's assertion until the script ends
-//! (`hold_while`, remote.rs `run_script`). An app build keeps one connection
-//! to the host of its job worktree for the whole build instead
-//! (`keep_host_awake`, app_remote.rs `RemoteApp`), and
-//! the steps it runs there start no hold of their own.
+//! job that runs on a host for another Mac has no builds process of its own
+//! there, so the script that runs it starts one that holds the host's
+//! assertion until the script ends (`hold_while`).
 //!
 //! A Mac that sleeps also answers nothing on its connections. A host that
 //! keeps sending a command's output and hears nothing back ends the
 //! connection within about twenty seconds, which stops the command there: the
 //! step or job fails with ssh's "Connection reset by peer" once this Mac
-//! wakes. So while builds drives work on a host (an app build in a job worktree
-//! there, app_remote.rs, or a job of `builds remote run` and `builds cargo`,
-//! remote.rs), it also holds NetworkClientActive, which on power keeps it
-//! awake through a maintenance wake (a dark wake), where the first has no
-//! effect. Neither keeps a Mac on battery awake once its lid closes or
-//! through a maintenance wake; when such a sleep ends a connection, the
-//! failure names it (sleeps.rs).
+//! wakes. So while builds drives work on a host (remote.rs), it also holds
+//! NetworkClientActive, which on power keeps it awake through a maintenance
+//! wake (a dark wake), where the first has no effect. Neither keeps a Mac on
+//! battery awake once its lid closes or through a maintenance wake.
 //!
 //! macOS releases a process's assertions when the process ends, however it
 //! ends. A Linux machine is only ever a host, and builds holds nothing there.
@@ -36,8 +29,8 @@
 use std::path::PathBuf;
 
 use crate::fail::Result;
-use crate::held_connection::{HELD, HeldConnection};
-use crate::host::Host;
+#[cfg(target_os = "macos")]
+use crate::held_connection::HELD;
 
 /// The command line word that makes builds hold a host's assertion for
 /// another Mac's command (`hold_while`).
@@ -75,22 +68,6 @@ impl KeepAwake {
         }
         Ok(KeepAwake { _held: held })
     }
-
-    /// Keeps this Mac answering its connection while builds does <what> on
-    /// <host>; for this Mac's own work it holds nothing.
-    pub fn for_host(power: &Power, host: &Host, what: &str) -> Result<KeepAwake> {
-        let held = match host.target {
-            Some(_) => Assertion::on_a_mac(
-                power,
-                "NetworkClientActive",
-                &format!("{what} on host {}", host.name),
-            )?,
-            None => None,
-        };
-        Ok(KeepAwake {
-            _held: held.into_iter().collect(),
-        })
-    }
 }
 
 /// The word that `HOLD_COMMAND` takes in place of a process id to hold the
@@ -110,22 +87,6 @@ pub fn hold_until_input_ends(
 ) -> Result<()> {
     let _awake = KeepAwake::while_working(power, what)?;
     crate::held_connection::say_held_until_input_ends(input, out)
-}
-
-/// Keeps <host>, which has a target, awake for as long as the returned
-/// connection lives: one ssh connection to it that runs `builds __hold-awake
-/// stdin` there, which holds the host's assertions until the connection ends,
-/// however it ends. Every command that builds runs on the host for the build,
-/// between steps as well as during them, runs while the host stays awake. A
-/// host that is no Mac holds nothing and keeps the connection open. Returns
-/// once the host says it holds its assertions; fails, naming the host and what
-/// it printed, when it cannot.
-pub fn keep_host_awake(ssh: &crate::host::Ssh, host: &Host, what: &str) -> Result<HeldConnection> {
-    let script = format!(
-        "if [ \"$(uname -s)\" = Darwin ]; then exec \"$HOME/.local/bin/builds\" {HOLD_COMMAND} {UNTIL_INPUT_ENDS} {what}; fi; echo {HELD}; cat >/dev/null",
-        what = crate::host::sh_quote(what),
-    );
-    HeldConnection::open(ssh, host, &script, "keeps host {} awake")
 }
 
 /// Holds the assertion for <what> from now until process <pid> ends, and
@@ -344,18 +305,13 @@ impl crate::command::Command {
             Help
             | Ack
             | RulesOnEdit
-            | Lake
             | Claim
             | Note
             | Release
             | Retire
             | Discard
             | Main(main_sync::Sync)
-            | Cargo
-            | Run
-            | AppBuild(app_build::Build | app_build::LandingCoverage | app_build::DropShots)
-            | BuildApp
-            | Programs
+            | AppBuild(app_build::LandingCoverage | app_build::DropShots)
             | Du
             | Status
             | InstallHook
@@ -376,7 +332,6 @@ impl crate::command::Command {
                 | shots::CheckProgram
                 | shots::Checker,
             )
-            | Remote(remote::Run | remote::Step)
             | Units(units::GitCheckouts)
             | Dashboard(dashboard::Stage | dashboard::Serve)
             | TokenPool(pool::Serve | pool::Join | pool::Jobs | pool::Place | pool::Size)

@@ -176,12 +176,7 @@ fn the_commands_that_run_work_keep_this_mac_awake_and_the_rest_do_not() {
     for line in [
         "agent run --role implementing 1",
         "agent resume abc",
-        "cargo test",
-        "lake build",
-        "app-build bae work",
-        "build-app bae",
-        "remote run bae main -- true",
-        "remote step m1 /w -- true",
+        "bazel test //a:b",
         "review /w --kind code",
         "review run /w",
         "review copy /w",
@@ -220,15 +215,7 @@ fn the_commands_that_run_work_keep_this_mac_awake_and_the_rest_do_not() {
 
 #[test]
 fn the_commands_that_start_build_work_make_a_run_folder() {
-    for line in [
-        "cargo",
-        "lake build",
-        "app-build",
-        "build-app",
-        "remote run",
-        "remote step",
-        "shots run",
-    ] {
+    for line in ["bazel", "app-build --landing-coverage", "shots run"] {
         assert!(command(line).makes_run_folder(), "{line}");
     }
     for line in [
@@ -246,10 +233,8 @@ fn the_commands_that_start_build_work_make_a_run_folder() {
 fn a_command_reads_the_project_flag_by_its_words() {
     for (line, reads) in [
         ("item show 3", true),
-        ("app-build demo main", true),
-        ("app-build demo --list", false),
         ("app-build --landing-coverage /w b r", false),
-        ("shots picture demo main s shot", true),
+        ("shots picture demo main s shot", false),
         ("shots run", false),
         ("checks stats", true),
         ("checks run", false),
@@ -291,9 +276,7 @@ fn the_acknowledgement_check_covers_every_command_but_those_that_need_none() {
 fn an_orphaned_command_only_prints_or_works() {
     for (line, orphaned) in [
         ("dashboard", Orphaned::Works),
-        ("build-app bae mac", Orphaned::Works),
-        ("cargo test", Orphaned::OnlyPrints),
-        ("remote run bae main -- true", Orphaned::OnlyPrints),
+        ("bazel test //a:b", Orphaned::OnlyPrints),
         ("checks run", Orphaned::OnlyPrints),
         ("checks whole", Orphaned::Works),
         ("land /w", Orphaned::Works),

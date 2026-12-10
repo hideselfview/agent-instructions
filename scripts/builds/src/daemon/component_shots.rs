@@ -34,7 +34,7 @@ use crate::fail;
 use crate::fail::{Context, Fail, Result};
 use crate::lane::Lane;
 use crate::places::Places;
-use crate::shots_cache::{self, Cached, Made};
+use crate::shots_cache::{self, Cached};
 use crate::shots_program::versions;
 
 const PAGE: &str = include_str!("component_shots.html");
@@ -393,7 +393,6 @@ pub fn page(
                 repo_name,
                 &commit,
                 *lane,
-                Made::Anywhere,
                 prefix,
                 versions(lane.platform()),
             )?;

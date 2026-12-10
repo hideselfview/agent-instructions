@@ -22,9 +22,8 @@
 //! else by building it, holding the toolchain folder's lock so that one build
 //! at a time uses its work folder. A copied or built folder takes its place
 //! only once its `check` passes on this Mac, so a key's folder in place
-//! always runs here. Before builds runs a `builds cargo` job on a host, it
-//! copies each key the checkout names that this Mac has and the host lacks
-//! (`send_to`).
+//! always runs here. builds copies to a host each key the checkout names
+//! that this Mac has and the host lacks (`send_to`).
 //!
 //! `prune_tools` deletes each key's folder and each toolchain's folder that
 //! no live checkout's key names.

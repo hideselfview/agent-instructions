@@ -225,7 +225,7 @@ fn the_refusal_names_each_lane_the_paths_and_the_next_steps() {
         lane: Lane::ANDROID,
         newest: None,
     };
-    let said = refusal("bae", "/w/side-3", "fedcba9876543210", &[&mac, &android]);
+    let said = refusal("bae", "fedcba9876543210", &[&mac, &android]);
     assert!(
         said.contains("the branch's commit fedcba987654 for these lanes"),
         "{said}"
@@ -236,10 +236,7 @@ fn the_refusal_names_each_lane_the_paths_and_the_next_steps() {
         said.contains("android: the store records no passing android app build"),
         "{said}"
     );
-    assert!(
-        said.contains("in /w/side-3, run `builds app-build bae <branch>`"),
-        "{said}"
-    );
+    assert!(said.contains("builds runs no app build now"), "{said}");
 }
 
 /// agent-instructions is in two projects and has no `.app-build`: its
@@ -385,7 +382,7 @@ fn the_refusal_names_the_missing_shots_prefixes_and_how_to_drop_one() {
             missing_classes: Vec::new(),
         }),
     };
-    let said = refusal("bae", "/w/side-3", "fedcba9876543210", &[&mac]);
+    let said = refusal("bae", "fedcba9876543210", &[&mac]);
     assert!(
         said.contains("mac: the newest passing mac app build, of 0123456789ab, did not cover the shots prefixes mac.nowplaying., mac.seek. that the app builds of the branch ran since its merge base"),
         "{said}"
@@ -677,13 +674,7 @@ fn the_record_lists_a_drop_only_for_a_prefix_the_covering_build_did_not_run() {
             .unwrap();
         let changed = vec!["bae-macos/App.swift".to_string()];
         let (_, dropped) = builds
-            .coverage(
-                &config,
-                &changed,
-                &records,
-                ShotsToCover::Landing,
-                &mut ShotDeclarations::new(top),
-            )
+            .coverage(&config, &changed, &records, &mut ShotDeclarations::new(top))
             .unwrap();
         dropped
             .into_iter()

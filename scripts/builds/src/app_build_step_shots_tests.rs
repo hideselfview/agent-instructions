@@ -6,43 +6,6 @@ use crate::run_end::RunEnd;
 use crate::shots_cache::MissCause;
 use crate::testing::Scratch;
 
-const TOOK: &str = "builds shots: took the 12 mac shots of app tree 0123abcd from the picture folder; capturing none";
-
-#[test]
-fn the_checkers_line_for_shots_taken_from_the_picture_folder_gives_their_count() {
-    assert_eq!(reused_in(TOOK), Some(Ok(12)));
-    assert_eq!(reused_in(&format!("[mac side-1] {TOOK}")), Some(Ok(12)));
-    assert_eq!(
-        reused_in("builds shots: comparing with the run of abc"),
-        None
-    );
-    assert!(
-        matches!(
-            reused_in(
-                "builds shots: took the many mac shots from the picture folder; capturing none"
-            ),
-            Some(Err(_))
-        ),
-        "a count that is no number is an error"
-    );
-}
-
-#[test]
-fn a_read_adds_up_the_lines_that_say_shots_came_from_the_picture_folder() {
-    let read = ReusedRead::default();
-    let each = read.each_line();
-    each("Compiling shots");
-    each(TOOK);
-    each(
-        "builds shots: took the 3 android shots of app tree x from the picture folder; capturing none",
-    );
-    assert_eq!(read.reused(), Ok(15));
-    assert_eq!(ReusedRead::default().reused(), Ok(0));
-    each("builds shots: took the many mac shots from the picture folder; capturing none");
-    each(TOOK);
-    assert!(read.reused().is_err(), "a bad count stays an error");
-}
-
 #[test]
 fn a_finished_step_took_every_shot_from_the_folder_or_shot_every_one() {
     assert_eq!(

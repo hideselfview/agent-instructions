@@ -210,7 +210,6 @@ fn the_least_recently_used_goes_first_and_the_floor_stops_at_the_target() {
     let users = Users {
         retiring: &retiring,
         roots: &[],
-        gradle_daemons: &|| Ok(false),
     };
     delete_lru(&tool, &users, &mut free, 2048, candidates).unwrap();
     assert!(!oldest.exists(), "the least recently used folder was kept");
@@ -320,7 +319,7 @@ fn under_the_floor_idle_cache_entries_go_but_settings_and_sccache_stay() {
     fill(&caches.join("sccache/a/c/new"), 64);
     let tool = scratch.tool(1 << 30);
     let roots = all_roots(&tool.places).unwrap();
-    keep_floor_with(&tool, &roots, Run::Real, &|| Ok(false)).unwrap();
+    keep_floor(&tool, &roots, Run::Real).unwrap();
     assert!(!module.exists(), "an idle cache entry was kept");
     assert!(
         caches.join("gradle/gradle.properties").exists(),
@@ -378,40 +377,6 @@ fn main_checkouts_derived_data_stays() {
     );
 }
 
-/// Under the floor, an idle shared cache entry stays while any build on the
-/// host holds its checkout's guard, since the build may read it in a later
-/// step, and goes once no build does.
-#[test]
-fn cache_entries_stay_while_a_build_runs() {
-    let scratch = Scratch::new("floor-entry-guard");
-    let tool = scratch.tool(0);
-    let main = scratch.dir.join("demo");
-    repo(&main, "target 1G\n");
-    let checkout = Checkout::find(&main.display().to_string()).unwrap();
-    crate::setup::setup(&tool, &crate::testing::no_ssh(), &checkout).unwrap();
-    let module = tool
-        .places
-        .caches()
-        .join("gradle/caches/modules-2/files-2.1/g/m/1.0/sha");
-    fill(&module.join("m.jar"), 2048);
-    age_all(&module, 2);
-    let tool = scratch.tool(1 << 30);
-    let roots = all_roots(&tool.places).unwrap();
-    let guard = crate::units::hold_guard(&tool.places, Some(&checkout)).unwrap();
-    assert!(guard.is_some());
-    keep_floor_with(&tool, &roots, Run::Real, &|| Ok(false)).unwrap();
-    assert!(
-        module.exists(),
-        "the floor deleted an entry while a build ran"
-    );
-    drop(guard);
-    keep_floor_with(&tool, &roots, Run::Real, &|| Ok(false)).unwrap();
-    assert!(
-        !module.exists(),
-        "the floor kept an idle entry once no build ran"
-    );
-}
-
 /// A free side worktree's build folders are parts of the floor's second step
 /// like any unclaimed worktree's, so its old builds go one by one, and the
 /// floor retires the worktree only in a later step.
@@ -448,32 +413,6 @@ fn a_free_worktrees_builds_go_before_the_worktree() {
     ));
 }
 
-/// Under the floor, Gradle's cache keeps its entries while a Gradle daemon of
-/// builds runs on the host, and another cache's idle entry goes.
-#[test]
-fn gradle_entries_stay_while_a_gradle_daemon_of_builds_runs() {
-    let scratch = Scratch::new("floor-gradle-daemons");
-    let tool = scratch.tool(0);
-    repo(&scratch.dir.join("demo"), "target 1G\n");
-    let caches = tool.places.caches();
-    let module = caches.join("gradle/caches/modules-2/files-2.1/g/m/1.0/sha");
-    fill(&module.join("m.jar"), 2048);
-    let packages = caches.join("swift-packages/demo-0123");
-    fill(&packages.join("p"), 2048);
-    age_all(&caches, 2);
-    let tool = scratch.tool(1 << 30);
-    let roots = all_roots(&tool.places).unwrap();
-    keep_floor_with(&tool, &roots, Run::Real, &|| Ok(true)).unwrap();
-    assert!(
-        module.exists(),
-        "the floor deleted Gradle's entry under a daemon"
-    );
-    assert!(
-        !packages.exists(),
-        "the floor kept another cache's idle entry"
-    );
-}
-
 /// Sets the access and modification times of the file <path> <hours> back.
 fn used_hours_ago(path: &std::path::Path, hours: u64) {
     let when = std::time::SystemTime::now() - std::time::Duration::from_secs(hours * 3600);
@@ -502,7 +441,7 @@ fn under_the_floor_idle_files_of_the_shared_compile_cache_go() {
     used_hours_ago(&old, 2);
     let tool = scratch.tool(1 << 30);
     let roots = all_roots(&tool.places).unwrap();
-    keep_floor_with(&tool, &roots, Run::Real, &|| Ok(false)).unwrap();
+    keep_floor(&tool, &roots, Run::Real).unwrap();
     assert!(
         !old.exists(),
         "the floor kept an idle file of the shared cache"
@@ -533,7 +472,7 @@ fn under_the_floor_idle_units_of_the_step_store_go() {
     assert!(crate::flock::try_lock(&reader, libc::LOCK_SH, &read.join("used")).unwrap());
     let tool = scratch.tool(1 << 30);
     let roots = all_roots(&tool.places).unwrap();
-    keep_floor_with(&tool, &roots, Run::Real, &|| Ok(false)).unwrap();
+    keep_floor(&tool, &roots, Run::Real).unwrap();
     assert!(
         !idle.exists(),
         "the floor kept an idle key of the step store"

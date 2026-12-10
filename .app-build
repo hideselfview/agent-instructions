@@ -1,5 +1,6 @@
-# What agent-instructions' app builds run (builds help, APP BUILDS). Its one
-# app is the builds dashboard, whose boards are design/mocks.
+# What agent-instructions' app builds ran, which landing and the shots commands
+# still read (builds help, SHOTS). Its one app is the builds dashboard, whose
+# boards are design/mocks.
 step web dashboard cargo build --manifest-path scripts/builds/Cargo.toml
 on scripts/builds/src/daemon/ dashboard
 needs web dashboard

@@ -67,13 +67,7 @@ pub fn try_take(
 /// What the run that leases <host>'s device <device> runs, when one that
 /// still lives leases it.
 pub fn holder(places: &Places, host: &str, device: &str) -> Result<Option<String>> {
-    crate::host_lock::HostLock {
-        file: places.app_simulator_lock_file(host, device),
-        host,
-        resource: "simulator device",
-        descriptor: crate::host_lock::Descriptor::Inherited,
-    }
-    .holder()
+    crate::host_lock::holder_of(&places.app_simulator_lock_file(host, device))
 }
 
 /// Compares <host>'s simulator devices with the states builds last saw of

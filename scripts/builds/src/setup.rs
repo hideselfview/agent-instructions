@@ -302,30 +302,6 @@ pub fn setup_with(tool: &Tool, ssh: &Ssh, checkout: &Checkout, prepare: Prepare)
     crate::built_tools::send_to_hosts(&tool.places, ssh, &checkout.top)
 }
 
-/// Before an app build's first step in <dir>, a folder of <checkout>:
-/// installs the toolchain the checkout pins when this Mac lacks it
-/// (rust_toolchain.rs), runs its `prepare` programs (`prepare`) and puts each
-/// tool its manifest declares in place (`built_tools::ensure_all`), unless
-/// this process runs inside a tool's own build (`BUILDS_TOOL_WORK` set),
-/// which holds the lock the tool's key needs.
-pub fn prepare_checkout(places: &Places, ssh: &Ssh, checkout: &Checkout, dir: &Path) -> Result<()> {
-    crate::rust_toolchain::ensure_in(places, ssh.system(), &checkout.top, dir)?;
-    prepare(places, &checkout.top)?;
-    let env = |name: &str| std::env::var_os(name);
-    if env(crate::built_tools::WORK_VARIABLE).is_none() {
-        crate::built_tools::ensure_all(
-            places,
-            ssh,
-            &checkout.top,
-            &crate::built_tools::Cores {
-                checkout,
-                env: &env,
-            },
-        )?;
-    }
-    Ok(())
-}
-
 /// Runs each program the `prepare` lines of <top>'s manifest name, in its
 /// top folder, its output on stderr: each puts in place what the checkout's
 /// builds need beyond their folders and finishes at once when that is in

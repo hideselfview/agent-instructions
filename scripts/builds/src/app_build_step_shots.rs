@@ -3,28 +3,32 @@
 //! merge base that the step compares with was already saved, and how many of
 //! its screenshots came from the picture folder and how many it shot. shots_hits.rs reads the rates.
 //!
-//! app_build.rs reads each line of a shots step's output as it passes through
-//! (`ReusedRead`) and builds each step's `ShotsUse`; app_timing.rs calls
-//! `record` in the transaction that writes the run.
+//! No app build runs now: the readers stay until the tables go, and only tests
+//! write the rows, as the readers' fixtures.
 
 #[cfg(test)]
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
 
 #[cfg(test)]
 use rusqlite::Connection;
+#[cfg(test)]
 use rusqlite::{Transaction, params};
 
+#[cfg(test)]
 use crate::app_timing::StepRecord;
+#[cfg(test)]
 use crate::db::Sql;
+#[cfg(test)]
 use crate::fail;
+#[cfg(test)]
 use crate::fail::Result;
-use crate::group_run::EachLine;
+#[cfg(test)]
 use crate::shots_cache::MissCause;
 
 /// Whether the run of the merge base that a shots step compares with was
 /// there for the build to use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg(test)]
 pub enum BaseRun {
     /// The commit is on origin/main, or the step's prefix starts no shot
     /// declared at the merge base: the step compares with nothing.
@@ -36,7 +40,9 @@ pub enum BaseRun {
     Built(MissCause),
 }
 
+#[cfg(test)]
 impl BaseRun {
+    #[cfg(test)]
     pub fn word(self) -> &'static str {
         match self {
             BaseRun::NotNeeded => "not needed",
@@ -64,17 +70,20 @@ impl BaseRun {
 /// The screenshots of a finished shots step: those taken from the picture
 /// folder and those shot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg(test)]
 pub struct Pictures {
     pub reused: u64,
     pub captured: u64,
 }
 
+#[cfg(test)]
 impl Pictures {
     /// What a finished step took: <reused> screenshots from the picture
     /// folder, or, when it took none from it, all <scenes> it takes shot
     /// again. The checker takes either every selected shot from the folder
     /// or shoots every one, so the two never mix. None when <scenes> is None:
     /// the step's command counts no scenes.
+    #[cfg(test)]
     pub fn of(scenes: Option<usize>, reused: u64) -> Option<Pictures> {
         let scenes = scenes? as u64;
         Some(if reused > 0 {
@@ -94,6 +103,7 @@ impl Pictures {
 /// What a shots step used. `pictures` is None for a step that ended before
 /// its run finished.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg(test)]
 pub struct ShotsUse {
     /// The host software that drew the step's shots (app_platform.rs).
     pub environment: String,
@@ -101,6 +111,7 @@ pub struct ShotsUse {
     pub pictures: Option<Pictures>,
 }
 
+#[cfg(test)]
 impl ShotsUse {
     /// The use a stored row says: the row's environment, base run word and
     /// counts.
@@ -132,70 +143,9 @@ impl ShotsUse {
     }
 }
 
-/// The line the shots checker prints when a run takes every selected shot of
-/// a platform from the picture folder, in two parts around the shot count
-/// and the platform: `builds shots: took the 12 mac shots of app tree <tree>
-/// from the picture folder; capturing none` (scripts/shots/src/lib.rs
-/// `capture`).
-const REUSED_START: &str = "builds shots: took the ";
-const REUSED_END: &str = " from the picture folder; capturing none";
-
-/// The count of screenshots <line> says the checker took from the picture
-/// folder; None for any other line, and an error for a line with the
-/// checker's words around a count that is no number.
-pub fn reused_in(line: &str) -> Option<std::result::Result<u64, String>> {
-    let (_, rest) = line.split_once(REUSED_START)?;
-    if !rest.contains(REUSED_END) {
-        return None;
-    }
-    let count = rest.split(' ').next().unwrap_or_default();
-    Some(
-        count
-            .parse()
-            .map_err(|_| format!("the shots checker said it took {count:?} shots from the picture folder, which is no count: {line}")),
-    )
-}
-
-/// Reads each line of a shots step's output, from both streams, and adds up
-/// the screenshots it says the checker took from the picture folder. Clones
-/// share the count.
-#[derive(Clone)]
-pub struct ReusedRead(Arc<Mutex<std::result::Result<u64, String>>>);
-
-impl Default for ReusedRead {
-    fn default() -> Self {
-        ReusedRead(Arc::new(Mutex::new(Ok(0))))
-    }
-}
-
-impl ReusedRead {
-    /// Reads one line, without its newline.
-    pub fn line(&self, text: &str) {
-        let Some(count) = reused_in(text) else {
-            return;
-        };
-        let mut total = self.0.lock().expect("no panic holding it");
-        *total = match (&*total, count) {
-            (Ok(so_far), Ok(count)) => Ok(so_far + count),
-            (Err(first), _) => Err(first.clone()),
-            (_, Err(why)) => Err(why),
-        };
-    }
-
-    /// The reader a run gives each line of the step's output to.
-    pub fn each_line(&self) -> EachLine {
-        let read = self.clone();
-        Arc::new(move |text: &str| read.line(text))
-    }
-
-    /// The screenshots read so far, or why a line's count was no number.
-    pub fn reused(&self) -> std::result::Result<u64, String> {
-        self.0.lock().expect("no panic holding it").clone()
-    }
-}
-
 /// Writes what each shots step of <steps> used, as the steps of run
 /// <run_id>, by their position.
+#[cfg(test)]
 pub fn record(tx: &Transaction, run_id: i64, steps: &[StepRecord]) -> Result<()> {
     let mut insert = tx
         .prepare(

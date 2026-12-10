@@ -4,7 +4,9 @@
 
 use std::collections::HashMap;
 
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::Connection;
+#[cfg(test)]
+use rusqlite::{Transaction, params};
 
 use crate::db::Sql;
 use crate::fail::Result;
@@ -12,6 +14,7 @@ use crate::step_tokens::TokenTime;
 
 /// Records that the job of the step at <position> of run <run_id> held
 /// <tokens>.
+#[cfg(test)]
 pub fn record(tx: &Transaction, (run_id, position): (i64, i64), tokens: &TokenTime) -> Result<()> {
     tx.execute(
         "INSERT INTO app_build_step_tokens (run_id, position, held_ms, taken_ms) VALUES (?1, ?2, ?3, ?4)",

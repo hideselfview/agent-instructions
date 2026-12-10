@@ -25,11 +25,7 @@ fn lookup_prints_a_page_or_one_of_its_sections() {
     assert!(WORKFLOW_HELP.contains(dispatch));
     let plan = lookup(&words(&["workflow", "plan,", "brief,", "execute"])).unwrap();
     assert!(plan.starts_with("PLAN, BRIEF, EXECUTE\n"));
-    assert!(
-        lookup(&words(&["APP", "BUILDS"]))
-            .unwrap()
-            .starts_with("APP BUILDS\n")
-    );
+    assert!(lookup(&words(&["BAZEL"])).unwrap().starts_with("BAZEL\n"));
     assert!(
         lookup(&words(&["lists", "DECISION LOG"]))
             .unwrap()

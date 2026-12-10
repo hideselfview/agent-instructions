@@ -1,6 +1,6 @@
 //! A lock on a resource of one host that every repo's builds share: its
 //! windows and displays (window_lock.rs) or one of its iOS simulator devices
-//! (simulator_lock.rs), or one build of a commit (commit_gate.rs). The lock is
+//! (simulator_lock.rs). The lock is
 //! a file in the build volume's root. For a resource, the descriptor stays
 //! open in every process the step starts, so the lock lasts as long as the
 //! step's processes do, and frees when they die. For a build, the descriptor
@@ -51,16 +51,6 @@ pub enum Descriptor {
     Closed,
 }
 
-/// One host's lock on one resource.
-pub struct HostLock<'a> {
-    /// The lock file: `<root>/<folder>/<host>`.
-    pub file: PathBuf,
-    pub host: &'a str,
-    /// What the lock guards, after the host's name: "display".
-    pub resource: &'a str,
-    pub descriptor: Descriptor,
-}
-
 /// What the run that holds a lock runs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Holder {
@@ -89,39 +79,6 @@ impl Drop for Held {
                 run_file.display()
             ));
         }
-    }
-}
-
-impl HostLock<'_> {
-    /// What the run holding the lock exclusively runs, when there is one that
-    /// still lives.
-    pub fn holder(&self) -> Result<Option<String>> {
-        holder_of(&self.file)
-    }
-
-    /// Takes the lock with <access> for the step <what> describes. While
-    /// another run holds it, `take` gives <announce> the words that name that
-    /// run, then waits for the lock to free.
-    pub fn take(&self, what: &str, access: Access, announce: &dyn Fn(&str)) -> Result<Held> {
-        let file = &self.file;
-        create_folder_of(file)?;
-        let mode = access.mode();
-        let held_by = format!("{}'s {}", self.host, self.resource);
-        let lock = match crate::flock::try_lock_creating(file, mode)? {
-            Some(lock) => lock,
-            None => {
-                self.announce_holder(&held_by, announce)?;
-                crate::lock_wake::wait_for_lock_mode(file, &held_by, mode)?
-            }
-        };
-        hold(file, lock, what, (access, self.descriptor))
-    }
-
-    /// Tells <announce> which run holds the lock.
-    fn announce_holder(&self, held_by: &str, announce: &dyn Fn(&str)) -> Result<()> {
-        let other = self.holder()?.unwrap_or_else(|| "another run".to_string());
-        announce(&format!("waiting for {other} to release {held_by}"));
-        Ok(())
     }
 }
 
@@ -160,7 +117,7 @@ fn holder_file(file: &Path) -> PathBuf {
 
 /// What the run holding the lock file <file> exclusively runs, when there
 /// is one that still lives.
-fn holder_of(file: &Path) -> Result<Option<String>> {
+pub fn holder_of(file: &Path) -> Result<Option<String>> {
     holder_in(&holder_file(file))
 }
 

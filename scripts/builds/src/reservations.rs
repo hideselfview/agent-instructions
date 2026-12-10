@@ -1,7 +1,6 @@
 //! Each host's record of who holds its things: each of its simulator
-//! devices by name, its windows and its Gradle daemons. Every `builds cargo`
-//! run, every step of an app build and every `builds run` job asks the
-//! record once for the things it needs (`Ask`, `Things`), gets all of them at
+//! devices by name, its windows and its Gradle daemons. Every job, such as a
+//! `builds simulator run`, asks the record once for the things it needs (`Ask`, `Things`), gets all of them at
 //! once on one host or waits holding none of them, and holds a reservation
 //! while it runs. No job books cores or memory: each takes core tokens from
 //! its host's token pool (token_pool.rs) while its processes run, and the
@@ -103,8 +102,8 @@ fn lower_priority() {
     });
 }
 
-/// The variable that tells the commands of a job, and the `builds cargo` runs
-/// among them, how many cores its host has. A command that starts a build
+/// The variable that tells the commands of a job how many cores its host
+/// has. A command that starts a build
 /// tool passes it on: xcodebuild's `-jobs`, Gradle's `--max-workers`, the
 /// number of test threads. The host's token pool, not this number, limits
 /// how many of the job's processes run at once (token_pool.rs).
@@ -123,9 +122,7 @@ const SAY_EVERY_SECONDS: i64 = 60;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Job {
     Cargo,
-    /// Any other command: one an agent runs through `builds run`
-    /// (adhoc_run.rs), or an app build's step that runs a script of no build
-    /// tool (app_config.rs `Tool::Script`).
+    /// Any other command, such as a `builds simulator run`.
     Run,
     Xcodebuild,
     Gradle,
@@ -483,9 +480,6 @@ pub struct Reservation {
     tools: u32,
     /// The locks of its things.
     holds: Holds,
-    /// Whether the job runs `NICE` below its starter (`lower_priority`): every job but the
-    /// person's.
-    lowered: bool,
 }
 
 /// What <read> makes of each entry of a record's field <text>: its entries
@@ -564,20 +558,6 @@ impl Reservation {
         &self.holds.devices
     }
 
-    /// The words <command> that start a command on a host, under `nice -n 5`
-    /// for a job that runs that far below its starter, and as they are for the
-    /// person's.
-    pub fn niced(&self, command: Vec<String>) -> Vec<String> {
-        if !self.lowered {
-            return command;
-        }
-        ["nice", "-n", &NICE.to_string()]
-            .map(String::from)
-            .into_iter()
-            .chain(command)
-            .collect()
-    }
-
     /// A reservation on <host> in the ledger of <places>, as a run of this
     /// process holds it, which ends with the value; its tools run with
     /// <cores>.
@@ -615,7 +595,6 @@ impl Reservation {
             host: host.to_string(),
             tools: cores,
             holds: Holds::default(),
-            lowered: false,
         }
     }
 }
@@ -729,8 +708,7 @@ pub enum Use {
     /// A job runs with them.
     Run,
     /// The builds daemon boots or shuts down devices to keep the person's
-    /// count (simulator_lock.rs `keep_devices`) or stops idle Gradle daemons
-    /// (gradle_daemons.rs), or setup moves a device.
+    /// count (simulator_lock.rs `keep_devices`), or setup moves a device.
     Upkeep,
 }
 
@@ -1630,8 +1608,7 @@ impl Reservation {
     /// cores.
     fn start(path: PathBuf, (held, holds, cores): (&Held, Holds, u32)) -> Reservation {
         // The person's own jobs keep the priority they have.
-        let lowered = held.standing.priority != Priority::Person;
-        if lowered {
+        if held.standing.priority != Priority::Person {
             lower_priority();
         }
         Reservation {
@@ -1639,7 +1616,6 @@ impl Reservation {
             host: held.host.clone(),
             tools: cores,
             holds,
-            lowered,
         }
     }
 }
@@ -1721,29 +1697,6 @@ pub fn hold_free(places: &Places, host: &str, what: &str, devices: &[String]) ->
     })
 }
 
-/// Holds <host>'s Gradle daemons alone for <what>, the builds daemon's stop
-/// of idle ones (gradle_daemons.rs), when no Gradle step holds them there
-/// and none waits for that host; None otherwise. While the reservation
-/// lasts, a Gradle step that asks for the host waits (`take`). Each hold
-/// changes the ledger, which wakes every job that waits, so a caller asks
-/// only when there are daemons to stop.
-pub fn hold_gradle_daemons(places: &Places, host: &str, what: &str) -> Result<Option<Reservation>> {
-    let (dir, lock) = open(places)?;
-    let ledger = read_locked(&dir, &lock)?;
-    let used = ledger
-        .reserved
-        .iter()
-        .any(|held| held.host == host && held.named.gradle);
-    let wanted = ledger
-        .waiting
-        .iter()
-        .any(|waiter| waiter.things.gradle && waiter.hosts.iter().any(|name| name == host));
-    if used || wanted {
-        return Ok(None);
-    }
-    upkeep_hold(&dir, (host, what), Holds::default(), true).map(Some)
-}
-
 /// The reservation of `Use::Upkeep` on <host> for <what> that holds
 /// <holds>, and the Gradle daemons when <gradle>, written to the ledger's
 /// folder <dir> under its lock, which the caller holds: its drop lets each
@@ -1775,21 +1728,7 @@ fn upkeep_hold(
         // An upkeep hold takes what is free at once, and runs no tools.
         tools: 0,
         holds,
-        lowered: false,
     })
-}
-
-/// Whether a job that uses <things> would start on <host> now, by the ledger
-/// and under <rule>: the things are free there and no job ahead waits there
-/// for one of them, as `reserve` admits a job that joins the line now.
-pub fn starts_on(places: &Places, host: &Capacity, things: Things, rule: Rule) -> Result<bool> {
-    let ledger = read(places)?;
-    let now = HostNow::of(places, host, &ledger, rule)?;
-    Ok(now.waits_for(things) == Things::default()
-        && !ledger
-            .waiting
-            .iter()
-            .any(|waiter| now.kept_by(waiter, things)))
 }
 
 /// Each host of <hosts> with what holds its things, and the jobs that run

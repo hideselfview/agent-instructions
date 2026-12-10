@@ -3,28 +3,25 @@
 //! (app_build_step_cpu.sql) and the most memory of every process it started,
 //! the memory of the simulator device and of the Gradle daemons it used,
 //! when it began and at most while it ran, and the token time its job held
-//! (app_build_step_tokens.sql). The `builds programs hold` that
-//! runs the step measures it on the step's host and prints the figures as the
-//! step's last line (step_meter.rs).
+//! (app_build_step_tokens.sql). `builds item times` shows the figures beside
+//! each step (card_profile.rs).
 //!
-//! app_build.rs reads each line of a step's output as it passes through
-//! (`UsageRead`), builds the step's `StepUsage`, and prints its figures after
-//! the step; app_timing.rs calls `record` in the transaction that writes the
-//! run, and `builds item times` shows the figures beside each step
-//! (card_profile.rs).
+//! No app build runs now: the readers stay until the tables go, and only tests
+//! write the rows, as the readers' fixtures.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
 
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::Connection;
+#[cfg(test)]
+use rusqlite::{Transaction, params};
 
+#[cfg(test)]
 use crate::app_timing::StepRecord;
 use crate::db::Sql;
 use crate::fail;
 use crate::fail::Result;
-use crate::group_run::EachLine;
 use crate::hook_stats::seconds;
-use crate::step_meter::{CpuSample, Measured, WarmMemory};
+use crate::step_meter::{CpuSample, WarmMemory};
 use crate::step_tokens::TokenTime;
 use crate::text::human_bytes;
 
@@ -58,40 +55,6 @@ pub struct StepUsage {
 }
 
 impl StepUsage {
-    /// The usage of a step that ran on <host> in the simulator device named
-    /// <device>, from what its hold <measured>. Fails when the hold measured
-    /// a device and the step leased none, or the other way round.
-    pub fn of(
-        measured: Measured,
-        host: &str,
-        device: Option<String>,
-    ) -> std::result::Result<StepUsage, String> {
-        let device = match (device, measured.simulator) {
-            (Some(device), Some(memory)) => Some(DeviceUse { device, memory }),
-            (None, None) => None,
-            (Some(device), None) => {
-                return Err(format!(
-                    "the step leased the simulator device {device} and its hold measured no device"
-                ));
-            }
-            (None, Some(_)) => {
-                return Err(
-                    "the step's hold measured a simulator device and the step leased none"
-                        .to_string(),
-                );
-            }
-        };
-        Ok(StepUsage {
-            host: host.to_string(),
-            cpu_ms: measured.cpu_ms,
-            cpu: Some(measured.cpu),
-            peak_bytes: measured.peak_bytes,
-            device,
-            gradle: measured.gradle,
-            tokens: measured.tokens,
-        })
-    }
-
     /// The figures in words: `412.3s of CPU, 380.0s of core tokens (40.1s of
     /// them for work that held none) and at most 6.1G of memory on m1;
     /// builds-1 4.5G before the step, at most 5.6G`.
@@ -129,32 +92,6 @@ impl StepUsage {
     }
 }
 
-/// Reads each line of a step's output, from both streams, for the figures
-/// its hold prints. Clones share what they read.
-#[derive(Clone, Default)]
-pub struct UsageRead(Arc<Mutex<Option<std::result::Result<Measured, String>>>>);
-
-impl UsageRead {
-    /// Reads one line, without its newline.
-    pub fn line(&self, text: &str) {
-        if let Some(read) = Measured::in_line(text) {
-            *self.0.lock().expect("no panic holding it") = Some(read);
-        }
-    }
-
-    /// The reader a run gives each line of the step's output to.
-    pub fn each_line(&self) -> EachLine {
-        let read = self.clone();
-        Arc::new(move |text: &str| read.line(text))
-    }
-
-    /// The figures the step's hold printed; None when it printed none, and an
-    /// error when they did not read.
-    pub fn measured(&self) -> Option<std::result::Result<Measured, String>> {
-        self.0.lock().expect("no panic holding it").clone()
-    }
-}
-
 /// A stored figure of a step, which the table's checks keep at 0 or more;
 /// fails for a negative one.
 pub fn read_back(value: i64) -> Result<u64> {
@@ -178,6 +115,7 @@ fn warm_read_back(idle: Option<i64>, peak: Option<i64>) -> Result<Option<WarmMem
 
 /// Writes what each measured step of <steps> used, as the steps of run
 /// <run_id>, by their position.
+#[cfg(test)]
 pub fn record(tx: &Transaction, run_id: i64, steps: &[StepRecord]) -> Result<()> {
     let mut insert = tx
         .prepare(
@@ -304,7 +242,3 @@ pub fn read(db: &Connection, run_id: i64) -> Result<HashMap<u32, StepUsage>> {
     }
     Ok(found)
 }
-
-#[cfg(test)]
-#[path = "app_build_step_usage_tests.rs"]
-mod tests;

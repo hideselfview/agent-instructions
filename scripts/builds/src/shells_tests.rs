@@ -424,15 +424,15 @@ fn the_same_watch_under_an_ended_session_is_idle() {
 }
 
 #[test]
-fn an_app_build_that_waits_for_cores_is_not_idle() {
-    // `builds fix` once judged this one idle at 0.2% of a core and
-    // stopped it: it runs a build, so its CPU says nothing.
-    let waiting = shell(1, 60, &side(1), "builds app-build demo work macos");
+fn a_bazel_build_that_waits_for_the_scheduler_is_not_idle() {
+    // `builds fix` once judged an app build idle at 0.2% of a core and
+    // stopped it: a build's CPU runs elsewhere, so its CPU says nothing.
+    let waiting = shell(1, 60, &side(1), "builds bazel build //bae-store:lib");
     let waiting_child = child(
         11,
         &waiting,
         0.05,
-        &["builds", "app-build", "demo", "work", "macos"],
+        &["builds", "bazel", "build", "//bae-store:lib"],
     );
     let found = judge_all(&[waiting, waiting_child]);
     assert!(found.junk.is_empty(), "{} junk", found.junk.len());

@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use crate::app_config::{CONFIG, config_in};
-use crate::app_remote::local_source;
+use crate::checkout::local_source;
 use crate::fail::Result;
 use crate::lane::Lane;
 use crate::places::Places;

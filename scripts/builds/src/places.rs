@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::fail;
 use crate::fail::{Context, Result};
-use crate::lane::Lane;
 
 /// A file in a build folder written this recently may belong to a build
 /// between two of its steps, holding no lock or open file: the floor and the
@@ -283,23 +282,10 @@ impl Places {
             .join(format!("{host}.seen"))
     }
 
-    /// What <lane>'s build last built in <repo>'s tree <tree> (app_build.rs
-    /// `Built`).
-    pub fn app_built_file(&self, repo: &str, tree: &str, lane: Lane) -> PathBuf {
-        self.checkout_root(repo, tree)
-            .join(format!(".last-app-build-{}", lane.word()))
-    }
-
     /// The files of the Bazel invocations that run now, one named for each
     /// invocation's id (bazel.rs `Owner`).
     pub fn invocations(&self) -> PathBuf {
         self.root.join(".invocations")
-    }
-
-    /// The records of the apps' builds that run now, one for each tree of
-    /// each process (app_jobs.rs).
-    pub fn app_jobs_dir(&self) -> PathBuf {
-        self.root.join(".app-jobs")
     }
 
     /// Claude Code sessions' scratch folders: /private/tmp/claude-<uid>.

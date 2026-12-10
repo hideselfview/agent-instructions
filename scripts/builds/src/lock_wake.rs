@@ -6,9 +6,13 @@
 //! signals from `Wake::new` on, so a signal is seen whether or not the waiter
 //! is blocked at that moment.
 
+#[cfg(target_os = "macos")]
 use std::fs::File;
+#[cfg(target_os = "macos")]
 use std::path::PathBuf;
+#[cfg(target_os = "macos")]
 use std::sync::mpsc::{Receiver, Sender};
+#[cfg(target_os = "macos")]
 use std::sync::{Arc, Mutex};
 
 use crate::fail;
@@ -19,6 +23,7 @@ use crate::fail::Result;
 use crate::kqueue::{Queue, event};
 
 /// What the threads blocked in `flock` and the wait agree on.
+#[cfg(target_os = "macos")]
 pub struct Shared {
     /// The waits whose results are wanted; a thread of another one lets its
     /// ticket go.
@@ -28,12 +33,13 @@ pub struct Shared {
 }
 
 /// What a thread got: the file it locked, or why it could not.
+#[cfg(target_os = "macos")]
 type Locked = std::io::Result<File>;
 
 /// A wait's kqueue: it holds a signal (counted from `new` on) and the read end
 /// of the pipe through which a thread says that it reported.
+#[cfg(target_os = "macos")]
 pub struct Wake {
-    #[cfg(target_os = "macos")]
     kqueue: Queue,
     read: libc::c_int,
     write: libc::c_int,
@@ -44,25 +50,14 @@ pub struct Wake {
 
 /// What `Wake::wait` woke for. Only a report needs reading; the signal alone
 /// makes the caller read the order again.
+#[cfg(target_os = "macos")]
 pub struct Woke {
     pub ready: bool,
 }
 
+#[cfg(target_os = "macos")]
 impl Wake {
-    /// Off macOS no wait that a signal ends runs: builds places every job
-    /// that waits on a Mac.
-    #[cfg(not(target_os = "macos"))]
-    pub fn new() -> Result<Wake> {
-        fail!("a wait that a signal can end uses macOS's kqueue, so it runs only on a Mac")
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    pub fn wait(&self) -> Result<Woke> {
-        unreachable!("Wake::new fails off macOS")
-    }
-
     /// Starts a wait for the stop signals, counted from now on.
-    #[cfg(target_os = "macos")]
     pub fn new() -> Result<Wake> {
         let mut ends = [0; 2];
         let kqueue =
@@ -110,21 +105,6 @@ impl Wake {
         Ok(wake)
     }
 
-    /// Starts a thread that waits for the lock on <path> and reports the
-    /// result for wait <generation>, unless that is no longer the current one.
-    pub fn block_on(
-        &self,
-        path: PathBuf,
-        generation: u64,
-        mode: libc::c_int,
-        shared: Arc<Mutex<Shared>>,
-    ) -> Result<()> {
-        let write = self.notifier()?;
-        let opened = File::open(&path);
-        self.block_on_file(opened, write, generation, mode, shared);
-        Ok(())
-    }
-
     /// Starts a thread that waits for the lock on <file>, as `block_on` does.
     fn block_on_file(
         &self,
@@ -153,7 +133,6 @@ impl Wake {
         });
     }
 
-    #[cfg(target_os = "macos")]
     /// Starts a thread that waits for the lock on a copy of <file>'s
     /// descriptor, which names the same open file, so the lock is <file>'s.
     pub fn block_on_copy(
@@ -188,7 +167,6 @@ impl Wake {
 
     /// Blocks until a signal came, a thread reported or a folder from
     /// `watch_folder` changed.
-    #[cfg(target_os = "macos")]
     pub fn wait(&self) -> Result<Woke> {
         // Room for every signal the kqueue counts and the pipe.
         let mut events = [event(0, 0, 0, 0); 8];
@@ -209,7 +187,6 @@ impl Wake {
 
     /// Makes `wait` return when an entry is added, removed or renamed in
     /// <folder>, which exists, for as long as the descriptor returned lives.
-    #[cfg(target_os = "macos")]
     pub fn watch_folder(&self, folder: &std::path::Path) -> Result<std::os::fd::OwnedFd> {
         use std::os::fd::{AsRawFd, FromRawFd};
         use std::os::unix::ffi::OsStrExt;
@@ -266,42 +243,10 @@ pub fn lock_until_stopped(file: &File, how: libc::c_int, path: &std::path::Path)
     .map(|_| ())
 }
 
-/// Waits for the exclusive lock on <file>, which exists, and returns the
-/// locked file (closed on exec). A thread blocks in `flock` and reports as
-/// `block_on` does, and the waiter sleeps in a kqueue that counts the stop
-/// signals from the moment it exists, so a stop signal is seen whether it
-/// came before or after. A stop signal fails the wait (group_run.rs
-/// `refuse_when_stopped`), saying the build <waiting_for>.
-pub fn wait_for_lock(file: &std::path::Path, waiting_for: &str) -> Result<File> {
-    wait_for_lock_mode(file, waiting_for, libc::LOCK_EX)
-}
-
-/// `wait_for_lock`, for the lock in <mode>.
-pub fn wait_for_lock_mode(
-    file: &std::path::Path,
-    waiting_for: &str,
-    mode: libc::c_int,
-) -> Result<File> {
-    Ok(wait_for_any_lock(&[file.to_path_buf()], waiting_for, mode)?.1)
-}
-
-/// Waits as `wait_for_lock_mode` does for the first of <files>, which
-/// exist, that it locks in <mode>, and returns its index in <files> with
-/// the locked file. A thread blocks on each file; once one reports, a lock
-/// another thread takes later is let go at once.
-pub fn wait_for_any_lock(
-    files: &[PathBuf],
-    waiting_for: &str,
-    mode: libc::c_int,
-) -> Result<(usize, File)> {
-    wait_with(files, waiting_for, |wake, index, shared| {
-        wake.block_on(files[index as usize].clone(), index, mode, shared)
-    })
-}
-
 /// The wait of `wait_for_any_lock` for the locks on <files>, which
 /// <start> blocks on, one thread for each index, with the shared state of the
 /// wait.
+#[cfg(target_os = "macos")]
 fn wait_with(
     files: &[PathBuf],
     waiting_for: &str,
@@ -510,6 +455,7 @@ impl Change {
     }
 }
 
+#[cfg(target_os = "macos")]
 impl Drop for Wake {
     fn drop(&mut self) {
         unsafe {

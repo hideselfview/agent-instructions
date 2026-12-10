@@ -18,9 +18,7 @@ use crate::places::Places;
 use crate::tool::Tool;
 
 /// The build roots one command changed. A clone adds to the same set: main
-/// makes it, the command's `Tool` carries a clone, and `builds cargo` and
-/// `builds lake`, which run without a `Tool`, add their checkout's root to
-/// main's.
+/// makes it, and the command's `Tool` carries a clone.
 #[derive(Clone, Debug, Default)]
 pub struct Changed(Arc<Mutex<BTreeSet<PathBuf>>>);
 

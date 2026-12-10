@@ -1,7 +1,6 @@
 //! Side worktrees: adding one and retiring one.
 //!
-//! A side worktree builds what its agent builds, its app builds included
-//! (app_site.rs), into its own build folders. Nothing here enforces who
+//! A side worktree builds what its agent builds into its own build folders. Nothing here enforces who
 //! builds what: the caps bound whatever a checkout builds, and the floor
 //! bounds every checkout but main.
 
@@ -37,7 +36,7 @@ fn run_checked(command: &mut std::process::Command, what: &str) -> Result<()> {
 /// [--project P]`: claims for <who> (default "builds new"), records the
 /// project P the work is in (which a repo two projects hold requires) and
 /// hands out a free side worktree (`find_free`) checked out afresh from the
-/// repo's build base (build_base.rs), or adds the next side-N when none is
+/// commit of origin/main it fetched, or adds the next side-N when none is
 /// free; links it, runs its post-checkout, and prints its path. --resume checks out the existing
 /// branch instead, one no worktree checks out: work left on a branch goes
 /// back into a worktree this way. When a step after the claim fails, `new`
@@ -91,7 +90,7 @@ impl Handed {
 
 /// Claims a side worktree of the repo at <repo_path> for <who>, set up with
 /// <start> checked out, and records <project> as the project of its work:
-/// a free worktree (`find_free`) checked out afresh from the repo's build base, or the
+/// a free worktree (`find_free`) checked out afresh from origin/main, or the
 /// next side-N when none is free. When a step after the claim fails, it
 /// undoes what it made and returns that step's error.
 pub(crate) fn hand_out(
@@ -120,7 +119,9 @@ pub(crate) fn hand_out(
         fail!("new: project {project} holds no repo {repo}");
     }
     require_project_named(&tool.places, &repo, project)?;
-    let base = crate::build_base::current(&tool.places, &repo, &main)?;
+    let base = crate::git::text(&main, &["rev-parse", "--verify", "origin/main^{commit}"])?
+        .trim()
+        .to_string();
     let (checkout, added) = match find_free(tool, &main)? {
         Some(free) => {
             let mut switched = false;
@@ -228,7 +229,7 @@ fn undo_add(tool: &Tool, main: &Path, dir: &Path, start: &Start) -> Result<()> {
 
 /// What a handed-out worktree checks out.
 pub(crate) enum Start {
-    /// The repo's build base, on a new branch of this name or detached.
+    /// origin/main's commit, on a new branch of this name or detached.
     Fresh(Option<String>),
     /// An existing branch no worktree checks out.
     Resume(String),
@@ -317,8 +318,8 @@ fn add_new(
     Ok(dir)
 }
 
-/// Checks <start> out in the free worktree <free>: a new branch at the
-/// build base <base>, HEAD detached there when the caller names no branch, or the
+/// Checks <start> out in the free worktree <free>: a new branch at
+/// origin/main's commit <base>, HEAD detached there when the caller names no branch, or the
 /// branch to resume. The checkout loses nothing: a free worktree is clean
 /// and holds no commit missing from origin/main.
 fn reuse(free: &Checkout, start: &Start, base: &str) -> Result<()> {

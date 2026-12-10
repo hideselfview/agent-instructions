@@ -49,16 +49,11 @@ pub enum Program {
     /// Whether Automation Mode asks a Mac for a password (host_display.rs
     /// `SCRIPT`, ui_test_settings.rs). Run with no arguments, it only reads.
     Automationmodetool,
-    /// The log of a Mac's sleeps (sleeps.rs).
-    Pmset,
-    /// Holds a host's display awake while a step opens windows
-    /// (app_remote.rs `keeping_display_on`).
-    Caffeinate,
     /// Xcode's settings (install.rs, status.rs).
     Defaults,
-    /// The apps on a Mac's screen (build_app.rs).
+    /// The windows on a Mac's screen (host_display.rs `SCRIPT`).
     Osascript,
-    /// Xcode's version (xcode_cache.rs, app_platform.rs).
+    /// Xcode's version (app_platform.rs).
     Xcodebuild,
     /// The simulators (simulator.rs).
     Xcrun,
@@ -80,7 +75,7 @@ pub enum Program {
 }
 
 impl Program {
-    pub const ALL: [Program; 21] = [
+    pub const ALL: [Program; 19] = [
         Program::Ssh,
         Program::Claude,
         Program::Codex,
@@ -90,8 +85,6 @@ impl Program {
         Program::SystemProfiler,
         Program::Lsappinfo,
         Program::Automationmodetool,
-        Program::Pmset,
-        Program::Caffeinate,
         Program::Defaults,
         Program::Osascript,
         Program::Xcodebuild,
@@ -116,8 +109,6 @@ impl Program {
             Program::SystemProfiler => "system_profiler",
             Program::Lsappinfo => "lsappinfo",
             Program::Automationmodetool => "automationmodetool",
-            Program::Pmset => "pmset",
-            Program::Caffeinate => "caffeinate",
             Program::Defaults => "defaults",
             Program::Osascript => "osascript",
             Program::Xcodebuild => "xcodebuild",

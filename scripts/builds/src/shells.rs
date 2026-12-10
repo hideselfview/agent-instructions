@@ -577,14 +577,12 @@ fn runs_a_build(argv: &[String]) -> bool {
     };
     match basename(first) {
         "builds" => {
-            use crate::command::Command::{self, AppBuild, Bazel, BuildApp, Cargo, Checks, Land};
+            use crate::command::Command::{self, Bazel, Checks, Land};
             let words = crate::ack::agent::without_flag(argv);
-            words.get(1..).and_then(Command::of).is_some_and(|parsed| {
-                matches!(
-                    parsed.command,
-                    AppBuild(_) | BuildApp | Bazel | Cargo | Land | Checks(_)
-                )
-            })
+            words
+                .get(1..)
+                .and_then(Command::of)
+                .is_some_and(|parsed| matches!(parsed.command, Bazel | Land | Checks(_)))
         }
         "bazel" | "bazelisk" | "cargo" | "rustc" | "xcodebuild" | "gradle" | "gradlew"
         | "swift" | "swiftc" | "swift-build" | "swift-test" => true,

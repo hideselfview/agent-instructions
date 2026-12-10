@@ -144,21 +144,3 @@ fn the_scene_names_its_lane() {
     assert!(lane("tv.welcome.home").is_err());
     assert!(lane("welcome").is_err());
 }
-
-#[test]
-fn a_missing_picture_is_asked_of_an_app_build_of_the_scene_that_runs_again() {
-    assert_eq!(
-        app_build_words("bae", "origin/main", "mac.welcome.library-details", None),
-        [
-            "bae",
-            "origin/main",
-            "--shots",
-            "mac.welcome.library-details",
-            "--fresh"
-        ]
-    );
-    assert_eq!(
-        app_build_words("bae", "origin/main", "mac.a.one", Some("builds"))[5..],
-        ["--project", "builds"]
-    );
-}

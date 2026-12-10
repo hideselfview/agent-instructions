@@ -104,37 +104,6 @@ pub fn enter(places: &Places, command: Command) -> Result<Option<RunTmp>> {
     Ok(Some(RunTmp { folder }))
 }
 
-/// The shell lines that make the folder of the job whose script is <run>'s,
-/// on a host reached over ssh, and set TMPDIR to it. They follow
-/// `remote::root_script`, which sets BUILDS_ROOT. On this Mac they are empty:
-/// the job inherits the TMPDIR of the `builds` process that starts it.
-pub fn remote_setup(host: &Host, run: &str) -> String {
-    match host.target {
-        Some(_) => {
-            let cache_env: String = crate::sccache::client_env()
-                .into_iter()
-                .map(|(name, value)| format!("export {name}={}\n", crate::host::sh_quote(&value)))
-                .collect();
-            format!(
-                r#"tmp="$BUILDS_ROOT/{FOLDER}/{run}"
-mkdir -p "$tmp" || exit 97
-TMPDIR="$tmp"
-export TMPDIR
-{cache_env}"#
-            )
-        }
-        None => String::new(),
-    }
-}
-
-/// The shell line that deletes the folder `remote_setup` made.
-pub fn remote_cleanup(host: &Host) -> &'static str {
-    match host.target {
-        Some(_) => "rm -rf \"$tmp\"\n",
-        None => "",
-    }
-}
-
 /// What a sweep of one host's run folders did.
 #[derive(Debug, Default, PartialEq)]
 pub struct Swept {
@@ -226,14 +195,9 @@ impl crate::command::Command {
         use crate::command::Command::*;
         use crate::command::*;
         match self {
-            Cargo
-            | Bazel
-            | Run
-            | Lake
-            | AppBuild(app_build::Build | app_build::LandingCoverage | app_build::DropShots)
-            | BuildApp
+            Bazel
+            | AppBuild(app_build::LandingCoverage | app_build::DropShots)
             | Simulator
-            | Remote(remote::Run | remote::Step)
             | Shots(shots::Checker)
             | Web(web::Picture) => true,
             Help
@@ -248,7 +212,6 @@ impl crate::command::Command {
             | Retire
             | Discard
             | Main(main_sync::Sync)
-            | Programs
             | Toolchain
             | Prune
             | Cleanup

@@ -1,25 +1,7 @@
 use super::*;
-use crate::testing::{Scratch, git, repo};
 
 const CONFIG_TEXT: &str =
     "mac build mkdir out.app\nmac app out.app\nmac bundle demo.test\nandroid build ./a.sh --x\n";
-
-/// A repo with a `.app-build`, and <name> for its app checkout.
-fn checkout(scratch: &Scratch, name: &str) -> PathBuf {
-    let top = scratch.dir.join(name);
-    repo(&top, "target 1G\nout.app 1G\n");
-    std::fs::write(top.join(CONFIG), CONFIG_TEXT).unwrap();
-    git(&top, &["add", CONFIG]);
-    git(&top, &["commit", "-q", "-m", "Test app"]);
-    let origin = scratch.dir.join(format!("{name}.git"));
-    git(
-        &scratch.dir,
-        &["init", "-q", "--bare", origin.to_str().unwrap()],
-    );
-    git(&top, &["remote", "add", "origin", origin.to_str().unwrap()]);
-    git(&top, &["push", "-q", "origin", "main"]);
-    top
-}
 
 fn words(text: &str) -> Vec<String> {
     text.split_whitespace().map(str::to_string).collect()
@@ -61,37 +43,6 @@ fn a_config_names_each_platforms_build() {
 }
 
 #[test]
-fn a_platform_may_be_left_out_but_not_left_half_written() {
-    let config = parse_config("android build ./a.sh\n").unwrap();
-    assert_eq!(config.test_app_of(Lane::MAC), None);
-    assert!(
-        parse_config("mac build mkdir out.app\nmac app out.app\n").is_err(),
-        "no bundle"
-    );
-    assert!(parse_config("mac nope x\n").is_err(), "a field mac lacks");
-    assert!(
-        parse_config("ios build x\n").is_err(),
-        "a platform there is none of"
-    );
-}
-
-#[test]
-fn the_commit_named_is_checked_out_and_built_in_the_checkout() {
-    let scratch = Scratch::new("app-config-build");
-    let top = checkout(&scratch, "demo");
-    let commit = run_git(&top, &["rev-parse", "HEAD"]).unwrap();
-    switch_to(&top, commit.trim()).unwrap();
-    let config = config_in(&top, commit.trim()).unwrap();
-    assert_eq!(run_git(&top, &["rev-parse", "HEAD"]).unwrap(), commit);
-    assert!(
-        run_git(&top, &["symbolic-ref", "-q", "HEAD"]).is_err(),
-        "the checkout is detached"
-    );
-    run_command_with(&top, &config.test_app_of(Lane::MAC).unwrap().build, &[]).unwrap();
-    assert!(top.join("out.app").is_dir());
-}
-
-#[test]
 fn step_lines_name_a_command_each_in_the_order_written() {
     let config = parse_config(&format!(
         "{CONFIG_TEXT}step mac first ./a.sh --x\nstep mac second b\n"
@@ -103,7 +54,6 @@ fn step_lines_name_a_command_each_in_the_order_written() {
         command: words(command),
         limit: None,
         scenes: None,
-        place: Where::Anywhere,
         window: None,
         ci_only: false,
         simulator: None,
@@ -122,20 +72,6 @@ fn step_lines_name_a_command_each_in_the_order_written() {
         parse_config(&format!("{CONFIG_TEXT}step mac a x\nstep mac a y\n")).is_err(),
         "a name twice"
     );
-}
-
-#[test]
-fn a_limit_line_gives_its_step_a_time_and_the_others_the_default() {
-    let config = parse_config("step mac slow ./a\nstep mac quick ./b\nlimit slow 90m\n").unwrap();
-    assert_eq!(config.steps[0].limit(), Duration::from_secs(90 * 60));
-    assert_eq!(config.steps[1].limit(), DEFAULT_STEP_LIMIT);
-    assert_eq!(
-        parse_config("limit s 30s\nstep mac s ./a\n").unwrap().steps[0].limit(),
-        Duration::from_secs(30)
-    );
-    assert_eq!(show_duration(Duration::from_secs(2 * 3600)), "2h");
-    assert_eq!(show_duration(Duration::from_secs(90 * 60)), "90m");
-    assert_eq!(show_duration(Duration::from_secs(45)), "45s");
 }
 
 #[test]
@@ -182,51 +118,6 @@ fn a_step_names_its_lane_first() {
 }
 
 #[test]
-fn a_test_line_gives_a_lane_the_command_that_runs_its_classes() {
-    let config =
-        parse_config("test mac ./t.sh --run-only {class}\ntest android ./g.sh --tests *{class}\n")
-            .unwrap();
-    assert_eq!(
-        config.pickers,
-        vec![
-            Picker {
-                lane: Lane::MAC,
-                kind: PickKind::Class,
-                program: None,
-                command: words("./t.sh --run-only {class}"),
-                opens_windows: false,
-                no_simulator: false,
-                limits: None,
-                tool: crate::app_config::Tool::Script,
-            },
-            Picker {
-                lane: Lane::ANDROID,
-                kind: PickKind::Class,
-                program: None,
-                command: words("./g.sh --tests *{class}"),
-                opens_windows: false,
-                no_simulator: false,
-                limits: None,
-                tool: crate::app_config::Tool::Script,
-            },
-        ]
-    );
-    assert_eq!(
-        config
-            .picker(Lane::ANDROID, PickKind::Class)
-            .unwrap()
-            .command[2],
-        "*{class}"
-    );
-    assert!(
-        parse_config("step mac s ./a\n")
-            .unwrap()
-            .picker(Lane::MAC, PickKind::Class)
-            .is_none()
-    );
-}
-
-#[test]
 fn a_test_line_needs_a_lane_a_class_placeholder_and_to_be_the_only_one_of_its_lane() {
     assert!(
         parse_config("test mac ./t.sh --run-only\n").is_err(),
@@ -240,53 +131,6 @@ fn a_test_line_needs_a_lane_a_class_placeholder_and_to_be_the_only_one_of_its_la
     assert!(
         parse_config("test mac ./a {class}\ntest mac ./b {class}\n").is_err(),
         "two for a lane"
-    );
-}
-
-#[test]
-fn the_word_that_holds_the_class_appears_once_for_each_class() {
-    let test = Picker {
-        lane: Lane::MAC,
-        kind: PickKind::Class,
-        program: None,
-        command: words("./g.sh --tests *{class} --continue"),
-        opens_windows: false,
-        no_simulator: false,
-        limits: None,
-        tool: crate::app_config::Tool::Script,
-    };
-    assert_eq!(
-        test.command_for(&["FooTest"]),
-        words("./g.sh --tests *FooTest --continue")
-    );
-    assert_eq!(
-        test.command_for(&["FooTest", "BarTest"]),
-        words("./g.sh --tests *FooTest *BarTest --continue")
-    );
-}
-
-#[test]
-fn a_shots_line_gives_a_lane_the_command_that_runs_a_selection_of_shots() {
-    let config = parse_config(
-        "test mac ./t {class}\nshots mac ./s run --select {select}\nshots android ./a --select={select}\n",
-    )
-    .unwrap();
-    let mac = config.picker(Lane::MAC, PickKind::Shots).unwrap();
-    assert_eq!(
-        mac.command_for(&["mac.welcome."]),
-        words("./s run --select mac.welcome.")
-    );
-    assert_eq!(
-        config
-            .picker(Lane::ANDROID, PickKind::Shots)
-            .unwrap()
-            .command_for(&["android.x."]),
-        words("./a --select=android.x.")
-    );
-    assert_eq!(
-        config.picker(Lane::MAC, PickKind::Class).unwrap().command,
-        words("./t {class}"),
-        "a lane's test and shots lines are kept apart"
     );
 }
 
@@ -323,41 +167,6 @@ fn the_shots_programs_lines_are_skipped() {
 }
 
 #[test]
-fn results_lines_name_the_folders_a_lane_copies_back() {
-    let config = parse_config(
-        "step android a ./a\nresults android shots bae-android/app/build/test-results\nresults mac shots\nresults android reports/\n",
-    )
-    .unwrap();
-    assert_eq!(
-        config.results_of(Lane::ANDROID),
-        vec!["shots", "bae-android/app/build/test-results", "reports/"]
-    );
-    assert_eq!(config.results_of(Lane::MAC), vec!["shots"]);
-    for refused in [
-        "results android",
-        "results tv shots",
-        "results android /etc",
-        "results android ../up",
-    ] {
-        assert!(parse_config(refused).is_err(), "{refused} is refused");
-    }
-}
-
-#[test]
-fn built_lines_name_the_folders_a_step_in_the_simulator_reads() {
-    let config = parse_config(
-        "built ios bae-ios/bae/.build/derivedData/Build/Products\nresults ios shots/ios\nbuilt ios more\n",
-    )
-    .unwrap();
-    assert_eq!(
-        config.built_of(Lane::IOS),
-        vec!["bae-ios/bae/.build/derivedData/Build/Products", "more"]
-    );
-    assert_eq!(config.results_of(Lane::IOS), vec!["shots/ios"]);
-    assert!(config.built_of(Lane::MAC).is_empty());
-}
-
-#[test]
 fn a_built_line_names_a_folder() {
     assert!(parse_config("built ios").is_err());
 }
@@ -368,11 +177,8 @@ fn a_built_folder_is_inside_the_checkout() {
 }
 
 #[test]
-fn a_here_line_names_steps_that_stay_on_this_mac() {
-    let config =
-        parse_config("step mac a ./a\nstep mac b ./b\nstep mac c ./c\nhere a\nhere b a\n").unwrap();
-    let places: Vec<Where> = config.steps.iter().map(|step| step.place.clone()).collect();
-    assert_eq!(places, vec![Where::Here, Where::Here, Where::Anywhere]);
+fn a_here_line_names_steps() {
+    parse_config("step mac a ./a\nstep mac b ./b\nstep mac c ./c\nhere a\nhere b a\n").unwrap();
     assert!(parse_config("here a").is_err(), "a step it does not name");
     assert!(parse_config("step mac a ./a\nhere").is_err());
 }
@@ -399,50 +205,6 @@ fn a_ci_only_line_names_steps_that_only_ci_runs() {
 fn an_on_or_needs_line_naming_a_ci_only_step_is_refused() {
     assert!(parse_config("step mac a ./a\nci-only a\non app/ a\n").is_err());
     assert!(parse_config("step mac a ./a\nci-only a\nneeds mac a\n").is_err());
-}
-
-#[test]
-fn an_opens_windows_line_marks_its_test_lines_as_opening_windows() {
-    let config = parse_config(
-        "sources mac:ui app/ui\ntest mac ./t {class}\ntest mac:ui ./t --ui {class}\ntest android ./g {class}\nopens-windows mac:ui android\n",
-    )
-    .unwrap();
-    let opens = |lane, program| {
-        config
-            .picker_in(lane, PickKind::Class, program)
-            .unwrap()
-            .opens_windows
-    };
-    assert!(opens(Lane::MAC, Some("ui")));
-    assert!(opens(Lane::ANDROID, None));
-    assert!(!opens(Lane::MAC, None));
-    for refused in [
-        "opens-windows",
-        "test mac ./t {class}\nopens-windows mac:ui",
-        "shots mac ./s {select}\nopens-windows mac",
-        "test mac ./t {class}\nopens-windows ios",
-    ] {
-        assert!(
-            parse_config(refused).is_err(),
-            "parse_config accepts {refused}"
-        );
-    }
-}
-
-#[test]
-fn a_shots_line_that_passes_windows_opens_windows() {
-    let config = parse_config(
-        "shots mac ./s run --windows --select {select}\nshots android ./s run --select {select}\n",
-    )
-    .unwrap();
-    let opens = |lane| {
-        config
-            .picker_in(lane, PickKind::Shots, None)
-            .unwrap()
-            .opens_windows
-    };
-    assert!(opens(Lane::MAC));
-    assert!(!opens(Lane::ANDROID));
 }
 
 #[test]
@@ -477,32 +239,6 @@ fn rule_lines_name_the_steps_a_changed_path_needs() {
             }
         ]
     );
-}
-
-#[test]
-fn each_test_line_builds_the_steps_of_its_own_needs_line_else_the_lanes() {
-    let config = parse_config(
-        "step mac tests ./t --build-only\nstep mac shots-tests ./t --build-only --bundle shots\n\
-         needs mac tests\nneeds mac:shots shots-tests\n\
-         test mac ./t --run-only {class}\ntest mac:shots ./t --run-only --bundle shots {class}\n\
-         test mac:ui ./t --run-only --bundle ui {class}\n",
-    )
-    .unwrap();
-    assert_eq!(config.needs_of(Lane::MAC), words("tests"));
-    assert_eq!(config.test_line_needs(Lane::MAC, None), words("tests"));
-    assert_eq!(
-        config.test_line_needs(Lane::MAC, Some("shots")),
-        words("shots-tests")
-    );
-    assert_eq!(
-        config.test_line_needs(Lane::MAC, Some("ui")),
-        words("tests"),
-        "a test line with no needs line of its own builds the lane's"
-    );
-    let orphan = parse_config("step mac a ./a\nneeds mac:shots a\n")
-        .unwrap_err()
-        .text();
-    assert!(orphan.contains("no `test mac:shots` line"), "{orphan}");
 }
 
 /// A `needs-tests <pattern> <Class>...` line names the test classes a changed
@@ -550,34 +286,6 @@ fn a_line_starting_with_a_hash_is_a_comment() {
 }
 
 #[test]
-fn a_test_line_and_its_sources_can_name_a_program_of_the_lane() {
-    let config = parse_config(
-        "step mac a ./a\nsources mac app\nsources mac:shots app/shots\ntest mac ./t {class}\ntest mac:shots ./s {class}\n",
-    )
-    .unwrap();
-    assert_eq!(
-        config.picker(Lane::MAC, PickKind::Class).unwrap().command[0],
-        "./t"
-    );
-    assert_eq!(
-        config
-            .picker_in(Lane::MAC, PickKind::Class, Some("shots"))
-            .unwrap()
-            .command[0],
-        "./s"
-    );
-    assert_eq!(config.sources[1].program.as_deref(), Some("shots"));
-    // A program's sources need its test line; only tests have programs.
-    assert!(parse_config("step mac a ./a\nsources mac:shots x\ntest mac ./t {class}\n").is_err());
-    assert!(parse_config("step mac a ./a\nshots mac:x ./t {select}\n").is_err());
-    assert!(
-        parse_config("step mac a ./a\ntest mac:shots ./s {class}\ntest mac:shots ./s2 {class}\n")
-            .is_err()
-    );
-    assert!(parse_config("step mac a ./a\ntest mac: ./s {class}\n").is_err());
-}
-
-#[test]
 fn the_lane_and_program_word_reads_back_as_its_lane_and_program() {
     for (lane, program) in [(Lane::MAC, None), (Lane::ANDROID, Some("ui".to_string()))] {
         let word = lane_and_program_word(lane, program.as_deref());
@@ -591,72 +299,12 @@ fn the_lane_and_program_word_reads_back_as_its_lane_and_program() {
 }
 
 #[test]
-fn a_run_of_the_checker_is_counted_by_the_same_command_with_scenes_for_run() {
-    let run = words("builds shots run --app mac --windows --select mac.welcome.");
-    assert_eq!(
-        counting(&run),
-        Some(words(
-            "builds shots scenes --app mac --windows --select mac.welcome."
-        ))
-    );
-    assert_eq!(counting(&words("./other.sh --select mac.")), None);
-}
-
-#[test]
-fn a_run_has_its_base_limit_and_the_time_of_one_scene_for_each_scene() {
-    let scenes = Scenes {
-        count: words("builds shots scenes --select mac."),
-        each: Duration::from_secs(2),
-    };
-    assert_eq!(
-        scenes.limit_for(Duration::from_secs(60), 10).unwrap(),
-        Duration::from_secs(80)
-    );
-    assert!(
-        scenes
-            .limit_for(Duration::from_secs(60), usize::MAX)
-            .is_err()
-    );
-}
-
-#[test]
-fn the_number_a_counting_command_prints_is_the_scene_count() {
-    assert_eq!(parse_scene_count("467\n").unwrap(), 467);
-    assert!(parse_scene_count("many").is_err());
-}
-
-#[test]
 fn app_lines_are_accepted_and_a_wrong_one_is_refused() {
     let wrong = parse_config("app windows avalonia\n").unwrap_err().text();
     assert!(wrong.contains("names a platform other than"), "{wrong}");
     parse_config("app windows web\napp linux web\n").unwrap();
     let twice = parse_config("app a web\napp a web\n").unwrap_err().text();
     assert!(twice.contains("an earlier line named"), "{twice}");
-}
-
-#[test]
-fn an_app_line_makes_a_lane_that_every_line_may_name() {
-    let config = parse_config(
-        "app dashboard web\n\
-         app desktop mac\n\
-         desktop build ./run.sh\n\
-         desktop app out/desktop.app\n\
-         desktop bundle fm.desktop\n\
-         step dashboard build cargo build\n\
-         shots dashboard builds shots run --app dashboard --select {select}\n\
-         results dashboard shots/web\n\
-         needs dashboard build\n\
-         shared-shot-display desktop\n",
-    )
-    .unwrap();
-    let names: Vec<&str> = config.lanes.iter().map(|lane| lane.word()).collect();
-    assert_eq!(names, ["desktop", "dashboard"], "mac apps first, then web");
-    let desktop = config.test_app_of(config.lanes[0]).unwrap();
-    assert_eq!(desktop.copied.as_ref().unwrap().app, "out/desktop.app");
-    assert_eq!(config.lanes[1].platform(), boards::app_build::Platform::Web);
-    assert_eq!(config.steps[0].lane, config.lanes[1]);
-    assert_eq!(config.shared_shot_display, vec![config.lanes[0]]);
-    assert!(config.picker(config.lanes[1], PickKind::Shots).is_some());
 }
 
 #[test]
@@ -677,25 +325,6 @@ fn a_line_naming_an_app_no_line_names_is_refused() {
 }
 
 const PHONE: &str = "com.apple.CoreSimulator.SimDeviceType.iPhone-17";
-
-#[test]
-fn an_ios_app_names_its_simulator_device_type_and_needs_no_build_line() {
-    let config = parse_config(&format!(
-        "step ios ios-build ./bae-ios/test.sh --build-only\n\
-         test ios ./bae-ios/test.sh --run-only {{class}}\n\
-         simulator ios {PHONE}\n"
-    ))
-    .unwrap();
-    assert_eq!(config.lanes, [Lane::IOS]);
-    assert_eq!(config.simulator_of(Lane::IOS), Some(PHONE));
-    assert_eq!(config.simulator_of(Lane::MAC), None);
-    assert!(config.test_app_of(Lane::IOS).is_none());
-    let build = parse_config("ios build ./run.sh\n").unwrap_err().text();
-    assert!(
-        build.contains("an app on the ios platform has no build-app"),
-        "{build}"
-    );
-}
 
 #[test]
 fn a_simulator_line_that_is_wrong_is_refused() {
@@ -732,25 +361,6 @@ fn a_simulator_line_that_is_wrong_is_refused() {
         let error = parse_config(&text).unwrap_err().text();
         assert!(error.contains(says), "{text}: {error}");
     }
-}
-
-#[test]
-fn a_no_simulator_line_marks_its_test_lines_as_taking_no_device() {
-    let config = parse_config(&format!(
-        "test ios ./t.sh {{class}}\n\
-         test ios:app ./t.sh --bundle app {{class}}\n\
-         simulator ios {PHONE}\n\
-         no-simulator ios:app\n"
-    ))
-    .unwrap();
-    let unsimulated = |program| {
-        config
-            .picker_in(Lane::IOS, PickKind::Class, program)
-            .unwrap()
-            .no_simulator
-    };
-    assert!(unsimulated(Some("app")));
-    assert!(!unsimulated(None));
 }
 
 #[test]
@@ -827,28 +437,6 @@ fn a_test_time_line_that_does_not_name_a_test_line_or_a_time_is_refused() {
     ] {
         assert!(parse_config(text).is_err(), "{text:?}");
     }
-}
-
-#[test]
-fn a_test_time_line_with_a_test_name_sets_that_tests_time() {
-    let config = parse_config(
-        "test mac:ui ./t.sh {class}\ntest-time mac:ui 10s\ntest-time mac:ui testScroll 20s\n",
-    )
-    .unwrap();
-    let limits = config
-        .pickers
-        .iter()
-        .find(|picker| picker.is(Lane::MAC, PickKind::Class, Some("ui")))
-        .unwrap()
-        .limits
-        .clone()
-        .unwrap();
-    assert_eq!(limits.for_test("-[A testScroll]"), Duration::from_secs(20));
-    assert_eq!(limits.for_test("-[A testTap]"), Duration::from_secs(10));
-    let error = parse_config("test mac:ui ./t.sh {class}\ntest-time mac:ui testScroll 20s\n")
-        .unwrap_err()
-        .text();
-    assert!(error.contains("no `test-time mac:ui` line"), "{error}");
 }
 
 /// A `cores` line names no field: each host's token pool hands out its

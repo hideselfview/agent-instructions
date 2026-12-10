@@ -13,8 +13,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::app_config::config_in;
-use crate::app_remote::fetched_local_source;
 use crate::app_tree;
+use crate::checkout::fetched_local_source;
 use crate::fail;
 use crate::fail::Result;
 use crate::lane::Lane;

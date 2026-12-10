@@ -76,48 +76,6 @@ pub fn lookup_newest(
     Ok(newest)
 }
 
-/// The run a branch's run of <prefix> on <lane> compares with
-/// (`shots_cache::covering_run_used`): a run made in <environment>, the branch run's
-/// own, made by comparing again with the builds program <program> the cached
-/// run of another comparison version when this version has none. A run made
-/// in another environment is neither a before run nor a source to compare
-/// again. When no one run covers <prefix>, and the runs of narrower prefixes
-/// together tried every shot that <declared> says <commit> declares under it,
-/// builds saves them as the run of <prefix> (shots_compose.rs).
-#[allow(clippy::too_many_arguments)]
-pub fn before_run(
-    places: &Places,
-    repo: &str,
-    commit: &str,
-    lane: Lane,
-    environment: &str,
-    prefix: &str,
-    program: &Path,
-    declared: &mut dyn FnMut() -> Result<Vec<String>>,
-) -> Result<Option<Cached>> {
-    let made = shots_cache::Made::In(environment);
-    let versions = versions(lane.platform());
-    let found = shots_cache::covering_run_used(places, repo, commit, lane, made, prefix, versions)?;
-    if found.is_some() {
-        return Ok(found);
-    }
-    for key in shots_cache::covering_keys(places, repo, commit, lane, made, prefix, versions)? {
-        compare_again(places, &key, program)?;
-    }
-    // Another writer can publish while these comparisons run. Choose from
-    // the current cache, including runs that writer placed.
-    if let Some(found) =
-        shots_cache::covering_run_used(places, repo, commit, lane, made, prefix, versions)?
-    {
-        return Ok(Some(found));
-    }
-    let key = Key::new(repo, commit, lane, environment, prefix, versions);
-    for part in shots_cache::narrower_keys(places, &key)? {
-        lookup(places, &part, program)?;
-    }
-    crate::shots_compose::compose(places, &key, declared)
-}
-
 /// Compares again the newest cached run that has <key>'s commit, lane, prefix
 /// and capture version and another comparison version, then caches the
 /// result under <key>. None when no such run is cached.

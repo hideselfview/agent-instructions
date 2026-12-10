@@ -585,6 +585,7 @@ pub fn schema_before_kept_open_finding() -> String {
 }
 
 /// <value> as SQLite stores it; fails for one that is too large.
+#[cfg(test)]
 pub fn stored(value: u64) -> Result<i64> {
     match i64::try_from(value) {
         Ok(stored) => Ok(stored),

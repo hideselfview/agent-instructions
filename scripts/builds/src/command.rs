@@ -106,7 +106,6 @@ declare! {
         ];
         RulesOnEdit => [["rules-on-edit"]], ["builds rules-on-edit"];
         Setup => [["setup"]], ["builds setup [--no-prepare] [<checkout>]"];
-        Lake => [["lake"]], ["builds lake [<args>...]"];
         Tool => [["tool"]], ["builds tool <name> [<checkout>]"];
         Toolchain => [["toolchain"]], [
             "builds toolchain <channel> [--profile P] [--component C]... [--target T]...",
@@ -129,18 +128,7 @@ declare! {
         Bazel => [["bazel"]], [
             "builds bazel [--person] [--download] <verb> [--affected] [<args>...]",
         ];
-        Cargo => [["cargo"]], [
-            "builds cargo update (-p <package>... | -w) [<args>...]",
-            "builds cargo tree|metadata|locate-project|pkgid|verify-project [<args>...]",
-            "builds cargo <subcommand> [<args>...]",
-        ];
-        Run => [["run"]], ["builds run [<args>...]"];
         Token => [["token"]], ["builds token [--count N] -- <command> [<args>...]"];
-        BuildApp => [["build-app"]], ["builds build-app <repo> <app> [<ref>]"];
-        Programs => [["programs"]], [
-            "builds programs hold -- <command> [<args>...]",
-            "builds programs sample --reservation ID --checkout PATH",
-        ];
         Simulator => [["simulator"]], [
             "builds simulator run -- <command> [<args>...]",
             "builds simulator devices [<count>]",
@@ -192,20 +180,6 @@ declare! {
             ];
         }
         AppBuild(app_build::AppBuild) {
-            /// A build of a ref, the process of one of its lanes, or the list
-            /// of a repo's steps.
-            Build => [["app-build"]], [
-                "builds app-build <repo> <ref> [--test <Class>]... [--shots <prefix>]... \
-                 [--design-shots] [--all-shots <app>]... [--fresh] [--host <name>] [--project P] \
-                 [--person]",
-                "builds app-build <repo> <ref> <step>... [--test <app> <Class>]... [--shots <app> \
-                 <prefix>]... [--all-shots <app>]... [--fresh] [--host <name>] [--project P] \
-                 [--person]",
-                "builds app-build <repo> --lane <app> <ref> --built-ref <name> [--project P] \
-                 [--needs-only] [--fresh] [--host <name>] [--person] [<step>...] [--test <lane> <Class>]... [--shots <lane> \
-                 <prefix>]... [--all-shots <lane>]...",
-                "builds app-build <repo> --list",
-            ];
             LandingCoverage => [["app-build", "--landing-coverage"]], [
                 "builds app-build --landing-coverage <worktree> <branch> <ref> [<own commit>...]",
             ];
@@ -224,7 +198,7 @@ declare! {
             ];
             WarningCalls => [["shots", "warning-calls"]], ["builds shots warning-calls"];
             Picture => [["shots", "picture"]], [
-                "builds shots picture <repo> <ref> <scene> board|shot [--project P]",
+                "builds shots picture <repo> <ref> <scene> board|shot",
             ];
             CheckProgram => [["shots", "check-program"]], [
                 "builds shots check-program <repo> <ref> <app> <prefix> [--checkout <folder>]",
@@ -273,16 +247,6 @@ declare! {
             ];
             Jobs => [["token-pool", "jobs"]], ["builds token-pool jobs"];
             Size => [["token-pool", "size"]], ["builds token-pool size [<count>|cores]"];
-        }
-        Remote(remote::Remote) {
-            Run => [["remote", "run"]], [
-                "builds remote run <repo> <ref> [--host <name>] -- <command> [<args>...]",
-                "builds remote run <repo> --staged [--host <name>] -- <command> [<args>...]",
-                "builds remote run <repo> --working [--host <name>] -- <command> [<args>...]",
-            ];
-            Step => [["remote", "step"]], [
-                "builds remote step <host> <worktree> -- <command> [<args>...]",
-            ];
         }
         Units(units::Units) {
             GitCheckouts => [["units", "git-checkouts"]], [

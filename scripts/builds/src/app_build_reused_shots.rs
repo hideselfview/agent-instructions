@@ -1,12 +1,15 @@
 //! The cached shots comparisons a lane reused for the commit it built.
 //! app_timing.rs records them in the transaction that writes the lane run.
 
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::Connection;
+#[cfg(test)]
+use rusqlite::{Transaction, params};
 use shots::Prefix;
 
 use crate::db::Sql;
 use crate::fail::{Context, Result};
 
+#[cfg(test)]
 pub fn record(tx: &Transaction, run: i64, prefixes: &[Prefix]) -> Result<()> {
     let mut insert = tx
         .prepare(

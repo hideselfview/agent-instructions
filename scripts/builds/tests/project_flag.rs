@@ -136,12 +136,9 @@ fn each_command_on_a_two_project_repo_takes_project_or_the_claims() {
     acknowledge(&dir, &unclaimed, &["--project", "two"]);
 
     let commands: &[&[&str]] = &[
-        &["build-app", "demo", "mac", "no-such-ref"],
         &["shots", "findings", "demo", "HEAD", "mac", "mac.a."],
         &["shots", "check-program", "demo", "HEAD", "mac", "mac.a."],
-        &["app-build", "demo", "--list"],
         &["app-build", "--landing-coverage", &other, "HEAD", "HEAD"],
-        &["remote", "run", "demo", "no-such-ref", "--", "true"],
         &["install-hook", &other],
         &["checks", "list", &other],
         &["note", &own, "building"],
@@ -149,14 +146,9 @@ fn each_command_on_a_two_project_repo_takes_project_or_the_claims() {
         &["release", &other],
     ];
     for words in commands {
-        // `remote run`'s own flags go before `--`.
-        let at = match words[0] {
-            "remote" => 4,
-            _ => words.len(),
-        };
         let agent = |cwd: &Path, project: &[&str]| {
             let mut args = words.to_vec();
-            args.splice(at..at, project.iter().copied());
+            args.extend(project.iter().copied());
             args.splice(0..0, ["--agent", "s1"]);
             said(
                 &command(&dir, Some("s1"), &args)
@@ -194,7 +186,16 @@ fn each_command_on_a_two_project_repo_takes_project_or_the_claims() {
     let missing = builds(
         &dir,
         None,
-        &["app-build", "demo", "--list", "--project", "three"],
+        &[
+            "shots",
+            "findings",
+            "demo",
+            "HEAD",
+            "mac",
+            "mac.a.",
+            "--project",
+            "three",
+        ],
     );
     assert!(
         said(&missing).contains("there are no lists for project three"),

@@ -101,11 +101,9 @@ impl crate::command::Command {
         use crate::command::Command::*;
         use crate::command::*;
         match self {
-            AppBuild(app_build::Build | app_build::LandingCoverage | app_build::DropShots)
+            AppBuild(app_build::LandingCoverage | app_build::DropShots)
             | Land
-            | Cargo
             | Bazel
-            | Run
             | Review(
                 review::Run
                 | review::Copy
@@ -159,7 +157,6 @@ impl crate::command::Command {
             | Ack
             | RulesOnEdit
             | Setup
-            | Lake
             | Tool
             | New
             | Claim
@@ -168,9 +165,7 @@ impl crate::command::Command {
             | Retire
             | Discard
             | Main(main_sync::Sync)
-            | BuildApp
             | Simulator
-            | Programs
             | Toolchain
             | Prune
             | Cleanup
@@ -216,7 +211,6 @@ impl crate::command::Command {
                 | host::AlertsEnd
                 | host::CanShowWindows,
             )
-            | Remote(remote::Run | remote::Step)
             | Units(units::GitCheckouts)
             | Dashboard(dashboard::Stage | dashboard::Serve)
             | TokenPool(pool::Serve | pool::Join | pool::Jobs | pool::Place | pool::Size)

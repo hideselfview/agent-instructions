@@ -59,11 +59,8 @@
 //!
 //! The folder `shots` is a capped store (capped_store.rs): its lock on
 //! `shots/.writing` is held by each run that caches its output, and by
-//! app-build while a shots step reads a before run or the picture folder or
-//! writes to it, so the prune deletes nothing a run reads or writes.
-//! A build that shoots only the boards of a merge base that cached runs lack
-//! keeps those runs from the prune until it has made its run from them
-//! (`keep`, shots_compose.rs).
+//! a recheck while it reads a cached run, so the prune deletes nothing a run
+//! reads or writes.
 //! A lane holds its app tree separately from before it checks its taken
 //! marks through its last comparison of that tree (`AppPictures`), so
 //! pruning other pictures between its steps leaves the ones it needs.
@@ -71,7 +68,9 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use shots::{CAPTURE_MARKS_DIR, CaptureMarks};
+#[cfg(test)]
+use shots::CAPTURE_MARKS_DIR;
+use shots::CaptureMarks;
 
 use crate::app_timing::now;
 use crate::capped_store::{self, Group, Kept, Use, entries_in, folders_in};
@@ -146,17 +145,6 @@ impl Key {
     }
 }
 
-/// The environments a read takes runs from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Made<'a> {
-    /// Only runs made in this environment: a comparison (`--before`) needs
-    /// the run of its own environment.
-    In(&'a str),
-    /// Runs made in any environment, for a read of a commit's own run, which
-    /// prints the environment it was made in.
-    Anywhere,
-}
-
 /// What run-v2.json holds.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Ending {
@@ -169,6 +157,7 @@ struct Ending {
 
 impl Ending {
     /// How a comparison ended that exited <exit_code> at <recorded_at>.
+    #[cfg(test)]
     fn comparison(exit_code: i64, recorded_at: i64) -> Result<Ending> {
         let exit_code = u8::try_from(exit_code)
             .context(|| "recording the shots comparison's exit status".to_string())?;
@@ -252,12 +241,15 @@ pub fn pictures(places: &Places, repo: &str) -> PathBuf {
 
 /// The app pictures of one tree and the directory the lane locks while it
 /// captures or compares them.
+#[cfg(test)]
 pub struct AppPictures {
     root: PathBuf,
     marks: CaptureMarks,
 }
 
+#[cfg(test)]
 impl AppPictures {
+    #[cfg(test)]
     pub fn of(places: &Places, repo: &str, lane: Lane, tree: &str) -> Self {
         let dir = app_picture_tree(places, repo, lane, tree);
         Self {
@@ -267,6 +259,7 @@ impl AppPictures {
     }
 
     /// Keep this tree in the cache while the lane runs <work>.
+    #[cfg(test)]
     pub fn while_held<T>(
         &self,
         query: Option<&CaptureQuery>,
@@ -317,19 +310,23 @@ impl From<PictureLeaseError> for Fail {
     }
 }
 
+#[cfg(test)]
 pub type PictureLeaseResult<T> = std::result::Result<T, PictureLeaseError>;
 
+#[cfg(test)]
 pub struct CaptureQuery {
     pub prefixes: Vec<shots::Prefix>,
     pub windows: bool,
 }
 
+#[cfg(test)]
 pub(super) fn app_picture_tree(places: &Places, repo: &str, lane: Lane, tree: &str) -> PathBuf {
     shots::app_picture_tree(&pictures(places, repo), &lane.app(), tree)
 }
 
 /// A new folder in the picture folder <pictures> for the pictures a run on a
 /// host made, which `merge_pictures` then moves into place.
+#[cfg(test)]
 pub fn incoming(pictures: &Path) -> PathBuf {
     pictures.join(format!("{INCOMING}{}-{}", std::process::id(), now()))
 }
@@ -342,6 +339,7 @@ pub fn incoming(pictures: &Path) -> PathBuf {
 /// stays as it is: its key names the same inputs. A hidden file outside a
 /// marks folder is one the shots program left half written: it stays out,
 /// and the merge says so.
+#[cfg(test)]
 pub fn merge_pictures(incoming: &Path, pictures: &Path) -> Result<()> {
     let mut files = Vec::new();
     let mut folders = vec![incoming.to_path_buf()];
@@ -503,10 +501,12 @@ impl Staging {
     /// Writes how the run ended, with exit status <exit_code>, and what the
     /// shots program printed (<findings>), and puts the folder in place of
     /// any earlier run of the key.
+    #[cfg(test)]
     pub fn finish(self, exit_code: i64, findings: &str) -> Result<Cached> {
         self.finish_at(exit_code, findings, now())
     }
 
+    #[cfg(test)]
     pub(crate) fn finish_at(
         self,
         exit_code: i64,
@@ -535,15 +535,6 @@ impl Staging {
         Ok(cached)
     }
 
-    /// The run as the staging folder holds it, ending with exit status
-    /// <exit_code> after printing <findings>, for a run that another is made
-    /// from: it is cached under no key, and ends with the folder
-    /// (`discard`).
-    pub fn unplaced(&self, exit_code: i64, findings: &str) -> Result<Cached> {
-        let ending = Ending::comparison(exit_code, now())?;
-        self.write(ending, findings, self.inner.dir().to_path_buf())
-    }
-
     /// Writes how the run ended and what it printed into the staging folder,
     /// and returns the run as <folder> will hold it.
     fn write(&self, ending: Ending, findings: &str, folder: PathBuf) -> Result<Cached> {
@@ -563,13 +554,8 @@ impl Staging {
         })
     }
 
-    /// Deletes the report a copy left half made, so the run is cached without
-    /// one.
-    pub fn discard_report(&self) -> Result<()> {
-        capped_store::remove_all(&self.report())
-    }
-
     /// Deletes the staging folder and what it holds: the run is not cached.
+    #[cfg(test)]
     pub fn discard(self) -> Result<()> {
         self.inner.discard()
     }
@@ -595,15 +581,6 @@ fn read(folder: &Path, key: &Key) -> Result<Option<Cached>> {
         findings,
         folder: folder.to_path_buf(),
     }))
-}
-
-/// Keeps <cached> from the cap while the file this returns is open: a shared
-/// lock on its folder, which the caller takes while it holds `writing`.
-pub fn keep(cached: &Cached) -> Result<std::fs::File> {
-    let folder = &cached.folder;
-    let reader = std::fs::File::open(folder).context(|| format!("opening {}", folder.display()))?;
-    crate::flock::lock(&reader, libc::LOCK_SH, folder)?;
-    Ok(reader)
 }
 
 /// Marks <cached> used now, so the cap deletes it later.
@@ -634,8 +611,7 @@ pub fn read_selecting<T>(
     let _reading = writing(places)?;
     let mut runs = Vec::new();
     let selects = |prefix: &str| shots::selects(prefix, scene);
-    let made = Made::Anywhere;
-    for key in keys_where(places, repo, commit, lane, made, selects, versions)? {
+    for key in keys_where(places, repo, commit, lane, selects, versions)? {
         for (comparison, run) in folders_in(&captures_folder(places, &key))? {
             let mut key = key.clone();
             key.versions.comparison = comparison;
@@ -664,8 +640,7 @@ pub fn read_covering<T>(
     read: impl FnOnce(&Cached) -> Result<Option<T>>,
 ) -> Result<Option<T>> {
     let _reading = writing(places)?;
-    let Some(cached) = covering_run(places, repo, commit, lane, Made::Anywhere, prefix, versions)?
-    else {
+    let Some(cached) = covering_run(places, repo, commit, lane, prefix, versions)? else {
         return Ok(None);
     };
     let read = read(&cached)?;
@@ -720,6 +695,7 @@ pub fn lookup_older_program(
 /// What the cache held for the merge base's commit and lane when a build
 /// looked for the run of a shots prefix and found none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg(test)]
 pub enum MissCause {
     /// A run of a prefix that covers the step's, made in the step's
     /// environment, by another version of the shots program.
@@ -733,8 +709,10 @@ pub enum MissCause {
     NoneSaved,
 }
 
+#[cfg(test)]
 impl MissCause {
     /// The word the store keeps.
+    #[cfg(test)]
     pub fn word(self) -> &'static str {
         match self {
             MissCause::ProgramChanged => "program",
@@ -760,6 +738,7 @@ impl MissCause {
 /// <environment> with shots program <versions> can compare <prefix> with:
 /// what the cache holds for that commit and lane. A run of another program
 /// version counts only when it holds findings. Reading marks nothing used.
+#[cfg(test)]
 pub fn why_missed(
     places: &Places,
     repo: &str,
@@ -829,24 +808,25 @@ pub fn lookup(places: &Places, key: &Key) -> Result<Option<Cached>> {
     Ok(found)
 }
 
-/// The run covering <prefix> that matches <made>. Reading it marks it used.
+/// The run covering <prefix>, made in any environment. Reading it marks it
+/// used.
 pub fn covering_run_used(
     places: &Places,
     repo: &str,
     commit: &str,
     lane: Lane,
-    made: Made<'_>,
     prefix: &str,
     versions: &Versions,
 ) -> Result<Option<Cached>> {
-    let found = covering_run(places, repo, commit, lane, made, prefix, versions)?;
+    let found = covering_run(places, repo, commit, lane, prefix, versions)?;
     if let Some(cached) = &found {
         mark_used(cached)?;
     }
     Ok(found)
 }
 
-/// The keys of the runs of <repo>'s <commit> on <lane>, made in <made>, by
+/// The keys of the runs of <repo>'s <commit> on <lane>, made in any
+/// environment by
 /// shots program <versions>, whose prefix starts <prefix>: the runs that can
 /// cover it.
 pub fn covering_keys(
@@ -854,31 +834,26 @@ pub fn covering_keys(
     repo: &str,
     commit: &str,
     lane: Lane,
-    made: Made,
     prefix: &str,
     versions: &Versions,
 ) -> Result<Vec<Key>> {
     let starts = |name: &str| prefix.starts_with(name);
-    keys_where(places, repo, commit, lane, made, starts, versions)
+    keys_where(places, repo, commit, lane, starts, versions)
 }
 
 /// The keys, of shots program <versions>, of the prefixes that <wanted>
-/// accepts among those cached for <repo>'s <commit> on <lane>, made in <made>.
+/// accepts among those cached for <repo>'s <commit> on <lane>, made in any
+/// environment.
 fn keys_where(
     places: &Places,
     repo: &str,
     commit: &str,
     lane: Lane,
-    made: Made,
     wanted: impl Fn(&str) -> bool,
     versions: &Versions,
 ) -> Result<Vec<Key>> {
-    let environments = match made {
-        Made::In(environment) => vec![environment.to_string()],
-        Made::Anywhere => environments(places, repo, commit, lane)?,
-    };
     let mut found = Vec::new();
-    for environment in environments {
+    for environment in environments(places, repo, commit, lane)? {
         let folder = prefixes_folder(places, repo, commit, lane, &environment);
         for (name, _) in folders_in(&folder)? {
             if name.starts_with('.') || !wanted(&name) {
@@ -888,22 +863,6 @@ fn keys_where(
         }
     }
     Ok(found)
-}
-
-/// The keys of the runs of <key>'s commit, lane and environment whose prefix
-/// is longer than <key>'s and starts with it: each can hold a part of <key>'s
-/// shots.
-pub fn narrower_keys(places: &Places, key: &Key) -> Result<Vec<Key>> {
-    let folder = prefixes_folder(places, &key.repo, &key.commit, key.lane, &key.environment);
-    Ok(folders_in(&folder)?
-        .into_iter()
-        .map(|(name, _)| name)
-        .filter(|name| name.starts_with(&key.prefix) && *name != key.prefix)
-        .map(|prefix| Key {
-            prefix,
-            ..key.clone()
-        })
-        .collect())
 }
 
 /// The folders of the runs, made in any environment, that can cover <prefix>
@@ -918,9 +877,8 @@ pub fn covering_folders(
     prefix: &str,
     versions: &Versions,
 ) -> Result<Vec<PathBuf>> {
-    let made = Made::Anywhere;
     let mut folders = Vec::new();
-    for key in covering_keys(places, repo, commit, lane, made, prefix, versions)? {
+    for key in covering_keys(places, repo, commit, lane, prefix, versions)? {
         for (_, folder) in folders_in(&captures_folder(places, &key))? {
             if last_used_at(&folder)?.is_some() {
                 folders.push(folder);
@@ -958,7 +916,8 @@ pub fn other_comparisons(places: &Places, key: &Key) -> Result<Vec<Cached>> {
     Ok(found)
 }
 
-/// The newest cached run of <repo>'s <commit> on <lane>, made in <made>, by
+/// The newest cached run of <repo>'s <commit> on <lane>, made in any
+/// environment by
 /// shots program <versions>, whose prefix starts <prefix> (a run of `mac.`
 /// stands in for one of `mac.welcome.`) and whose report holds findings.json.
 /// Finding it writes nothing: a caller that uses the run marks it used
@@ -968,12 +927,11 @@ pub fn covering_run(
     repo: &str,
     commit: &str,
     lane: Lane,
-    made: Made,
     prefix: &str,
     versions: &Versions,
 ) -> Result<Option<Cached>> {
     let mut found: Vec<Cached> = Vec::new();
-    for key in covering_keys(places, repo, commit, lane, made, prefix, versions)? {
+    for key in covering_keys(places, repo, commit, lane, prefix, versions)? {
         if let Some(cached) = read(&run_folder(places, &key), &key)?
             && cached.findings_json().is_file()
         {

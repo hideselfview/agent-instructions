@@ -107,8 +107,7 @@ worktree, is the unit of work.
     coordinator included, and `builds land` fast-forwards it after each
     landing (LANDING).
   - side-1 is the long-lived side worktree for background work: each feature
-    or fix is a new branch from the repo's build base there (`builds help`, APP
-    BUILDS). It stays built, so never
+    or fix is a new branch from origin/main there. It stays built, so never
     delete or recreate it.
   - Extra side worktrees (side-2 and on) are for agents that work at the same
     time. An agent works in the worktree its brief names, or one it gets from
@@ -120,20 +119,13 @@ worktree, is the unit of work.
     `item take` in turn.
   - A claimed side worktree takes an agent's commands only on the branch of
     the item running in it.
-    - `builds app-build`, `review`, `land`, `cargo`, `checks` and `item`
-      refuse when an agent (`--agent` or BUILDS_AGENT) runs them there on
+    - `builds bazel`, `review`, `land`, `checks` and `item` refuse when an agent (`--agent` or BUILDS_AGENT) runs them there on
       another branch or a detached HEAD, and name the claim's holder and
       branch. A rebase or cherry-pick in progress passes, and so does a claim
       whose item has not started.
     - An agent that meets this refusal in a worktree it used before has lost
       that worktree to another agent: it works nothing there and gets its own
       from `builds item take --repo` or `builds new --for`.
-  - An app build is a job of the host's token pool. On this Mac it runs in
-    the worktree you run `builds app-build` from, when that worktree is on
-    the commit it builds with nothing uncommitted, and builds into that
-    worktree's build folders; otherwise it runs in a job worktree of yours.
-    On the other Mac it runs in that Mac's job worktree of yours at the same
-    commit (`builds help`, APP BUILDS).
   - agent-instructions, which holds builds, works the same way, in side
     worktrees from `builds new ~/dev/agent-instructions --for <who> --project
     builds` (the opening of `builds help`).
@@ -148,7 +140,7 @@ worktree, is the unit of work.
 
 Land the fixes you have ready together, in one batch (decision #1391 in project
 bae), since each branch takes its own review, compile check and, for app
-changes, app build. An agent with several fixes in hand, such as the items of
+changes, test run of its screens. An agent with several fixes in hand, such as the items of
 its brief, makes them all on one branch, one commit for each purpose. A
 difference you find in a component or board you are already changing gets its
 own commit on the same branch (decision #604 in project builds). Cleanups you
@@ -159,34 +151,25 @@ own. The branch gets one review, run with `--item N` for each item, and one
 `builds land` that names each item with `--done N`. Each commit still holds one
 concern (~/.claude/CLAUDE.md, Commits). The agent checks each change with spot
 tests of what it touches (~/.claude/CLAUDE.md, "Check with spot tests"), and
-runs no full set of boards and no full test suite. The app build runs last
-(WHAT AN IMPLEMENTING AGENT DOES, step 9). A fix waits for the batch only while
+runs no full set of boards and no full test suite. The tests of the screens it
+changed run last (WHAT AN IMPLEMENTING AGENT DOES, step 9). A fix waits for the batch only while
 the agent still works on its other fixes or on cleanups it found as it worked,
 never for work that nobody has started.
 
 
 BUILDS
 
-Every build follows these rules (`builds help`, BAZEL, BUILD FOLDERS and APP
-BUILDS):
+Every build follows these rules (`builds help`, BAZEL and SHOTS):
 
-  - Run every build and test through `builds bazel` (`builds help`, BAZEL),
-    naming the targets, and a filter for the tests of what you changed
-    (`--test_arg=<name>` for a Rust test target).
-  - Never run bazel or bazelisk yourself.
-  - An app build of a branch (`builds app-build <repo> <branch>`) runs only
-    the test classes and the shots of the screens the change touches (--test
-    <Class>, --shots mac.welcome.), and CI runs the full suites.
-  - A full run (`--all-shots <app>`) runs every shot of one lane with
-    the installed shots program, and only board matching uses one:
-    - Board matching measures each lane with one, on a commit of origin/main,
-      at each step of a round that measures, to list every scene that differs
-      from its board. The coordinator runs these, never an implementing agent
-      (the board-matching skill, Measurements).
-    - An agent that changes the shots program runs none. It checks a change
-      to the comparison with `builds shots check-program` against a cached
-      run, and a change to the capture with `--shots` on a few scenes that
-      use what it changed.
+  - Run every build, test and app install through `builds bazel` (`builds
+    help`, BAZEL); never run bazel, bazelisk or cargo's build commands
+    yourself.
+  - Test what you changed by naming its test target and `--test_filter` (or
+    `--test_arg` for a Rust test target or a Swift Testing suite); `builds
+    bazel test --config=check --affected` checks the whole branch. CI runs
+    the full suites.
+  - An agent that changes the shots program checks a change to the
+    comparison with `builds shots check-program` against a cached run.
 
 
 PLAN, BRIEF, EXECUTE
@@ -253,10 +236,10 @@ PLAN, BRIEF, EXECUTE
     settles the findings, and the agent lands the branch once no confirmed
     finding is open (REVIEW, LANDING).
   - Test times: before it relays an agent's passing test run, the
-    coordinator reads the run's times and stalls in the agent's report. A test
-    or step that runs past the time `.app-build` expects of it fails the run,
-    and a stall passes the run but goes back to the agent, or to an item that
-    moves the wait to an event.
+    coordinator reads the run's test times in the agent's report. A test
+    that runs past its target's timeout fails the run, and a test that waits
+    for a fixed time passes the run but goes back to the agent, or to an item
+    that moves the wait to an event.
   - At every step, check the shape against the project's standing rules,
     which the project file names and which a plan's author never loads by
     touching files. A plan that proposes a shape they forbid is rewritten
@@ -278,19 +261,12 @@ WHAT AN IMPLEMENTING AGENT DOES
      settle, such as a difference between a bae app and its board, goes back
      to no one: the agent settles it as the project file says and names it in
      the report (step 11).
-  2. Branch from the repo's build base in its claimed worktree (`builds new`
-     and `builds item take --repo` do). The build base is a commit of
-     origin/main that builds keeps for each repo, so that branches share the
-     stored steps of its builds. Work that restarts on a branch that the base
-     moved past, as after `builds agent resume` or a take of a worktree the
-     item kept, rebases on the base before its first build or test run. builds
-     says so, with how many commits the branch lacks, in the message of the
-     resume and in the take's output. `builds app-build` of a branch rebases
-     it onto the base in its worktree when the worktree has nothing
-     uncommitted and no operation in progress, so a build can move the
-     branch: a clean rebase keeps the branch's review, and a rebase that
-     conflicts leaves the branch as it was and refuses the build (`builds
-     help`, APP BUILDS).
+  2. Branch from origin/main in its claimed worktree (`builds new` and
+     `builds item take --repo` do). Work that restarts on a branch that
+     origin/main moved past, as after `builds agent resume` or a take of a
+     worktree the item kept, rebases on origin/main before its first build or
+     test run. builds says so, with how many commits the branch lacks, in the
+     message of the resume and in the take's output.
   3. Implement the brief. When the work fits something to an existing set,
      such as tokens, components or a pattern, give each value with no exact
      match the nearest one, and list each such choice in the report (step 11).
@@ -303,22 +279,18 @@ WHAT AN IMPLEMENTING AGENT DOES
      rules.
   4. Review its own diff once, against the brief and the matching rules.
   5. Check only what the change touches: the hook, the tests of the changed
-     code and, for app changes, the app build, which runs last (step 9).
-     After every test run, read the run's test times and stalls (`builds
-     help`, APP BUILDS): a test that waits for a fixed time (a sleep, a
+     code and, for app changes, the tests of the screens it changed, which
+     run last (step 9). After every test run, read the run's test times
+     (`builds help`, BAZEL): a test that waits for a fixed time (a sleep, a
      timeout used as a wait, an idle wait after a scroll) waits for an event
-     instead (an accessibility notification, a signal the app posts), and
-     each test's expected time goes in `.app-build`, fast and never so tight
-     that the test fails at random. A time longer than its suite's default
-     carries a comment that says what the test spends it on and why it
-     cannot spend less
+     instead (an accessibility notification, a signal the app posts). A
+     test's limit is its target's `timeout`
      (rules/timing-and-tests/every-test-runs-as-fast-as-what-it-checks-allows.md).
      Nobody runs a full test suite or the full CI script locally: CI runs
      them, and a whole app test suite also opens the app on the person's
      screen. `builds checks run --since origin/main` runs the hook's checks
      over every file the branch changed and leaves HEAD, the index and the
-     files as they are. Never move HEAD to check a branch: an app build
-     started meanwhile builds the commit HEAD names. To see a web page it
+     files as they are. Never move HEAD to check a branch. To see a web page it
      changes, such as a site on its dev server, the agent runs `builds web
      picture <url>` and reads the picture at the path the command prints
      (`builds help`, WEB PICTURES). No agent starts headless Chrome, or
@@ -338,12 +310,11 @@ WHAT AN IMPLEMENTING AGENT DOES
      background task. Fix each confirmed finding in a new commit and review
      again, until no confirmed finding is open. When a confirmed finding looks
      wrong, dispute it once (`builds review dispute`) instead of fixing it.
-  9. Run the branch's app build last, so that no later commit makes it run
-     again (decision #634 in project builds): after the comparison of the
-     boards a design branch changes, and after the fixes of the review's confirmed
-     findings. The review may run while the agent compares the boards.
-     - `builds app-build <repo> <branch>` picks the steps, apps and host
-       (BUILDS).
+  9. Run the tests of the screens you changed with `builds bazel test` last,
+     so that no later commit makes them run again (decision #634 in project
+     builds): after the comparison of the boards a design branch changes, and
+     after the fixes of the review's confirmed findings. The review may run
+     while the agent compares the boards.
      - A shots check fails on a finding or a warning that the run of the
        commit the branch started from lacks, and compares against that run: read them with `builds shots findings`, never by building
        that commit, and open the report path it prints, never a checkout's
@@ -356,26 +327,26 @@ WHAT AN IMPLEMENTING AGENT DOES
        `builds shots run`, `capture` or `check`. To see a board or a shot at
        a commit, such as the branch's base, it runs `builds shots picture
        <repo> <ref> <scene> board|shot`, which prints the path of the
-       picture, running an app build first only when builds has none.
+       picture from a cached run.
      - To fix a run's shot findings, start from `builds shots findings ...
        --by-cause`, which ranks the design-system components behind the
        findings by the scenes they break: fix the component at the top once,
        not each scene it breaks.
      - A component's shots go in its capture file, one shot for each row of
-       its preview (`builds help`, APP BUILDS). Before you add or move them,
+       its preview (`builds help`, SHOTS). Before you add or move them,
        run `builds shots components <Component>`, which lists each row with
        the file that declares its shot.
      - Each fix is a new commit, which the review reads (step 8) before the
-       app build runs again.
+       tests run again.
      - Before you land, open the shot of a sample of the scenes the branch
        changes (`builds shots picture <repo> <branch> <scene> shot`, then read
        the picture), whether or not the run passed them: a comparison misses
        things that a look finds.
  10. Land the branch with `builds land` in this worktree, with the brief's
      items (LANDING), once nothing is unreviewed, no confirmed finding is
-     open and, for app changes, the app build has passed.
- 11. Report the landed commits, the checks with their test times and the
-     stalls the runs reported, each nearest match it chose, each choice it
+     open and, for app changes, the tests of the screens it changed have
+     passed.
+ 11. Report the landed commits, the checks with their test times, each nearest match it chose, each choice it
      settled as the project file says (step 1), or what stopped the landing.
      The report also names the scenes whose pictures it opened (step 9).
 
@@ -443,9 +414,8 @@ The coordinator's job is to keep work moving: while
 the queue holds work, every build host is busy, and each item goes from its
 start to its landing in its usual time. NativeLink runs every Bazel action
 on whichever Mac has room (`builds help`, BAZEL), and each host's token pool
-hands its cores to every app build step on it, the oldest job first, while
-its memory pressure is normal (`builds help`, CORES),
-and `builds host list` shows how many jobs run on each host and what waits
+hands its cores to the jobs that run on it, the oldest job first, while its
+memory pressure is normal (`builds help`, CORES), and `builds host list` shows how many jobs run on each host and what waits
 for its simulator devices, windows or Gradle daemons; jobs waiting for one of
 those take it by priority (the person's builds, then items placed first, then
 the rest) and then by arrival, and no running job stops for another. It proposes an improvement only on evidence (ENDED AGENTS).
@@ -647,16 +617,15 @@ the worktree.
     lands only when an app build of the branch passed the shots of each board
     it edits, in each lane that has them. A board edit with no shots of its
     own is still a change of the branch, and land treats it as it treats a
-    branch with no app build to run.
+    branch with no shots to run.
   - When land prints APP BUILDS DO NOT COVER the branch, it fetched and pushed
     nothing. The branch needs a passing app build of its own in each lane it
     changes, which covers every shots prefix that any app build of the branch
     ran since its merge base, including prefixes of runs that failed, but none
-    of a build that `builds shots picture` ran. Run
-    `builds app-build` on the branch, or record why the branch drops a prefix
-    with `builds app-build --drop-shots`, and land again. Land never builds
-    the result, so a landing that reached main after the branch's build
-    changes nothing: CI checks main as a whole.
+    of a build that `builds shots picture` ran. Record why the branch drops a
+    prefix with `builds app-build --drop-shots`, and land again. Land never
+    builds the result, so a landing that reached main after the branch's
+    build changes nothing: CI checks main as a whole.
   - CI checks main as a whole (~/.claude/CLAUDE.md, Commits). In a project
     with a coordinator, a CI run on main that fails or stalls is the
     coordinator's to run down and fix.
@@ -733,10 +702,9 @@ change, and the person's approval is a decision, not a step of the edit.
   4. A board edit that draws a new component state that no row of the
      component's preview shows adds that row to the preview, so that the
      component's own shot covers the state (decision #391).
-  5. The item's agent builds the app to match the board in the same branch.
-     `builds app-build <repo> <branch> --design-shots` runs the shots of each
-     board and component the branch edits, and `builds land` takes the branch
-     only when those shots passed (LANDING).
+  5. The item's agent builds the app to match the board in the same branch,
+     and `builds land` takes the branch only when the shots of each board and
+     component the branch edits passed (LANDING).
 
 Land the edits of a fix that changes no design, such as boards redrawn to
 follow the design system's measures, a drawing mistake corrected, or a board
@@ -780,7 +748,7 @@ no message to them.
 When an agent ends, the coordinator keeps work moving: it starts ready work,
 unblocks stopped items and answers agents. An agent it resumes, or a fresh
 agent that takes the worktree an ended agent kept, rebases its branch on
-the build base before it builds (WHAT AN IMPLEMENTING AGENT DOES, step 2).
+origin/main before it builds (WHAT AN IMPLEMENTING AGENT DOES, step 2).
 
 It proposes an improvement only when the records show the same waste more than
 once, how much time it cost, and its cause, confirmed in the code or the logs.

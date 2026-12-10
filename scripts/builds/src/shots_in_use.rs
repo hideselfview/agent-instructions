@@ -38,7 +38,7 @@ pub fn named(places: &Places, repo: &str) -> Result<Named> {
         };
         let source = match &source {
             Some(source) => source,
-            None => source.insert(crate::app_remote::local_source(places, repo)?),
+            None => source.insert(crate::checkout::local_source(places, repo)?),
         };
         for (folder, branches) in named_in(places, repo, source, &conn, &path)? {
             named.entry(folder).or_default().extend(branches);

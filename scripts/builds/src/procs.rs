@@ -189,13 +189,6 @@ pub fn live_args(pid: i32) -> std::result::Result<Option<Vec<String>>, String> {
     read_live(pid, args, EXEC_WAIT)
 }
 
-/// `live_args` for a caller that reads the process again within a second,
-/// such as the step meter at each look: it waits for no exec, and fails at
-/// once for a process of this user in the middle of one.
-pub fn live_args_now(pid: i32) -> std::result::Result<Option<Vec<String>>, String> {
-    read_live(pid, args, std::time::Duration::ZERO)
-}
-
 /// `live_args` with <read> to read the arguments, waiting up to <within>
 /// for an exec to end.
 fn read_live(
@@ -354,12 +347,6 @@ pub fn deepest_containing<'a>(tops: impl Iterator<Item = &'a Path>, dir: &Path) 
         .filter(|(_, top)| dir.starts_with(top))
         .max_by_key(|(_, top)| top.as_os_str().len())
         .map(|(at, _)| at)
-}
-
-/// The place the working directory of process <pid> is in; None when it is
-/// in none, or the process has exited.
-pub fn place_of_process(places: &[Place], pid: i32) -> Option<usize> {
-    cwd(pid).and_then(|dir| place_of(places, &dir))
 }
 
 /// `place_of_process` that tells a failed read apart: None when the working

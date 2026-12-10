@@ -2,8 +2,7 @@
 //! `builds host add` records another, reached over ssh. builds keeps the list
 //! in the file `hosts` beside the lists folder, one `<name> <target> <cores>`
 //! per line. builds asks each host for its load, cores, free disk and memory,
-//! and whether git runs there, when `builds host list` or `builds cargo` needs
-//! them. Which host a job takes is the ledger's decision (reservations.rs):
+//! and whether git runs there, when `builds host list` needs them. Which host a job takes is the ledger's decision (reservations.rs):
 //! no load, band or core speed enters it.
 //!
 //! A host refuses jobs when it answers but cannot start one: git fails there
@@ -213,70 +212,6 @@ impl Ssh {
         });
         record_limit(&self.masters, target, limit)?;
         Ok(limit)
-    }
-
-    /// What git runs for `ssh` when it pushes to `<target>:<path>`.
-    pub fn git_command(&self) -> Result<String> {
-        Ok(format!(
-            "{} {}",
-            sh_quote(&self.system.path(Program::Ssh)?.to_string_lossy()),
-            self.options(Some(0))?.join(" ")
-        ))
-    }
-}
-
-/// How many of ssh's last stderr lines `Tail` keeps.
-const TAIL_LINES: usize = 5;
-
-/// The last lines a command printed on stderr, which for ssh are its own
-/// messages (such as "Connection reset by peer") and, after them, those of the
-/// command it ran. Shared between the writers `wrap` makes and the caller.
-#[derive(Clone, Default)]
-pub struct Tail(std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<String>>>);
-
-impl Tail {
-    /// <inner>, which passes on every write and keeps its lines here.
-    pub fn wrap<W: std::io::Write + Send + 'static>(
-        &self,
-        inner: W,
-    ) -> impl std::io::Write + Send + 'static {
-        Tailing {
-            inner,
-            lines: self.clone(),
-        }
-    }
-
-    /// The kept lines, oldest first, joined with `; `, or `none`.
-    pub fn said(&self) -> String {
-        let lines = self.0.lock().expect("the tail does not panic");
-        if lines.is_empty() {
-            return "none".to_string();
-        }
-        lines.iter().cloned().collect::<Vec<_>>().join("; ")
-    }
-}
-
-struct Tailing<W> {
-    inner: W,
-    lines: Tail,
-}
-
-impl<W: std::io::Write> std::io::Write for Tailing<W> {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        let text = String::from_utf8_lossy(buf);
-        let mut lines = self.lines.0.lock().expect("the tail does not panic");
-        for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
-            if lines.len() == TAIL_LINES {
-                lines.pop_front();
-            }
-            lines.push_back(line.to_string());
-        }
-        drop(lines);
-        self.inner.write(buf)
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.inner.flush()
     }
 }
 
@@ -505,14 +440,6 @@ impl Load {
 }
 
 impl Probe {
-    /// The host's cores and one-minute load when it answered.
-    pub fn load(&self) -> Load {
-        Load {
-            cores: self.cores,
-            one_minute: self.load[0],
-        }
-    }
-
     pub fn load_per_core(&self) -> f64 {
         self.load[0] / f64::from(self.cores.max(1))
     }
@@ -742,38 +669,7 @@ impl Refused {
     }
 }
 
-impl AppFault {
-    /// Whether a host recorded this way refuses <lane>'s app builds, by the
-    /// facts of the lane's platform (app_platform.rs).
-    pub fn refuses(self, lane: crate::lane::Lane) -> bool {
-        let row = crate::app_platform::of(lane);
-        match self {
-            AppFault::Xcode | AppFault::UiAutomation => row.builds_with_xcode(),
-            AppFault::Simulator => row.uses_simulator(),
-        }
-    }
-
-    /// The words that say why a host recorded this way, having said <said>,
-    /// refuses app builds, after the host's name: "its Xcode cannot start".
-    pub fn words(self, said: &str) -> String {
-        match self {
-            AppFault::Xcode => crate::host_display::MoveReason::XcodeCannotStart.words(),
-            AppFault::UiAutomation => crate::host_display::MoveReason::UiAutomationTimesOut.words(),
-            AppFault::Simulator => said.to_string(),
-        }
-    }
-}
-
-/// A host that refused work, as its kind's folder records it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Refusal {
-    pub host: String,
-    pub refused: Refused,
-    /// When it first refused, seconds since 1970.
-    pub at: i64,
-    /// What the host said.
-    pub said: String,
-}
+impl AppFault {}
 
 /// Records that host <name> refused <refused>, saying <said>. A host already
 /// recorded keeps the time of its first refusal and what it said then.
@@ -811,8 +707,7 @@ fn no_simulators_dir(places: &Places) -> PathBuf {
 
 /// Whether host <name> keeps simulator devices: every host does until
 /// `builds host simulators <name> none` records that it keeps none, and this
-/// Mac always does. The steps in the simulator of an app build on a host
-/// that keeps none run on this Mac (app_build.rs `DeviceCopy`).
+/// Mac always does.
 pub fn keeps_simulators(places: &Places, name: &str) -> Result<bool> {
     let file = no_simulators_dir(places).join(name);
     match std::fs::symlink_metadata(&file) {
@@ -835,85 +730,6 @@ fn set_keeps_simulators(places: &Places, name: &str, keeps: bool) -> Result<()> 
     }
     std::fs::create_dir_all(&dir).context(|| format!("creating {}", dir.display()))?;
     std::fs::write(&file, "").context(|| format!("writing {}", file.display()))
-}
-
-/// Every recorded refusal of a host still recorded (this Mac is always one),
-/// by host name, then by what it refuses.
-pub fn refusals(places: &Places) -> Result<Vec<Refusal>> {
-    let hosts = all(places)?;
-    let mut found = Vec::new();
-    for refused in Refused::ALL {
-        found.extend(refusals_of(places, refused, &hosts)?);
-    }
-    found.sort_by(|a, b| (&a.host, a.refused).cmp(&(&b.host, b.refused)));
-    Ok(found)
-}
-
-/// A host's record of refusing some lanes' app builds.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AppRefusal {
-    pub host: String,
-    pub fault: AppFault,
-    /// What the host said.
-    pub said: String,
-}
-
-impl AppRefusal {
-    /// Why the host refuses app builds, after its name.
-    pub fn words(&self) -> String {
-        self.fault.words(&self.said)
-    }
-}
-
-/// The records of hosts that refuse <lane>'s app builds
-/// (`AppFault::refuses`), so the lane runs on another host.
-pub fn refusing_builds_of(places: &Places, lane: crate::lane::Lane) -> Result<Vec<AppRefusal>> {
-    Ok(refusals(places)?
-        .into_iter()
-        .filter_map(|refusal| match refusal.refused {
-            Refused::AppBuilds(fault) if fault.refuses(lane) => Some(AppRefusal {
-                host: refusal.host,
-                fault,
-                said: refusal.said,
-            }),
-            _ => None,
-        })
-        .collect())
-}
-
-/// The records of hosts among <hosts> that refuse <refused>.
-fn refusals_of(places: &Places, refused: Refused, hosts: &[Host]) -> Result<Vec<Refusal>> {
-    let dir = refused.dir(places);
-    let entries = match std::fs::read_dir(&dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => fail!("listing {}: {error}", dir.display()),
-    };
-    let mut found = Vec::new();
-    for entry in entries {
-        let path = entry
-            .context(|| format!("listing {}", dir.display()))?
-            .path();
-        let name = crate::checkout::file_name(&path);
-        // A file being written starts with a dot.
-        if name.starts_with('.') || !hosts.iter().any(|host| host.name == name) {
-            continue;
-        }
-        let text =
-            std::fs::read_to_string(&path).context(|| format!("reading {}", path.display()))?;
-        let (at, said) = text.split_once('\n').unwrap_or((&text, ""));
-        found.push(Refusal {
-            host: name,
-            refused,
-            at: at
-                .trim()
-                .parse()
-                .context(|| format!("reading the time in {}", path.display()))?,
-            said: said.trim().to_string(),
-        });
-    }
-    found.sort_by(|a, b| a.host.cmp(&b.host));
-    Ok(found)
 }
 
 /// Why a host cannot take a job.
@@ -1217,7 +1033,6 @@ pub fn cmd_setup_here(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     crate::install::move_host_state(&tool.places, &mut |line| crate::output::note(line))?;
     tool.places.mark_host()?;
     crate::programs::remove_others(&tool.places.home, kept)?;
-    crate::gradle_tokens::install(&tool.places.home)?;
     crate::install::run_sccache_server(&tool.places, &tool.system, role.as_ref())?;
     crate::cleanup_service::install(&tool.places, &tool.system)?;
     if let Some(here) = nativelink {

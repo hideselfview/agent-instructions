@@ -22,9 +22,6 @@ use crate::host::{Host, place};
 use crate::host_display::{Wait, WaitReason};
 use crate::host_hold::Hold;
 
-/// The step the held build records while it waits for Chrome.
-pub const STEP: &str = "start Chrome";
-
 /// What starting Chrome on a host came to, as `builds shots chrome` says it.
 /// <T> is what a caller that goes on to use the started Chrome made with it.
 #[derive(Debug, PartialEq, Eq)]
@@ -34,21 +31,6 @@ pub enum Start<T = ()> {
     NoAddress(String),
     /// Chrome did not start for another reason.
     Failed(String),
-}
-
-/// Reads the line `builds shots chrome` printed in <said>: `chrome=started
-/// <version>`, `chrome=no-address <why>` or `chrome=failed <why>`. Fails,
-/// quoting <said>, when it holds none of them.
-pub fn parse(said: &str) -> std::result::Result<Start, String> {
-    let line = crate::host::answer_value(said, "chrome")
-        .ok_or_else(|| format!("`builds shots chrome` printed no chrome= line: {said:?}"))?;
-    let (kind, rest) = line.split_once(' ').unwrap_or((line, ""));
-    match kind {
-        "started" => Ok(Start::Started(())),
-        "no-address" => Ok(Start::NoAddress(rest.to_string())),
-        "failed" => Ok(Start::Failed(rest.to_string())),
-        _ => Err(format!("`builds shots chrome` printed {line:?}")),
-    }
 }
 
 /// Holds the build until Chrome starts on <host>, and returns what the try

@@ -240,12 +240,6 @@ pub fn answer_handle() -> std::io::Stdout {
     std::io::stdout()
 }
 
-/// A line on stderr that another builds process reads, beside the same line
-/// of the answer on stdout.
-pub fn answer_line_on_stderr(line: impl AsRef<str>) {
-    err(format_args!("{}\n", line.as_ref()));
-}
-
 /// Another program's output, as it printed it, on stderr.
 pub fn pass_through(output: impl AsRef<str>) {
     err(format_args!("{}", output.as_ref()));
@@ -264,29 +258,6 @@ pub fn child_stdout() -> std::io::Stdout {
 /// Stderr, for copying another program's output to it.
 pub fn child_stderr() -> std::io::Stderr {
     std::io::stderr()
-}
-
-/// Copies every line of <from> to <to> as it arrives until <from> ends, and
-/// gives each line to <each>.
-pub fn copy_lines(from: impl std::io::Read, mut to: impl Write, mut each: impl FnMut(&[u8])) {
-    use std::io::BufRead;
-    let mut reader = std::io::BufReader::new(from);
-    let mut line = Vec::new();
-    loop {
-        line.clear();
-        match reader.read_until(b'\n', &mut line) {
-            Ok(0) => break,
-            Ok(_) => {}
-            Err(error) => {
-                note(format!("reading the command's messages stopped: {error}"));
-                break;
-            }
-        }
-        // If writing fails, nobody can read the messages, so the copy
-        // ignores the error.
-        let _ = to.write_all(&line);
-        each(&line);
-    }
 }
 
 /// This process's stream, for a child to write to itself.

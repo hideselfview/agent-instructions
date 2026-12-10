@@ -1,20 +1,9 @@
-//! The program an app build runs: the builds it started with, from start to
-//! end, whatever an install puts on PATH meanwhile.
-//!
-//! Each version of builds keeps its program in a folder of its own,
-//! `~/.local/lib/builds/<version>/`, named by `builds version`'s hash, which
-//! covers the shots checker's sources too (build.rs). An app build copies the
-//! builds it started from into its version's folder when the folder lacks
-//! it, after it checks that the copy says this version (an install that
-//! replaced the program after this build started puts another version
-//! there). It holds a shared lock on the folder's `.in-use` for its life,
-//! starts its lanes from the folder's builds, and puts the folder first on
-//! PATH, so every `builds` its steps run, `builds shots run` among them, is
-//! this version's. A lane's steps on a host run
-//! the same way: the lane copies the folder to the host's
-//! `~/.local/lib/builds/<version>/` when the host lacks it, and runs each step
-//! under `<folder>/builds programs hold`, which holds the host's folder and
-//! puts it first on PATH (app_remote.rs).
+//! The folders of builds' versions, `~/.local/lib/builds/<version>/`, named by
+//! `builds version`'s hash, which covers the shots checker's sources too
+//! (build.rs). App builds ran from the folder of the version they started
+//! with, so an install never replaced the program under a running build; the
+//! installed builds pins its own folder (`pin_this`), and the pending install's
+//! waiter runs the program there.
 //!
 //! `builds install` removes each other version's folder here that no build
 //! holds, then has each host remove each version's folder there that it does
@@ -70,24 +59,13 @@ impl Pinned {
         &self.version
     }
 
-    /// The folder.
-    pub fn dir(&self) -> &Path {
-        &self.dir
-    }
-
-    /// The folder's builds.
-    pub fn builds(&self) -> PathBuf {
-        self.dir.join("builds")
-    }
-
     /// <path>, a PATH, with the folder first.
     pub fn path(&self, path: Option<&OsStr>) -> OsString {
         path_with_first(&self.dir, path)
     }
 
     /// The lock's file, set to stay open across exec, and <path> with the
-    /// folder first: what `builds programs hold` keeps and sets before it
-    /// runs its command in its place.
+    /// folder first, for a program that runs in this one's place.
     pub fn for_exec(self, path: Option<&OsStr>) -> Result<(File, OsString)> {
         use std::os::fd::AsRawFd;
         let joined = self.path(path);
@@ -250,212 +228,6 @@ pub fn remove_others(home: &Path, also: &[String]) -> Result<()> {
         ));
     }
     Ok(())
-}
-
-/// `builds programs hold -- <command>...`: holds this program's version's
-/// folder, puts it first on PATH, and runs the command as its child, ending
-/// with the command's status. The hold lasts until this process and every
-/// process it starts that keeps the lock's file open end. This process stays
-/// the root of the step's processes, which the job's environment marks: the
-/// host reads the environment of a builds program, unlike that of the Apple
-/// programs a step's script runs (`reservations::ID_VARIABLE`). A lane runs each step this
-/// way, with Xcode's settings for <system>'s Xcode. For a step of a job, whose
-/// environment names its reservation, this process measures what the step
-/// uses while it runs, holds a token of the step's job for each core the
-/// step's processes keep busy beyond the tokens they hold (step_tokens.rs),
-/// and prints the figures once the command ends (step_meter.rs). Once the
-/// command ends, the files the step wrote in its checkout's build folders go
-/// through the clone store (step_clones.rs).
-pub fn cmd_programs(
-    places: &crate::places::Places,
-    system: &crate::system::System,
-    args: &crate::args::Args,
-) -> Result<()> {
-    let home = &places.home;
-    if let [sample] = args.positional()
-        && sample == "sample"
-    {
-        return sample_step(places, args);
-    }
-    let [_hold, _dashes, command @ ..] = args.positional() else {
-        fail!("{}", crate::command::Command::Programs.usage_text());
-    };
-    let pinned = match pin_this(home)? {
-        Pin::Pinned(pinned) => pinned,
-        Pin::Replaced(why) => fail!("{why}"),
-    };
-    let (_kept, path) = pinned.for_exec(std::env::var_os("PATH").as_deref())?;
-    let here = std::env::current_dir().context(|| "reading the step's folder".to_string())?;
-    let xcode_cache = crate::xcode_cache::settings_for(places, system, &here)?;
-    let watch = crate::step_meter::Watch::of_step(
-        std::process::id() as i32,
-        &here,
-        crate::app_timing::now(),
-    )?;
-    // The meter starts before the command, so a meter that cannot start
-    // fails the hold while no command of the step runs. It holds the tokens
-    // of the step's work outside the tokens in the step's job's pool.
-    let meter = watch
-        .map(|watch| {
-            let keeper =
-                crate::token_request::job_fifo(&|name| std::env::var_os(name)).and_then(|fifo| {
-                    crate::step_tokens::Keeper::of_fifo(&fifo, crate::procs::cores() as u32)
-                });
-            crate::step_meter::start(watch, keeper)
-        })
-        .transpose()?;
-    crate::output::finish();
-    let started = std::time::SystemTime::now();
-    let mut child = std::process::Command::new(&command[0])
-        .args(&command[1..])
-        .env("PATH", path)
-        .env(crate::xcode_cache::ENV, xcode_cache)
-        .env(
-            crate::swift_packages::ENV,
-            crate::swift_packages::dir(places),
-        )
-        .spawn()
-        .context(|| format!("running {}", command[0]))?;
-    let status = child
-        .wait()
-        .context(|| format!("waiting for {}", command[0]))?;
-    // A meter that fails leaves the step with no figures and its own
-    // status, as a record that fails to write leaves an app build's result.
-    match meter.map(crate::step_meter::Running::finish) {
-        Some(Ok(measured)) => crate::output::answer(format!("{}\n", measured.line())),
-        Some(Err(error)) => crate::output::note(format!(
-            "builds could not measure what the step used: {}",
-            error.text()
-        )),
-        None => {}
-    }
-    // A step's build files stay as written when sharing them fails, and the
-    // step keeps its own status.
-    match crate::step_clones::share(places, &here, started) {
-        Ok(summary) => {
-            if let Some(line) = summary.line() {
-                crate::output::note(line);
-            }
-        }
-        Err(error) => crate::output::note(format!(
-            "builds could not share the step's build files through the clone store: {}",
-            error.text()
-        )),
-    }
-    std::process::exit(crate::fail::exit_code(status))
-}
-
-/// How long `sample` watches each process.
-const SAMPLE_SECONDS: &str = "3";
-
-/// `builds programs sample --reservation ID --checkout PATH`: runs `sample`
-/// on each process the step with that reservation in that checkout has now,
-/// in parallel, writes each report to a file in `hangs` in this host's builds
-/// root, and prints each file's path on a line. A process it could not read
-/// or sample prints `failed: <why>`. A build that stops a hung step runs it
-/// first, on the step's host, so the report shows where each process waited.
-fn sample_step(places: &crate::places::Places, args: &crate::args::Args) -> Result<()> {
-    let reservation = args.require("reservation")?;
-    let checkout = args.require("checkout")?;
-    let out = places.root.join(SAMPLES_FOLDER);
-    let step = crate::step_meter::StepId::new(reservation.to_string(), Path::new(checkout))?;
-    let (processes, unread) = step.processes(&crate::step_meter::Here)?;
-    std::fs::create_dir_all(&out).context(|| format!("making {}", out.display()))?;
-    let now = crate::app_timing::now();
-    let mut running = Vec::new();
-    for pid in processes {
-        let file = out.join(format!("hung-step-{reservation}-{now}-{pid}.txt"));
-        let child = std::process::Command::new("/usr/bin/sample")
-            .arg(pid.to_string())
-            .arg(SAMPLE_SECONDS)
-            .arg("-file")
-            .arg(&file)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .context(|| format!("running sample on process {pid}"))?;
-        running.push((pid, file, child));
-    }
-    for why in unread {
-        crate::output::answer(format!("{SAMPLE_FAILED}{why}\n"));
-    }
-    for (pid, file, mut child) in running {
-        let status = child
-            .wait()
-            .context(|| format!("waiting for sample of process {pid}"))?;
-        if status.success() && file.exists() {
-            crate::output::answer(format!("{}\n", file.display()));
-        } else {
-            crate::output::answer(format!(
-                "{SAMPLE_FAILED}sample of process {pid} ended with {status}\n"
-            ));
-        }
-    }
-    Ok(())
-}
-
-/// What a line of `sample_step`'s output starts with for a process it could
-/// not read or sample.
-const SAMPLE_FAILED: &str = "failed: ";
-
-/// The folder of a host's builds root where `builds programs sample` writes
-/// its reports.
-pub const SAMPLES_FOLDER: &str = "hangs";
-
-/// The command that samples, with the builds in the folder <there>, the
-/// processes of the step with <reservation> in <checkout>.
-pub fn sample_words(there: &str, reservation: &str, checkout: &str) -> Vec<String> {
-    [
-        &format!("{there}/builds"),
-        "programs",
-        "sample",
-        "--reservation",
-        reservation,
-        "--checkout",
-        checkout,
-    ]
-    .iter()
-    .map(|word| word.to_string())
-    .collect()
-}
-
-/// What a sample of a hung step says for the build's message: the files it
-/// kept and each process it could not sample, or why it could not run.
-pub fn sample_said(ran: std::result::Result<String, String>) -> String {
-    let printed = match ran {
-        Ok(printed) => printed,
-        Err(why) => return format!("sampling its processes failed: {why}"),
-    };
-    let (failed, files): (Vec<&str>, Vec<&str>) = printed
-        .lines()
-        .filter(|line| !line.is_empty())
-        .partition(|line| line.starts_with(SAMPLE_FAILED));
-    let mut said = Vec::new();
-    if !files.is_empty() {
-        said.push(format!(
-            "samples of its processes are in {}",
-            files.join(", ")
-        ));
-    }
-    for line in &failed {
-        said.push(line.trim_start_matches(SAMPLE_FAILED).to_string());
-    }
-    if said.is_empty() {
-        said.push("the step had no process to sample".to_string());
-    }
-    said.join("; ")
-}
-
-/// <command>, run under the `builds programs hold` of the folder <there>.
-pub fn held_by(there: &str, command: &[String]) -> Vec<String> {
-    let mut held = vec![
-        format!("{there}/builds"),
-        "programs".to_string(),
-        "hold".to_string(),
-        "--".to_string(),
-    ];
-    held.extend(command.iter().cloned());
-    held
 }
 
 #[cfg(test)]

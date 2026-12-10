@@ -39,13 +39,12 @@ use crate::lists::held::waits_on_open;
 use crate::lists::item::{Item, open_item};
 use crate::lists::item_command::blocking_words;
 use crate::lists::kept_work::{self, kept_in, places_words};
-use crate::lists::record::How;
 use crate::lists::running::{
     PlaceTable, Running, SpanKind, insert_places, open_span, place_in_repo, running_in, start,
 };
 use crate::lists::spec_check::{self, Brief, Setup};
 use crate::lists::store::{self, Store};
-use crate::lists::{Audience, Id, Lists, Stamp, Wait};
+use crate::lists::{Audience, Id, Lists, Stamp};
 use crate::model_tier::Tier;
 use crate::output::note;
 use crate::review::Reviewer;
@@ -497,10 +496,9 @@ pub fn take(tool: &Tool, ssh: &Ssh, args: &Args, cwd: &Path) -> Result<()> {
             places_named(args)?
         };
         // A worktree the take did not make holds work from before, whose
-        // branch the build base may have moved past. The take reads it first,
+        // branch origin/main may have moved past. The take reads it first,
         // so a fetch that fails leaves nothing taken.
         let rebase = crate::restart_rebase::lines(
-            &tool.places,
             places
                 .iter()
                 .map(|place| (place.top.as_str(), place.branch.as_str())),
@@ -547,68 +545,8 @@ struct Request<'a> {
     held: Option<&'a str>,
 }
 
-/// Moves <repo>'s build base to origin/main when an item named in <args>
-/// waits on an item that landed a commit of <repo> that the base lacks, so
-/// the new branch has what the item waits on. <main> is the repo's checkout.
-fn move_base_for_waits(
-    tool: &Tool,
-    lists: &Lists,
-    args: &Args,
-    repo: &str,
-    main: &std::path::Path,
-) -> Result<()> {
-    let mut landed: Vec<String> = Vec::new();
-    for id in args.positional_ids()? {
-        let Some(item) = lists.item(id) else { continue };
-        for wait in &item.waits {
-            match wait {
-                Wait::Item(waited) => {
-                    if let Some(closed) = lists.closed_record(*waited)
-                        && let How::Landed(commits) = &closed.how
-                    {
-                        landed.extend(commits.iter().cloned());
-                    }
-                }
-                Wait::Foreign { project, item } => {
-                    // Only an item that landed or finished has work to wait
-                    // for; the load holds that state already.
-                    let read = lists.foreign_item_read(project, *item);
-                    if let crate::lists::item_wait_foreign::ForeignState::Unreadable(why) =
-                        &read.state
-                    {
-                        note(format!(
-                            "builds could not read item {item} of project {project}, so it did not look for work landed past {repo}'s build base: {why}"
-                        ));
-                    }
-                    if read.met() {
-                        landed.extend(crate::lists::item_wait_foreign::landed_commits(
-                            &tool.places.lists,
-                            project,
-                            *item,
-                        )?);
-                    }
-                }
-                Wait::Question(_) | Wait::Condition { .. } => {}
-            }
-        }
-    }
-    if landed.is_empty() {
-        return Ok(());
-    }
-    boards::git_text(
-        boards::git(main).args(["fetch", "-q", "origin"]),
-        "fetch origin",
-    )?;
-    if crate::build_base::move_for_waits(&tool.places, repo, main, &landed)? {
-        note(format!(
-            "an item waits on work that landed past {repo}'s build base, so builds moved the build base to origin/main"
-        ));
-    }
-    Ok(())
-}
-
 /// A worktree for each `--repo` of <args>, claimed for the agent <stamp>
-/// names, on a new branch from the build base named by the nth `--branch`, with
+/// names, on a new branch from origin/main named by the nth `--branch`, with
 /// the `Handed` that undoes it. When one repo cannot give its worktree, the
 /// worktrees of the repos before it go back as they were.
 fn hand_out_places(
@@ -651,9 +589,6 @@ fn hand_out_places(
                 branches[i]
             );
         }
-    }
-    for (repo, main) in repos.iter().zip(&mains) {
-        move_base_for_waits(tool, lists, args, repo, main)?;
     }
     let mut handed: Vec<(Place, Handed)> = Vec::new();
     for (main, branch) in mains.iter().zip(branches) {

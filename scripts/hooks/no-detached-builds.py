@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """PreToolUse hook on Bash: refuse a builds command that starts detached from its shell.
 
-An agent that starts `builds app-build ... > LOG 2>&1 &` inside a Bash call
+An agent that starts `builds bazel test ... > LOG 2>&1 &` inside a Bash call
 leaves the build with no parent: the call's shell exits at once, no task of the
 harness tracks the build, and when the agent starts a new build of a later
 commit, the first one keeps its place and its processes on a stale commit. The
-hook refuses a command in which `builds app-build`, `builds review`, `builds
-land`, `builds bazel`, `builds cargo`, scripts/cargo.sh, bazel or bazelisk runs
+hook refuses a command in which `builds review`, `builds land`, `builds
+bazel`, scripts/cargo.sh, bazel or bazelisk runs
 in the background of its shell
 (a lone `&`, also in `( ... &)` and after `&&`), runs under `nohup` or
 `setsid`, or shares its command with `disown`. A background task of the client
@@ -25,15 +25,14 @@ import shell_words  # noqa: E402
 
 REASON = (
     "no-detached-builds refuses a builds command that starts detached from its shell: a lone `&` "
-    "after `builds app-build`, `builds review`, `builds land`, `builds bazel`, `builds cargo`, "
-    "scripts/cargo.sh, bazel or bazelisk "
+    "after `builds review`, `builds land`, `builds bazel`, scripts/cargo.sh, bazel or bazelisk "
     "(also in `( ... &)` or after `&&`), `nohup`, `setsid`, or `disown`. The Bash call's shell "
     "exits at once, so no task tracks the build, and it keeps running on a stale commit when "
     "you commit again and start a new build. Run the builds command alone, with no `&`, as a "
     "background task of the client (run_in_background), and read its output when the task ends."
 )
 
-BUILDS_SUBCOMMANDS = {"app-build", "review", "land", "bazel", "cargo"}
+BUILDS_SUBCOMMANDS = {"review", "land", "bazel"}
 # Bazel itself, which builds bazel runs.
 BAZEL_PROGRAMS = {"bazel", "bazelisk"}
 DETACHERS = {"nohup", "setsid"}

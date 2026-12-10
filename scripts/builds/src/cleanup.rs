@@ -10,7 +10,7 @@
 //! The cleanup renames each folder it deletes into the trash and removes the
 //! trash (evict.rs, trash.rs).
 //!
-//! `builds setup`, `builds cargo`, provisioning, landing and `builds fix` delete
+//! `builds setup`, provisioning, landing and `builds fix` delete
 //! nothing. `setup`, which runs before every hook and build, asks for a
 //! cleanup under the floor (`require_room`) and goes on; under the hard
 //! floor, where a build would fail, it fails and says what the service is
@@ -202,7 +202,7 @@ pub fn state(tool: &Tool) -> String {
     format!("{job}; {last}{alone}{running}")
 }
 
-/// What `builds setup`, `builds cargo` and the other commands that need free
+/// What `builds setup` and the other commands that need free
 /// space do about the volume's: nothing while it has the floor free; under
 /// the floor, ask the service for a cleanup and go on; under the hard floor,
 /// where a build would fail, ask and fail, saying what the service is doing.

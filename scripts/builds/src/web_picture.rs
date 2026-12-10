@@ -138,8 +138,8 @@ pub fn cmd(places: &Places, system: &System, args: &Args) -> Result<()> {
     let page = parse(args)?;
     places.require_volume()?;
     let host = Host::local();
-    // This Mac's lid holds no step: builds counts this Mac as one that can
-    // always draw (app_job.rs `AppJob::hold_display`). The hold never
+    // This Mac's lid holds no drawing: builds counts this Mac as one that
+    // can always draw. The hold never
     // leaves, so it ends once the display shows windows.
     crate::host_display::hold(
         &system.ssh(&places.root),

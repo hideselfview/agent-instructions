@@ -22,19 +22,14 @@ fn unread(project: &str) -> Flag {
 #[test]
 fn a_command_that_does_not_read_the_flag_leaves_it_unread() {
     assert_eq!(
-        flag_of("app-build demo --list --project two").unwrap(),
+        flag_of("shots picture demo main mac.a.one shot --project two").unwrap(),
         unread("two")
     );
 }
 
 #[test]
 fn a_command_that_reads_the_flag_reads_it() {
-    for line in [
-        "item show 3 --project two",
-        "app-build demo main --project two",
-        "shots picture demo main mac.a.one shot --project two",
-        "checks stats --project two",
-    ] {
+    for line in ["item show 3 --project two", "checks stats --project two"] {
         assert_eq!(flag_of(line).unwrap(), read("two"), "{line}");
     }
 }
@@ -42,7 +37,7 @@ fn a_command_that_reads_the_flag_reads_it() {
 #[test]
 fn the_words_of_a_command_that_builds_runs_hold_no_flag_of_its_own() {
     assert_eq!(
-        flag_of("remote run demo main -- run --project theirs").unwrap(),
+        flag_of("bazel run //a:b -- --project theirs").unwrap(),
         Flag::Absent
     );
     assert_eq!(

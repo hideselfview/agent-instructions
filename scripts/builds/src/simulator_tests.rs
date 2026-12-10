@@ -341,32 +341,6 @@ fn set_up_host(
 }
 
 #[test]
-fn setup_installs_the_runtime_build_xcode_names_through_sudo_and_clears_the_hosts_record() {
-    let scratch = crate::testing::Scratch::new("simulator-setup");
-    let places = scratch.places();
-    std::fs::create_dir_all(&places.home).unwrap();
-    crate::host::record_refusal(
-        &places,
-        crate::host::Refused::AppBuilds(crate::host::AppFault::Simulator),
-        crate::host::LOCAL,
-        "it has no iOS simulator runtime",
-    )
-    .unwrap();
-    let (said, asked) = set_up_host(&places, true, &runtimes(&[("iOS", "27.2", "24B8117")]));
-    assert_eq!(
-        said.unwrap(),
-        "installed the iOS simulator runtime 24B8117; set 24B8117 as the runtime its Xcode chooses for iphoneos27.2"
-    );
-    assert!(
-        asked.contains(
-            &"sudo: sudo xcodebuild -downloadPlatform iOS -buildVersion '24B8117'".to_string()
-        ),
-        "{asked:?}"
-    );
-    assert!(crate::host::refusals(&places).unwrap().is_empty());
-}
-
-#[test]
 fn setup_fails_naming_the_build_when_the_download_installs_another() {
     // xcodebuild installs another build of the same iOS version when the
     // download of the build it was asked for fails.
@@ -654,63 +628,6 @@ fn a_run_fails_naming_its_device_when_the_devices_data_is_in_the_home_folder() {
     );
     assert!(device_folder(&scratch, "ONE").join("data").is_dir());
     assert!(in_home.words().contains("builds host setup"));
-}
-
-#[test]
-fn setup_moves_the_data_of_each_device_no_run_holds_and_fails_naming_a_leased_one() {
-    let scratch = crate::testing::Scratch::new("simulator-data-setup");
-    let places = scratch.places();
-    home_device(&scratch, "ONE");
-    home_device(&scratch, "TWO");
-    let (root, mut run) = fake_host(
-        &scratch,
-        format!(
-            r#"{{"devices": {{"{RUNTIME}": [{{"udid": "ONE", "name": "builds-1", "deviceTypeIdentifier": "{PHONE}", "state": "Shutdown"}}, {{"udid": "TWO", "name": "builds-2", "deviceTypeIdentifier": "{PAD}", "state": "Shutdown"}}]}}}}"#
-        ),
-    );
-    // A run holds builds-2.
-    let _second = crate::simulator_lock::try_take(
-        &places,
-        crate::host::LOCAL,
-        "builds-2",
-        "demo's ios-2, step shots",
-        crate::simulator_lock::LeaseFor::Run,
-    )
-    .unwrap()
-    .unwrap();
-    crate::host::record_refusal(
-        &places,
-        crate::host::Refused::AppBuilds(crate::host::AppFault::Simulator),
-        crate::host::LOCAL,
-        "its simulator device builds-2 keeps its data in the home folder",
-    )
-    .unwrap();
-    let error = set_up(
-        &places,
-        crate::host::LOCAL,
-        true,
-        &root,
-        &mut run,
-        &mut |script| panic!("ran sudo {script}"),
-    )
-    .unwrap_err()
-    .text();
-    assert!(
-        error.contains("moved the data of builds-1 to the build volume"),
-        "{error}"
-    );
-    assert!(
-        error.contains("builds-2 (demo's ios-2, step shots leases it)"),
-        "{error}"
-    );
-    assert!(error.contains("builds host setup local"), "{error}");
-    assert_eq!(crate::host::refusals(&places).unwrap().len(), 1);
-    assert!(!device_folder(&scratch, "ONE").exists());
-    assert_eq!(
-        std::fs::read_link(device_folder(&scratch, "NEW").join("data")).unwrap(),
-        places.root.join(DATA_FOLDER).join("NEW")
-    );
-    assert!(device_folder(&scratch, "TWO").join("data").is_dir());
 }
 
 #[test]

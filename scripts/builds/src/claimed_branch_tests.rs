@@ -39,13 +39,13 @@ fn a_detached_head_is_refused() {
     assert!(text.contains("detached HEAD"));
 }
 
-/// `builds land` detaches HEAD and runs builds commands (checks, cargo) that
+/// `builds land` detaches HEAD and runs builds commands (checks, bazel) that
 /// inherit the acknowledgement mark; those pass, an agent's own command does not.
 #[test]
 fn a_command_that_another_builds_command_started_is_not_checked() {
-    assert!(applies(Command::Land, false) && applies(Command::Cargo, false));
+    assert!(applies(Command::Land, false) && applies(Command::Bazel, false));
     assert!(
-        !applies(Command::Cargo, true)
+        !applies(Command::Bazel, true)
             && !applies(Command::Checks(crate::command::checks::Run), true)
     );
     assert!(!applies(Command::Status, false));

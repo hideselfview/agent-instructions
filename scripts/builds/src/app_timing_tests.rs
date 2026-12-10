@@ -242,48 +242,6 @@ fn a_commits_passing_shots_run_is_found_whatever_ran_since() {
     assert!(ran("a", "mac.a.") && !ran("a", "mac.b.") && !ran("b", "mac.a."));
 }
 
-/// A repo two projects hold records each build in the store of the project
-/// the claim of the branch's worktree names, else the one `--project` names,
-/// and is refused with neither.
-#[test]
-fn a_build_of_a_two_project_repo_records_in_the_project_its_claim_or_flag_names() {
-    let scratch = Scratch::new("timing-recording-project");
-    let places = scratch.places();
-    assert_eq!(
-        recording_project(&places, "demo", "work", None).unwrap(),
-        None
-    );
-    let clone = places.home.join(crate::host::clone_path("demo"));
-    std::fs::create_dir_all(clone.parent().unwrap()).unwrap();
-    crate::testing::repo(&clone, "target 1\n");
-    let side = places.home.join("dev/demo-worktrees/side-1");
-    let path = side.display().to_string();
-    crate::testing::git(&clone, &["worktree", "add", "-q", "-b", "work", &path]);
-    let commit = crate::testing::git_out(&clone, &["rev-parse", "HEAD"]);
-    crate::lists::fixtures::make_store_named(&places, "first", &["demo"]);
-    let of = |git_ref: &str, flag| recording_project(&places, "demo", git_ref, flag);
-    assert_eq!(of(&commit, None).unwrap(), Some("first".to_string()));
-    crate::lists::fixtures::make_store_named(&places, "second", &["demo"]);
-    for git_ref in [commit.as_str(), "work"] {
-        let refused = of(git_ref, None).unwrap_err().text();
-        assert!(
-            refused.contains("two projects (first, second)"),
-            "{refused}"
-        );
-        assert_eq!(of(git_ref, Some("second")).unwrap(), Some("second".into()));
-    }
-    let refused = of(&commit, Some("third")).unwrap_err().text();
-    assert!(refused.contains("does not hold repo demo"), "{refused}");
-    let checkout = crate::checkout::Checkout::at(&side).unwrap().unwrap();
-    crate::claim::set_project(&places, &checkout, Some("second")).unwrap();
-    for git_ref in ["work", "refs/heads/work"] {
-        assert_eq!(of(git_ref, None).unwrap(), Some("second".into()));
-        assert_eq!(of(git_ref, Some("first")).unwrap(), Some("second".into()));
-    }
-    // The claim speaks for its branch, not for a commit.
-    assert!(of(&commit, None).is_err());
-}
-
 /// The base-run lookup of a repo two projects hold reads the runs of both
 /// stores, newest first.
 #[test]

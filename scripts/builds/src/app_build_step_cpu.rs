@@ -4,7 +4,9 @@
 
 use std::collections::HashMap;
 
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::Connection;
+#[cfg(test)]
+use rusqlite::{Transaction, params};
 
 use crate::db::Sql;
 use crate::fail::Result;
@@ -12,6 +14,7 @@ use crate::step_meter::CpuSample;
 
 /// Records that the step at <position> of run <run_id> used <cpu> in its
 /// intervals.
+#[cfg(test)]
 pub fn record(tx: &Transaction, (run_id, position): (i64, i64), cpu: &[CpuSample]) -> Result<()> {
     let mut insert = tx
         .prepare(

@@ -9,10 +9,9 @@
 //! runs when one comes. The handler records the signal (`stop_signal`), and
 //! every wait of a build ends on it, naming the signal
 //! (`refuse_when_stopped`), and a command started after the signal gets it
-//! as soon as its group exists. `builds build-app` and each app of an app
-//! build install the handler before their first wait
-//! (`end_on_stop_signals`), so a stop signal that comes between two steps, or
-//! while the command waits, ends the command too.
+//! as soon as its group exists. A command that waits installs the handler
+//! before its first wait (`end_on_stop_signals`), so a stop signal that comes
+//! while the command waits ends the command too.
 //!
 //! A group of its own is a background group of the terminal, which the kernel
 //! stops (SIGTTOU, SIGTTIN) when it sets terminal modes or reads, as Gradle's
@@ -119,46 +118,6 @@ pub fn refuse_when_stopped(waiting: &str) -> Result<()> {
         );
     }
     Ok(())
-}
-
-/// `install_gate::APPS_WAKE`, which the app build passes on to each of its
-/// apps' processes: an install that moves a store or the format waits for the
-/// app builds. An app's build that waits for a host's display ends that
-/// wait, so its hold reads whether the install waits at once
-/// (app_job.rs `AppJob::hold_display`); one that runs a step goes on, and
-/// only records the wake.
-extern "C" fn wake_for_install(_: libc::c_int) {
-    INSTALL_WOKE.store(true, Ordering::SeqCst);
-    if DISPLAY_WAIT.load(Ordering::SeqCst) {
-        let group = GROUP.load(Ordering::SeqCst);
-        if group > 0 {
-            // kill is async-signal-safe.
-            unsafe { libc::kill(-group, libc::SIGTERM) };
-        }
-    }
-}
-
-/// Makes `install_gate::APPS_WAKE` wake this app's build (`wake_for_install`).
-pub fn wake_on_install() -> Result<()> {
-    if unsafe {
-        libc::signal(
-            crate::install_gate::APPS_WAKE,
-            wake_for_install as *const () as libc::sighandler_t,
-        )
-    } == libc::SIG_ERR
-    {
-        fail!(
-            "installing the install wake's handler: {}",
-            std::io::Error::last_os_error()
-        );
-    }
-    Ok(())
-}
-
-/// Forgets an install's wake of this build, before the hold reads the app
-/// builds gate again (`wake_for_install`).
-pub fn clear_install_wake() {
-    INSTALL_WOKE.store(false, Ordering::SeqCst);
 }
 
 /// Runs <start>, a wait for a host's display to change, in a group of its
@@ -302,21 +261,6 @@ pub struct OverrunWatch {
 }
 
 impl OverrunWatch {
-    pub fn new(check: Option<Arc<dyn Fn() -> Option<String> + Send + Sync>>) -> OverrunWatch {
-        OverrunWatch {
-            check,
-            stopped: Arc::default(),
-        }
-    }
-
-    /// Why the run stopped the command; None when it did not.
-    pub fn stopped(&self) -> Option<Stopped> {
-        self.stopped
-            .lock()
-            .expect("no thread panicked holding it")
-            .clone()
-    }
-
     fn stop(&self, why: Stopped) {
         *self.stopped.lock().expect("no thread panicked holding it") = Some(why);
     }
@@ -330,17 +274,7 @@ pub struct Overrun {
     sample: Box<dyn Fn() -> String + Send + Sync>,
 }
 
-impl Overrun {
-    pub fn new(
-        watch: &OverrunWatch,
-        sample: impl Fn() -> String + Send + Sync + 'static,
-    ) -> Overrun {
-        Overrun {
-            watch: watch.clone(),
-            sample: Box::new(sample),
-        }
-    }
-}
+impl Overrun {}
 
 /// How often a run asks its `Overrun` whether the command has run past its
 /// time.
@@ -444,17 +378,6 @@ fn copy_and_keep(
         watch.end_line();
     }
     let _ = done.send(());
-}
-
-/// `run_in_group_within`, passing what the command prints on to this
-/// process's own output as it arrives and keeping what <keep> asks for.
-pub fn run_in_group_keeping(
-    start: Command,
-    command: &str,
-    limit: Option<Duration>,
-    keep: Keep,
-) -> Result<Within> {
-    run_group(start, command, limit, keep)
 }
 
 fn run_group(

@@ -155,17 +155,6 @@ impl Role {
         (!answers(self.address, ANSWER_LIMIT)).then_some(crate::sccache::LOCAL_PORT)
     }
 
-    /// The shell lines that make `run_port`'s choice in a script that a Mac
-    /// runs over ssh: one request to the server with the same limit.
-    pub fn probe_script(&self) -> String {
-        format!(
-            "if [ \"$(uname -s)\" = Darwin ] && ! curl -s -m {limit} -o /dev/null {endpoint}/; then SCCACHE_SERVER_PORT={port}; export SCCACHE_SERVER_PORT; fi\n",
-            limit = ANSWER_LIMIT.as_secs_f64(),
-            endpoint = self.endpoint(),
-            port = crate::sccache::LOCAL_PORT
-        )
-    }
-
     /// The words that give a host this role, for `builds host setup-here`.
     pub fn words(&self) -> String {
         let serve = if self.serves { " --serve" } else { "" };

@@ -20,11 +20,13 @@ mod agent_prompt;
 mod agent_prune;
 mod agent_record;
 mod agent_stream;
-mod app_build;
+#[cfg(test)]
 mod app_build_base_misses;
+#[cfg(test)]
 mod app_build_commit;
+#[cfg(test)]
 mod app_build_purpose;
-mod app_build_rebase;
+#[cfg(test)]
 mod app_build_requested_commit;
 mod app_build_reused_shots;
 mod app_build_step_cpu;
@@ -35,15 +37,9 @@ mod app_build_step_tokens;
 mod app_build_step_usage;
 mod app_config;
 mod app_design_shots;
-mod app_job;
-mod app_jobs;
 mod app_landing;
-mod app_place;
 mod app_platform;
-mod app_remote;
 mod app_shots_drop;
-mod app_site;
-mod app_step_place;
 mod app_timing;
 mod app_tree;
 mod args;
@@ -52,8 +48,6 @@ mod bazel;
 mod bazel_outputs;
 mod branch_end;
 mod brief;
-mod build_app;
-mod build_base;
 #[cfg(test)]
 #[path = "../build_source.rs"]
 mod build_source;
@@ -65,9 +59,6 @@ mod cache_entries;
 mod capped_store;
 mod card_profile;
 mod card_state;
-mod cargo;
-mod cargo_read;
-mod cargo_update;
 mod changelog_check;
 mod checkout;
 mod checks;
@@ -83,7 +74,6 @@ mod clone_store;
 mod command;
 mod comment_change;
 mod comments;
-mod commit_gate;
 mod coordinator;
 #[cfg(target_os = "macos")]
 mod core_foundation;
@@ -101,7 +91,6 @@ mod discard;
 mod download;
 mod evict;
 mod fail;
-mod finder_dates;
 mod fix;
 mod fix_log;
 mod fix_ran;
@@ -113,8 +102,6 @@ mod free_worktrees;
 mod fsevents_log;
 mod git;
 mod glob;
-mod gradle_daemons;
-mod gradle_tokens;
 mod group_run;
 mod health;
 mod held_connection;
@@ -128,7 +115,6 @@ mod host_alerts;
 mod host_chrome;
 mod host_dialog;
 mod host_display;
-mod host_guard;
 mod host_hold;
 mod host_installed;
 mod host_linux;
@@ -147,7 +133,6 @@ mod install_hook;
 mod install_pending;
 mod job_claim;
 mod kept;
-mod key_hash;
 #[cfg(target_os = "macos")]
 mod kqueue;
 mod land;
@@ -160,7 +145,6 @@ mod listener;
 mod lists;
 mod lock_diff;
 mod lock_wake;
-mod main_broken;
 mod main_checkout;
 mod manifest;
 mod merged_command;
@@ -215,12 +199,10 @@ mod shot_warning_calls;
 mod shots_cache;
 mod shots_check_program;
 mod shots_compare_again;
-mod shots_compose;
 mod shots_declared;
 mod shots_in_use;
 mod shots_picture;
 mod shots_program;
-mod shots_unbuilt_base;
 mod side_git;
 mod simulator;
 mod simulator_devices;
@@ -228,22 +210,18 @@ mod simulator_lock;
 mod simulator_log;
 mod simulator_run;
 mod sizes;
-mod sleeps;
 mod spotlight;
 mod sql_shape;
 mod ssh_sessions;
 mod status;
-mod step_clones;
 mod step_failure;
 mod step_meter;
 mod step_outcomes;
 mod step_store;
 mod step_tokens;
 mod store_room;
-mod swift_packages;
 mod system;
 mod temp_builds;
-mod test_times;
 #[cfg(test)]
 mod testing;
 mod text;
@@ -272,8 +250,6 @@ mod worktree;
 mod worktree_movement;
 mod worktree_removal;
 mod xcode;
-mod xcode_cache;
-mod xcode_toolchain;
 
 use std::process::ExitCode;
 
@@ -340,30 +316,6 @@ fn run_program() -> ExitCode {
         return match ssh_sessions::run_holding(program, ssh_args) {
             Ok(code) => ExitCode::from(code.clamp(0, 255) as u8),
             Err(error) => exit_code_after(ssh_sessions::COMMAND, error),
-        };
-    }
-    if let [word, rest @ ..] = args.as_slice()
-        && word == step_store::COMMAND
-    {
-        return match step_store::run_command(rest) {
-            Ok(code) => ExitCode::from(code.clamp(0, 255) as u8),
-            Err(error) => exit_code_after(step_store::COMMAND, error),
-        };
-    }
-    if let [word, worktree] = args.as_slice()
-        && word == host_guard::COMMAND
-    {
-        let held = Places::from_env().and_then(|places| {
-            host_guard::hold(
-                &places,
-                std::path::Path::new(worktree),
-                &mut std::io::stdin().lock(),
-                &mut output::answer_handle(),
-            )
-        });
-        return match held {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => exit_code_after(host_guard::COMMAND, error),
         };
     }
     let args: Vec<String> = match std::env::args_os()
@@ -550,10 +502,7 @@ fn failure_code(command: &str) -> u8 {
 /// same path in its place, with the same arguments.
 ///
 /// Every command but those that hold a use for their life writes in short
-/// transactions, or runs under a holder's use: `builds cargo` records a run
-/// only for a hook check, under the hook run's use. An app build's lane
-/// records its run after long work too, under its app build's use, which an
-/// install that moves the stores waits for. A landing records
+/// transactions, or runs under a holder's use. A landing records
 /// its run after long work, and holds its use from its start until it has
 /// written that record, then ends it before it fast-forwards the main
 /// checkout, whose post-merge hook may run an install (land.rs).
@@ -573,22 +522,10 @@ fn enter_stores(command: Command, args: &[String]) -> Result<Held> {
     }
     let pid = std::process::id();
     let (what, since) = (args.join(" "), text::clock());
-    // An app build holds an app build's use, which an install that changes
-    // the format waits for with only the app builds gate closed; its apps'
-    // builds run under it, as does every builds command its steps run. The
-    // person's `builds build-app` holds one too.
-    let app_build = matches!(
-        command,
-        Command::AppBuild(command::app_build::Build) | Command::BuildApp
-    );
-    let state = if (command.reads_state() || app_build)
-        && std::env::var_os(install_gate::STATE_VARIABLE).is_none()
+    let state = if command.reads_state() && std::env::var_os(install_gate::STATE_VARIABLE).is_none()
     {
-        let entered = if app_build {
-            install_gate::enter_app_build(&places, pid, &what, &since)?
-        } else {
-            install_gate::enter_state(&places, pid, &what, &since, &mut |line| output::note(line))?
-        };
+        let entered =
+            install_gate::enter_state(&places, pid, &what, &since, &mut |line| output::note(line))?;
         let (held, holder) = match entered {
             install_gate::Entered::RunAgain => return Err(install_gate::run_again()),
             install_gate::Entered::Start(install_gate::StateEntry::Use(held)) => {
@@ -691,18 +628,11 @@ fn run(
         // These run in the caller's environment as it is, which cargo and
         // Bazel inherit; each asks git about its checkout without changing it.
         Bazel => bazel::cmd_bazel(args),
-        Cargo => cargo::cmd_cargo(system, args.positional()),
-        Run => Err(bazel::no_longer_builds(
-            "run",
-            "; a command that uses many cores runs as itself, since no token pool counts cores",
-        )),
-        Lake => Err(bazel::no_longer_builds("lake", "")),
         Token => unreachable!("main runs `builds token` before any other start-up"),
         Version => {
             output::answer_line(version());
             Ok(())
         }
-        Programs => programs::cmd_programs(&Places::from_env()?, system, args),
         TokenPool(pool::Serve) => {
             let places = Places::from_env()?;
             let log = places
@@ -749,7 +679,6 @@ fn run(
         Waits => waits::cmd_waits(args),
         InstallHook => install_hook::cmd_install_hook(args),
         Simulator => simulator_run::cmd_simulator(&Places::from_env()?, system, args),
-        AppBuild(app_build::Build) => crate::app_build::cmd_app_build(&as_called(session)?, args),
         AppBuild(app_build::LandingCoverage) => {
             crate::app_landing::cmd_landing_coverage(&Places::from_env()?, args)
         }
@@ -795,7 +724,6 @@ fn run(
             claim::cmd_note(&tool.places, args, tool.now)
         }
         Release => claim::cmd_release(&tool(session)?.places, args),
-        BuildApp => build_app::cmd_build_app(&tool(session)?, args),
         Status => {
             let mut tool = tool(session)?;
             let ssh = tool.ssh();
@@ -850,12 +778,6 @@ fn run(
         Host(host::CanShowWindows) => {
             unreachable!("main runs `builds host can-show-windows` before any other start-up")
         }
-        Remote(remote::Run) => with_ssh(session, &|tool, ssh| {
-            crate::remote::cmd_run(tool, ssh, args)
-        }),
-        Remote(remote::Step) => with_ssh(session, &|tool, ssh| {
-            crate::remote::cmd_step(tool, ssh, args)
-        }),
         Command::Tool => with_ssh(session, &|tool, ssh| {
             built_tools::cmd_tool(&tool.places, ssh, args)
         }),

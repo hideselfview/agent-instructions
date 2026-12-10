@@ -1192,7 +1192,6 @@ pub fn resume(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Resu
         }
     }
     let rebase = crate::restart_rebase::resumed_lines(
-        &tool.places,
         joined
             .work
             .places()

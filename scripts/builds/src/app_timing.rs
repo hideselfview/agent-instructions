@@ -23,11 +23,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, params};
 
 use crate::app_config::PickKind;
-use crate::clock::Moment;
 use crate::fail;
 use crate::fail::{Context, Result};
 use crate::lane::Lane;
+#[cfg(test)]
 use crate::run_end::RunEnd;
+#[cfg(test)]
 use crate::step_failure::StepFailure;
 
 use crate::branch_end::BranchEnd;
@@ -35,6 +36,7 @@ use crate::db::Sql;
 
 /// What kind of step a row is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg(test)]
 pub enum StepKind {
     /// A step of `.app-build`.
     Step,
@@ -44,15 +46,18 @@ pub enum StepKind {
     Shots,
 }
 
+#[cfg(test)]
 impl StepKind {
     /// The kind `word` names, as the store holds it, or None for a word that
     /// is no kind's.
+    #[cfg(test)]
     pub fn from_word(word: &str) -> Option<StepKind> {
         [StepKind::Step, StepKind::Test, StepKind::Shots]
             .into_iter()
             .find(|kind| kind.word() == word)
     }
 
+    #[cfg(test)]
     pub fn word(self) -> &'static str {
         match self {
             StepKind::Step => "step",
@@ -65,6 +70,7 @@ impl StepKind {
 /// How a step ended. A step that failed or ran past its limit carries what
 /// it said (app_build_step_failure.rs).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg(test)]
 pub enum StepResult {
     Passed,
     Failed(StepFailure),
@@ -73,7 +79,9 @@ pub enum StepResult {
     Stopped,
 }
 
+#[cfg(test)]
 impl StepResult {
+    #[cfg(test)]
     pub fn word(&self) -> &'static str {
         match self {
             StepResult::Passed => "passed",
@@ -102,6 +110,7 @@ impl StepResult {
     }
 
     /// What a step that failed or ran past its limit said.
+    #[cfg(test)]
     pub fn failure(&self) -> Option<&StepFailure> {
         match self {
             StepResult::Failed(failure) | StepResult::TimedOut(failure) => Some(failure),
@@ -112,6 +121,7 @@ impl StepResult {
 
 /// One step a run started.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg(test)]
 pub struct StepRecord {
     pub name: String,
     pub kind: StepKind,
@@ -139,6 +149,7 @@ pub struct StepRecord {
 
 /// One lane's run, as `record` writes it.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg(test)]
 pub struct RunRecord {
     pub purpose: crate::app_build_purpose::Purpose,
     /// When the app's build started, seconds since 1970.
@@ -146,7 +157,7 @@ pub struct RunRecord {
     pub repo: String,
     pub lane: Lane,
     /// The worktree it built in: its name here, or `host:name` on another
-    /// Mac (app_job.rs `AppJob::tree`).
+    /// Mac.
     pub checkout: String,
     pub built_ref: String,
     /// The commit the requested ref resolved to. Older records lack a target.
@@ -194,71 +205,6 @@ pub fn now() -> i64 {
         .duration_since(UNIX_EPOCH)
         .expect("the clock is after 1970")
         .as_secs() as i64
-}
-
-/// Times one step: start it with `Timer::start`, end it with `finish`.
-pub struct Timer {
-    started_at: i64,
-    /// When the step began, on a clock that counts the time the machine
-    /// sleeps during it (clock.rs).
-    began: Moment,
-}
-
-impl Timer {
-    pub fn start() -> Timer {
-        Timer {
-            started_at: now(),
-            began: Moment::now(),
-        }
-    }
-
-    /// The record of the step <name> of <kind>.
-    pub fn finish(self, name: &str, kind: StepKind, result: StepResult) -> StepRecord {
-        StepRecord {
-            name: name.to_string(),
-            kind,
-            started_at: self.started_at,
-            wall_ms: self.began.elapsed().as_millis() as u64,
-            at_merge_base: None,
-            result,
-            shots: None,
-            usage: None,
-            swift: Vec::new(),
-        }
-    }
-}
-
-/// The project whose store records an app build of <git_ref> of <repo>, or
-/// None for a repo in no project, which has nowhere to record. When a
-/// worktree has the branch <git_ref> checked out, it is the project
-/// `project_of` finds for that worktree, which its claim outranks <flag> in
-/// naming. For a ref that no worktree has checked out, such as a commit, it is
-/// `project_named`: <flag>, else the one project that holds the repo. A repo
-/// two projects hold, with neither a claim nor <flag> to name one, is refused.
-pub fn recording_project(
-    places: &crate::places::Places,
-    repo: &str,
-    git_ref: &str,
-    flag: Option<&str>,
-) -> Result<Option<String>> {
-    use crate::lists::store::{project_named, project_of, projects_holding};
-    if projects_holding(places, repo)?.is_empty() {
-        return Ok(None);
-    }
-    let branch = git_ref.strip_prefix("refs/heads/").unwrap_or(git_ref);
-    let source = crate::app_remote::local_source(places, repo)?;
-    let holder = crate::checkout::worktree_list(&source)?
-        .into_iter()
-        .find(|worktree| worktree.branch.as_deref() == Some(branch));
-    match holder {
-        Some(worktree) => {
-            let Some(checkout) = crate::checkout::Checkout::at(&worktree.top)? else {
-                fail!("git finds no checkout at {}", worktree.top.display());
-            };
-            project_of(places, &checkout, flag)
-        }
-        None => project_named(places, repo, flag),
-    }
 }
 
 /// The app build records of one repository, as read while planning a build
@@ -346,6 +292,7 @@ impl<'a> BuildRecords<'a> {
         Ok(found.into_iter().collect())
     }
 
+    #[cfg(test)]
     pub fn has_passing_run(
         &self,
         lane: Lane,
@@ -359,6 +306,7 @@ impl<'a> BuildRecords<'a> {
 
 /// Writes <run>, its steps and the commit it built (app_build_commit.rs) to
 /// the existing database at <path>, in one transaction.
+#[cfg(test)]
 pub fn record(path: &Path, run: &RunRecord) -> Result<()> {
     let mut conn = crate::db::open(path, crate::db::Make::Never)?;
     let what = || format!("writing {}", path.display());
@@ -872,6 +820,7 @@ pub fn branch_ends(db: &Connection) -> Result<Vec<BranchEnd>> {
     rows.map(|row| row.sql()).collect()
 }
 
+#[cfg(test)]
 impl serde::Serialize for StepKind {
     fn serialize<S: serde::Serializer>(
         &self,
@@ -881,6 +830,7 @@ impl serde::Serialize for StepKind {
     }
 }
 
+#[cfg(test)]
 impl<'de> serde::Deserialize<'de> for StepKind {
     fn deserialize<D: serde::Deserializer<'de>>(
         deserializer: D,

@@ -128,16 +128,6 @@ pub struct Keeper {
 }
 
 impl Keeper {
-    /// The keeper of the job whose FIFO is <fifo>, on a host of <cores>;
-    /// None when no pool listens beside the FIFO, where no process of the
-    /// job takes a token.
-    pub fn of_fifo(fifo: &Path, cores: u32) -> Option<Keeper> {
-        let socket = crate::token_pool::socket_of_fifo(fifo)?;
-        socket
-            .exists()
-            .then(|| Keeper::of_joined(fifo, socket, cores))
-    }
-
     /// The keeper of the job whose FIFO is <fifo>, which joined the pool
     /// that listens on <socket>, on a host of <cores>.
     pub fn of_joined(fifo: &Path, socket: PathBuf, cores: u32) -> Keeper {

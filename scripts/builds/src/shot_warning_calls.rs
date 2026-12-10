@@ -87,15 +87,7 @@ pub fn warned(
     let versions = crate::shots_program::versions(lane.platform());
     let _reading = shots_cache::writing(places)?;
     let mut runs = Vec::new();
-    for key in shots_cache::covering_keys(
-        places,
-        repo,
-        commit,
-        lane,
-        shots_cache::Made::Anywhere,
-        scene,
-        versions,
-    )? {
+    for key in shots_cache::covering_keys(places, repo, commit, lane, scene, versions)? {
         if let Some(run) = shots_cache::lookup(places, &key)?
             && run.findings_json().is_file()
         {

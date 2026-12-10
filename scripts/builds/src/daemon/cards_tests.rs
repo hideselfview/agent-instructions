@@ -389,8 +389,8 @@ fn ranked_waits_come_once_each_in_rank_order() {
 }
 
 #[test]
-fn ready_to_land_needs_no_active_shell_no_app_build_and_no_waiting_item() {
-    let build = ItemWait::Run(crate::health::BranchRun::AppBuild);
+fn ready_to_land_needs_no_active_shell_no_landing_and_no_waiting_item() {
+    let landing = ItemWait::Run(crate::health::BranchRun::Landing);
     let item = ItemWait::Item {
         id: 1,
         title: "Other".into(),
@@ -398,7 +398,7 @@ fn ready_to_land_needs_no_active_shell_no_app_build_and_no_waiting_item() {
     };
     assert!(!keeps_working(CardState::ReadyToLand, false, None));
     assert!(keeps_working(CardState::ReadyToLand, true, None));
-    assert!(keeps_working(CardState::ReadyToLand, false, Some(&build)));
+    assert!(keeps_working(CardState::ReadyToLand, false, Some(&landing)));
     assert!(keeps_working(CardState::ReadyToLand, false, Some(&item)));
     assert!(!keeps_working(CardState::Working, true, None));
 }
@@ -600,7 +600,6 @@ fn a_card_whose_branch_a_command_takes_to_main_works_and_names_it() {
     use crate::health::BranchRun;
     for (run, named) in [
         (BranchRun::Landing, "Landing"),
-        (BranchRun::AppBuild, "App build"),
         (
             BranchRun::Design(DesignCommand::Comparison),
             "Board comparison",

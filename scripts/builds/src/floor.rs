@@ -286,9 +286,6 @@ struct Users<'a> {
     retiring: &'a Retiring,
     /// The host's build roots, whose guards the builds there hold.
     roots: &'a [PathBuf],
-    /// Whether a Gradle or Kotlin daemon that a job of builds started runs
-    /// on the host (gradle_daemons.rs `run_here`).
-    gradle_daemons: &'a dyn Fn() -> Result<bool>,
 }
 
 /// What one batch of deletions holds while it deletes: the processes' open
@@ -298,8 +295,6 @@ struct Users<'a> {
 /// the host, since any build may read any cache.
 struct Batch<'a> {
     users: &'a Users<'a>,
-    /// Whether builds' Gradle daemons run, once the batch has asked.
-    gradle_daemons: Option<bool>,
     held: HeldPaths,
     /// Each build root's guard, taken once for the batch.
     guards: HashMap<PathBuf, Option<crate::units::Guard>>,
@@ -353,16 +348,6 @@ impl Batch<'_> {
         }
         Ok(self.locks[folder].is_some())
     }
-
-    /// Does a Gradle daemon of builds run on the host? Such a daemon keeps
-    /// what it resolved from Gradle's cache for its next build, so the floor
-    /// trims no entry of that cache while one runs.
-    fn gradle_daemons_run(&mut self) -> Result<bool> {
-        if self.gradle_daemons.is_none() {
-            self.gradle_daemons = Some((self.users.gradle_daemons)()?);
-        }
-        Ok(self.gradle_daemons == Some(true))
-    }
 }
 
 /// Deletes <candidate>, or on a dry <run> says it would, as part of <batch>;
@@ -396,8 +381,7 @@ fn delete(tool: &Tool, run: Run, batch: &mut Batch, candidate: &Candidate) -> Re
             "",
         ),
         What::Entry { cache, path } => {
-            let gradle = cache.file_name() == Some(std::ffi::OsStr::new(crate::manifest::GRADLE));
-            if !batch.holds_every_root()? || (gradle && batch.gradle_daemons_run()?) {
+            if !batch.holds_every_root()? {
                 batch.in_use += 1;
                 return Ok(false);
             }
@@ -511,7 +495,6 @@ fn delete_lru(
         let lacks = target - free.kib;
         let mut batch = Batch {
             users,
-            gradle_daemons: None,
             held: HeldPaths::read(&tool.system)?,
             guards: HashMap::new(),
             locks: HashMap::new(),
@@ -658,17 +641,6 @@ fn to_retire(tool: &Tool, free: Vec<FreeWorktree>) -> Result<Vec<Candidate>> {
 /// naming the biggest folders. Only the cleanup service calls this
 /// (cleanup.rs). A dry <run> deletes nothing and says what it would delete.
 pub fn keep_floor(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
-    keep_floor_with(tool, roots, run, &crate::gradle_daemons::run_here)
-}
-
-/// `keep_floor`, which asks <gradle_daemons> whether builds' Gradle daemons
-/// run on the host.
-fn keep_floor_with(
-    tool: &Tool,
-    roots: &[Root],
-    run: Run,
-    gradle_daemons: &dyn Fn() -> Result<bool>,
-) -> Result<()> {
     let floor = tool.rules.floor_kib;
     let target = tool.rules.floor_target_kib();
     let mut free = Free {
@@ -715,7 +687,6 @@ fn keep_floor_with(
     let users = Users {
         retiring: &retiring,
         roots: &build_roots,
-        gradle_daemons,
     };
     let free_worktrees = retiring.free_worktrees(tool, roots)?;
     let worktrees = Worktrees::read(roots, &retiring)?;

@@ -207,17 +207,9 @@ fn the_before_run_is_the_newest_run_of_the_version_whose_prefix_starts_the_runs_
         comparison: "v1".to_string(),
     };
     let find = |prefix: &str| {
-        covering_run_used(
-            &places,
-            "demo",
-            &base,
-            Lane::MAC,
-            Made::In(ENVIRONMENT),
-            prefix,
-            &versions,
-        )
-        .unwrap()
-        .map(|before| before.key.prefix)
+        covering_run_used(&places, "demo", &base, Lane::MAC, prefix, &versions)
+            .unwrap()
+            .map(|before| before.key.prefix)
     };
     assert_eq!(find("mac.welcome."), None);
     cache_run(&places, &key("mac.welcome.", "v2"), 1, "x\n", true);
@@ -243,17 +235,9 @@ fn the_before_run_is_the_newest_run_of_the_version_whose_prefix_starts_the_runs_
     );
     let all = cache_run(&places, &key("mac.", "v1"), 1, "x\n", true);
     assert_eq!(find("mac.welcome."), Some("mac.".to_string()));
-    let before = covering_run_used(
-        &places,
-        "demo",
-        &base,
-        Lane::MAC,
-        Made::In(ENVIRONMENT),
-        "mac.welcome.",
-        &versions,
-    )
-    .unwrap()
-    .unwrap();
+    let before = covering_run_used(&places, "demo", &base, Lane::MAC, "mac.welcome.", &versions)
+        .unwrap()
+        .unwrap();
     assert_eq!(before.findings_json(), all.findings_json());
     // A run kept later wins; one whose report keeps no findings.json does
     // not count. The run of mac. ended ten seconds before the runs below.
@@ -263,74 +247,20 @@ fn the_before_run_is_the_newest_run_of_the_version_whose_prefix_starts_the_runs_
     cache_run(&places, &key("mac.welcome.", "v1"), 1, "x\n", true);
     assert_eq!(find("mac.welcome."), Some("mac.welcome.".to_string()));
     assert_eq!(
-        covering_run_used(
-            &places,
-            "demo",
-            &base,
-            Lane::ANDROID,
-            Made::In(ENVIRONMENT),
-            "android.",
-            &versions
-        )
-        .unwrap(),
+        covering_run_used(&places, "demo", &base, Lane::ANDROID, "android.", &versions).unwrap(),
         None
     );
 }
 
 #[test]
-fn the_before_run_is_a_run_made_in_the_same_environment_and_no_other() {
-    let scratch = Scratch::new("shot-store-environment");
-    let places = scratch.places();
-    let commit = "a".repeat(40);
-    let versions = key("mac.a.").versions;
-    let other = Key {
-        environment: "25G241-27B52".to_string(),
-        ..key("mac.a.")
-    };
-    cache_run(&places, &other, 1, "x\n", true);
-    let find = |environment: &str| {
-        covering_run_used(
-            &places,
-            "demo",
-            &commit,
-            Lane::MAC,
-            Made::In(environment),
-            "mac.a.",
-            &versions,
-        )
-        .unwrap()
-        .map(|before| before.key.environment)
-    };
-    assert_eq!(
-        find(ENVIRONMENT),
-        None,
-        "another environment's run is no before run"
-    );
-    assert_eq!(find("25G241-27B52"), Some("25G241-27B52".to_string()));
-    cache_run(&places, &key("mac.a."), 1, "x\n", true);
-    assert_eq!(find(ENVIRONMENT), Some(ENVIRONMENT.to_string()));
-    assert_eq!(find("25G241-27B52"), Some("25G241-27B52".to_string()));
-}
-
-#[test]
-fn a_read_in_any_environment_finds_the_newest_run_and_names_its_environment() {
+fn a_read_finds_the_newest_run_in_any_environment_and_names_its_environment() {
     let scratch = Scratch::new("shot-store-anywhere");
     let places = scratch.places();
     let commit = "a".repeat(40);
     let versions = key("mac.a.").versions;
-    let covering = |made: Made| {
-        covering_run(
-            &places,
-            "demo",
-            &commit,
-            Lane::MAC,
-            made,
-            "mac.a.",
-            &versions,
-        )
-        .unwrap()
-    };
-    assert!(covering(Made::Anywhere).is_none());
+    let covering =
+        || covering_run(&places, "demo", &commit, Lane::MAC, "mac.a.", &versions).unwrap();
+    assert!(covering().is_none());
     let old = cache_run(&places, &key("mac.a."), 1, "x\n", true);
     ended_earlier(&old.folder, 10);
     let other = Key {
@@ -338,14 +268,7 @@ fn a_read_in_any_environment_finds_the_newest_run_and_names_its_environment() {
         ..key("mac.a.")
     };
     cache_run(&places, &other, 1, "x\n", true);
-    assert_eq!(
-        covering(Made::Anywhere).unwrap().key.environment,
-        "25G241-27B52"
-    );
-    assert_eq!(
-        covering(Made::In(ENVIRONMENT)).unwrap().key.environment,
-        ENVIRONMENT
-    );
+    assert_eq!(covering().unwrap().key.environment, "25G241-27B52");
     assert_eq!(
         environments(&places, "demo", &commit, Lane::MAC).unwrap(),
         ["25G241-27B52", ENVIRONMENT]
@@ -414,7 +337,6 @@ fn the_run_that_covers_a_prefix_is_found_without_marking_it_used() {
         "demo",
         &"a".repeat(40),
         Lane::MAC,
-        Made::Anywhere,
         "mac.component.checkbox.",
         &Versions {
             capture: "c0c0c0c0c0c0c0c0".to_string(),

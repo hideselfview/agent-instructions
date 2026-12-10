@@ -19,7 +19,7 @@ use crate::lists::store::stores;
 use crate::lists::store::{Loaded, Store, load_stores};
 use crate::procs::{
     BUILD_NAMES, BuildProcess, Place, Processes, build_processes, cores, live_args,
-    live_place_of_process, load_average, place_of_process,
+    live_place_of_process, load_average,
 };
 use crate::shells::Shells;
 use crate::side_git::SideRead;
@@ -77,29 +77,11 @@ pub struct WorktreeHealth {
     /// Whether automatic release may consider this claim after its idle limit.
     pub idle_for_release: bool,
     pub building: Vec<BuildProcess>,
-    /// The `builds app-build` requests that build for it
-    /// (`AppBuildRun::builds_for`).
-    pub app_builds: Vec<AppBuildRun>,
     /// The `builds land` processes that land in it, running or waiting for
     /// another landing.
     pub landings: Vec<LandingRun>,
     /// The board comparisons that run in it.
     pub design_runs: Vec<DesignRun>,
-}
-
-/// A `builds app-build` request that runs: the process that the person or
-/// agent started. It runs one process for each app it builds, which builds
-/// in the worktree it was run from or in a job worktree here or on another
-/// host (app_site.rs), and waits until every app's process ends.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct AppBuildRun {
-    pub pid: i32,
-    pub repo: String,
-    /// The ref the request builds: the branch (or commit) that whoever ran
-    /// `builds app-build` gave it.
-    pub reference: String,
-    /// The checkout its working directory is in.
-    pub started_from: Option<String>,
 }
 
 /// A `builds land` process that lands in a worktree: running, or waiting for
@@ -142,7 +124,6 @@ fn branch_at_work<'a>(landings: &'a [LandingRun], checked_out: Option<&'a str>) 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BranchRun {
     Landing,
-    AppBuild,
     Design(DesignCommand),
 }
 
@@ -152,32 +133,16 @@ impl WorktreeHealth {
         branch_at_work(&self.landings, self.branch.as_deref())
     }
 
-    /// Its landings, app build requests and board
-    /// comparisons, each with its process id.
+    /// Its landings and board comparisons, each with its process id.
     pub fn branch_runs(&self) -> impl Iterator<Item = (BranchRun, i32)> + '_ {
         self.landings
             .iter()
             .map(|run| (BranchRun::Landing, run.pid))
             .chain(
-                self.app_builds
-                    .iter()
-                    .map(|run| (BranchRun::AppBuild, run.pid)),
-            )
-            .chain(
                 self.design_runs
                     .iter()
                     .map(|run| (BranchRun::Design(run.command), run.pid)),
             )
-    }
-}
-
-impl AppBuildRun {
-    /// Does it build for the worktree <label> of <repo>, which works on
-    /// <branch> (`branch_at_work`)? When it builds that branch, or it was run
-    /// from there.
-    fn builds_for(&self, label: &str, repo: &str, branch: Option<&str>) -> bool {
-        self.started_from.as_deref() == Some(label)
-            || (self.repo == repo && Some(self.reference.as_str()) == branch)
     }
 }
 
@@ -191,8 +156,6 @@ pub struct Machine {
     /// Build processes, each placed in one of the places it was sampled
     /// with.
     pub builds: Vec<BuildProcess>,
-    /// The `builds app-build` requests that run.
-    pub app_builds: Vec<AppBuildRun>,
     /// The `builds land` processes that run, including those that wait for
     /// another landing.
     pub landings: Vec<LandingRun>,
@@ -209,13 +172,12 @@ pub struct Machine {
     pub paused: Option<String>,
 }
 
-/// Reads the processes now: build processes placed in <places>, the
-/// `builds app-build` requests and agent shells.
+/// Reads the processes now: build processes placed in <places>, landings,
+/// design commands and agent shells.
 pub fn sample(places: &[Place], machine: &crate::places::Places, now: i64) -> Result<Machine> {
     let processes = Processes::read()?;
     let builds = build_processes(&processes, places, &BUILD_NAMES);
     let mut unread = Vec::new();
-    let mut app_builds = Vec::new();
     let mut landings = Vec::new();
     let mut design_runs = Vec::new();
     for process in processes.list.iter().filter(|p| p.name == "builds") {
@@ -224,26 +186,12 @@ pub fn sample(places: &[Place], machine: &crate::places::Places, now: i64) -> Re
             Ok(None) => continue,
             Err(error) => {
                 unread.push(format!(
-                    "{error}, so health cannot tell whether it is a `builds app-build` request, a landing or a design command"
+                    "{error}, so health cannot tell whether it is a landing or a design command"
                 ));
                 continue;
             }
         };
-        if let Some(requested) = crate::app_build::requested(&argv) {
-            match requested {
-                Ok((repo, reference)) => app_builds.push(AppBuildRun {
-                    pid: process.pid,
-                    repo,
-                    reference,
-                    started_from: started_from(places, process.pid),
-                }),
-                Err(fail) => unread.push(format!(
-                    "process {} runs `builds app-build` with words this builds does not read ({}), so health cannot tell what it builds",
-                    process.pid,
-                    fail.text().lines().next().unwrap_or("")
-                )),
-            }
-        } else if let Some(command) = DesignCommand::of(&argv) {
+        if let Some(command) = DesignCommand::of(&argv) {
             let started_by_builds = processes
                 .list
                 .iter()
@@ -328,7 +276,6 @@ pub fn sample(places: &[Place], machine: &crate::places::Places, now: i64) -> Re
         load: load_average(),
         cores: cores(),
         builds,
-        app_builds,
         landings,
         design_runs,
         unread,
@@ -337,11 +284,6 @@ pub fn sample(places: &[Place], machine: &crate::places::Places, now: i64) -> Re
         claude_sessions,
         paused,
     })
-}
-
-/// The label of the checkout the working directory of process <pid> is in.
-fn started_from(places: &[Place], pid: i32) -> Option<String> {
-    place_of_process(places, pid).map(|at| places[at].label.clone())
 }
 
 /// A claimed side worktree as health judges it.
@@ -437,13 +379,6 @@ pub fn assess(
             .filter(|run| run.place == place)
             .cloned()
             .collect();
-        let at_work = branch_at_work(&landings, branch.as_deref());
-        let app_builds: Vec<AppBuildRun> = machine
-            .app_builds
-            .iter()
-            .filter(|run| run.builds_for(&label, &places[place].repo, at_work))
-            .cloned()
-            .collect();
         let design_runs: Vec<DesignRun> = machine
             .design_runs
             .iter()
@@ -463,7 +398,6 @@ pub fn assess(
         let idle_for_release = !held
             && git.is_ok()
             && building.is_empty()
-            && app_builds.is_empty()
             && landings.is_empty()
             && design_runs.is_empty();
         worktrees.push(WorktreeHealth {
@@ -475,7 +409,6 @@ pub fn assess(
             moved_at,
             idle_for_release,
             building,
-            app_builds,
             landings,
             design_runs,
         });
@@ -684,64 +617,6 @@ mod tests {
     use super::*;
     use crate::side_git::SideRead;
 
-    /// A claimed worktree with no change for hours is building while a
-    /// `builds app-build` of its branch runs, wherever it was run from and
-    /// wherever its apps build; an app build of another branch run from
-    /// elsewhere leaves it idle.
-    #[test]
-    fn a_quiet_worktree_whose_branch_an_app_build_builds_is_not_idle() {
-        let now = 1_800_000_000;
-        let run = |reference: &str| AppBuildRun {
-            pid: 5151,
-            repo: "demo".to_string(),
-            reference: reference.to_string(),
-            started_from: Some("demo/main".to_string()),
-        };
-        let judge = |app_builds: Vec<AppBuildRun>| {
-            let machine = Machine {
-                at: now,
-                load: [1.0; 3],
-                cores: 8,
-                builds: Vec::new(),
-                app_builds,
-                landings: Vec::new(),
-                design_runs: Vec::new(),
-                unread: Vec::new(),
-                commits: Default::default(),
-                shells: Shells::default(),
-                claude_sessions: Vec::new(),
-                paused: None,
-            };
-            let place = Place {
-                label: "demo/side-1".to_string(),
-                repo: "demo".to_string(),
-                top: PathBuf::from("/demo-worktrees/side-1"),
-                root: PathBuf::from("/volume/demo/side-1"),
-            };
-            let claimed = Claimed {
-                place: 0,
-                claim: Claim {
-                    who: "agent 1".to_string(),
-                    since: now - 5 * 3600,
-                    note: None,
-                },
-                branch: Some("work".to_string()),
-                git: Ok(SideRead {
-                    head: None,
-                    ahead: Vec::new(),
-                    main: "0".repeat(40),
-                    uncommitted: 0,
-                    last_write: Some(now - 2 * 3600),
-                }),
-                noted_at: 0,
-            };
-            assess(now, machine, &[place], vec![claimed], LeftBehind::default())
-        };
-        let building = judge(vec![run("work")]);
-        assert!(!building.worktrees[0].idle_for_release);
-        assert!(judge(vec![run("other")]).worktrees[0].idle_for_release);
-    }
-
     /// A claimed worktree with no change for hours has work running while a
     /// `builds land` runs there, including one that waits for the landing of
     /// another worktree: health prints no land command for it and says what
@@ -755,7 +630,6 @@ mod tests {
                 load: [1.0; 3],
                 cores: 8,
                 builds: Vec::new(),
-                app_builds: Vec::new(),
                 landings,
                 design_runs: Vec::new(),
                 unread: Vec::new(),

@@ -1,6 +1,4 @@
-//! The store that lets the files `builds-rustc` writes, and the files an app
-//! step writes in its checkout's build folders (step_clones.rs), share disk
-//! blocks. After a compile succeeds, `share` takes each output file of the
+//! The store that lets the files `builds-rustc` writes share disk blocks. After a compile succeeds, `share` takes each output file of the
 //! compile that is large enough and hashes it. When the store has a file with that
 //! hash, `share` replaces the output with a clone of the stored file, and
 //! otherwise it clones the output into the store. A clone shares its blocks
@@ -24,16 +22,10 @@
 //! says why on stderr. The store and the output must be on one volume, since
 //! a clone cannot cross volumes.
 
-use std::ffi::{CString, OsStr};
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-use sha2::{Digest, Sha256};
-
 use crate::capped_store;
-use crate::fail;
-use crate::fail::{Context, Result};
+use crate::fail::Result;
 use crate::places::Places;
 use crate::prune::Run;
 use crate::tool::Tool;
@@ -41,177 +33,14 @@ use crate::tool::Tool;
 /// The store's folder in the build volume's `caches`.
 pub const FOLDER: &str = "clones";
 
-/// A file smaller than this is not shared: it saves too little to be worth
-/// hashing and storing.
-pub const MIN_BYTES: u64 = 64 * 1024;
-
 /// The store's folder on the volume of <places>.
 pub fn root(places: &Places) -> PathBuf {
     places.caches().join(FOLDER)
 }
 
-/// What `share_one` did with a file.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Shared {
-    /// The file is too small, is not a regular file or is on another volume
-    /// than the store.
-    Left,
-    /// The store had no file with the same bytes: the store now has a clone
-    /// of this one.
-    Stored,
-    /// The store had a file with the same bytes: this one is a clone of it.
-    Replaced,
-}
-
-/// Whether a file on the volume with device number <file_dev> can be a clone
-/// of a file on the volume with <store_dev>.
-pub fn can_clone(store_dev: u64, file_dev: u64) -> bool {
-    store_dev == file_dev
-}
-
-/// Shares <file> through the store at <store>.
-pub fn share_one(store: &Path, file: &Path) -> Result<Shared> {
-    if !cfg!(target_os = "macos") {
-        return Ok(Shared::Left);
-    }
-    let meta = std::fs::symlink_metadata(file).context(|| format!("reading {}", file.display()))?;
-    if !meta.is_file() || meta.len() < MIN_BYTES {
-        return Ok(Shared::Left);
-    }
-    let store_meta = std::fs::metadata(store).context(|| format!("reading {}", store.display()))?;
-    if !can_clone(store_meta.dev(), meta.dev()) {
-        return Ok(Shared::Left);
-    }
-    let hash = hash_file(file)?;
-    let folder = store.join(&hash[..2]);
-    std::fs::create_dir_all(&folder).context(|| format!("creating {}", folder.display()))?;
-    let entry = folder.join(&hash);
-    let suffix = crate::text::staged_suffix();
-    let stored = std::fs::metadata(&entry)
-        .map(|stored| stored.is_file() && stored.len() == meta.len())
-        .unwrap_or(false);
-    if stored {
-        let name = file.file_name().unwrap_or(OsStr::new("output"));
-        let temp = file.with_file_name(format!(".{}.clone-{suffix}", name.to_string_lossy()));
-        let placed = clone(&entry, &temp).and_then(|()| {
-            let cloned =
-                std::fs::metadata(&temp).context(|| format!("reading {}", temp.display()))?;
-            if cloned.len() != meta.len() {
-                fail!("the clone {} has another size", temp.display());
-            }
-            std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(meta.mode()))
-                .context(|| format!("setting the mode of {}", temp.display()))?;
-            set_modified(&temp, meta.mtime(), meta.mtime_nsec())?;
-            std::fs::rename(&temp, file)
-                .context(|| format!("moving {} over {}", temp.display(), file.display()))
-        });
-        match placed {
-            Ok(()) => return Ok(Shared::Replaced),
-            Err(fail) => {
-                let _ = std::fs::remove_file(&temp);
-                // The cleanup deleted the stored file meanwhile (`prune`):
-                // this output takes its place.
-                if entry.exists() {
-                    return Err(fail);
-                }
-            }
-        }
-    }
-    let temp = folder.join(format!(".{hash}.{suffix}"));
-    let placed = clone(file, &temp).and_then(|()| {
-        std::fs::rename(&temp, &entry)
-            .context(|| format!("moving {} to {}", temp.display(), entry.display()))
-    });
-    if let Err(fail) = placed {
-        let _ = std::fs::remove_file(&temp);
-        return Err(fail);
-    }
-    Ok(Shared::Stored)
-}
-
-/// The lowercase hex SHA-256 of the bytes of <file>.
-pub(super) fn hash_file(file: &Path) -> Result<String> {
-    use std::io::Read;
-    let mut open = std::fs::File::open(file).context(|| format!("opening {}", file.display()))?;
-    let mut hasher = Sha256::new();
-    let mut block = vec![0u8; 1 << 20];
-    loop {
-        let read = open
-            .read(&mut block)
-            .context(|| format!("reading {}", file.display()))?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&block[..read]);
-    }
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
-}
-
-/// Makes <to>, which does not exist, a clone of <from>. A file system that
-/// cannot clone is an error: the caller keeps the original.
-pub(super) fn clone(from: &Path, to: &Path) -> Result<()> {
-    #[cfg(target_os = "macos")]
-    {
-        let (src, dst) = (c_path(from)?, c_path(to)?);
-        // SAFETY: both are NUL-terminated paths that live through the call.
-        if unsafe { libc::clonefile(src.as_ptr(), dst.as_ptr(), 0) } == 0 {
-            return Ok(());
-        }
-        let error = std::io::Error::last_os_error();
-        fail!("cloning {} to {}: {error}", from.display(), to.display());
-    }
-    #[cfg(not(target_os = "macos"))]
-    fail!(
-        "cloning {} to {}: not supported here",
-        from.display(),
-        to.display()
-    )
-}
-
-fn c_path(path: &Path) -> Result<CString> {
-    match CString::new(path.as_os_str().as_bytes()) {
-        Ok(path) => Ok(path),
-        Err(_) => fail!("{} has a NUL in its name", path.display()),
-    }
-}
-
-/// Sets the modification time of <path> to <secs> and <nanos> since 1970,
-/// leaving the access time alone and needing no write access to the file.
-fn set_modified(path: &Path, secs: i64, nanos: i64) -> Result<()> {
-    set_times(
-        path,
-        libc::timespec {
-            tv_sec: secs as libc::time_t,
-            tv_nsec: nanos as _,
-        },
-    )
-}
-
-fn set_times(path: &Path, modified: libc::timespec) -> Result<()> {
-    let times = [
-        libc::timespec {
-            tv_sec: 0,
-            tv_nsec: libc::UTIME_OMIT as _,
-        },
-        modified,
-    ];
-    let c = c_path(path)?;
-    // SAFETY: <c> is a NUL-terminated path and <times> two timespecs, both
-    // alive through the call.
-    if unsafe { libc::utimensat(libc::AT_FDCWD, c.as_ptr(), times.as_ptr(), 0) } == 0 {
-        return Ok(());
-    }
-    let error = std::io::Error::last_os_error();
-    fail!("setting the time of {}: {error}", path.display())
-}
-
 /// Deletes each stored file that APFS counts no clone of (module doc), and
-/// says what that freed. While no writer holds the store (`share` and
-/// step_clones.rs hold its `.writing` lock shared), it first deletes each
+/// says what that freed. While no writer holds the store (`share` holds its
+/// `.writing` lock shared), it first deletes each
 /// temporary file, named with a dot, that a writer which ended left; it walks
 /// the stored files with the lock released, so no compile waits for the
 /// walk. A file whose clones the volume does not report stays, and so does
@@ -283,7 +112,3 @@ impl Freed {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "clone_store_tests.rs"]
-mod tests;

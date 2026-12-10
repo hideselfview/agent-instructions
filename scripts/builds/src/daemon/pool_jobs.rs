@@ -112,7 +112,8 @@ pub const OTHER: &str = "other";
 
 /// What a job's words say of who it is for: `builds cargo <args> in <path>`
 /// names a worktree, and `<repo>'s <checkout>, step <step>` a step of an app
-/// build; the words of any other job are its name.
+/// build, as earlier builds named them; the words of any other job are its
+/// name.
 struct Named {
     repo: Option<String>,
     path: Option<String>,

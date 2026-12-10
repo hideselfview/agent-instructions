@@ -19,8 +19,7 @@ pub struct BuildDir {
     pub path: String,
     cap_kib: u64,
     /// The apps whose builds write into the folder (a `lane <lane>,...`
-    /// field). Two apps that one folder names take turns in a worktree
-    /// (app_build.rs `Turns`). None for a folder that cargo builds into
+    /// field). None for a folder that cargo builds into
     /// (host `target`), whose own lock orders the builds that share it.
     pub lanes: Option<Lanes>,
 }
@@ -38,15 +37,6 @@ impl Lanes {
             .enumerate()
             .any(|(at, lane)| lanes[..at].contains(lane));
         (!lanes.is_empty() && !repeats).then_some(Lanes(lanes))
-    }
-
-    pub fn contains(&self, lane: Lane) -> bool {
-        self.0.contains(&lane)
-    }
-
-    /// Each lane the field names, in its order.
-    pub fn all(&self) -> &[Lane] {
-        &self.0
     }
 }
 
@@ -337,8 +327,8 @@ pub fn cap_kib(cap: &str, what: &str) -> Result<u64> {
 }
 
 /// A cache every checkout shares: a folder in <root>/caches, with a link to it
-/// from where its tool looks, or none when the tool takes the folder's path
-/// (Xcode's compilation cache, xcode_cache.rs).
+/// from where its tool looks, or none when the tool took the folder's path
+/// (Xcode's compilation cache).
 #[derive(Clone, Debug)]
 pub struct SharedCache {
     pub name: &'static str,
@@ -435,13 +425,16 @@ pub const SHARED_CACHES: &[SharedCache] = &[
         link: Some("Library/Caches/Mozilla.sccache"),
         bound: Bound::OwnCap(30 * GIB),
     },
+    // Xcode's compilation cache and the Swift packages that app builds
+    // kept, which no build writes now; their bounds keep what is left of
+    // them within the cap.
     SharedCache {
-        name: crate::xcode_cache::CAS,
+        name: "xcode-cas",
         link: None,
         bound: Bound::Entries(&["*"]),
     },
     SharedCache {
-        name: crate::swift_packages::NAME,
+        name: "swift-packages",
         link: None,
         bound: Bound::Entries(&["*"]),
     },
@@ -564,8 +557,7 @@ mod tests {
         std::fs::write(dir.join(MANIFEST), "x 1G lane mac,android\n").unwrap();
         let entries = build_dirs(&dir).unwrap();
         let lanes = entries[0].lanes.as_ref().unwrap();
-        assert!(lanes.contains(Lane::MAC) && lanes.contains(Lane::ANDROID));
-        assert!(!lanes.contains(Lane::WEB));
+        assert_eq!(lanes, &Lanes(vec![Lane::MAC, Lane::ANDROID]));
         for (bad, says) in [
             (
                 "x 1G lane mac,mac\n",

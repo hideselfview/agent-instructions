@@ -1,8 +1,8 @@
-//! How a run that builds started ended: an app build lane's run
-//! (app_timing.rs), a `builds cargo` run (cargo_run_outcome.rs) or a
-//! `builds build-app` run the dashboard started (daemon/runs.rs). The first
-//! two store it in an `outcome` column that takes the same words, and the
-//! third in its run record's `outcome`.
+//! How a run that builds started ended, as the records of the runs it no
+//! longer starts keep it: an app build lane's run (app_timing.rs), a `builds
+//! cargo` run, or a `builds build-app` run the dashboard started
+//! (daemon/runs.rs). The first two stored it in an `outcome` column that takes
+//! the same words, and the third in its run record's `outcome`.
 
 /// How a run ended. Serialized as its `word`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -15,6 +15,7 @@ pub enum RunEnd {
 }
 
 impl RunEnd {
+    #[cfg(test)]
     pub fn word(self) -> &'static str {
         match self {
             RunEnd::Passed => "passed",

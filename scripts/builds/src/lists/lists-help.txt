@@ -398,11 +398,12 @@ main checkout holds or that more than one holds; an absolute path is itself.
       opening, each time it became ready, blocked or running, each wait it
       gained or lost, each handoff, each run's start and end, each settle of
       a review finding with who settled it, each commit of a landing, and its
-      closing) and the steps of its runs: each `builds cargo` run (its
+      closing) and the steps of its runs: each cargo run that `builds cargo`
+      recorded before builds handed builds and tests to Bazel (its
       subcommand, the crates it named, the host and the time cargo waited
       for its locks), each commit hook run with the time of each check that
-      passed, each app build's wait in its lane's queue and each of its
-      steps, each review run with the time of each rule group and its
+      passed, each recorded app build's wait in its lane's queue and each of
+      its steps, each review run with the time of each rule group and its
       findings, each state the dashboard showed on the cards that listed the
       item (`builds help`, WORKTREES AND CLAIMS), and each step of the
       landing (its wait for an

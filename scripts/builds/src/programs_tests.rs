@@ -7,41 +7,6 @@ fn started_from(scratch: &Scratch, version: &str) -> PathBuf {
     crate::testing::started_builds(&scratch.dir.join("bin"), version)
 }
 
-/// Whether some open file holds a lock on the file at <path>.
-fn locked(path: &Path) -> bool {
-    let file = std::fs::File::open(path).unwrap();
-    !crate::flock::try_lock(&file, libc::LOCK_EX, path).unwrap()
-}
-
-/// The first build of a version copies the builds it started from into
-/// that version's folder and holds the folder while it runs, so no install
-/// removes it; PATH then finds that folder's builds first.
-#[test]
-fn a_build_copies_its_builds_into_its_versions_folder_and_holds_it() {
-    let scratch = Scratch::new("programs-pin");
-    let home = scratch.dir.join("home");
-    let from = started_from(&scratch, "v1");
-    let held = pinned(pin(&home, &from, "v1").unwrap());
-    let dir = folder(&home, "v1");
-    assert_eq!(held.builds(), dir.join("builds"));
-    assert_eq!(
-        std::fs::read(dir.join("builds")).unwrap(),
-        std::fs::read(&from).unwrap()
-    );
-    assert!(locked(&dir.join(IN_USE)), "the build holds its folder");
-    assert!(
-        held.path(Some(std::ffi::OsStr::new("/usr/bin")))
-            .to_string_lossy()
-            .starts_with(&format!("{}:", dir.display()))
-    );
-    drop(held);
-    assert!(!locked(&dir.join(IN_USE)));
-    // The next build of the version finds the folder, whatever sits where it
-    // started from.
-    std::fs::remove_dir_all(scratch.dir.join("bin")).unwrap();
-    drop(pinned(pin(&home, &from, "v1").unwrap()));
-}
-
 /// A builds that says another version was put where this one started from:
 /// an install replaced it after this one started, and before this one
 /// copied it. The build copies nothing and says so.

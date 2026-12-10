@@ -1,18 +1,14 @@
-//! Refuses a `--shots` prefix that starts no declared shot when an agent
-//! starts an app build, so a mistyped prefix costs no turn in a lane's queue,
-//! and a `builds shots picture` of a scene with no declared shot, which no
-//! build could make.
-//! The declared shots come from the harnesses' source at the build's commit
-//! (the `shots-declared` lines of its `.app-build`, read by the shots checker),
-//! so the check runs no test and builds no app. A prefix whose run the store
-//! already caches for the commit needs no check: app-build prints that run
-//! first (app_build.rs `serve_cached`).
+//! The shots the harnesses declare at a commit: `builds shots picture`
+//! refuses a scene with no declared shot, which no run could take, and a
+//! landing reads the names of the shots a board edit needs.
+//! The declared shots come from the harnesses' source at the commit (the
+//! `shots-declared` lines of its `.app-build`, read by the shots checker), so
+//! reading them runs no test and builds no app.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
 
-use crate::app_build::Pick;
 use crate::app_config::{CONFIG, run_git};
 use crate::fail;
 use crate::fail::{Fail, Result};
@@ -21,35 +17,6 @@ use crate::output::note;
 
 /// How many nearest prefixes a refusal names.
 const NEAREST: usize = 6;
-
-/// Fails when a shots pick of <picks> starts no shot that the harnesses
-/// declare for its own lane at <commit> of the repo at <top>, and names the
-/// nearest declared prefixes. A lane's full set (`--all-shots`) needs no
-/// declared name, and a lane no pick names is not read.
-pub fn refuse_undeclared(top: &Path, commit: &str, picks: &[Pick]) -> Result<()> {
-    let mut declared: HashMap<Lane, Vec<String>> = HashMap::new();
-    for pick in picks {
-        let Pick::Shots(lane, prefix) = pick else {
-            continue;
-        };
-        if pick.is_all_shots() {
-            continue;
-        }
-        let prefix = prefix.as_str();
-        if !declared.contains_key(lane) {
-            declared.insert(*lane, declared_names_in_lane(top, commit, *lane)?);
-        }
-        let declared = &declared[lane];
-        if starts_a_shot(declared, prefix) {
-            continue;
-        }
-        let hint = hint(declared, prefix);
-        fail!(
-            "no shot that the repo declares at {commit} starts with {prefix}, so the build would fail after it waited in its lane's queue. {hint}"
-        );
-    }
-    Ok(())
-}
 
 /// Fails when the harness for <lane> declares no shot named exactly <scene>
 /// at <commit> of the repo at <top>: no run can take that scene's pictures,
@@ -73,63 +40,6 @@ fn hint(declared: &[String], prefix: &str) -> String {
     } else {
         format!("The nearest declared prefixes are {}.", near.join(", "))
     }
-}
-
-/// The shots prefixes that need a display, with the access each needs.
-/// A Mac harness that passes `--windows` and has no `shared-shot-display`
-/// line adds its own display even for a bitmap capture. A sharing harness opens a window only when a
-/// selected scene declares one.
-pub fn windowed_prefixes(
-    top: &Path,
-    commit: &str,
-    config: &crate::app_config::Config,
-    picks: &[Pick],
-) -> Result<Vec<(String, crate::window_lock::Access)>> {
-    use crate::window_lock::Access;
-    let shares = |lane: Lane| config.shared_shot_display.contains(&lane);
-    let adds_display = |lane: Lane| {
-        crate::app_platform::of(lane).opens_windows()
-            && config
-                .picker_in(lane, crate::app_config::PickKind::Shots, None)
-                .is_some_and(|picker| picker.opens_windows)
-            && !shares(lane)
-    };
-    let mut declared: HashMap<Lane, Vec<shots::Declared>> = HashMap::new();
-    let mut windowed = Vec::new();
-    for pick in picks {
-        let Pick::Shots(lane, prefix) = pick else {
-            continue;
-        };
-        if adds_display(*lane) {
-            windowed.push((prefix.as_str().to_string(), Access::Exclusive));
-            continue;
-        }
-        if !declared.contains_key(lane) {
-            declared.insert(*lane, declared_at(top, commit, *lane)?);
-        }
-        let access = declared[lane]
-            .iter()
-            .filter(|scene| prefix.matches(&scene.name))
-            .filter_map(|scene| {
-                if scene.marks.takes_focus || (scene.marks.in_window && !shares(*lane)) {
-                    Some(Access::Exclusive)
-                } else if scene.marks.in_window {
-                    Some(Access::Shared)
-                } else {
-                    None
-                }
-            })
-            .max();
-        if let Some(access) = access {
-            windowed.push((prefix.as_str().to_string(), access));
-        }
-    }
-    Ok(windowed)
-}
-
-/// Whether <prefix> selects a name of <declared>.
-pub fn starts_a_shot(declared: &[String], prefix: &str) -> bool {
-    declared.iter().any(|name| shots::selects(prefix, name))
 }
 
 /// The names of the shots the harness for <lane> declares at <commit> of the

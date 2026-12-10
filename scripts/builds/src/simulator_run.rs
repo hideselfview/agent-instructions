@@ -1,6 +1,6 @@
 //! `builds simulator run -- <command> [<args>...]`: runs a command outside the
-//! repo's app build, such as the tests of builds' iOS shots harness, as a test
-//! or shots run of an ios lane runs (app_build.rs): leasing one of this Mac's
+//! repo's app build, such as the tests of builds' iOS shots harness, as an
+//! ios lane's test and shots runs did: leasing one of this Mac's
 //! simulator devices through this Mac's record (reservations.rs), with the
 //! device booted and its id in `BUILDS_SIMULATOR` (simulator.rs), and its
 //! processes taking their cores from this Mac's token pool (token_pool.rs).

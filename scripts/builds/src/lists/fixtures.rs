@@ -250,22 +250,6 @@ pub fn sha(c: char) -> String {
     c.to_string().repeat(40)
 }
 
-/// Starts item <item> in a side worktree of <repo> on the branch <branch>.
-pub fn run_on(db: &Connection, item: Id, repo: &str, branch: &str) {
-    crate::lists::running::start(
-        db,
-        &[item],
-        &[crate::lists::running::Running {
-            worktree: format!("/d/{repo}-worktrees/side-1"),
-            branch: branch.into(),
-            brief: "b.md".into(),
-            since: stamp(NOON),
-            tier: crate::model_tier::Tier::Implementation,
-        }],
-    )
-    .unwrap();
-}
-
 pub fn draft(title: &str) -> ItemDraft {
     ItemDraft {
         title: title.to_string(),

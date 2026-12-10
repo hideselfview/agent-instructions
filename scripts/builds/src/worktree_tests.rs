@@ -414,9 +414,7 @@ fn new_that_fails_in_a_free_worktree_leaves_it_unclaimed_and_without_the_new_bra
     )
     .unwrap();
     push_failing_hook(&main);
-    // New branches start at the build base, which moves to the commit that
-    // carries the hook.
-    crate::build_base::move_to_main(&tool.places, "demo", &main).unwrap();
+    // New branches start at origin/main, which carries the hook.
 
     let error = refusal(cmd_new(
         &tool,

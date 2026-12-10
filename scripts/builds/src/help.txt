@@ -1,7 +1,7 @@
 builds: runs this Mac's build volume (/Volumes/Builds), the repos' side
-worktrees and their builds, the app builds, the pre-commit hook's checks,
-the review of each branch against the rules, and landing. Agents run every
-build and test, app build and landing through it.
+worktrees, the builds and tests that it hands to Bazel, the pre-commit hook's
+checks, the review of each branch against the rules, and landing. Agents run
+every build, test and landing through it.
 
 More help:
 
@@ -14,7 +14,7 @@ More help:
                         writes implementation briefs
 
 A section's heading after the page prints that section alone: `builds help
-lists DECISION LOG`, or `builds help APP BUILDS` for a section of this
+lists DECISION LOG`, or `builds help BAZEL` for a section of this
 page.
 
   {help #4}
@@ -72,8 +72,7 @@ person's terminal needs none.
 Every command takes --project P. In a repo that two projects hold
 (agent-instructions is in bae and builds), an agent's command from a checkout
 whose claim names neither project needs --project, except `host`, `fix`
-and `prune`. For `remote run` and `run`, --project goes before `--`. Every word after `cargo` and `lake`
-belongs to the tool.
+and `prune`.
 
 A Claude Code agent passes --agent ID to every builds command (before any
 `--`), or sets BUILDS_AGENT=ID in front of a script that runs builds; its
@@ -217,16 +216,14 @@ other lines:
 
   <path> <cap>              a build folder and its size cap
   ... lane <app>,...        after the cap: the apps whose builds write the
-                            folder (`lane mac,ios` for a folder both write).
-                            Two apps that one folder names take turns in a
-                            worktree (APP BUILDS)
+                            folder (`lane mac,ios` for a folder both write)
   keep <path>               a build inside a folder that never ages out in
                             main (bae: bae-macos/bae/.build/runApp)
   installed <folder> <file> a tool a script installs once per version into
                             <folder> in ${XDG_CACHE_HOME:-~/.cache}; <file>
                             in the checkout names the version it runs
-  prepare <program>         a program of the checkout that `builds setup` and
-                            an app build run in its top folder, which puts
+  prepare <program>         a program of the checkout that `builds setup`
+                            runs in its top folder, which puts
                             in place what its builds need beyond their
                             folders (coven: tools/typed-lints/prepare-build.sh).
                             It finishes at once when everything is in place
@@ -289,10 +286,11 @@ repo's <program> answers two requests in the checkout's top folder:
                             keeps what the next build can reuse
 
 builds keeps one build of each key on each host and points <link> in the
-checkout at it. `builds setup`, `builds tool` and an app build put the
+checkout at it. `builds setup` and `builds tool` put the
 checkout's key in place, by copying it from another host of the same platform
-or building it, and say why when they build. A hook check builds nothing. A cargo wrapper
-under a link that points at no build fails the command, naming `builds tool`.
+or building it, and say why when they build. A hook check builds nothing. A
+cargo wrapper under a link that points at no build fails the command, naming
+`builds tool`.
 
   {tool}
       Puts the checkout's key of tool <name> in place on this machine, points
@@ -305,8 +303,8 @@ under a link that points at no build fails the command, naming `builds tool`.
 RUST TOOLCHAINS
 
 A checkout pins its Rust toolchain in rust-toolchain or rust-toolchain.toml.
-Before cargo runs on any host, and before `builds setup`, `builds tool` and
-`builds checks` need it, builds installs the pinned toolchain, with each
+Before `builds setup`, `builds tool` and `builds checks` need it, builds
+installs the pinned toolchain, with each
 component and target the file names, when the host lacks any of it. A failed
 install fails the job with rustup's error. When an install succeeds and the
 toolchain still lacks a program, the job fails and names the command that
@@ -315,7 +313,7 @@ repairs it (`rustup toolchain uninstall`).
   {toolchain}
       Makes sure this machine has toolchain <channel> with the components and
       targets named, installing what it lacks. builds runs it on a host
-      before a job there.
+      before it builds a tool there.
 
 
 WORKTREES AND CLAIMS
@@ -362,8 +360,8 @@ the worktree while it waits on an open record), Ready (no claim, and an open
 item with no waits keeps the worktree's unfinished work), Can't read what this
 worktree waits on, Waiting on you, Paused (held), Ready to land (commits
 waiting to land: unclaimed, an agent left the work behind; claimed, its agent
-lands it), Winding down, Working and Free. While a landing, an app build or a
-board comparison runs for a worktree's branch,
+lands it), Winding down, Working and Free. While a landing or a board
+comparison runs for a worktree's branch,
 the card says so. Until the rules review takes the commits, the card shows
 the review's progress in place of Ready to land: Needs review (the branch's
 agent runs `builds review`), Reviewing, Findings to settle (with who settles
@@ -372,7 +370,7 @@ origin/main has no commit with the same change.
 
   {new}
       Hands out the free side worktree that built most recently, with a
-      fresh branch from the repo's build base (below), or adds the next side-N when none is free, and claims it for <who>
+      fresh branch from origin/main, or adds the next side-N when none is free, and claims it for <who>
       (default "builds new"). A free worktree has no claim, no agent that
       builds started still running in it (an agent keeps running after it
       lands, to write its report), no item running in or keeping it, a clean
@@ -494,27 +492,10 @@ and agent, so the dashboard can name who runs each action.
       the output base that every later build in the checkout reads, and sync,
       fetch, mod, vendor and coverage. --affected is for build and test.
 
-`builds cargo` builds and tests nothing. It keeps cargo's update of
-Cargo.lock: run it after you change a dependency's version, or a git
-dependency's rev, and name each package whose entries change (`builds cargo
-update -p coven`). builds refuses an update that names neither a package nor
-the workspace (-w). It also runs the subcommands that only read the workspace
-on this Mac with --locked.
-
-  {cargo #1}
-      Runs cargo update on this Mac for the named packages, or with -w the
-      workspace's own packages.
-  {cargo #2}
-      Runs a subcommand that only reads the workspace, on this Mac with
-      --locked.
-  {cargo #3}
-      Fails for every other subcommand, naming `builds bazel`.
-  {lake}
-      Fails, naming `builds bazel`: coven's Lean packages build as Bazel
-      actions.
-  {run}
-      Fails, naming `builds bazel`. A command that uses many cores runs as
-      itself, since no token pool counts the cores Bazel's actions use.
+Run cargo's update of Cargo.lock and cargo's subcommands that only read the
+workspace with cargo itself: `cargo update -p <package>` after you change a
+dependency's version or a git dependency's rev, and `cargo tree` or `cargo
+metadata` to read the workspace.
 
 
 THE TOKEN POOL
@@ -530,7 +511,7 @@ runs a copy of builds in ~/.local/lib/builds-services/token-pool/<code>/,
 named for the pool's code, which no install writes over, so an install
 starts the pool again only when the pool's code or protocol changed, and only
 once no job of the old pool holds or waits for a token there: the install is
-pending until no app build of the earlier builds runs, then waits for the old
+pending until no app build of an earlier builds runs, then waits for the old
 pool's jobs (its waiter says so in pending-install.log) before it puts the new
 builds on PATH; a job that starts meanwhile waits for the install, then runs the
 installed builds. The cleanup
@@ -541,8 +522,7 @@ own, in the pool's folder /Volumes/Builds/.token-pool/jobs, and its commands
 take their tokens from that pipe (TAKING A CORE TOKEN FOR A COMMAND). 50 times
 a second, and as soon as a process gives a token back into a pipe the pool
 left empty, the pool takes every token out of every pipe and hands the free
-tokens out again, to the jobs in the order they started, the oldest first. A
-step of an app build stands where its build started.
+tokens out again, to the jobs in the order they started, the oldest first.
   - A job whose processes took every token the pool last put in its pipe gets
     every free token, so no younger job gets a token while it waits.
   - A job that left a token in its pipe gets one spare token. Once it has kept
@@ -573,8 +553,7 @@ before it joins any (`token-pool place` on another host). A placement stands
 in the pool's line at its job's start, and the pool grants it one token, in
 its answer when a token is free for it then, else when its turn comes. The
 job starts on one host and ends its other placements, which frees any token
-they were granted. An app build's placement there keeps its token until the
-build has its Mac (APP BUILDS), so no younger job takes the core meanwhile. The Jobs table of the dashboard shows the
+they were granted. The Jobs table of the dashboard shows the
 placements of a job as one row that waits on every host it names (under a host
 group named for them, such as "local or m1"), then as the row of the host that
 granted it a token, which starts.
@@ -659,348 +638,17 @@ the command with no token. It starts before anything else of builds does.
 The comparison program that builds starts to compare a cached run's pictures
 again (`builds shots recheck`) runs under `builds token --` and holds one token.
 
-Every xcodebuild that a builds job runs reads the settings file that
-XCODE_XCCONFIG_FILE names, which selects the toolchain fm.bae.builds.tokens.
-builds makes it in ~/Library/Developer/Toolchains from the selected Xcode's own:
-each tool is a link to the real one, except swiftc, swift-frontend, clang and
-ld, which run the real tool under `builds token --`. Each Swift compile, C
-compile and link then holds one token while it runs; a compile that Xcode's
-cache answers starts no tool and takes none, and a wrapped tool started by
-another wrapped tool takes none of its own, and neither does a run whose one
-argument asks the tool for its version (-v, -version, --version or
--version_details), as Xcode's build service asks each tool before it builds.
-builds makes the toolchain again when the wrappers' text changes, or
-when the selected Xcode or the path of builds changes. Xcode's build service
-and the Swift driver run in no wrapped tool: the step's hold takes the tokens
-of the cores they use (APP BUILDS).
 
-`builds install` also writes an init script to ~/.gradle/init.d, which every
-Gradle run reads. With BUILDS_TOKENS set, each Gradle task that has an action
-of its own takes its tokens (below) when it starts and returns them when Gradle
-reports the task finished, by success, failure or skip. Lifecycle tasks (assemble,
-preBuild) and tasks that are up to date or come from the cache take none. With
-BUILDS_TOKENS unset or empty no task takes one. A task's tokens are one
-request of a `builds token --count N` that the script starts and that holds
-them until its input closes, which the task's finish does, and so does the
-end of the Gradle daemon, however it ends. The script reads BUILDS_TOKENS and
-BUILDS_TOKEN_LENDER only while tasks run, so a job's pipe changes nothing that
-Gradle's configuration cache or build cache keys read. A task takes a token
-for each thread it runs at once. A Kotlin compile takes 4, and the script starts the Kotlin compiler daemon
-with -XX:ActiveProcessorCount=4 so its threads stay within them. A dex build
-takes one for each bucket of its classes (half the processors unless
-android.dexingNumberOfBuckets sets it), since the Android Gradle plugin runs one
-Gradle worker for each bucket and has no thread setting. A dex merge takes 4
-and resource merging 3, the most cores each used in any second of bae's app
-build, rounded up. Every other task takes 1, and no task takes more than half
-of --max-workers, since a request waits until all its tokens are free and no
-younger request gets one meanwhile.
+SHOTS
 
+builds takes no shots now: the shots commands read the runs that app builds
+cached. A run is of one app (mac, ios, android or web) and one prefix of the
+scenes' names: a prefix with a trailing dot selects the scene of its own name
+too, so mac.welcome. holds mac.welcome and every scene under mac.welcome..
 
-APP BUILDS
-
-An app build runs only the test classes and the shots of the screens a change
-touches: name each class with --test, and each screen's shots with --shots and
-a prefix (mac.welcome. for the Mac welcome screens). A prefix with a trailing
-dot selects the scene of its own name too: mac.welcome. runs mac.welcome and
-every scene under mac.welcome.. CI runs the full suites. An app build runs for
-minutes, so run `builds app-build` as a background task. `builds app-build` refuses a --shots prefix that selects
-every shot of a lane (mac., ios. or android.), a step that a `ci-only` line
-names, and a prefix that selects no shot the branch declares, naming the
-nearest declared prefixes.
-
-A design branch passes `--design-shots` in place of listing prefixes: builds
-picks the shots of each board the branch changes and the rows of each
-component it changes (`mac.component.row.` for MacRow), and says which change
-picked no shot and why. A changed README picks nothing, and a changed shared
-design-system source picks no component: name those shots with --shots.
-
-To run every shot of one lane, pass `--all-shots mac`, `--all-shots ios` or
-`--all-shots android`. A full run has two uses: board matching's measurement
-of a lane on a commit of origin/main, which the coordinator runs (`builds help
-workflow`, BUILDS), and the run that `builds shots check-program` checks a
-change to the shots program against. An app build runs the installed shots
-program, so --all-shots never checks a change to the shots program on a
-branch.
-
-builds records why each step compiled, so the store answers "what made this
-build compile" with no rerun: for each step, builds keeps the Swift files
-xcodebuild compiled in each target. Read them in the project's builds.sqlite:
-app_build_step_swift_file by run_id and position of app_build_steps.
-
-An app build is a job of the Mac it runs on, like any other job: each step
-asks the Mac's record for what it uses (CORES), and the step's processes take
-their cores from the Mac's token pool as the job `<repo>'s <tree>, step
-<step>`, which the dashboard's Jobs table shows with the worktree's agent. A
-build of a repo's apps (lanes: mac, ios, android, web) runs one process for
-each app, at the same time, and each app's build runs in a tree of its own:
-
-  - On this Mac, it runs in the worktree you run `builds app-build` from when
-    that worktree is a side worktree of the repo, on the commit the build
-    builds, with no change git sees: the steps build into that worktree's own
-    build folders on the build volume, and builds never switches it or
-    changes its files. Otherwise, it runs in this Mac's job worktree of that
-    checkout (`remote-<name>` in <repo>-worktrees, as `builds remote` uses),
-    which builds checks the commit out in.
-  - On the other Mac, it runs in that Mac's job worktree of the checkout at
-    the same commit, which `builds remote` sets up as for any job: the Mac's
-    `builds setup` makes and links its build folders before any step runs.
-
-Two apps of one build whose steps write one folder (a `.build-dirs` folder
-whose `lane` field names both, such as `lane mac,ios`) take turns in a
-worktree that builds never switches; builds of apps that share no folder run
-at the same time.
-
-A build with a step that stays on this Mac (a `here` line, such as the signed
-Mac app) runs only on this Mac. Any other build, the iOS app's included, goes
-to a Mac that can show its windows and has the floor plus 20 GiB free (DISK),
-and, when the first of its steps that run in its worktree starts now on any
-(the things the step uses are free there and no job ahead waits there for one
-of them, CORES), to one of those. Among them it waits for a core in each Mac's
-token pool at once, as that step, and goes to the Mac where that step would
-finish first (THE TOKEN POOL). The M1 keeps no simulators, so an iOS build there runs its steps in the
-simulator on this Mac, after builds copies its `built` folders here (below).
-While builds is paused, a build that is not the person's places nothing and
-goes to the Mac whose token pool has the most free tokens, less the tokens
-that hungry jobs there wait for, a Mac whose memory pressure is not normal
-last and this Mac on a tie, as it does when no pool takes its placement.
-A stored step (one with `stored` lines, such as a bridge) that the store does
-not answer here is placed on its own, among the build's Mac and the other, as
-a build is (the Macs where the things it uses are free now, when any are): it
-runs where it would finish first, counting the copy of its outputs and no
-time for a cold worktree, in the build's job worktree there, and its declared outputs come back to the build's worktree. The build's Mac
-writes only the files whose bytes or mode differ, so an unchanged file keeps
-its inode and time, and keeps the outputs in its own step store under the key of the
-step's inputs, so the step is a store hit on both Macs. A step that fails there
-sends nothing back. Every other
-step reads the compile tree of the steps before it, so it runs in the build's
-worktree.
-When a Mac fails a build for a reason that is not the code (below), or holds
-a window step that another Mac can run now, the build leaves it and runs on
-the other Mac.
-
-One build of a branch, and one of a commit, runs at a time in an app: a
-second build of the same branch or commit waits for the first and says which
-build it waits for, then reuses the shots the first one cached. To run
-several shots prefixes, name each with --shots in one build.
-
-Build base: builds keeps one build base for each repo, a commit of
-origin/main that it stores beside the lists, not in the repo. Branches that
-build on the same base share the stored steps whose keys cover the commit they
-build on (a bridge, for example), so builds that start close together compile
-once. New branches start from the base (`builds new`, `builds item take
---repo`), and `builds app-build <repo> <branch>` of a branch that a worktree
-has checked out rebases the branch onto the base first, in that worktree:
-  - It rebases when the branch starts at or before the base and lacks commits
-    of the base, and only when the worktree has nothing uncommitted and no
-    rebase, merge, cherry-pick or revert in progress, and no app build of the
-    branch or of its tip running. Otherwise it builds the branch as it is and
-    prints one line that says why.
-  - A branch that holds commits of origin/main past the base needs a newer
-    base: builds rebases it onto origin/main, then moves the base there, and
-    prints that it moved the base. The base never moves backward, and only a
-    branch that needs a newer one moves it.
-  - When the rebase conflicts, builds aborts it, leaves the branch as it was,
-    leaves the base where it was (the same conflict would happen on any newer
-    main), and refuses the build with a message that tells the agent to
-    rebase onto origin/main and resolve the conflicts.
-  - It prints the base and how many commits the rebase brought in, and builds
-    the rebased commit. A rebase that keeps every line the branch changes
-    keeps its review.
-  - A ref that is no branch, a branch no worktree has checked out, and main
-    build as they are and move nothing.
-`builds item take --repo` moves the base to origin/main first when an item it
-takes waits on an item that landed a commit the base lacks. `builds agent
-resume` and a take of a kept worktree tell the agent to rebase a branch that
-lacks commits of its base. `builds land` rebases onto the newest origin/main.
-
-Commit on your branch in your own worktree, then run `builds app-build` there.
-Put everything that needs the build (its tests, launching the app) in that
-one command. When a step changes a file your commit has, or adds a file no
-ignore rule covers, builds fails the build, naming the files: in a job
-worktree it also puts the worktree back on the commit, and in your worktree it
-leaves the files as the step left them.
-
-A repo's `.app-build` at its root says what its app builds run, one line each:
-
-  step <lane> <name> <program> [<args>...]
-                    a step of the lane: a program, not a shell string
-  on <pattern> <step>...
-                    the steps a changed path matching the pattern builds (a
-                    pattern ending in / or naming a path matches the paths
-                    under or at it; one starting with * matches the paths
-                    ending in the rest)
-  needs-tests <pattern> <Class>...
-                    the test classes a changed path matching the pattern
-                    needs: `builds app-build` runs them, and `builds land`
-                    refuses the branch unless a passing app build ran them
-  needs <lane>[:<name>] <step>...
-                    the steps that build what a test line runs: with
-                    :<name>, the `test <lane>:<name>` line's, else the
-                    lane's default test line's; `needs <lane>:shots` also
-                    names what the lane's shots runs build before they take a
-                    device, in place of the lane's default steps
-  sources <lane>[:<name>] <folder>...
-                    the folders that declare the lane's test classes
-  test <lane>[:<name>] <program> [<args>...]
-                    how the lane runs test classes: the word with {class}
-                    stands for each class in turn, one copy each
-  shots <lane> <program> [<args>...]
-                    how the lane runs the shots whose names start with the
-                    prefix in its {select}: `builds shots run`
-  shared-shot-display mac
-                    the Mac harness shares one shot display across builds
-  simulator <app> <device type id>
-                    the device type the ios app's test and shots runs use
-                    (bae: com.apple.CoreSimulator.SimDeviceType.iPhone-17)
-  shots-<setting> ...
-                    a setting of the shots checker (`builds shots`)
-  results <lane> <path>...
-                    the folders a --test or --shots run on another host
-                    copies back to this Mac
-  built <lane> <path>...
-                    the folders of the build that the lane's steps in the
-                    simulator read, which builds copies to this Mac when the
-                    checkout's host keeps no simulator devices (bae: the iOS
-                    products folder)
-  here <step>...    steps that never run on another host (bae's signed macos
-                    step)
-  runs <tool> <step | test:<lane>[:<name>] | shots:<lane>>...
-                    the build tool each named step, test line or shots line
-                    runs: cargo, xcodebuild, gradle or script. A step that
-                    no runs line names runs a script (bae: runs cargo
-                    android-bridge)
-  opens-windows <lane>[:<name>]...
-                    the test lines whose runs open windows (bae's mac:ui)
-  no-simulator <lane>[:<name>]...
-                    the test lines of an app in the simulator whose runs
-                    take no simulator device and run the app on the Mac
-                    itself (bae's ios:app)
-  ci-only <step>... steps that only CI runs, such as a whole test suite
-  limit <step> <time>
-                    how long the step may print nothing (90s, 30m, 2h), in
-                    place of 45 minutes
-  stored <step> inputs <pathspec>...
-  stored <step> outputs <path>...
-  stored <step> env <variable>...
-  stored <step> deps <file>...
-                    a step whose outputs builds keeps on each host by its
-                    inputs: a hash of the step's command, the git blobs of
-                    every file the input pathspecs match at HEAD, the env
-                    variables' values and the program's bytes. When another
-                    checkout on the host already ran the step with that key,
-                    builds puts the kept outputs in place, writing only the
-                    files whose bytes or mode differ, and runs nothing: on
-                    this Mac, before the step reserves its place, so it reserves and
-                    waits for nothing. While another run of the same key runs
-                    the step, builds waits on a lock of the key
-                    (caches/step-locks) before it reserves, then uses the
-                    outputs that run kept. An output
-                    with a `*` in a path segment names every match. A step
-                    whose inputs differ from HEAD runs and builds keeps
-                    nothing. After a run, a file that a deps file (make's
-                    format, as cargo writes) names in the checkout, that git
-                    does not ignore and that no input covers, fails the step.
-                    The store is caches/steps on the build volume, which
-                    has no cap: the floor deletes its least recently used
-                    keys (DISK)
-  test-time <app>[:<program>] <time> [<step time>]
-  test-time <app>[:<program>] <part of a test's name> <time>
-                    how long each test of the test line may take, and
-                    optionally each step of a test; the second form gives
-                    the tests whose name contains the part their own time.
-                    Set each time to what the test needs when it waits for
-                    events and never for a fixed time: fast, and never so
-                    tight that the test fails at random. A second-form time
-                    longer than the first form's carries a `#` comment above
-                    it that says what the test spends that time on and why
-                    it cannot spend less
-
-When a step that runs tests ends, it prints the slowest tests, suites and
-steps, and each XCTest wait of 3 seconds or more as a stall, even when the
-test passed. A test or step past its `test-time` limit fails the step. When
-the build ends, it repeats these lines for each lane. Read them after every
-test run and fix a test that runs badly.
-
-builds stops a step that prints nothing for its limit, and the build fails. A
-test line's run has 10 minutes without output, and a shots run 20 minutes and
-6 seconds for each scene it takes. A test line with a `test-time` line is also
-stopped while it prints: once a test the output shows begun has not ended 30
-seconds after its time (an XCTest run prints each start; Swift Testing, nextest
-and JUnit runs print none), builds names the test and stops the step. Before it
-kills a step that way, or for its quiet limit, builds runs `sample` on each
-process of the step on the step's host, and the build prints the path of each
-report, in the `hangs` folder of that host's builds root. `builds programs
-sample --reservation ID --checkout PATH` takes that sample. A Mac shots scene waits at
-most 45 seconds for each thing and 90 seconds in all, and a scene that waits
-longer fails by its id and what it waited for. SIGTERM, SIGINT or SIGHUP stops an app
-build or a build-app: each stops its steps and exits saying which signal
-stopped it.
-
-Each line of a step's output comes behind [<lane> <tree>], the worktree it
-runs in. On another host, the tree is <host>:<name>, and
-after each --test or --shots run the folders of the lane's `results` lines are
-copied to /Volumes/Builds/<repo>/<host>:<name>/<path> on this Mac, where
-agents read them. A build that runs a test line an `opens-windows` line names,
-or shots shown in a window, may run on this Mac, and its windows may then show
-on the person's screen and take their keyboard focus (decision #485 of project
-builds).
-
-The `builds programs hold` that runs each step on its host reads the host's
-processes each second and measures the CPU time and the most memory of every
-process the step starts, the app under test, the simulator device it runs in
-and the Gradle daemons it uses included, and the memory of the device and of
-the Gradle daemons when the step began and at most while it ran. After each
-step, the lane prints these figures with the step's time, and builds records
-them with the step (`builds item times`).
-
-Some of a step's processes take no core token of their own: the app under
-test and its test runner, the simulator's processes, Xcode's build service and
-Swift driver, and a tool's threads beyond its one token. Once a second the
-hold asks the step's token pool how long the job's processes held tokens, and
-over the last 5 seconds it holds one token of the job for each core the step's
-processes used beyond the tokens the others held, rounded to the nearest whole
-number: it asks the pool for each one it lacks, as a compile does, and gives
-back each one beyond that number. The step's figures then give the token time
-the job held and the part the hold took.
-
-An app's build holds a step, and keeps its worktree, while its host cannot
-run the step, and prints why. Two holds differ in how they end:
-
-  - A hold for a host's display ends with the build's leaving the host when
-    another host can show windows and has room for the step: the build runs
-    its steps again in a worktree on the other host. The hold lasts only
-    while no other host can.
-  - A hold for Chrome lasts until Chrome starts on the host.
-
-The reasons:
-
-  - "waiting for host <name> to show windows, since <reason>": the screen is
-    locked, a system alert or a loginwindow dialog covers the apps, Automation
-    Mode asks the host for a password (`builds host setup <name>` fixes
-    that), or, for shots shown in a window, the lid is closed with no display
-    attached. For
-    an alert or a dialog, builds also posts a notification with a sound on
-    this Mac every 5 minutes and puts a your-step question first on the stack,
-    which closes itself when the dialog ends.
-  - "waiting for Chrome to start on host <name>": the host's window server
-    does not answer.
-
-A build whose steps open windows or drive the UI takes no host that cannot run
-them (a locked screen, a system alert or a loginwindow dialog over the apps, a
-closed lid with no display, for shots shown in a window, or an Automation Mode
-that asks for a password, for a step that drives the UI) while another host can;
-when none can, it takes one and holds its window steps there.
-
-A host whose Xcode cannot start, whose
-UI tests time out turning on automation mode, or that has no iOS simulator
-runtime the ios lane can use, takes no more builds of the lanes that need it
-until `builds host clear-xcode` or `builds host setup` clears it, and the
-build runs on another host.
-
-builds caches each --shots and --all-shots run by commit, lane, prefix and the
-host software that took the shots, and reuses a cached run instead of building
-again. A shots run of a commit that origin/main lacks compares with the run
-of its merge base with origin/main, which builds makes when it has none: it
+builds caches each shots run by commit, lane, prefix and the host software
+that took the shots. A shots run of a commit that origin/main lacks compares
+with the run of its merge base with origin/main: it
 fails only on the pairs the branch makes worse, which have a finding or a
 warning that the base's run of the scene lacks. A warning the base's run has
 passes, and so does one that now differs less from the board, within the
@@ -1019,43 +667,13 @@ and the base commit, and `builds shots findings` marks it `new warning`. A
 scene the branch adds has its findings listed as first observations and fails
 nothing, and so does a pair the merge base could not render; `builds land`
 prints those pairs. A merge base that does not build in the lane renders no
-pair: the build says that origin/main is broken there, goes on with the
-branch, and counts each scene that the merge base declares under a prefix it
-lacks a run of as a pair it could not render, with the failed step as the
-reason. builds caches no run of such a merge base, so the next build of a
-branch on it builds it again. A
+pair: the run counts each scene that the merge base declares under a prefix
+it lacks a run of as a pair it could not render. A
 scene with no board, or whose capture wrote no picture, still fails. A run of
 a commit on origin/main compares with nothing. After a change to the shots
 checker's comparison, the next read of a cached run checks it again with the
 installed program and says so.
 
-  {app-build #1}
-      Builds <ref> where it is needed; builds picks the steps, lanes and
-      hosts. The paths <ref> changes since its merge base with origin/main
-      pick the steps through `on` lines (a branch that changes only Rust
-      builds nothing); a --test class goes to the lane whose `sources`
-      declare it, a --shots prefix to the lane it starts with, and the
-      classes `needs-tests` lines name for the changed paths run too. A
-      --shots or --all-shots pick reuses a passing cached comparison of the
-      commit and prints its findings. --fresh builds the app, takes every
-      selected shot again and replaces the cached pictures. --host <name>
-      runs the steps on that host (--host local for this Mac), so you can
-      tell a fault of a host from a fault of a test. In a repo two projects
-      hold, a ref that no claimed worktree has checked out needs --project.
-  {app-build #2}
-      Runs the named steps in that order in each app's tree (APP BUILDS),
-      then each app's test line once with its --test classes and its shots
-      line once for each --shots prefix and --all-shots app. A shots run
-      whose pairs fail lets the app's build finish its other runs and then
-      fails; any other failure stops it. The apps build at the same time,
-      each output line behind [<lane> <tree>].
-  {app-build #3}
-      One lane's part of the above. With no step named, it runs only the
-      --test, --shots and --all-shots runs, and only when the tree's last
-      build was of <ref>; otherwise it refuses, naming what was built.
-  {app-build #4}
-      Prints the steps (lane, name, command, and "(CI only)" for a `ci-only`
-      step) and each lane's test and shots lines.
   {app-build --landing-coverage}
       `builds land` runs this before it fetches anything: it checks that each
       lane the landing changes has a passing app build of the branch's own
@@ -1067,9 +685,8 @@ installed program and says so.
       in comments changes no lane. A rebase that drops only commits
       origin/main took meanwhile keeps the build's coverage. When a lane has
       none, it prints the newest passing run, the paths where it differs from
-      the branch and the prefixes it lacks, and exits 1: run `builds
-      app-build` on the branch, with the missing prefixes in --shots, or drop
-      a prefix (below), and land again.
+      the branch and the prefixes it lacks, and exits 1: drop a prefix the
+      branch no longer reaches (below), and land again.
   {app-build --drop-shots}
       Records that the landing of <branch> needs no run of the shots prefix
       <prefix> in <lane>, which the branch's app builds ran, for the reason in
@@ -1083,8 +700,7 @@ installed program and says so.
       Prints the findings of the cached run of <ref>'s commit, the lane and
       the prefix, one line each (`scene: level: sentence`), and a count, with
       a line on stderr that says how old they are and where the run's report
-      is. With none cached, it fails and names the app-build command that
-      makes them. A finding is marked `[unconfirmed: N of M other runs of this
+      is. With none cached, it fails. A finding is marked `[unconfirmed: N of M other runs of this
       scene with the same board and app code don't show it]` when other
       cached runs of the same board and app code lack it. --by-cause groups
       the findings: by the design-system component that draws each finding's
@@ -1109,11 +725,9 @@ installed program and says so.
       Prints the path of the picture of a scene's board or shot at <ref>'s
       commit. This is how an agent sees a board or a shot: no agent draws a
       board or takes a shot itself. Any cached run of the commit that took
-      the scene gives the picture. When none did, builds runs `builds
-      app-build <repo> <ref> --shots <scene> --fresh` first, which prints its
-      findings before the path. builds refuses a scene that the commit
-      declares no shot of, even one with a board. A landing requires none of
-      the shots prefixes of the build it runs. --project as for app-build.
+      the scene gives the picture. builds refuses a scene that the commit
+      declares no shot of, even one with a board, and fails when no cached
+      run took the scene.
   {shots check-program}
       Checks a change to the shots program before it lands, with no install
       and no app build: it builds the builds program of <folder> (default:
@@ -1174,10 +788,9 @@ installed program and says so.
       Runs the shots checker, which checks the shots of the repo it runs in
       against the repo's boards. On a machine with no build volume, such as
       a CI runner, set BUILDS_ROOT to a folder. `builds shots <command>
-      --help` lists a command's arguments. `builds app-build` runs `run`,
-      `scenes`, `capture` and `chrome` as its steps, and an agent runs none
-      of `run`, `capture` and `check` itself: it asks for a picture with
-      `builds shots picture`. The commands an agent runs:
+      --help` lists a command's arguments. An agent runs none of `run`,
+      `capture` and `check` itself: it asks for a picture with `builds shots
+      picture`. The commands an agent runs:
       - `lint` names each declared shot with no board.
       - `components [<Component>...]` lists each preview row whose shot the
         component's capture file does not declare, each capture file whose
@@ -1245,22 +858,6 @@ installed program and says so.
       and ios each variable is also set with TEST_RUNNER_ in front. An ios
       run uses one simulator device, whose id the step gives in
       BUILDS_SIMULATOR.
-  {build-app}
-      The person's own build: checks out <ref> (default origin/main) in the
-      job worktree of the repo's checkout on the Mac it runs on, runs the
-      app's build, and for mac
-      replaces the app in ~/Applications/<repo>-test, quitting the copy that
-      runs; the android build installs the app on this Mac's device. It
-      opens nothing. The ios and web platforms have no build-app. The build
-      runs as the step of `.app-build` whose command is the build's, as the
-      person's own job, as a --person run is: it reserves the things that step
-      uses and joins the token pool of the tree's Mac, and its command
-      gets the host's cores in BUILDS_CORES and the job's pipe, so its build
-      tool compiles within the job's tokens. A
-      build with no such step is refused.
-  {programs}
-      An app build runs each of its steps on a host this way; no one else
-      does.
   {simulator}
       Leases one of this Mac's simulator devices, waiting while runs lease
       every one, then runs the command with the device booted and its id in
@@ -1271,56 +868,33 @@ installed program and says so.
 CORES
 
 Each host's token pool hands out its cores (THE TOKEN POOL), and no job books
-cores or memory. Every step of an app build, every tool's build and every
-`builds simulator run` joins the pool of the host its commands run on, and its
-tools run with every core of that host: `BUILDS_CORES` for a step's commands,
-which pass it to xcodebuild's `-jobs`, Gradle's `--max-workers` and the test
-threads. The job's pipe, which its commands get in BUILDS_TOKENS, and as
+cores or memory. Every tool's build and every `builds simulator run` joins the
+pool of the host its commands run on, and its tools run with every core of
+that host (`BUILDS_CORES`). The job's pipe, which its commands get in BUILDS_TOKENS, and as
 make's jobserver in MAKEFLAGS and CARGO_MAKEFLAGS, limits how many of their
 processes run at once. Bazel's actions take no token: NativeLink's workers
 run them (BAZEL).
-  - A tool's build inside a step or a job joins nothing and reserves nothing:
+  - A tool's build inside a job joins nothing and reserves nothing:
     it takes its tokens from the pipe of the job that started it. It fails,
     naming the job's reservation and BUILDS_TOKENS, when it descends from a
     reservation and a script between them dropped the variable.
   - A job whose commands run on another host joins that host's pool there
     (`builds token-pool join`), as the job it is, with its start.
-A step of an app build waits for the locks of the toolchain and the tools
-before it reserves its place (above), and holds no core token while it
-waits.
 
 builds keeps one record on this Mac for each host, of the things on it that
-one job at a time holds: each of its simulator devices by name, its windows
-and its Gradle daemons, and of who holds each. A job asks the record once for
-the things it uses (a simulator device for a simulator or shots step whatever
-the number of its scenes, the windows for a step that opens them, the windows
-alone for `builds remote run` on a Mac, and the Gradle daemons for a step
-that runs Gradle). It gets all of them at once on one host, or
+one job at a time holds: each of its simulator devices by name and its
+windows, and of who holds each. A job asks the record once for the things it
+uses (a simulator device for a simulator run, the windows for a job that
+opens them). It gets all of them at once on one host, or
 waits holding none of them, and holds them until its last process exits. A job
 that uses none of them gets its place at once, unless builds is paused. Two
 jobs never share a simulator device, and two jobs share the windows only when
-both share them. Every Gradle step shares the Gradle daemons: a Gradle build
-starts a daemon when every one it could use is busy, so a Mac runs one for
-each Gradle build that ran there at once, until Gradle's or Kotlin's idle
-timeout ends it. On a host whose memory pressure is not normal, the builds
-daemon stops builds' Gradle and Kotlin daemons each round when no Gradle step
-there holds or waits for them, holding them alone meanwhile, so idle daemons
-never keep the pool from handing out tokens; a Gradle step that asks for the
-host meanwhile waits for the stop. A job takes a
+both share them. A job takes a
 booted device that no job holds first, then another device builds knows, then
 a new one (`builds-1`, `builds-2` and on), among the first N, where N is the
 number of devices the live rule keeps booted (`devices-N`). It takes a device
 that is shut down, which boots it, and else waits for a device in use.
-A step in the simulator of an app build on a host that keeps no simulator
-devices (`builds host simulators`) asks this Mac's record instead and runs
-here, in a copy of the host's worktree <name> at its commit: the job
-worktree <name>-<host> of this Mac's clone, into which builds copies the
-folders of the repo's `built` lines from the host with rsync, which sends only
-the files that changed, before the step asks for its device, so that no device
-waits for the copy. The step's `results` folders then go to the
-worktree's folder on this Mac, as a step's on the host do, and its shots are
-drawn in this Mac's environment.
-When a step that ran in a device ends, builds ends the apps that still run in
+When a job that ran in a device ends, builds ends the apps that still run in
 it and uninstalls each app that is not Apple's, so an idle device holds only
 the simulator's own processes and apps. builds finds a job's processes by its
 reservation, which the job's commands carry in `BUILDS_RESERVATION`. Every
@@ -1329,7 +903,7 @@ job runs 5 nice values below the process that started it, and the
 keep their CPU share; the person's job keeps its starter's nice value.
 
 A job whose things are held waits, says so each minute (the wait does not
-count against a step's time limit), and starts when a thing it waits for
+count against a time limit), and starts when a thing it waits for
 frees, such as a device that a run whose builds process ended still holds.
 Each thing has its own line: the jobs that wait for one thing take it in this
 order, then by when they began to wait: the person's own builds (run from a
@@ -1345,7 +919,7 @@ above it; a device above it that a run leases shuts down when the run ends.
 `builds simulator devices` alone prints N and how many devices are booted on
 each host. The builds daemon keeps N booted from then on, so it boots a device
 that crashed or that a process outside builds shut down. The dashboard shows
-the booted devices and the steps that wait for one in its top bar. `builds host
+the booted devices and the jobs that wait for one in its top bar. `builds host
 list` shows, for each host, how many jobs run there, what holds its things,
 and which jobs wait for it.
 
@@ -1358,11 +932,10 @@ Each word sets one setting: `devices-N` sets the simulator devices a host
 keeps booted, which its jobs use (`builds simulator devices` sets it).
 `before-2026-12-08` names the rule builds ran under before 2026-12-08. The
 installs that took cores, memory and app checkouts out of builds' state took
-their words out of the file too. Where an app build goes is no setting: the token pools decide it (APP BUILDS).
+their words out of the file too.
 
-`builds app-build ... --person` and `builds bazel --person ...` mark one command
-as the person's, for each step it runs, until it ends; the dashboard's shots
-runs pass it. The job goes first in the line for each thing it uses and waits
+`builds bazel --person ...` marks one command as the person's until it ends.
+The job goes first in the line for each thing it uses and waits
 for the thing as any job does: builds never stops or pauses a running job for
 it. In the token pool it stands where it started, as every job does. The
 person's job runs while builds is paused (below).
@@ -1370,7 +943,7 @@ person's job runs while builds is paused (below).
 While builds is paused, no job starts and none fails: each job waits before
 it reserves its place, on every host, and says each minute that
 builds is paused, by whom, since when and why (the wait does not count against
-a step's time limit). A job that runs already finishes. The pause holds each
+a time limit). A job that runs already finishes. The pause holds each
 new Bazel invocation that builds, tests or runs before Bazel starts, except
 the person's, and an invocation that has started finishes (BAZEL). `builds agent run` and
 `builds agent resume` refuse while builds is paused, naming the pause, so no
@@ -1511,8 +1084,7 @@ worker job again when launchd has it loaded with no process.
 HOSTS
 
 builds runs jobs on other machines, its hosts: other Macs, and Linux machines
-that run Debian or Ubuntu. This Mac is always one, named local. App builds
-run only on Macs, and `builds remote run` picks only Macs.
+that run Debian or Ubuntu. This Mac is always one, named local.
 
 To add a Linux host, give it a user that this Mac reaches over ssh by key and
 that may run sudo, then run `builds host add <name> <user>@<address>` and,
@@ -1580,9 +1152,8 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
       (NATIVELINK). `cache` prints each
       host's sccache hit rate over the last hour, day and week. `remove`
       forgets the host. `simulators <name> none` records that the host keeps
-      no simulator devices: this Mac runs the steps in the simulator of the
-      app builds on the host (CORES), and the builds daemon shuts down each
-      device on the host that no job holds; `keep` undoes it, and this Mac
+      no simulator devices: the builds daemon shuts down each device on the
+      host that no job holds; `keep` undoes it, and this Mac
       always keeps them. `clear-xcode` says that the host's Xcode starts again
       once the fix xcodebuild named has run there. `alerts end` ends every
       system alert on the host (UserNotificationCenter, SecurityAgent and
@@ -1597,8 +1168,8 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
       sccache server that address as the second level of its cache, so a crate
       that either Mac compiled is a hit on both. Each Mac runs a second
       sccache server on port 4228 over the same disk cache, with no shared
-      level. At the start of each run (an app build, a job on the
-      other Mac) builds sends the cache server one HTTP request with a limit
+      level. At the start of each run that compiles through sccache, builds
+      sends the cache server one HTTP request with a limit
       of 200 ms: the run compiles through the first server when it answers,
       and through the second when it does not (server stopped, cable
       unplugged), at the speed of the Mac's own cache, with no wait for the
@@ -1618,23 +1189,6 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
       Otherwise it names why on stderr and exits 1, or 2 when it cannot read
       the screen. Each Mac's NativeLink display worker runs it before it
       takes an action (NATIVELINK).
-  {remote run}
-      Runs the command on a host, in a worktree there with the commit <ref>
-      names checked out, passes its output back as it arrives, and exits with
-      its status. --staged sends a commit of the staged files of the checkout
-      you are in, and --working sends HEAD plus the whole working tree;
-      neither changes the checkout. The commit goes to the host only, never
-      to GitHub. A checkout's jobs reuse one worktree on the host, which
-      keeps its build output between jobs. A stop signal stops the command on
-      the host. Without --host, builds picks the host that answers, has disk
-      above the floor and takes jobs, and whose cores were least in use, one
-      whose memory pressure is normal first, and says which and why. The job
-      reserves its place on that host, with the host's windows alone on a
-      Mac, waits in line while they are held, and runs joined to the host's
-      token pool.
-  {remote step}
-      `app-build` runs each step of a checkout on a host this way; no one
-      else does.
 
 
 DISK
@@ -1651,8 +1205,7 @@ the shots runs over their cap. sccache keeps its own disk cache under 30 GiB.
 
 The cleanup walks folders on its own threads and deletes them with `rm`, and
 none of these takes a core token, so while it runs it joins the host's token
-pool as the job `builds cleanup` and, as a step's hold does (APP BUILDS),
-holds a token for each core its threads and processes kept busy over the last
+pool as the job `builds cleanup` and holds a token for each core its threads and processes kept busy over the last
 5 seconds. It starts at once, never waits for a token, and gives its tokens
 back when it ends.
 
@@ -1798,9 +1351,7 @@ STATUS, FIXES AND THE DASHBOARD
   {dashboard stage}
       Serves the dashboard's page for one shot of agent-instructions' web
       app from the fixture <folder>/<shot>.json, on a port it prints, until
-      its input closes. A branch that changes the dashboard takes its shots
-      with `builds app-build agent-instructions <branch> --shots
-      web.dashboard.`.
+      its input closes.
   {dashboard}
       Runs the dashboard until it is killed, at http://127.0.0.1:7787/, and
       at <address> too with --listen (such as this Mac's Wi-Fi address, for a
@@ -2246,34 +1797,21 @@ INSTALLING
       old ones that a write may leave out, an index that refuses no write,
       which builds reads off the schemas themselves) moves the stores at
       once and waits for no builds command: the earlier builds reads and
-      writes a moved store as before, so every command and app build goes on
-      with it. An install that renames, drops or retypes what the earlier
+      writes a moved store as before, so every command goes on with it. An install that renames, drops or retypes what the earlier
       builds reads or writes, or moves the stored state, never stops or
       restarts an app build: it returns at once, leaves the earlier builds
       on PATH, and starts a waiter, `builds install --after-app-builds`,
-      which waits until no app build or `builds build-app` of the earlier
-      builds runs or waits for its turn when the waiter starts. Each of
-      those ends on the builds it started with. An app build or `builds
-      build-app` that starts after the waiter started waits for the
-      install, says in one line that it waits for the pending install and
-      since when, and then runs the installed builds, so the waiter never
-      waits for it and a stream of new app builds cannot hold the install
-      off; hook runs, reviews, landings and every other command go on with
-      the earlier builds. An
-      app build that holds a step because its host cannot show windows waits
-      for you, not for its work: the waiter wakes it, and it ends at once,
-      lets its tree go and asks you to run `builds app-build` again once the
-      host shows windows or once the install ends. Once no app build is
-      left, the waiter moves the stores and the state as above, after it
-      also waits for each remote run when the format changes;
+      which waits until no app build of an earlier builds runs or waits
+      for its turn when the waiter starts; builds starts no app build of its
+      own. Hook runs, reviews, landings and every other command go on with
+      the earlier builds. Once no app build is left, the waiter moves the
+      stores and the state as above;
       a command that waits meanwhile runs the installed builds once the
       install ends. A later install that moves a store or the state replaces
       the earlier one's record, and its waiter runs once the earlier waiter
       ends. The waiter writes what it says to pending-install.log in the
       install folder, and when it fails, `builds land` says INSTALL FAILED
-      until an install succeeds. A builds command that an app build's step
-      runs never waits for an install that
-      waits for the app build. When a host cannot take the install, builds
+      until an install succeeds. When a host cannot take the install, builds
       installs on every other host and fails naming that host.
   {version}                   print `builds` and a hash of the sources this
                               program was built from

@@ -141,38 +141,3 @@ fn a_server_that_is_stopped_or_hung_does_not_answer_within_the_limit() {
         start.elapsed()
     );
 }
-
-#[test]
-fn a_mac_script_points_the_run_at_the_second_server_only_when_the_probe_fails() {
-    let role = Role {
-        address: "127.0.0.1".parse().unwrap(),
-        serves: false,
-    };
-    let script = role.probe_script();
-    assert!(script.contains("curl -s -m 0.2 -o /dev/null http://127.0.0.1:4227/"));
-    let run = |curl_exit: i32| {
-        // A curl that exits with <curl_exit> stands in for the real one.
-        let scratch = Scratch::new("probe-script");
-        let curl = scratch.dir.join("curl");
-        std::fs::write(&curl, format!("#!/bin/sh\nexit {curl_exit}\n")).unwrap();
-        std::fs::set_permissions(&curl, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .unwrap();
-        let output = std::process::Command::new("sh")
-            .arg("-c")
-            .arg(format!("{script}printf '%s' \"$SCCACHE_SERVER_PORT\""))
-            .env("PATH", format!("{}:/usr/bin:/bin", scratch.dir.display()))
-            .env_remove("SCCACHE_SERVER_PORT")
-            .output()
-            .unwrap();
-        String::from_utf8(output.stdout).unwrap()
-    };
-    assert_eq!(run(0), "");
-    assert_eq!(
-        run(7),
-        if cfg!(target_os = "macos") {
-            "4228"
-        } else {
-            ""
-        }
-    );
-}

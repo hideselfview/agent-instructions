@@ -467,14 +467,6 @@ fn start(invocation: &Invocation, keep: bool) -> Result<(i32, Kept)> {
     Ok((crate::fail::exit_code(finished.status), kept))
 }
 
-/// The refusal of `builds <command>`, a command that built or tested before
-/// builds ran everything through Bazel, with <more> after it.
-pub fn no_longer_builds(command: &str, more: &str) -> Fail {
-    Fail::Message(format!(
-        "builds {command} no longer builds or tests: run `builds bazel test //<package>:<target> [--test_arg=<name>]` (`builds help`, BAZEL){more}"
-    ))
-}
-
 /// `builds bazel [--person] [--download] <verb> [--affected] [<args>...]`:
 /// runs the verb in the working folder, at the person's priority with
 /// `--person`, else at the priority of the checkout (reservations.rs

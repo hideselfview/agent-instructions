@@ -17,10 +17,6 @@ use crate::fail::Result;
 use crate::host::{self, Host, Refused, Ssh};
 use crate::places::Places;
 
-/// What XCTest prints, within a line, when it could not turn on automation
-/// mode for a UI test because the host asked for a password.
-pub const AUTOMATION_TIMED_OUT: &str = "Timed out while enabling automation mode";
-
 /// One setting that UI tests need on a host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Setting {

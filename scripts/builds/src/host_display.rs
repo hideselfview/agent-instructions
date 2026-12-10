@@ -15,18 +15,10 @@
 //!   host: an Xcode that cannot start, and UI tests that time out turning on
 //!   automation mode (host.rs `Refused`).
 //!
-//! Before each window step of a Mac app's build, the build reads the host
-//! once (`read`) and holds the step while the reading gives a reason
-//! (`hold`), this Mac included, and leaves for another host that can run the
-//! step (app_job.rs `AppJob::hold_display`); `builds web picture` holds its
-//! drawing the same way (web_picture.rs). The step itself holds a display
-//! assertion on the host while it runs (app_remote.rs `keeping_display_on`),
-//! so the display does not sleep during it. A build that draws window scenes
-//! also reads each host before it picks one, and picks a host that can draw
-//! when one can (app_place.rs). Every host's scan runs the same script
-//! (host_scan.rs). While a host holds a step, the build records the hold
-//! (`Wait`, app_jobs.rs), which the dashboard's daemon reads to name the
-//! builds a dialog holds (host_dialog.rs).
+//! `builds web picture` reads the host once (`read`) and holds its drawing
+//! while the reading gives a reason (`hold`), as app builds held their window
+//! steps (web_picture.rs). Every host's scan runs the same script
+//! (host_scan.rs).
 
 use std::ops::ControlFlow;
 
@@ -217,18 +209,6 @@ pub struct Windows {
     pub drives_ui: bool,
 }
 
-impl Windows {
-    /// What the step needs of a host's reading, which is another host than
-    /// this Mac when <remote>: this Mac has a display, so only another host
-    /// needs one to draw.
-    pub fn on(self, remote: bool) -> Windows {
-        Windows {
-            draws: self.draws && remote,
-            ..self
-        }
-    }
-}
-
 /// A reason a host holds a step that opens windows until the person fixes
 /// it at the Mac.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -254,17 +234,6 @@ pub enum WaitReason {
     /// there: on a Mac, its window server does not answer (host_chrome.rs).
     /// <why> is what `builds shots chrome` said.
     ChromeCannotStart { why: String },
-}
-
-/// A reason builds runs the lanes that build with Xcode (mac, ios) on
-/// another host.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MoveReason {
-    /// Its Xcode cannot start, so every xcodebuild run there fails.
-    XcodeCannotStart,
-    /// Its UI tests time out turning on automation mode
-    /// (ui_test_settings.rs).
-    UiAutomationTimesOut,
 }
 
 impl WaitReason {
@@ -308,19 +277,6 @@ impl WaitReason {
             }
             WaitReason::ChromeCannotStart { why } => {
                 format!("Chrome cannot start there, since the window server does not answer: {why}")
-            }
-        }
-    }
-}
-
-impl MoveReason {
-    /// The words that name the reason, after the host's name: "its Xcode
-    /// cannot start".
-    pub fn words(self) -> String {
-        match self {
-            MoveReason::XcodeCannotStart => "its Xcode cannot start".to_string(),
-            MoveReason::UiAutomationTimesOut => {
-                "its UI tests time out turning on automation mode".to_string()
             }
         }
     }
@@ -780,40 +736,6 @@ pub fn hold(
             wait(ssh, host, seen)
         },
     )
-}
-
-/// What the person does on host <name> about <reason>, and the command that does it when one does.
-pub fn fix(name: &str, reason: &WaitReason) -> (String, Option<String>) {
-    let at = place(name);
-    match reason {
-        WaitReason::ScreenLocked => (format!("Unlock the screen on {at}."), None),
-        WaitReason::SystemAlert { .. } => (
-            format!(
-                "Answer or close the alerts on {at}, or end every one, and any that follow, with"
-            ),
-            Some(format!("builds host alerts end {name}")),
-        ),
-        WaitReason::LoginWindowDialog { .. } => (
-            format!(
-                "Answer or close the dialog on {at}. builds cannot read its text over ssh; loginwindow's log names `LowMemoryPanel` when the dialog is the low-memory panel. No builds command ends it, since ending loginwindow logs the user out."
-            ),
-            None,
-        ),
-        WaitReason::LidClosed => (
-            format!("Open the lid of {at}, or attach a display to it."),
-            None,
-        ),
-        WaitReason::AutomationNeedsPassword => (
-            format!(
-                "Turn Automation Mode on without a password on {at}, from a terminal there (the command runs sudo), and close any password prompt it shows, with"
-            ),
-            Some(format!("builds host setup {name}")),
-        ),
-        WaitReason::ChromeCannotStart { .. } => (
-            format!("The build goes on once the window server on {at} answers."),
-            None,
-        ),
-    }
 }
 
 #[cfg(test)]

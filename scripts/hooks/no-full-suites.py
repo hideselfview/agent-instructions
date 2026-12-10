@@ -6,9 +6,9 @@ tests for what it changed, so a cargo test or nextest run must name what it
 runs: a test-name filter, or one integration-test file with --test. A run that
 only compiles (--no-run) is fine. Running scripts/check.sh, which runs every
 non-Windows CI gate in a row, is refused outright; reading it is not. A
-`builds bazel test` whose target patterns are only the repo's whole tree
-(`//...`, `//:all`, `...`) and that names no --test_filter or --test_arg (a
-Rust test target's filter) is a full run too.
+`builds bazel test` names what it runs with --test_filter or --test_arg (a
+Rust test target's or a Swift Testing suite's filter), or checks a branch
+with --config=check; any other is a full run of its targets' suites.
 """
 
 import json
@@ -23,7 +23,8 @@ import shell_words  # noqa: E402
 
 REASON = (
     "Full suites run in CI only: run the pre-commit hook and the tests for what "
-    "you changed (a test-name filter, or --test <file>)."
+    "you changed (a test-name filter, or --test <file>; for `builds bazel test`, "
+    "--test_filter or --test_arg, or --config=check to check a branch)."
 )
 
 # cargo options that take a value, so their value is not a test filter.
@@ -108,8 +109,6 @@ def names_something(arg: str) -> bool:
     return not arg.startswith("-") and bool(re.search(r"[A-Za-z0-9]", arg))
 
 
-# Target patterns that name every target of the repo's tree.
-WHOLE_TREE = {"//...", "...", "//:all", "//...:all", "//...:*", "//...:all-targets"}
 # Flags of `builds` before its command; the ones in BUILDS_VALUE_FLAGS take a value.
 BUILDS_VALUE_FLAGS = {"--agent", "--project"}
 # Flags of `builds bazel` before its verb.
@@ -117,8 +116,8 @@ BAZEL_FLAGS = {"--person", "--download"}
 
 
 def full_bazel_test(tokens):
-    """True when tokens are a `builds bazel test` of only the whole tree, with
-    no --test_filter or --test_arg."""
+    """True when tokens are a `builds bazel test` with no --test_filter,
+    --test_arg or --config=check."""
     words = [t for t in tokens if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", t)]
     try:
         start = next(i for i, t in enumerate(words) if Path(t).name == "builds")
@@ -135,14 +134,15 @@ def full_bazel_test(tokens):
     if words[i:i + 1] != ["test"]:
         return False
     args = words[i + 1:]
+    args = args[: args.index("--")] if "--" in args else args
     filters = ("--test_filter", "--test_arg")
     if any(a in filters or a.startswith(tuple(f + "=" for f in filters)) for a in args):
         return False
-    before = args[: args.index("--")] if "--" in args else args
-    after = args[args.index("--") + 1:] if "--" in args else []
-    patterns = [a for a in before if not a.startswith("-")]
-    patterns += [a for a in after if not a.startswith("-")]
-    return bool(patterns) and all(p in WHOLE_TREE for p in patterns)
+    if "--config=check" in args or any(
+        a == "--config" and b == "check" for a, b in zip(args, args[1:])
+    ):
+        return False
+    return True
 
 
 # Words that run the command after them: `bash scripts/check.sh`, `env X=1 ./check.sh`.

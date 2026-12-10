@@ -199,7 +199,6 @@ fn an_agent_without_a_current_acknowledgement_gets_a_refusal_from_bazel_and_no_o
             "--agent",
             "s1",
         ][..],
-        &["cargo", "--project", "bae", "update", "--agent", "s1"][..],
     ] {
         let refused = builds(&dir, Some("s1"), args);
         assert_eq!(refused.status.code(), Some(1), "{args:?}: {refused:?}");

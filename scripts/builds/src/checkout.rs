@@ -103,18 +103,6 @@ pub struct Checkout {
 }
 
 impl Checkout {
-    /// The history-rewriting operation git has open in the checkout, as a
-    /// rebase, merge, cherry-pick or revert, each of which moves HEAD or
-    /// leaves files half changed while it runs; None when none is open.
-    pub fn operation_in_progress(&self) -> Option<&'static str> {
-        self.detaching_operation().or_else(|| {
-            self.git_dir
-                .join("MERGE_HEAD")
-                .exists()
-                .then_some("a merge")
-        })
-    }
-
     /// The operation open in the checkout that moves HEAD off its branch
     /// while it runs, as a rebase, cherry-pick or revert; None when none is.
     pub fn detaching_operation(&self) -> Option<&'static str> {
@@ -135,7 +123,7 @@ impl Checkout {
     }
 
     /// `at`, for a command that runs in its caller's environment as it is
-    /// (`builds cargo`, whose cargo inherits it): git is asked without the
+    /// (`builds bazel`, whose Bazel inherits it): git is asked without the
     /// caller's git variables, which a hook exports for its own repository,
     /// and this process keeps them.
     pub fn at_keeping_env(path: &Path) -> Result<Option<Checkout>> {
@@ -219,8 +207,7 @@ impl Checkout {
     }
 
     /// Is this a worktree that jobs run in on a host,
-    /// <main's folder>/../<repo>-worktrees/remote-<name>
-    /// (`remote::pinned_name`)?
+    /// <main's folder>/../<repo>-worktrees/remote-<name>?
     pub fn is_job(&self) -> bool {
         self.name_in_worktrees()
             .is_some_and(|name| name.starts_with(crate::remote::JOB_WORKTREE_PREFIX))
@@ -573,3 +560,30 @@ pub fn worktree_list(top: &Path) -> Result<Vec<Listed>> {
 #[cfg(test)]
 #[path = "checkout_tests.rs"]
 mod tests;
+
+/// Where builds reads <repo>'s commits from on this Mac: the checkout it runs
+/// in when that is a checkout of <repo>, else the clone `~/dev/<repo>`.
+pub fn local_source(places: &Places, repo: &str) -> Result<PathBuf> {
+    let here = std::env::current_dir().context(|| "reading the working directory".to_string())?;
+    if let Some(checkout) = Checkout::at(&here)?
+        && checkout.repo() == repo
+    {
+        return Ok(checkout.top);
+    }
+    let clone = places.home.join(crate::host::clone_path(repo));
+    if !clone.join(".git").exists() {
+        fail!(
+            "{repo} has no clone at {} to read commits from",
+            clone.display()
+        );
+    }
+    Ok(clone)
+}
+
+/// `local_source`, after a fetch from origin there, so that it holds the
+/// commits origin has now.
+pub fn fetched_local_source(places: &Places, repo: &str) -> Result<PathBuf> {
+    let source = local_source(places, repo)?;
+    crate::app_config::run_git(&source, &["fetch", "-q", "origin"])?;
+    Ok(source)
+}

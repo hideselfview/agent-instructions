@@ -2,14 +2,6 @@ use super::*;
 use crate::host::LOCAL;
 use crate::testing::Scratch;
 
-fn remote_host() -> Host {
-    Host {
-        name: "m1".to_string(),
-        target: Some("u@m1".to_string()),
-        cores: 10,
-    }
-}
-
 fn local_host() -> Host {
     Host {
         name: LOCAL.to_string(),
@@ -22,9 +14,9 @@ fn local_host() -> Host {
 fn a_run_that_starts_build_work_gets_a_folder_on_the_volume_that_its_end_deletes() {
     let scratch = Scratch::new("run-tmp-enter");
     let places = scratch.places();
-    let held = enter(&places, Command::Cargo)
+    let held = enter(&places, Command::Bazel)
         .unwrap()
-        .expect("cargo starts build work");
+        .expect("bazel starts build work");
     let tmpdir = std::path::PathBuf::from(std::env::var_os("TMPDIR").unwrap());
     assert_eq!(tmpdir, held.folder);
     assert_eq!(tmpdir.parent().unwrap(), places.root.join(FOLDER));
@@ -60,16 +52,16 @@ fn a_run_replaces_relative_tmpdir_and_an_unreadable_tmpdir_outside_the_run_folde
     let outside = scratch.dir.join("loop");
     symlink(&outside, &outside).unwrap();
     places.tmpdir = Some(PathBuf::from(".tmp/1-2"));
-    let relative = enter(&places, Command::Cargo)
+    let relative = enter(&places, Command::Bazel)
         .unwrap()
-        .expect("cargo gets its own folder");
+        .expect("bazel gets its own folder");
     assert!(relative.folder.is_absolute());
     drop(relative);
 
     places.tmpdir = Some(outside);
-    let unreadable = enter(&places, Command::Cargo)
+    let unreadable = enter(&places, Command::Bazel)
         .unwrap()
-        .expect("cargo gets its own folder");
+        .expect("bazel gets its own folder");
     assert!(unreadable.folder.starts_with(places.root.join(FOLDER)));
 }
 
@@ -80,10 +72,10 @@ fn a_run_inside_a_run_makes_no_folder_of_its_own() {
     let outer = places.root.join(FOLDER).join("12-34");
     std::fs::create_dir_all(&outer).unwrap();
     places.tmpdir = Some(outer.clone());
-    assert!(enter(&places, Command::Cargo).unwrap().is_none());
+    assert!(enter(&places, Command::Bazel).unwrap().is_none());
     // A folder that its run already deleted names no run.
     std::fs::remove_dir_all(&outer).unwrap();
-    assert!(enter(&places, Command::Cargo).unwrap().is_some());
+    assert!(enter(&places, Command::Bazel).unwrap().is_some());
 }
 
 #[test]
@@ -91,7 +83,7 @@ fn a_run_with_no_build_volume_fails_instead_of_writing_to_the_system_temp_folder
     let scratch = Scratch::new("run-tmp-unmounted");
     let mut places = scratch.places();
     places.root = scratch.dir.join("not-mounted");
-    let said = enter(&places, Command::Cargo).unwrap_err().text();
+    let said = enter(&places, Command::Bazel).unwrap_err().text();
     assert!(said.contains("is not mounted"), "{said}");
 }
 
@@ -152,50 +144,4 @@ fn the_sweep_deletes_a_folder_whose_inner_folder_has_no_write_permission() {
     assert_eq!(swept.deleted, [finished.display().to_string()]);
     assert!(swept.undeleted.is_empty(), "{:?}", swept.undeleted);
     assert!(!finished.exists());
-}
-
-#[test]
-fn a_host_over_ssh_makes_its_folder_in_the_script_and_the_script_deletes_it() {
-    let scratch = Scratch::new("run-tmp-script");
-    let volume = scratch.dir.join("volume");
-    std::fs::create_dir_all(&volume).unwrap();
-    let script = format!(
-        "BUILDS_ROOT={}; export BUILDS_ROOT\n{}printf '%s\\n' \"$TMPDIR\" \"$SCCACHE_START_SERVER\" \"$SCCACHE_ERROR_LOG\"\n{}",
-        volume.display(),
-        remote_setup(&remote_host(), "99-5"),
-        remote_cleanup(&remote_host()),
-    );
-    let output = std::process::Command::new("sh")
-        .arg("-c")
-        .arg(&script)
-        .env_remove("TMPDIR")
-        .env("SCCACHE_START_SERVER", "1")
-        .env("SCCACHE_ERROR_LOG", volume.join("server.log"))
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    let said = String::from_utf8(output.stdout).unwrap();
-    let mut lines = said.lines();
-    let tmpdir = lines.next().unwrap();
-    assert_eq!(
-        std::path::PathBuf::from(tmpdir),
-        volume.join(FOLDER).join("99-5")
-    );
-    assert_eq!(lines.next(), Some("0"));
-    let error_log = lines.next().unwrap();
-    assert!(error_log.contains(crate::service_manager::LABEL));
-    assert!(
-        std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(error_log)
-            .is_err()
-    );
-    assert!(!std::path::Path::new(tmpdir).exists());
-}
-
-#[test]
-fn a_job_on_this_mac_gets_no_script_lines_and_keeps_the_tmpdir_it_inherits() {
-    assert_eq!(remote_setup(&local_host(), "99-5"), "");
-    assert_eq!(remote_cleanup(&local_host()), "");
 }

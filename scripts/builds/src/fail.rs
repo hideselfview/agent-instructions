@@ -1,6 +1,6 @@
 //! How a command ends when it can't go on: with a message the tool prints as
 //! `builds: <message>` and exit status 1, or with another program's exit
-//! status passed through (`builds cargo`), which that program already
+//! status passed through (`builds bazel`), which that program already
 //! explained.
 
 use std::fmt::Display;

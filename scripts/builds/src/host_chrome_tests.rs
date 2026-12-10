@@ -1,28 +1,6 @@
 use super::*;
 use std::cell::{Cell, RefCell};
 
-#[test]
-fn reads_the_line_builds_shots_chrome_prints() {
-    assert_eq!(
-        parse("note: x\nchrome=started HeadlessChrome/157.0\n"),
-        Ok(Start::Started(()))
-    );
-    assert_eq!(
-        parse("chrome=no-address cannot start Chrome: no address in 120 seconds"),
-        Ok(Start::NoAddress(
-            "cannot start Chrome: no address in 120 seconds".to_string()
-        ))
-    );
-    assert_eq!(
-        parse("chrome=failed cannot start Chrome: no such file"),
-        Ok(Start::Failed(
-            "cannot start Chrome: no such file".to_string()
-        ))
-    );
-    assert!(parse("nothing").unwrap_err().contains("no chrome= line"));
-    assert!(parse("chrome=maybe").unwrap_err().contains("maybe"));
-}
-
 fn m1() -> Host {
     Host {
         name: "m1".to_string(),

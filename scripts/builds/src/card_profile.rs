@@ -211,7 +211,7 @@ fn runs_of(item: &Item) -> Result<Vec<RunPlaces>> {
 }
 
 /// The host of the worktree <tree> an app build ran in: the host a tree
-/// `host:name` names, else this Mac (app_job.rs `AppJob::tree`).
+/// `host:name` names, else this Mac.
 fn host_of_tree(tree: &str) -> String {
     tree.split_once(':')
         .map_or_else(|| LOCAL.to_string(), |(host, _)| host.to_string())

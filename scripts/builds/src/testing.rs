@@ -160,27 +160,6 @@ impl Scratch {
         self.script(&format!("system/{name}"), body)
     }
 
-    /// Stand-ins for an Xcode older than the first whose builds map paths:
-    /// `xcodebuild -version` names it, and `xcrun` finds its clang in a
-    /// toolchain folder in the scratch folder. A tree of an app's build then
-    /// gets its Xcode settings file (xcode_cache.rs `settings_for`).
-    pub fn stand_in_xcode(&self) {
-        let clang = self.dir.join("toolchain/usr/bin/clang");
-        std::fs::create_dir_all(clang.parent().unwrap()).expect("the scratch folder is writable");
-        std::fs::write(&clang, "").expect("the scratch folder is writable");
-        self.stand_in(
-            "xcodebuild",
-            "echo 'Xcode 16.0'\necho 'Build version 16A242d'",
-        );
-        self.stand_in(
-            "xcrun",
-            &format!(
-                "echo {}",
-                crate::host::sh_quote(&clang.display().to_string())
-            ),
-        );
-    }
-
     /// The stand-in system with this Mac's lsof, for a test of what builds
     /// does with the files the processes it starts hold open: lsof only
     /// reads.
@@ -688,15 +667,6 @@ pub fn no_system() -> crate::system::System {
 /// What the stand-in `top` prints: a Mac whose CPU sits 90% idle.
 const AT_REST_TOP: &str = "echo 'CPU usage: 5.0% user, 5.0% sys, 90.0% idle'\necho 'CPU usage: 5.0% user, 5.0% sys, 90.0% idle'";
 
-/// A stand-in `top` in the stand-in system folder <dir>, for a probe's CPU
-/// reading (system.rs `Program::Top`).
-pub fn stand_in_top(dir: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let program = dir.join("top");
-    std::fs::write(&program, format!("#!/bin/sh\n{AT_REST_TOP}\n")).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-}
-
 /// The ssh for a test that reaches no host: its store records none, so builds
 /// never runs it, and a script it runs on this Mac runs none of the
 /// machine's programs of the table (`no_system`).
@@ -729,23 +699,6 @@ pub fn executable(path: &Path, text: impl AsRef<[u8]>) {
         .expect("the scratch folder is writable");
 }
 
-/// The ssh of a stand-in system whose folder <dir> holds an `ssh` that runs
-/// the shell script <body>.
-pub fn ssh_program(dir: &Path, body: &str) -> crate::host::Ssh {
-    std::fs::create_dir_all(dir).expect("the scratch folder is writable");
-    let program = dir.join("ssh");
-    executable(&program, format!("#!/bin/sh\n{body}"));
-    ssh_at(&program)
-}
-
-/// What a host that is a Mac of one core, with the load <load>, prints for
-/// a probe, as a `printf` command.
-pub fn probe_answer(load: &str) -> String {
-    format!(
-        "printf 'os=Darwin\\narch=arm64\\ncores=1\\nload={load} 0 0\\ncpu_used_percent=10\\nfree_kib=900000000\\nmemory_free_percent=80\\nmemory_bytes=16000000000\\nswap_used_mib=0\\nmemory_pressure_level=1\\nprocs=300\\nmax_procs=8000\\n'"
-    )
-}
-
 /// A program at <path> that prints <said> when it is run with `version`.
 pub fn version_program(path: &Path, said: &str) {
     use std::os::unix::fs::PermissionsExt;
@@ -768,31 +721,12 @@ pub fn started_builds(dir: &Path, version: &str) -> PathBuf {
     builds
 }
 
-/// Writes at <program> a stand-in `builds` whose `programs hold -- COMMAND...`
-/// runs the command, for a test of steps that run under the build's `builds`
-/// (`LocalSteps`).
-pub fn write_holding_builds(program: &Path) {
-    std::fs::remove_file(program).ok();
-    executable(
-        program,
-        "#!/bin/sh\n[ \"$1 $2 $3\" = \"programs hold --\" ] || { echo \"unexpected builds $*\" >&2; exit 99; }\nshift 3\nexec \"$@\"\n",
-    );
-}
-
 /// The folder a pin holds.
 pub fn pinned(pin: crate::programs::Pin) -> crate::programs::Pinned {
     match pin {
         crate::programs::Pin::Pinned(pinned) => pinned,
         crate::programs::Pin::Replaced(why) => panic!("expected the programs pinned: {why}"),
     }
-}
-
-/// The folder of this builds' version in <home>, which the value returned
-/// holds, made from a builds in <bin> that says this builds' version.
-pub fn pinned_programs(bin: &Path, home: &Path) -> crate::programs::Pinned {
-    let version = env!("BUILDS_SOURCE");
-    let builds = started_builds(bin, version);
-    pinned(crate::programs::pin(home, &builds, version).expect("the scratch folder is writable"))
 }
 
 /// A repo `demo` pushed to a bare origin, with `side-1` claimed.
@@ -821,9 +755,4 @@ pub fn demo_with_a_side(scratch: &Scratch) -> (Tool, PathBuf) {
     .unwrap();
     let top = scratch.dir.join("demo-worktrees/side-1");
     (tool, top)
-}
-
-/// The live rule of <places>, which a test reads at its start and passes down.
-pub fn live_rule(places: &Places) -> crate::reservations::Rule {
-    crate::reservations::Rule::live(places).unwrap()
 }

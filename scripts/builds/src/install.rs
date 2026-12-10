@@ -748,7 +748,6 @@ fn install_the_rest(
             }
         }
     }
-    crate::gradle_tokens::install(home)?;
     run_sccache_server(
         &tool.places,
         &tool.system,
@@ -1124,16 +1123,6 @@ mod tests {
         );
     }
 
-    /// An app build's use, held for its life, for process <pid>.
-    fn app_build(places: &crate::places::Places, pid: u32) -> crate::install_gate::Use {
-        match crate::install_gate::enter_app_build(places, pid, "app-build demo", "10:00:00")
-            .unwrap()
-        {
-            crate::install_gate::Entered::Start(crate::install_gate::StateEntry::Use(held)) => held,
-            _ => panic!("the app builds gate is open and no process covers this one"),
-        }
-    }
-
     /// A scratch home whose stores have this program's schema.
     fn places_with_current_stores(name: &str) -> (crate::testing::Scratch, crate::places::Places) {
         let scratch = crate::testing::Scratch::new(name);
@@ -1214,74 +1203,6 @@ mod tests {
         move_to_format_18(&places).unwrap();
     }
 
-    /// When the stored state has another format, an install moves nothing,
-    /// puts nothing on PATH and waits for nothing: it is pending, while an
-    /// app build runs on the earlier builds.
-    #[test]
-    fn an_install_that_changes_the_format_is_pending_and_waits_for_nothing() {
-        let (_scratch, places) = places_with_current_stores("install-format-pending");
-        let held = app_build(&places, 21);
-        std::fs::write(places.install_dir().join("format"), "0\n").unwrap();
-        let (install, events) = installing(&places);
-        assert_eq!(next(&events), Event::Done("pending"));
-        install.join().unwrap();
-        assert!(!crate::install_gate::has_this_format(&places).unwrap());
-        assert!(places.install_dir().join("lanes/21").exists());
-        drop(held);
-    }
-
-    /// The waiter of a pending install waits for every app build of the
-    /// earlier builds, then moves the state to its format, puts its program
-    /// on PATH and clears the record.
-    #[test]
-    fn a_pending_install_moves_the_state_once_no_app_build_is_left() {
-        let (_scratch, places) = places_with_current_stores("install-format-waiter");
-        let held = app_build(&places, 21);
-        std::fs::write(places.install_dir().join("format"), "0\n").unwrap();
-        crate::install_pending::record(&places, env!("BUILDS_SOURCE")).unwrap();
-        let (install, events) = installing_as(&places, (true, false));
-        assert_eq!(
-            next(&events),
-            Event::Said(
-                "waiting for process 21, builds app-build demo, since 10:00:00".to_string()
-            )
-        );
-        drop(held);
-        assert_eq!(next(&events), Event::Put);
-        assert_eq!(next(&events), Event::Done("put"));
-        install.join().unwrap();
-        assert!(crate::install_gate::has_this_format(&places).unwrap());
-        assert_eq!(crate::install_pending::pending(&places).unwrap(), None);
-    }
-
-    /// An install whose program replaces the running token pool, with every
-    /// store at its schema and the state at its format, puts nothing on PATH
-    /// while an app build of the earlier builds runs, since that build joins
-    /// the pool again for each of its steps: it is pending, and its waiter
-    /// puts the program on PATH once no app build is left.
-    #[test]
-    fn an_install_that_replaces_the_token_pool_is_pending_while_an_app_build_runs() {
-        let (_scratch, places) = places_with_current_stores("install-pool-pending");
-        let held = app_build(&places, 21);
-        let (install, events) = installing_as(&places, (false, true));
-        assert_eq!(next(&events), Event::Done("pending"));
-        install.join().unwrap();
-        crate::install_pending::record(&places, env!("BUILDS_SOURCE")).unwrap();
-        let (waiter, events) = installing_as(&places, (true, true));
-        assert_eq!(
-            next(&events),
-            Event::Said(
-                "waiting for process 21, builds app-build demo, since 10:00:00".to_string()
-            )
-        );
-        drop(held);
-        assert!(matches!(next(&events), Event::Said(_)));
-        assert_eq!(next(&events), Event::Put);
-        assert_eq!(next(&events), Event::Done("put"));
-        waiter.join().unwrap();
-        assert_eq!(crate::install_pending::pending(&places).unwrap(), None);
-    }
-
     /// A waiter whose version the record does not name installs nothing: a
     /// later install's waiter runs that one.
     #[test]
@@ -1325,82 +1246,6 @@ mod tests {
         std::fs::write(places.install_dir().join("pending-install"), "\n").unwrap();
         let said = crate::install_pending::pending(&places).unwrap_err().text();
         assert!(said.ends_with("pending-install names no version"), "{said}");
-    }
-
-    /// When the stored state keeps its format, install waits for no running
-    /// app build, which keeps its use, and clears a pending install, whose
-    /// program it replaces on PATH.
-    #[test]
-    fn an_install_that_keeps_the_format_waits_for_no_app_build() {
-        let (_scratch, places) = places_with_current_stores("install-format-kept");
-        let held = app_build(&places, 21);
-        crate::install_pending::record(&places, "earlier").unwrap();
-        let (install, events) = installing(&places);
-        assert_eq!(
-            next(&events),
-            Event::Said(
-                "every store has this builds' schema and the stored state has its format, so install waits for no builds command"
-                    .to_string()
-            )
-        );
-        assert_eq!(next(&events), Event::Put);
-        assert_eq!(next(&events), Event::Done("put"));
-        install.join().unwrap();
-        assert!(places.install_dir().join("lanes/21").exists());
-        assert_eq!(crate::install_pending::pending(&places).unwrap(), None);
-        drop(held);
-    }
-
-    /// A store that lacks only tables this program's schema adds moves at
-    /// once: the install waits for no app build, which goes on with the
-    /// earlier builds, and needs no waiter.
-    #[test]
-    fn an_install_that_only_adds_to_a_schema_moves_the_stores_and_waits_for_no_app_build() {
-        let (_scratch, places) = places_with_current_stores("install-adds");
-        let store = places.lists.join("bae");
-        std::fs::create_dir_all(&store).unwrap();
-        let path = store.join(crate::db::DATABASE);
-        let conn = rusqlite::Connection::open(&path).unwrap();
-        conn.execute_batch(&crate::db::schema_before_job_tokens())
-            .unwrap();
-        conn.pragma_update(
-            None,
-            "user_version",
-            crate::migrate::BEFORE_JOB_TOKENS_STAMP,
-        )
-        .unwrap();
-        drop(conn);
-        let held = app_build(&places, 21);
-        let (install, events) = installing(&places);
-        assert_eq!(
-            next(&events),
-            Event::Said(
-                "this builds' schema only adds to the stores' schemas and the stored state has its format, so install moves the stores now and waits for no builds command"
-                    .to_string()
-            )
-        );
-        assert_eq!(next(&events), Event::Put);
-        assert_eq!(next(&events), Event::Done("put"));
-        install.join().unwrap();
-        assert_eq!(crate::db::stamp_at(&path).unwrap(), crate::db::stamp());
-        assert!(places.install_dir().join("lanes/21").exists());
-        drop(held);
-    }
-
-    /// A store that this program's schema changes by dropping what the
-    /// earlier builds writes stays as it is while an app build runs: the
-    /// install is pending.
-    #[test]
-    fn an_install_that_drops_from_a_schema_is_pending_while_an_app_build_runs() {
-        let (_scratch, places) = places_with_current_stores("install-drops");
-        let store =
-            crate::migrate::tests::store_before_kept_open_finding(&places.lists.join("bae"));
-        let held = app_build(&places, 21);
-        let (install, events) = installing(&places);
-        assert_eq!(next(&events), Event::Done("pending"));
-        install.join().unwrap();
-        assert_ne!(crate::db::stamp_at(&store).unwrap(), crate::db::stamp());
-        drop(held);
     }
 
     /// With no store that has a schema, the stores do not say which schema

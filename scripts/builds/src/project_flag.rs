@@ -43,20 +43,17 @@ impl Flag {
 }
 
 impl Args {
-    /// Whether the command reads `--project` itself (project_flag.rs). Every
-    /// word of `cargo` and `lake` is the tool's.
+    /// Whether the command reads `--project` itself (project_flag.rs).
     pub fn reads_project(&self) -> bool {
         use crate::command::Command::*;
         use crate::command::*;
         match self.command() {
             Ack
             | Brief
-            | Cargo
             | Bazel
             | Claim
             | Discard
             | Main(main_sync::Sync)
-            | Lake
             | Land
             | New
             | Next
@@ -146,9 +143,7 @@ impl Args {
             )
             | Checks(checks::Stats)
             | AppBuild(app_build::DropShots)
-            | Shots(shots::Picture | shots::WarningCall) => true,
-            // `--list` reads only the repo's steps.
-            AppBuild(app_build::Build) => !self.switch("list"),
+            | Shots(shots::WarningCall) => true,
             Help
             | Setup
             | Tool
@@ -156,9 +151,7 @@ impl Args {
             | Note
             | Release
             | Retire
-            | BuildApp
             | Simulator
-            | Programs
             | Toolchain
             | Prune
             | Cleanup
@@ -169,8 +162,13 @@ impl Args {
             | Install
             | Version
             | Token
-            | Run
-            | Shots(shots::Findings | shots::WarningCalls | shots::CheckProgram | shots::Checker)
+            | Shots(
+                shots::Findings
+                | shots::Picture
+                | shots::WarningCalls
+                | shots::CheckProgram
+                | shots::Checker,
+            )
             | Web(web::Picture)
             | Host(
                 host::Add
@@ -185,7 +183,6 @@ impl Args {
                 | host::AlertsEnd
                 | host::CanShowWindows,
             )
-            | Remote(remote::Run | remote::Step)
             | Units(units::GitCheckouts)
             | Dashboard(dashboard::Stage | dashboard::Serve)
             | TokenPool(pool::Serve | pool::Join | pool::Jobs | pool::Place | pool::Size)

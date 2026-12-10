@@ -234,17 +234,11 @@ impl crate::command::Command {
             TokenPool(pool::Serve) => Orphaned::Service,
             TokenPool(pool::Size) => Orphaned::Works,
             TokenPool(pool::Join | pool::Jobs | pool::Place) => Orphaned::OnlyPrints,
-            Cargo
-            | Bazel
-            | Run
-            | Remote(remote::Run | remote::Step)
-            | Checks(checks::Run)
-            | Web(web::Picture) => Orphaned::OnlyPrints,
+            Bazel | Checks(checks::Run) | Web(web::Picture) => Orphaned::OnlyPrints,
             Help
             | Ack
             | RulesOnEdit
             | Setup
-            | Lake
             | Tool
             | New
             | Claim
@@ -253,9 +247,8 @@ impl crate::command::Command {
             | Retire
             | Discard
             | Main(main_sync::Sync)
-            | AppBuild(app_build::Build | app_build::LandingCoverage | app_build::DropShots)
+            | AppBuild(app_build::LandingCoverage | app_build::DropShots)
             | Simulator
-            | Programs
             | Toolchain
             | Prune
             | Cleanup
@@ -266,7 +259,6 @@ impl crate::command::Command {
             | Waits
             | Land
             | Brief
-            | BuildApp
             | Dashboard(dashboard::Serve | dashboard::Stage)
             | Units(units::GitCheckouts)
             | Install

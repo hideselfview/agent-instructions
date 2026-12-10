@@ -172,14 +172,6 @@ pub fn file_at(repo: &Path, revision: &str) -> Result<Option<(&'static str, Stri
     Ok(None)
 }
 
-/// The toolchain that <revision> of the repo at <repo> pins at its top.
-pub fn at_commit(repo: &Path, revision: &str) -> Result<Option<Toolchain>> {
-    match file_at(repo, revision)? {
-        Some((file, text)) => parse_file(file, &text),
-        None => Ok(None),
-    }
-}
-
 /// `ensure` for the toolchain rustup picks in <dir> of the checkout at <top>.
 pub fn ensure_in(places: &Places, system: &System, top: &Path, dir: &Path) -> Result<()> {
     match in_checkout(top, dir)? {

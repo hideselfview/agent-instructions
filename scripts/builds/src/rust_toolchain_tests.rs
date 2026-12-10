@@ -3,7 +3,7 @@ use std::sync::mpsc;
 
 use super::*;
 use crate::host::Host;
-use crate::testing::{Scratch, fifo, git, repo};
+use crate::testing::{Scratch, fifo};
 
 /// A stand-in rustup that keeps what this machine has in `<state>`: the
 /// file `components` and `targets` once a toolchain is installed, and a file
@@ -299,19 +299,6 @@ fn the_nearest_toolchain_file_in_the_checkout_wins() {
     std::fs::write(inner.join("rust-toolchain"), "1.3.0\n").unwrap();
     assert_eq!(channel(&inner), Some("1.3.0".to_string()));
     assert_eq!(channel(&top), Some("1.2.0".to_string()));
-}
-
-#[test]
-fn reads_the_toolchain_a_commit_pins() {
-    let scratch = Scratch::new("toolchain-commit");
-    let top = scratch.dir.join("demo");
-    repo(&top, "target 1G\n");
-    assert_eq!(at_commit(&top, "HEAD").unwrap(), None);
-    std::fs::write(top.join("rust-toolchain"), "1.100.1\n").unwrap();
-    git(&top, &["add", "-A"]);
-    git(&top, &["commit", "-qm", "pin"]);
-    std::fs::write(top.join("rust-toolchain"), "1.0.0\n").unwrap();
-    assert_eq!(at_commit(&top, "HEAD").unwrap().unwrap().channel, "1.100.1");
 }
 
 #[test]

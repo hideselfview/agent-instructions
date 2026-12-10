@@ -70,10 +70,6 @@ const WINDOWS_SHARED: Things = Things {
     window: Some(Access::Shared),
 };
 
-fn take(places: &Places, ask: &Ask) -> Reservation {
-    reserve(places, ask, &|_| {}).unwrap()
-}
-
 /// The reservation of <ask>, taken without a wait: a wait fails the test.
 fn take_at_once(places: &Places, ask: &Ask) -> Reservation {
     reserve(places, ask, &|said| panic!("{said}")).unwrap()
@@ -465,33 +461,6 @@ fn a_job_waits_for_the_pause_a_held_thing_a_job_ahead_or_a_lock_in_that_order() 
     );
 }
 
-/// Whether a job would start on a host now: its things are free there and
-/// no job ahead waits there for one of them.
-#[test]
-fn a_job_starts_on_a_host_whose_things_are_free_and_wanted_by_no_job_ahead() {
-    let scratch = Scratch::new("ledger-starts-on");
-    let places = scratch.places();
-    let host = capacity("mac", 14);
-    let rule = Rule::named(Rule::DEFAULT_NAME).unwrap();
-    assert!(starts_on(&places, &host, WINDOWS_ALONE, rule).unwrap());
-    let windows = take_at_once(
-        &places,
-        &using(
-            ask(Job::Xcodebuild, std::slice::from_ref(&host), None),
-            WINDOWS_ALONE,
-        ),
-    );
-    assert!(!starts_on(&places, &host, WINDOWS_ALONE, rule).unwrap());
-    assert!(starts_on(&places, &host, Things::default(), rule).unwrap());
-    drop(windows);
-    Reservation::window_wait_for_test(&places, "mac");
-    assert!(
-        !starts_on(&places, &host, WINDOWS_SHARED, rule).unwrap(),
-        "a job ahead waits for the windows"
-    );
-    assert!(starts_on(&places, &host, SIMULATOR, rule).unwrap());
-}
-
 /// A job asked while builds is paused waits, holding nothing, and starts
 /// once builds resumes; the pause stops no running job.
 #[test]
@@ -580,37 +549,6 @@ fn a_person_job_waits_for_a_thing_and_starts_ahead_of_an_earlier_waiting_job() {
     assert!(person_at <= normal_at, "the person's job starts first");
 }
 
-/// A job's process runs 5 nice values below the process that started it once
-/// it holds its reservation, whatever that process runs at, and the words that
-/// start its host commands say so; the person's job is not lowered. A test
-/// runs in a process of its own, so lowering it hurts no other test, and the
-/// test starts from nice 5, where an agent's session runs.
-#[test]
-fn a_job_runs_5_below_its_starter_and_the_persons_job_is_left_as_it_is() {
-    let nice = || unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
-    if nice() < 5 {
-        assert_eq!(unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, 5) }, 0);
-    }
-    let scratch = Scratch::new("ledger-nice");
-    let places = scratch.places();
-    let hosts = [capacity("mac", 14)];
-    let before = nice();
-    let first = take(
-        &places,
-        &standing(
-            ask(Job::Cargo, &hosts, None),
-            Standing::of(Priority::Normal, true),
-        ),
-    );
-    assert_eq!(
-        (nice(), first.niced(vec!["x".into()])),
-        (before, vec!["x".into()])
-    );
-    let second = take(&places, &ask(Job::Cargo, &hosts, None));
-    assert_eq!(nice(), before + NICE);
-    assert_eq!(second.niced(vec!["x".into()]), ["nice", "-n", "5", "x"]);
-}
-
 /// A record whose process ended counts for nothing, and the read deletes
 /// it.
 #[test]
@@ -668,54 +606,6 @@ fn an_upkeep_hold_holds_what_no_job_holds() {
     assert_eq!(record.named.devices, ["builds-2"]);
     assert_eq!(ledger.jobs_on()["mac"], 1, "the stop is no job");
     drop((stop, running));
-}
-
-/// A Gradle step, as a job that runs Gradle asks for it.
-fn gradle_step(hosts: &[Capacity]) -> Ask<'_> {
-    using(
-        ask(Job::Gradle, hosts, None),
-        Things {
-            gradle: true,
-            ..Things::default()
-        },
-    )
-}
-
-/// The stop of idle Gradle daemons holds them only while no Gradle step
-/// holds them; while it does, a Gradle step waits and any other job starts.
-#[test]
-fn a_stop_of_idle_gradle_daemons_holds_them_only_while_no_gradle_step_does() {
-    let scratch = Scratch::new("ledger-gradle-stop");
-    let places = scratch.places();
-    let hosts = [capacity("mac", 14)];
-    let step = take_at_once(&places, &gradle_step(&hosts));
-    assert!(
-        hold_gradle_daemons(&places, "mac", "the stop")
-            .unwrap()
-            .is_none(),
-        "a Gradle step builds in them"
-    );
-    drop(step);
-    let stop = hold_gradle_daemons(&places, "mac", "the stop")
-        .unwrap()
-        .expect("no step holds them");
-    let ledger = read(&places).unwrap();
-    let record = ledger
-        .reserved
-        .iter()
-        .find(|held| held.uses == Use::Upkeep)
-        .unwrap();
-    assert!(record.named.gradle);
-    drop(take_at_once(&places, &ask(Job::Cargo, &hosts, None)));
-    let (waiting, started) = start_waiting(&places, &hosts, gradle_step, normal());
-    let released = Instant::now();
-    drop(stop);
-    let step = waiting.join().unwrap();
-    assert!(
-        started.recv().unwrap() >= released,
-        "the step waited for the stop"
-    );
-    drop(step);
 }
 
 /// A process that holds an upkeep hold for itself (the dashboard's shutdown

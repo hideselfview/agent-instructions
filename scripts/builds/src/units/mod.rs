@@ -201,34 +201,6 @@ fn names_of(dir: &Path, entries: std::fs::ReadDir) -> Result<Vec<String>> {
 /// it takes the guard exclusively without waiting, beside cargo's.
 pub const GUARD: &str = ".builds-cargo.lock";
 
-/// Takes <checkout>'s guard shared, waiting while a deletion holds it, and
-/// returns it, so nothing deletes the checkout's build folders while the
-/// caller's build writes them; None when the checkout has no build root.
-pub fn hold_guard(
-    places: &crate::places::Places,
-    checkout: Option<&crate::checkout::Checkout>,
-) -> Result<Option<File>> {
-    match checkout {
-        Some(checkout) => hold_guard_of(places, &checkout.repo(), &checkout.name()),
-        None => Ok(None),
-    }
-}
-
-/// `hold_guard` for the checkout <name> of <repo>, which a caller that has no
-/// `Checkout` names (an app build in a tree); None when the
-/// checkout has no build root.
-pub fn hold_guard_of(
-    places: &crate::places::Places,
-    repo: &str,
-    name: &str,
-) -> Result<Option<File>> {
-    let root = places.checkout_root(repo, name);
-    if !root.is_dir() {
-        return Ok(None);
-    }
-    crate::flock::lock_creating(&root.join(GUARD), libc::LOCK_SH).map(Some)
-}
-
 /// The guard of the checkout <path> is in: the nearest <GUARD> at <path> or
 /// above it.
 pub fn guard_of(path: &Path) -> Result<Option<PathBuf>> {

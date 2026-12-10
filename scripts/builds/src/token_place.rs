@@ -1,35 +1,11 @@
-//! Where a job that may run on several hosts starts: on the host whose token
-//! pool frees a core token for it first (`place_among`).
-//!
-//! The job places itself in the pool of every host it may use at once
-//! (token_pool.rs `Pool::place`), each placement standing in that pool's
-//! line at the job's start, so that the oldest job gets the first token any
-//! host frees. Each pool answers the placement at once with what it has to
+//! `builds token-pool place`: a placement of a job in this host's token pool
+//! (token_pool.rs `Pool::place`), which stands in the pool's line at the
+//! job's start. The pool answers the placement at once with what it has to
 //! give (`placed <free> <waiting>`), and grants it its token in that answer
 //! when a token is free for it then, else later, when its turn comes. The
-//! job starts on the host where it would finish first: the moment that host
-//! granted the token, plus what starting there adds to the job's time
-//! (`Extra`), such as a build folder that is cold for it there, which
-//! compiles again everything, and copying its files there and back. While a
-//! host that has not granted could still finish the job sooner, were its
-//! pool to grant now, the job keeps waiting on it, holding the best token it
-//! has; once none could, it starts on the best. On a tie it goes to the host
-//! that had the most to give, the free tokens less those that hungry jobs
-//! waited for (host_spare.rs `Spare::score`), then the first in the caller's
-//! order. The job's placements on the other hosts end, which frees any
-//! token they were granted.
-//!
-//! The winning placement keeps its token (`Placed`) while the job sets up
-//! on the host, so no younger job takes that core meanwhile. The job's join
-//! to the pool there ends the placement (`Placed::joined`, and `builds
-//! token-pool join --placed` on another host), and the pool counts the job's
-//! own tokens from then on.
-//!
-//! A placement in this Mac's pool is a connection of this process
-//! (`Way::Socket`). A placement in another host's pool is a `builds
-//! token-pool place` there over ssh (`Way::Command`, `cmd_place`), which
-//! prints what the pool answers and holds the placement until its stdin
-//! closes or the pool ends the placement.
+//! command prints each answer and holds the placement until its stdin closes
+//! or the pool ends the placement. A placement is a connection of this
+//! process to the pool's socket.
 //!
 //! A pool that stops while a placement waits, as when `builds install` starts
 //! a pool of new code, ends the placement's connection: the placement asks
@@ -39,14 +15,13 @@
 use std::io::BufRead;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::fail;
-use crate::fail::{Context, Result};
+use crate::fail::Result;
 use crate::host_spare::Spare;
 use crate::token_pool_link::{Answer, TRY_EVERY};
 
@@ -67,88 +42,44 @@ enum Heard {
     Gone(String),
 }
 
-/// How a job places itself on one host.
-pub enum Way {
-    /// In the pool that listens on this socket, from this process.
-    Socket(PathBuf),
-    /// With this command, `builds token-pool place` on another host, whose
-    /// output says what the pool answered.
-    Command(Command),
-}
-
-/// One host's placement while it lasts: dropping it ends the placement, and
-/// frees the token the pool granted it.
+/// A placement in this host's pool while it lasts: dropping it ends the
+/// placement, and frees the token the pool granted it.
 struct Waiter {
-    side: Side,
+    /// The flag that ends the placement.
+    ending: Arc<AtomicBool>,
+    /// The placement's connection, which a drop shuts down.
+    stream: Arc<Mutex<Option<UnixStream>>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
-/// What a placement holds, by its way.
-enum Side {
-    /// A placement in this Mac's pool: the flag that ends it, and its
-    /// connection, which a drop shuts down.
-    Socket {
-        ending: Arc<AtomicBool>,
-        stream: Arc<Mutex<Option<UnixStream>>>,
-    },
-    /// The `builds token-pool place` on another host, which a drop kills.
-    Command(Child),
-}
-
 impl Waiter {
-    /// Starts the placement <line> by <way>, telling <tell> what it hears.
-    fn start(way: Way, line: String, tell: impl Fn(Heard) + Send + 'static) -> Result<Waiter> {
-        match way {
-            Way::Socket(socket) => {
-                let ending = Arc::new(AtomicBool::new(false));
-                let stream = Arc::new(Mutex::new(None));
-                let (ending_there, stream_there) = (ending.clone(), stream.clone());
-                let thread = std::thread::spawn(move || {
-                    on_socket(&socket, &line, &tell, &ending_there, &stream_there)
-                });
-                Ok(Waiter {
-                    side: Side::Socket { ending, stream },
-                    thread: Some(thread),
-                })
-            }
-            Way::Command(mut command) => {
-                let mut child = command
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped())
-                    .spawn()
-                    .context(|| "starting a placement on another host".to_string())?;
-                let stdout = child.stdout.take().expect("piped above");
-                let stderr = child.stderr.take().expect("piped above");
-                let thread = std::thread::spawn(move || from_command(stdout, stderr, &tell));
-                Ok(Waiter {
-                    side: Side::Command(child),
-                    thread: Some(thread),
-                })
-            }
+    /// Starts the placement <line> in the pool at <socket>, telling <tell>
+    /// what it hears.
+    fn start(socket: PathBuf, line: String, tell: impl Fn(Heard) + Send + 'static) -> Waiter {
+        let ending = Arc::new(AtomicBool::new(false));
+        let stream = Arc::new(Mutex::new(None));
+        let (ending_there, stream_there) = (ending.clone(), stream.clone());
+        let thread = std::thread::spawn(move || {
+            on_socket(&socket, &line, &tell, &ending_there, &stream_there)
+        });
+        Waiter {
+            ending,
+            stream,
+            thread: Some(thread),
         }
     }
 }
 
 impl Drop for Waiter {
     fn drop(&mut self) {
-        match &mut self.side {
-            Side::Socket { ending, stream } => {
-                ending.store(true, Ordering::SeqCst);
-                if let Some(stream) = stream
-                    .lock()
-                    .expect("no thread panicked holding it")
-                    .as_ref()
-                {
-                    stream.shutdown(std::net::Shutdown::Both).ok();
-                }
-            }
-            Side::Command(child) => {
-                // Its stdin closes with the kill, and the host's placement
-                // ends with its process there.
-                child.kill().ok();
-                child.wait().ok();
-            }
+        self.ending.store(true, Ordering::SeqCst);
+        if let Some(stream) = self
+            .stream
+            .lock()
+            .expect("no thread panicked holding it")
+            .as_ref()
+        {
+            stream.shutdown(std::net::Shutdown::Both).ok();
         }
         if let Some(thread) = self.thread.take()
             && thread.join().is_err()
@@ -296,290 +227,6 @@ fn hold(reader: &mut std::io::BufReader<UnixStream>) -> String {
     }
 }
 
-/// Reads what `cmd_place` on another host prints on <stdout>, telling <tell>
-/// each answer, until the command ends; then tells why from <stderr>.
-fn from_command(
-    stdout: std::process::ChildStdout,
-    stderr: std::process::ChildStderr,
-    tell: &dyn Fn(Heard),
-) {
-    let mut ended = None;
-    for line in std::io::BufReader::new(stdout).lines() {
-        let line = match line {
-            Ok(line) => line,
-            Err(error) => {
-                ended = Some(format!(
-                    "reading what the host's placement printed: {error}"
-                ));
-                break;
-            }
-        };
-        if line == "granted" {
-            tell(Heard::Granted);
-        } else if let Some((spare, at_once)) = crate::token_pool_serve::parse_placed(&line) {
-            tell(Heard::Placed(spare, at_once));
-        } else {
-            ended = Some(format!(
-                "the host's placement printed {line:?}, which is no answer of a placement"
-            ));
-            break;
-        }
-    }
-    let mut said = String::new();
-    let read = std::io::Read::read_to_string(&mut std::io::BufReader::new(stderr), &mut said);
-    let said = match (ended, read, said.trim()) {
-        (Some(why), _, _) => why,
-        (None, Err(error), _) => format!("reading the host's placement's stderr: {error}"),
-        (None, Ok(_), "") => "the placement ended".to_string(),
-        (None, Ok(_), said) => said.to_string(),
-    };
-    tell(Heard::Gone(said));
-}
-
-/// The placement that won, holding its token until the value drops.
-pub struct Placed {
-    /// The host whose pool granted the token, by its index in the caller's
-    /// list.
-    pub at: usize,
-    /// The placement, which its drop ends.
-    _waiter: Waiter,
-}
-
-/// Each placement this process makes gets a number of its own.
-static MADE: AtomicU64 = AtomicU64::new(0);
-
-/// A name for a new placement, which no other placement of any process
-/// shares.
-pub fn new_name() -> String {
-    format!(
-        "{}.{}.{}",
-        std::process::id(),
-        MADE.fetch_add(1, Ordering::SeqCst),
-        crate::job_claim::now_nanos()
-    )
-}
-
-/// Places the job <what>, which started at <started_ms>, in the pool of each
-/// host by its way in <ways>, at once, with the placement <name>, and
-/// returns the placement of the host where the job would finish first. Each
-/// way comes with what starting there adds to the job's time (`Extra`): a
-/// cold build folder's compiles and the copies of the job's files. The job
-/// would finish on a host at the moment its pool grants the token, plus that
-/// extra: a token granted in the pool's answer counts from the moment the
-/// job placed itself. The wait ends once no host still waiting could grant
-/// soon enough to finish before the best granted host; on a tie, the host
-/// that had the most to give wins, then the first in <ways>. The others'
-/// placements end. None when no host's placement could wait, with why each
-/// could not. <say> says that the job waits, once every host answered and
-/// none granted. Fails when a stop signal reaches the wait.
-pub fn place_among(
-    ways: Vec<(Way, Extra)>,
-    (name, started_ms, what): (&str, i64, &str),
-    say: &dyn Fn(String),
-) -> Result<std::result::Result<Placed, Vec<String>>> {
-    let line = crate::token_pool_serve::place_line(started_ms, name, what);
-    let (tell, heard) = mpsc::channel::<(usize, Heard)>();
-    let count = ways.len();
-    let mut waiters: Vec<Option<Waiter>> = Vec::with_capacity(count);
-    let mut hosts: Vec<Host> = Vec::with_capacity(count);
-    let placed_at = Instant::now();
-    for (at, (way, extra)) in ways.into_iter().enumerate() {
-        let tell = tell.clone();
-        waiters.push(Some(Waiter::start(way, line.clone(), move |said| {
-            tell.send((at, said)).ok();
-        })?));
-        hosts.push(Host::new(extra.0));
-    }
-    drop(tell);
-    let mut said = false;
-    let winner = loop {
-        let now = Instant::now();
-        let (best, wait) = best_and_until(&hosts, placed_at, now);
-        if let (Some(best), Wait::Done) = (best, wait) {
-            break best;
-        }
-        if hosts.iter().all(|host| host.gone.is_some()) {
-            return Ok(Err(hosts
-                .into_iter()
-                .filter_map(|host| host.gone)
-                .collect()));
-        }
-        if !said && best.is_none() && hosts.iter().all(Host::answered) {
-            say(format!(
-                "{what} waits for a core on {} hosts, and starts on the one where it would finish first",
-                hosts.iter().filter(|host| host.gone.is_none()).count()
-            ));
-            said = true;
-        }
-        if let Some(signal) = crate::group_run::stop_signal() {
-            fail!(
-                "{what} stopped on {} while it waited for a core",
-                crate::group_run::signal_name(signal)
-            );
-        }
-        // A stop signal's handler only records the signal, so the wait reads
-        // it between answers; and a host still waiting stops counting once
-        // it could no longer finish first.
-        let wait = match wait {
-            Wait::Until(until) => until.saturating_duration_since(now).min(TRY_EVERY),
-            Wait::Done | Wait::Answers => TRY_EVERY,
-        };
-        match heard.recv_timeout(wait) {
-            Ok((at, Heard::Placed(spare, at_once))) => {
-                hosts[at].spare = Some(spare);
-                if at_once && hosts[at].granted_at.is_none() {
-                    hosts[at].granted_at = Some(placed_at);
-                }
-            }
-            Ok((at, Heard::Granted)) => {
-                hosts[at].granted_at.get_or_insert_with(Instant::now);
-            }
-            Ok((at, Heard::Gone(why))) => hosts[at].gone = Some(why),
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                return Ok(Err(hosts
-                    .into_iter()
-                    .filter_map(|host| host.gone)
-                    .collect()));
-            }
-        }
-    };
-    let waiter = waiters[winner].take().expect("each waiter is there once");
-    // The others' placements end here, which frees a token one was granted.
-    drop(waiters);
-    Ok(Ok(Placed {
-        at: winner,
-        _waiter: waiter,
-    }))
-}
-
-/// What starting a job on a host adds to its time there, beyond the time
-/// its work takes on any host: the compiles of a build folder that is cold
-/// for it there, and the copies of its files to the host and back.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Extra(pub Duration);
-
-/// What the wait heard from one host's placement.
-#[derive(Clone, Debug)]
-struct Host {
-    extra: Duration,
-    /// What the pool had to give when it took the placement.
-    spare: Option<Spare>,
-    /// When the pool granted the token: the moment the job placed itself for
-    /// a token granted in the pool's answer.
-    granted_at: Option<Instant>,
-    /// Why the placement ended, when it did.
-    gone: Option<String>,
-}
-
-impl Host {
-    fn new(extra: Duration) -> Host {
-        Host {
-            extra,
-            spare: None,
-            granted_at: None,
-            gone: None,
-        }
-    }
-
-    /// Whether the host answered the placement, or it ended.
-    fn answered(&self) -> bool {
-        self.spare.is_some() || self.gone.is_some()
-    }
-
-    /// When the job would finish here, less the time its work takes on any
-    /// host, once the pool granted the token.
-    fn finish(&self) -> Option<Instant> {
-        Some(self.granted_at? + self.extra)
-    }
-}
-
-/// Whether a host that has not granted could still be where the job
-/// finishes first.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Wait {
-    /// No such host: the job takes the best granted one.
-    Done,
-    /// A host still to answer could grant at once, and finish as soon as the
-    /// best or sooner.
-    Answers,
-    /// A host that answered could finish sooner, were it to grant before this
-    /// moment.
-    Until(Instant),
-}
-
-/// The granted host, by its index in <hosts>, where the job, which placed
-/// itself at <placed_at>, would finish first, the one that had the most to
-/// give on a tie, then the first; and, at <now>, whether a host that has not
-/// granted could still beat it (`Wait`).
-fn best_and_until(hosts: &[Host], placed_at: Instant, now: Instant) -> (Option<usize>, Wait) {
-    let best = hosts
-        .iter()
-        .enumerate()
-        .filter(|(_, host)| host.gone.is_none())
-        .filter_map(|(at, host)| Some((host.finish()?, at, host)))
-        .min_by_key(|(finish, at, host)| {
-            (*finish, -host.spare.map_or(0, |spare| spare.score()), *at)
-        });
-    let Some((finish, at, _)) = best else {
-        return (None, Wait::Answers);
-    };
-    let pending = || {
-        hosts
-            .iter()
-            .filter(|host| host.gone.is_none() && host.granted_at.is_none())
-    };
-    // A token granted in a pool's answer counts from the placement, so a host
-    // still to answer could tie.
-    if pending().any(|host| host.spare.is_none() && placed_at + host.extra <= finish) {
-        return (Some(at), Wait::Answers);
-    }
-    let until = pending()
-        .filter_map(|host| finish.checked_sub(host.extra))
-        .filter(|until| *until > now)
-        .max();
-    (Some(at), until.map_or(Wait::Done, Wait::Until))
-}
-
-/// How a job places itself in the pool of <host> as the placement <name>
-/// of the job <what> that started at <started_ms>: this Mac's pool over its
-/// socket, another host's through `builds token-pool place` there over ssh.
-pub fn way_on(
-    places: &crate::places::Places,
-    ssh: &crate::host::Ssh,
-    host: &crate::host::Host,
-    placement: (&str, i64, &str),
-) -> Result<Way> {
-    if host.target.is_none() {
-        return Ok(Way::Socket(crate::token_pool::socket(&places.token_pool)));
-    }
-    let script = format!(
-        "\"$HOME/.local/bin/builds\" {}",
-        crate::app_remote::shell_line(&place_args(placement))
-    );
-    Ok(Way::Command(crate::host::command_at(
-        ssh,
-        host,
-        &script,
-        crate::host::Terminal::None,
-    )?))
-}
-
-/// The words after `builds` that run `builds token-pool place` for the
-/// placement <name> of the job <what> that started at <started_ms>.
-fn place_args((name, started_ms, what): (&str, i64, &str)) -> Vec<String> {
-    vec![
-        "token-pool".to_string(),
-        "place".to_string(),
-        "--started".to_string(),
-        started_ms.to_string(),
-        "--name".to_string(),
-        name.to_string(),
-        "--what".to_string(),
-        crate::text::one_line(what),
-    ]
-}
-
 /// `builds token-pool place --started <ms> --name <name> --what <text>`:
 /// places the job <text> that started at <ms> in this host's pool as <name>,
 /// prints what the pool answers, `placed <free> <waiting>` and then `granted`,
@@ -603,9 +250,9 @@ pub fn cmd_place(places: &crate::places::Places, args: &crate::args::Args) -> Re
         std::io::Read::read_to_end(&mut std::io::stdin(), &mut rest).ok();
         closed.send(None).ok();
     });
-    let _waiter = Waiter::start(Way::Socket(socket), line, move |said| {
+    let _waiter = Waiter::start(socket, line, move |said| {
         tell.send(Some(said)).ok();
-    })?;
+    });
     let mut granted = false;
     loop {
         let said = match heard.recv() {
@@ -629,7 +276,3 @@ pub fn cmd_place(places: &crate::places::Places, args: &crate::args::Args) -> Re
         crate::output::answer(answer);
     }
 }
-
-#[cfg(test)]
-#[path = "token_place_tests.rs"]
-mod tests;

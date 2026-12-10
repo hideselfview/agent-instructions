@@ -1,8 +1,8 @@
 //! What each platform of a lane needs from the host that builds it: the
 //! environment its shots are drawn in, whether it builds with Xcode, whether
 //! its shots open windows on the host's display, whether its test and shots
-//! runs use the host's iOS simulator, and what `builds build-app` does with
-//! the built app. Other code asks the lane's row, and matches on
+//! runs use the host's iOS simulator, and what the removed `builds build-app`
+//! did with the built app, which the `.app-build` check still reads. Other code asks the lane's row, and matches on
 //! the lane for none of these.
 //!
 //! The environment is the host software that draws the shots. A shot's
@@ -29,19 +29,11 @@
 //! and never from a constant: a host's Xcode and macOS change when the person
 //! upgrades them.
 
-use crate::fail;
-use crate::fail::Result;
 use crate::lane::Lane;
 use boards::app_build::Platform;
 
-/// The command that prints the macOS build of a Mac.
-const SW_VERS: &str = "sw_vers -buildVersion";
-/// The command that prints the Xcode version and build of a Mac.
-const XCODEBUILD: &str = "xcodebuild -version";
-/// The command that prints a host's OS name and machine architecture.
-const UNAME: &str = "uname -sm";
-
-/// What `builds build-app` does with the app a platform builds.
+/// What the removed `builds build-app` did with the app a platform builds,
+/// which says which lines `.app-build` needs for it (app_config.rs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Install {
     /// Copies the built `.app` into `~/Applications/<repo>-test`, replacing
@@ -53,35 +45,14 @@ pub enum Install {
     None,
 }
 
-/// What a host's answers give of a platform's environment: the environment,
-/// or why the host cannot build the platform.
-pub type Reading = std::result::Result<String, crate::simulator::Unusable>;
-
 /// The facts of one platform's row.
 pub trait Host {
-    /// The environment of the platform's shots on a host that answers the
-    /// scripts <run> is given with what they print, or why the host cannot
-    /// build the platform; fails with what they printed when one fails or
-    /// prints no build.
-    fn environment(&self, run: &mut dyn FnMut(&str, &str) -> Result<String>) -> Result<Reading>;
-
-    /// Whether the platform builds with Xcode, so a host whose Xcode cannot
-    /// start (xcode.rs), or whose UI tests time out turning on automation
-    /// mode (ui_test_settings.rs), cannot build it.
-    fn builds_with_xcode(&self) -> bool;
-
-    /// Whether the platform's steps open windows on the host: they take the
-    /// window lock, wait while the host gives a reason it cannot show their
-    /// windows (host_display.rs), and keep the display on
-    /// (app_remote.rs).
-    fn opens_windows(&self) -> bool;
-
     /// Whether the platform's test and shots runs run in the host's iOS
     /// simulator: each holds the simulator lock (simulator_lock.rs) and gets
     /// the device builds keeps there (simulator.rs).
     fn uses_simulator(&self) -> bool;
 
-    /// What `builds build-app` does with the built app.
+    /// What the removed `builds build-app` did with the built app.
     fn install(&self) -> Install;
 }
 
@@ -91,20 +62,6 @@ struct Android;
 struct Web;
 
 impl Host for Mac {
-    fn environment(&self, run: &mut dyn FnMut(&str, &str) -> Result<String>) -> Result<Reading> {
-        let macos = run(SW_VERS, "reading the host's macOS build")?;
-        let xcode = run(XCODEBUILD, "reading the host's Xcode build")?;
-        parse_mac(&macos, &xcode).map(Ok)
-    }
-
-    fn builds_with_xcode(&self) -> bool {
-        true
-    }
-
-    fn opens_windows(&self) -> bool {
-        true
-    }
-
     fn uses_simulator(&self) -> bool {
         false
     }
@@ -115,20 +72,6 @@ impl Host for Mac {
 }
 
 impl Host for Ios {
-    fn environment(&self, run: &mut dyn FnMut(&str, &str) -> Result<String>) -> Result<Reading> {
-        let xcode = run(XCODEBUILD, "reading the host's Xcode build")?;
-        let runtime = crate::simulator::xcodes_runtime(run)?;
-        parse_ios(&xcode, runtime)
-    }
-
-    fn builds_with_xcode(&self) -> bool {
-        true
-    }
-
-    fn opens_windows(&self) -> bool {
-        false
-    }
-
     fn uses_simulator(&self) -> bool {
         true
     }
@@ -139,18 +82,6 @@ impl Host for Ios {
 }
 
 impl Host for Android {
-    fn environment(&self, run: &mut dyn FnMut(&str, &str) -> Result<String>) -> Result<Reading> {
-        parse_uname(&run(UNAME, "reading the host's OS and architecture")?).map(Ok)
-    }
-
-    fn builds_with_xcode(&self) -> bool {
-        false
-    }
-
-    fn opens_windows(&self) -> bool {
-        false
-    }
-
     fn uses_simulator(&self) -> bool {
         false
     }
@@ -161,18 +92,6 @@ impl Host for Android {
 }
 
 impl Host for Web {
-    fn environment(&self, run: &mut dyn FnMut(&str, &str) -> Result<String>) -> Result<Reading> {
-        parse_uname(&run(UNAME, "reading the host's OS and architecture")?).map(Ok)
-    }
-
-    fn builds_with_xcode(&self) -> bool {
-        false
-    }
-
-    fn opens_windows(&self) -> bool {
-        false
-    }
-
     fn uses_simulator(&self) -> bool {
         false
     }
@@ -191,67 +110,3 @@ pub fn of(lane: Lane) -> &'static dyn Host {
         Platform::Web => &Web,
     }
 }
-
-/// The mac environment that <sw_vers> (what `sw_vers -buildVersion` printed)
-/// and <xcodebuild> (what `xcodebuild -version` printed) name.
-pub fn parse_mac(sw_vers: &str, xcodebuild: &str) -> Result<String> {
-    let macos = sw_vers.trim();
-    if macos.is_empty() || macos.contains(char::is_whitespace) {
-        fail!("`{SW_VERS}` printed {sw_vers:?}, which is no macOS build");
-    }
-    folder_safe(&format!("{macos}-{}", xcode_build(xcodebuild)?))
-}
-
-/// The ios environment that <xcodebuild> (what `xcodebuild -version`
-/// printed) and <runtime> (the host's one iOS runtime, the build its Xcode
-/// chose, simulator.rs `xcodes_runtime`) name, or why the host has no iOS
-/// runtime it can use.
-pub fn parse_ios(
-    xcodebuild: &str,
-    runtime: std::result::Result<crate::simulator::Runtime, crate::simulator::Unusable>,
-) -> Result<Reading> {
-    let xcode = xcode_build(xcodebuild)?;
-    Ok(match runtime {
-        Ok(runtime) => Ok(folder_safe(&format!("{xcode}-{}", runtime.buildversion))?),
-        Err(unusable) => Err(unusable),
-    })
-}
-
-/// The Xcode build on the `Build version` line of <xcodebuild>, what
-/// `xcodebuild -version` printed.
-fn xcode_build(xcodebuild: &str) -> Result<&str> {
-    match xcodebuild
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("Build version "))
-        .map(str::trim)
-        .filter(|build| !build.is_empty() && !build.contains(char::is_whitespace))
-    {
-        Some(build) => Ok(build),
-        None => fail!("`{XCODEBUILD}` printed no `Build version` line: {xcodebuild:?}"),
-    }
-}
-
-/// The android environment that <uname> (what `uname -sm` printed) names:
-/// the OS name and the machine, joined by a dash.
-pub fn parse_uname(uname: &str) -> Result<String> {
-    let words: Vec<&str> = uname.split_whitespace().collect();
-    let [system, machine] = words[..] else {
-        fail!("`{UNAME}` printed {uname:?}, which is no OS name and machine");
-    };
-    folder_safe(&format!("{system}-{machine}"))
-}
-
-/// <environment> when it can be one folder's name in the shots cache.
-fn folder_safe(environment: &str) -> Result<String> {
-    if !environment
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
-    {
-        fail!("{environment:?} cannot be a folder's name in the shots cache");
-    }
-    Ok(environment.to_string())
-}
-
-#[cfg(test)]
-#[path = "app_platform_tests.rs"]
-mod tests;

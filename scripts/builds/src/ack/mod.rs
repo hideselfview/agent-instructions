@@ -665,7 +665,6 @@ impl Args {
             Status
             | Help
             | Setup
-            | Lake
             | Tool
             | New
             | Claim
@@ -674,15 +673,11 @@ impl Args {
             | Retire
             | Discard
             | Main(main_sync::Sync)
-            | Cargo
             | Bazel
-            | Run
-            | AppBuild(app_build::Build | app_build::LandingCoverage | app_build::DropShots)
-            | BuildApp
+            | AppBuild(app_build::LandingCoverage | app_build::DropShots)
             | Pause
             | Resume
             | Simulator
-            | Programs
             | Toolchain
             | Prune
             | Cleanup
@@ -726,7 +721,6 @@ impl Args {
                 | host::AlertsEnd
                 | host::CanShowWindows,
             )
-            | Remote(remote::Run | remote::Step)
             | Units(units::GitCheckouts)
             | Dashboard(dashboard::Stage | dashboard::Serve)
             | TokenPool(pool::Serve | pool::Join | pool::Jobs | pool::Place | pool::Size)

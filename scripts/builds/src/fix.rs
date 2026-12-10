@@ -101,7 +101,7 @@ fn ask_for_dialogs(
         &tool.places,
         &loaded,
         &crate::host_dialog::observations_of(scans),
-        crate::host_dialog::Held::Queued(waiting),
+        waiting,
         tool.now,
         &|notice| crate::host_dialog::post(&tool.system, notice),
     )

@@ -290,8 +290,7 @@ pub fn needs(
         {
             continue;
         }
-        // No picks, so no class whose program to find.
-        let needed: Vec<String> = crate::derive::plan(config, changed, &[], &|_, _| Ok(None))?
+        let needed: Vec<String> = crate::derive::plan(config, changed)
             .into_iter()
             .filter(|(own, _)| *own == lane)
             .flat_map(|(_, steps)| steps)
@@ -324,9 +323,9 @@ pub fn needs(
     Ok(Coverage { covering, unbuilt })
 }
 
-/// What land prints when some lanes of the landing of <repo> from <worktree>
-/// have no passing build of <branch>.
-fn refusal(repo: &str, worktree: &str, branch: &str, lanes: &[&Unbuilt]) -> String {
+/// What land prints when some lanes of the landing of <repo> have no passing
+/// build of <branch>.
+fn refusal(repo: &str, branch: &str, lanes: &[&Unbuilt]) -> String {
     let short = |commit: &str| commit[..commit.len().min(12)].to_string();
     let mut said = format!(
         "the landing changes what the apps of {repo} compile, and no passing app build built the files of the branch's commit {} for these lanes:",
@@ -405,9 +404,9 @@ fn refusal(repo: &str, worktree: &str, branch: &str, lanes: &[&Unbuilt]) -> Stri
                 .join(" ")
         ));
     }
-    said.push_str(&format!(
-        "\nNothing landed. Next: in {worktree}, run `builds app-build {repo} <branch>` with the branch's test classes and shots, and land again. Land builds nothing itself."
-    ));
+    said.push_str(
+        "\nNothing landed. builds runs no app build now, so no new run covers the branch until land checks app branches through Bazel. Land builds nothing itself.",
+    );
     said
 }
 
@@ -476,7 +475,6 @@ fn unrendered_lines(
             repo,
             &run.commit.sha,
             lane,
-            crate::shots_cache::Made::Anywhere,
             prefix,
             crate::shots_program::versions(lane.platform()),
         )?;
@@ -509,11 +507,6 @@ pub struct BranchBuilds<'a> {
 
 type DroppedShots = Vec<(Lane, Vec<Drop>)>;
 
-pub enum ShotsToCover<'a> {
-    Landing,
-    Build(&'a crate::app_build::BuildPicks),
-}
-
 impl<'a> BranchBuilds<'a> {
     pub fn off_main(top: &'a Path, target: &'a str, named: &'a str) -> Result<Option<Self>> {
         let commits = crate::git::commits_in_range(top, "origin/main", target)?;
@@ -530,40 +523,28 @@ impl<'a> BranchBuilds<'a> {
         }))
     }
 
-    /// Finds covering builds for a landing's shot requirements or a build's
-    /// requested comparisons. Only a landing applies recorded drops.
+    /// Finds the branch's builds that cover a landing's shot requirements,
+    /// less the shots runs it recorded drops of.
     pub fn coverage(
         &self,
         config: &Config,
         changed: &[String],
         records: &BuildRecords<'_>,
-        shots: ShotsToCover<'_>,
         declarations: &mut ShotDeclarations<'_>,
     ) -> Result<(Coverage, DroppedShots)> {
         let top = self.top;
-        let drops: DroppedShots = match shots {
-            ShotsToCover::Landing => config
-                .lanes
-                .iter()
-                .copied()
-                .map(|lane| Ok((lane, records.dropped(self.named, lane, self.since)?)))
-                .collect::<Result<_>>()?,
-            ShotsToCover::Build(_) => Vec::new(),
-        };
-        // A landing needs the shots of each board and component it edits; a
-        // build's requested comparisons name the shots it ran. A drop never
-        // removes a board edit's shots: a board lands only with its shots
-        // passing.
-        let boards = match shots {
-            ShotsToCover::Landing => self.board_shots(config, changed, records, declarations)?,
-            ShotsToCover::Build(_) => Vec::new(),
-        };
-        // A landing needs the classes the changed paths name; a build's
-        // requested comparisons run no class.
-        let class_picks = match shots {
-            ShotsToCover::Landing => crate::derive::path_picks(top, config, self.target, changed)?,
-            ShotsToCover::Build(_) => Vec::new(),
-        };
+        let drops: DroppedShots = config
+            .lanes
+            .iter()
+            .copied()
+            .map(|lane| Ok((lane, records.dropped(self.named, lane, self.since)?)))
+            .collect::<Result<_>>()?;
+        // A landing needs the shots of each board and component it edits. A
+        // drop never removes a board edit's shots: a board lands only with
+        // its shots passing.
+        let boards = self.board_shots(config, changed, records, declarations)?;
+        // A landing needs the classes the changed paths name.
+        let class_picks = crate::derive::path_picks(top, config, self.target, changed)?;
         // The branch's own patches, read once for every run it is compared with.
         let mut target_patches: Option<Vec<String>> = None;
         let coverage = needs(
@@ -572,9 +553,6 @@ impl<'a> BranchBuilds<'a> {
             self.target,
             &mut |lane| records.passed_runs(lane, Some(self.named), &self.commits),
             &mut |lane| {
-                if let ShotsToCover::Build(picks) = shots {
-                    return Ok(picks.reused_in(lane).map(str::to_string).collect());
-                }
                 let ran = records.shots_ran(lane, self.named, &self.commits, self.since)?;
                 let drops = drops
                     .iter()
@@ -588,12 +566,8 @@ impl<'a> BranchBuilds<'a> {
             &mut |lane| {
                 Ok(class_picks
                     .iter()
-                    .filter_map(|pick| match pick {
-                        crate::app_build::Pick::Class(own, class) if *own == lane => {
-                            Some(class.clone())
-                        }
-                        _ => None,
-                    })
+                    .filter(|(own, _)| *own == lane)
+                    .map(|(_, class)| class.clone())
                     .collect())
             },
             &mut |commit, target| {
@@ -707,13 +681,8 @@ pub fn cmd_landing_coverage(places: &Places, args: &crate::args::Args) -> Result
         return Ok(());
     };
     let changed = code_paths_of_commits(top, own)?;
-    let (Coverage { covering, unbuilt }, dropped) = branch_builds.coverage(
-        &config,
-        &changed,
-        &records,
-        ShotsToCover::Landing,
-        &mut ShotDeclarations::new(top),
-    )?;
+    let (Coverage { covering, unbuilt }, dropped) =
+        branch_builds.coverage(&config, &changed, &records, &mut ShotDeclarations::new(top))?;
     for (lane, drops) in dropped {
         for line in dropped_lines(lane, &drops) {
             crate::output::say(line);
@@ -726,7 +695,7 @@ pub fn cmd_landing_coverage(places: &Places, args: &crate::args::Args) -> Result
     }
     if !unbuilt.is_empty() {
         let unbuilt: Vec<&Unbuilt> = unbuilt.iter().collect();
-        crate::output::answer_line(refusal(&repo, worktree, branch, &unbuilt));
+        crate::output::answer_line(refusal(&repo, branch, &unbuilt));
         return Err(crate::fail::Fail::Exit(1));
     }
     Ok(())

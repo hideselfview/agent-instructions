@@ -126,7 +126,6 @@ impl ReviewWait {
 fn run_title(run: BranchRun) -> &'static str {
     match run {
         BranchRun::Landing => "Landing",
-        BranchRun::AppBuild => "App build",
         BranchRun::Design(DesignCommand::Comparison) => "Board comparison",
     }
 }
@@ -191,7 +190,6 @@ impl ItemWait {
             },
             ItemWait::RulesReview(review) => review.sentence(),
             ItemWait::Run(BranchRun::Landing) => "builds land lands its branch.".to_string(),
-            ItemWait::Run(BranchRun::AppBuild) => "Waits on its app build.".to_string(),
             ItemWait::Run(BranchRun::Design(command)) => {
                 format!("Waits on its {}.", command.word())
             }
@@ -338,8 +336,8 @@ pub fn card_state(
 
 /// Does a card in <state> stay Working instead of Ready to land? Ready to
 /// land means commits past origin/main and nothing else going on: no agent
-/// shell active in the worktree (<shell>), no landing, app build or board
-/// comparison of its branch and no running item that waits on another item
+/// shell active in the worktree (<shell>), no landing or board comparison of
+/// its branch and no running item that waits on another item
 /// (<wait>).
 fn keeps_working(state: CardState, shell: bool, wait: Option<&ItemWait>) -> bool {
     state == CardState::ReadyToLand

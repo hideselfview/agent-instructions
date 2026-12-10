@@ -891,10 +891,8 @@ impl Model {
             if self.stopped.load(Ordering::SeqCst) {
                 return;
             }
-            // Each host keeps the person's count of simulator devices booted,
-            // and a host whose memory pressure is not normal stops builds'
-            // idle Gradle and Kotlin daemons (gradle_daemons.rs); a host that
-            // fails stays as it is until the next round, and the dashboard
+            // Each host keeps the person's count of simulator devices
+            // booted; a host that fails stays as it is until the next round, and the dashboard
             // shows why. When the hosts or the live rule cannot be read, no
             // host changes, and the dashboard shows that error for every host.
             let upkeep_errors = match crate::host::all(&self.places)
@@ -909,8 +907,7 @@ impl Model {
                             &host,
                             &rule,
                         );
-                        let daemons = crate::gradle_daemons::stop_idle(&self.places, &ssh, &host);
-                        if let Err(error) = crate::fail::both(devices, daemons) {
+                        if let Err(error) = devices {
                             errors.push((host.name, error.text()));
                         }
                     }
@@ -1113,55 +1110,12 @@ impl Model {
         ))
     }
 
-    /// Tells the person of each dialog that covers a host's apps while the
-    /// record of an app's build (app_jobs.rs) shows a step held there, and
-    /// closes the question of each dialog the last reading of the hosts shows
-    /// gone (host_dialog.rs). A failure goes to the daemon's log.
-    fn watch_dialogs(&self) {
-        let scan = self
-            .state
-            .lock()
-            .expect("no panic holding it")
-            .page
-            .host_scan
-            .clone();
-        let observed = scan
-            .map(|scanned| crate::host_dialog::observations_of(&scanned.scans))
-            .unwrap_or_default();
-        let done = crate::app_jobs::running(&self.places).and_then(|running| {
-            let held = crate::host_dialog::held_in(&running);
-            // Read after the held steps, as `judge` reads them.
-            let (_, kept) = self.lists.current();
-            crate::lists::store::load_all_after(&self.places, &kept)
-                .map_err(crate::fail::Fail::Message)
-                .and_then(|loaded| {
-                    crate::host_dialog::reconcile(
-                        &self.places,
-                        &loaded,
-                        &observed,
-                        crate::host_dialog::Held::Every(&held),
-                        now_seconds(),
-                        &|notice| crate::host_dialog::post(&self.system, notice),
-                    )
-                })
-        });
-        if let Err(error) = done {
-            crate::output::note(format!(
-                "builds could not tell you of a dialog over a host's apps, or close its question: {}",
-                error.text()
-            ));
-        }
-    }
-
     /// Reads the processes and judges health now.
     pub fn sample_now(&self) -> std::result::Result<(), Arc<crate::fail::Fail>> {
         let health = self.read_processes().and_then(|(now, sample)| {
             let inputs = HealthInputs::of(&self.state.lock().expect("no panic holding it"));
             self.judge(inputs, now, sample).map_err(Arc::new)
         });
-        if health.is_ok() {
-            self.watch_dialogs();
-        }
         let mut state = self.state.lock().expect("no panic holding it");
         let (reading, result) = match health {
             Ok(health) => (HealthReading::Read(Arc::new(health)), Ok(())),

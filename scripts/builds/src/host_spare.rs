@@ -4,17 +4,11 @@
 //! than one with the same free tokens and none waiting. A pool answers a
 //! placement with it (token_pool_serve.rs), and a job placed on several
 //! hosts that would finish as soon on each goes to the one with the most
-//! (token_place.rs). The steps of an app build that any Mac can run go to
-//! the Mac whose pool has the most (app_place.rs): a Mac whose memory
-//! pressure is not normal comes last, since its pool hands out no token, and
-//! a Mac whose pool does not answer `jobs` ranks after every Mac whose pool
-//! does, among the Macs of the same pressure (`Rank`).
+//! (token_place.rs).
 //!
 //! The pool of this Mac answers `jobs` over its socket; the pool of another
 //! host answers `builds token-pool jobs` run there over ssh (`on`).
 
-use crate::host::{Host, Ssh};
-use crate::places::Places;
 use crate::token_pool::PoolNow;
 
 /// What a pool has to give a new job, read from what it says to `jobs`
@@ -37,67 +31,6 @@ impl Spare {
             waiting: now.jobs.iter().filter(|job| job.waiting).count() as u32,
         }
     }
-
-    /// The free tokens less those that jobs wait for: the more, the better a
-    /// host for a new job. Negative while more wait than are free.
-    pub fn score(&self) -> i64 {
-        i64::from(self.free) - i64::from(self.waiting)
-    }
-}
-
-/// How a host ranks for a new job, the best first when sorted ascending.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Rank {
-    /// The host's memory pressure is not normal.
-    pressed: bool,
-    /// Its pool did not answer.
-    unknown: bool,
-    /// The negated score, so that the host with the most spare sorts first.
-    least: i64,
-}
-
-impl Rank {
-    /// The rank of a host whose memory pressure is not normal when <pressed>,
-    /// and whose pool said <spare>, None when it did not answer.
-    pub fn of(pressed: bool, spare: Option<Spare>) -> Rank {
-        Rank {
-            pressed,
-            unknown: spare.is_none(),
-            least: -spare.map_or(0, |spare| spare.score()),
-        }
-    }
-}
-
-/// What the pool of <host> has to give: this Mac's over the pool's socket,
-/// another host's through `builds token-pool jobs` over ssh. The error says
-/// why the host did not answer.
-pub fn on(places: &Places, ssh: &Ssh, host: &Host) -> std::result::Result<Spare, String> {
-    let now: PoolNow = match &host.target {
-        None => {
-            let socket = crate::token_pool::socket(&places.token_pool);
-            match crate::token_pool_serve::jobs(&socket) {
-                Ok(Some(now)) => now,
-                Ok(None) => return Err(format!("no token pool listens on {}", socket.display())),
-                Err(error) => return Err(error.text()),
-            }
-        }
-        Some(target) => {
-            let said = crate::host::script_output(
-                ssh,
-                target,
-                "\"$HOME/.local/bin/builds\" token-pool jobs",
-                &format!("asking the token pool of {}", host.name),
-            )?;
-            serde_json::from_str(&said).map_err(|error| {
-                format!(
-                    "the token pool of {} said {:?}: {error}",
-                    host.name,
-                    said.trim()
-                )
-            })?
-        }
-    };
-    Ok(Spare::of(&now))
 }
 
 #[cfg(test)]
