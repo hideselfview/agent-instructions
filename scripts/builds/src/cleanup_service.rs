@@ -165,7 +165,7 @@ pub fn install(places: &crate::places::Places, system: &System) -> Result<()> {
             "the cleanup service already runs this builds under {}",
             manager.word()
         ));
-        return programs.remove_others(version);
+        return programs.remove_others(&[version]);
     }
     // The lock keeps a cleanup from starting between the wait and the load.
     let _idle = crate::cleanup::hold_when_idle(places, IDLE_LIMIT)?;
@@ -174,7 +174,7 @@ pub fn install(places: &crate::places::Places, system: &System) -> Result<()> {
         "loaded the cleanup service under {}; it runs every {CLEANUP_HOURS}h and when a builds command asks",
         manager.word()
     ));
-    programs.remove_others(version)
+    programs.remove_others(&[version])
 }
 
 /// launchd's job: runs `<builds> cleanup` every CLEANUP_HOURS hours, at

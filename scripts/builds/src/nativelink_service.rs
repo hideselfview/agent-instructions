@@ -156,6 +156,23 @@ impl Role {
     pub fn job_file(self) -> String {
         format!("Library/LaunchAgents/{}.plist", self.label())
     }
+
+    /// The files of the program folder that the role's processes run. A
+    /// new folder restarts a role only when one of these differs, so a
+    /// change to the worker's scripts drains the worker and leaves the
+    /// server, and the actions every worker runs for it, alone.
+    fn files(self) -> &'static [&'static str] {
+        match self {
+            Role::Server => &["nativelink", "run.sh"],
+            Role::Relay => &["run.sh", "relay.py"],
+            Role::Worker => &[
+                "nativelink",
+                "run.sh",
+                "action-entry.sh",
+                "action-footprint.py",
+            ],
+        }
+    }
 }
 
 /// What the service runs on the Mac where builds installs it.
@@ -476,7 +493,10 @@ pub fn install(places: &Places, system: &System, here: &Here) -> Result<()> {
             remove_job(places, system, role)?;
         }
     }
+    let programs_dir = crate::service_program::programs_dir(home, SERVICE);
     let mut changed = switched || server_changed || worker_changed;
+    // The folders of the jobs that keep running, which stay on disk.
+    let mut kept = vec![key.clone()];
     // The worker first: it finishes its running actions before it reloads,
     // which a restart of the server or the relay would cut off.
     for (role, words) in jobs.iter().rev() {
@@ -486,26 +506,37 @@ pub fn install(places: &Places, system: &System, here: &Here) -> Result<()> {
         let file_changed =
             crate::install::write_if_changed(&path, &job_text(*role, words, &link, &root))?;
         changed |= file_changed;
-        match role {
+        let running = running_folder(places, system, *role, &programs_dir)?;
+        let program_changed = match &running {
+            Some(old) => !runs_the_same(*role, old, &folder)?,
+            None => true,
+        };
+        let reloaded = match role {
             Role::Worker => {
-                let restart = switched || worker_changed || xcodes_changed;
-                if xcodes_changed && !worker_changed && !switched {
+                let restart = program_changed || worker_changed || xcodes_changed;
+                if xcodes_changed && !worker_changed && !program_changed {
                     note(
                         "the installed Xcodes differ from those the NativeLink worker read when it started",
                     );
                 }
-                changed |= reload_worker(places, system, here, &path, file_changed, restart)?;
+                reload_worker(places, system, here, &path, file_changed, restart)?
             }
             _ => {
-                let restart = switched || (*role == Role::Server && server_changed);
-                changed |= load(places, system, *role, &path, file_changed, restart)?;
+                let restart = program_changed || (*role == Role::Server && server_changed);
+                load(places, system, *role, &path, file_changed, restart)?
             }
+        };
+        changed |= reloaded;
+        if reloaded {
+            wait_running(places, system, *role, &folder)?;
+        } else if let Some(old) = running
+            && let Some(name) = old.file_name()
+        {
+            kept.push(name.to_string_lossy().into_owned());
         }
     }
-    for (role, _) in &jobs {
-        wait_running(places, system, *role, &folder)?;
-    }
-    programs.remove_others(&key)?;
+    let kept: Vec<&str> = kept.iter().map(String::as_str).collect();
+    programs.remove_others(&kept)?;
     if matches!(here.place, Place::Server { .. }) {
         wait_for_port(CLIENT_PORT)?;
         let ready = ready_file(places);
@@ -756,6 +787,67 @@ fn wait_running(places: &Places, system: &System, role: Role, folder: &Path) -> 
 }
 
 /// Does the process <pid> run a program of <folder>?
+/// The program folder that <role>'s running process runs from, when it
+/// runs: the folder under <programs_dir> that the process's arguments name,
+/// or those of its children (the relay's run.sh runs relay.py as a child).
+fn running_folder(
+    places: &Places,
+    system: &System,
+    role: Role,
+    programs_dir: &Path,
+) -> Result<Option<PathBuf>> {
+    let job = role.manager().read_job(system, places.uid)?;
+    let Some(pid) = job.as_ref().and_then(crate::sccache::Job::running_pid) else {
+        return Ok(None);
+    };
+    let children = std::process::Command::new("pgrep")
+        .args(["-P", &pid.to_string()])
+        .output()
+        .context(|| "running pgrep".to_string())?;
+    let mut pids = vec![pid.to_string()];
+    pids.extend(
+        String::from_utf8_lossy(&children.stdout)
+            .split_whitespace()
+            .map(str::to_string),
+    );
+    for pid in pids {
+        let output = std::process::Command::new("ps")
+            .args(["-o", "args=", "-p", &pid])
+            .output()
+            .context(|| "running ps".to_string())?;
+        if let Some(folder) = folder_in(&String::from_utf8_lossy(&output.stdout), programs_dir) {
+            return Ok(Some(folder));
+        }
+    }
+    Ok(None)
+}
+
+/// The program folder under <programs_dir> that a word of <args> names a
+/// file in, other than the `current` link.
+pub fn folder_in(args: &str, programs_dir: &Path) -> Option<PathBuf> {
+    args.split_whitespace().find_map(|word| {
+        let rest = Path::new(word).strip_prefix(programs_dir).ok()?;
+        let name = rest.components().next()?.as_os_str();
+        (name != CURRENT && rest.components().count() > 1).then(|| programs_dir.join(name))
+    })
+}
+
+/// Whether the program folders <old> and <new> hold the same files for
+/// <role>. A file missing from <old> counts as different.
+pub fn runs_the_same(role: Role, old: &Path, new: &Path) -> Result<bool> {
+    for name in role.files() {
+        let Ok(before) = std::fs::read(old.join(name)) else {
+            return Ok(false);
+        };
+        let after = std::fs::read(new.join(name))
+            .context(|| format!("reading {}", new.join(name).display()))?;
+        if before != after {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 fn runs_from(pid: u32, folder: &Path) -> Result<bool> {
     let output = std::process::Command::new("ps")
         .args(["-o", "args=", "-p", &pid.to_string()])

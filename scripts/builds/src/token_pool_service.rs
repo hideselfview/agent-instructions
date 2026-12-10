@@ -246,7 +246,7 @@ pub fn install(
             "the token pool already runs under {} with this code",
             manager.word()
         ));
-        return programs.remove_others(&key());
+        return programs.remove_others(&[&key()]);
     }
     if loaded {
         // A job of a builds that predates the lock may have joined since the
@@ -267,7 +267,7 @@ pub fn install(
                     manager.word(),
                     path.display()
                 ));
-                return programs.remove_others(&key());
+                return programs.remove_others(&[&key()]);
             }
             _ if start.elapsed() >= START_LIMIT => fail!(
                 "the token pool does not answer on {} {} seconds after builds started it: {}. Its log is {}",

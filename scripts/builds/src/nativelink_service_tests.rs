@@ -167,7 +167,7 @@ fn the_link_names_the_new_folder_and_outlives_the_old_ones() {
     assert!(point(&link, "1.9.4-new").unwrap());
     assert!(!point(&link, "1.9.4-new").unwrap());
     assert_eq!(std::fs::read_to_string(link.join("run.sh")).unwrap(), "new");
-    held.remove_others("1.9.4-new").unwrap();
+    held.remove_others(&["1.9.4-new"]).unwrap();
     assert!(!old.exists());
     assert!(new.is_dir());
     assert_eq!(std::fs::read_link(&link).unwrap(), Path::new("1.9.4-new"));
@@ -325,4 +325,62 @@ fn the_fix_loads_a_job_with_no_process_again() {
         !calls.contains("bootout gui/501/local.nativelink-server"),
         "{calls}"
     );
+}
+
+/// A running process's arguments name its program folder: the server's and
+/// the worker's binary, the relay's relay.py; the `current` link names none.
+#[test]
+fn finds_the_folder_a_process_runs_from() {
+    let dir = Path::new("/h/.local/lib/builds-services/nativelink");
+    assert_eq!(
+        folder_in(
+            "/h/.local/lib/builds-services/nativelink/1.9.4-abc/nativelink /Volumes/Builds/nativelink/conf/worker.json5",
+            dir
+        ),
+        Some(dir.join("1.9.4-abc"))
+    );
+    assert_eq!(
+        folder_in(
+            "/usr/bin/python3 -I /h/.local/lib/builds-services/nativelink/1.9.4-def/relay.py 10.77.0.1 127.0.0.1 50051 50061",
+            dir
+        ),
+        Some(dir.join("1.9.4-def"))
+    );
+    assert_eq!(
+        folder_in(
+            "/bin/bash /h/.local/lib/builds-services/nativelink/current/run.sh /Volumes/Builds/nativelink relay",
+            dir
+        ),
+        None
+    );
+}
+
+/// A change to the worker's scripts restarts only the worker; a change to
+/// run.sh restarts every role, and a folder that lacks a file counts as
+/// different.
+#[test]
+fn a_worker_script_change_restarts_only_the_worker() {
+    let scratch = crate::testing::Scratch::new("nativelink-same");
+    let (old, new) = (scratch.dir.join("old"), scratch.dir.join("new"));
+    for dir in [&old, &new] {
+        std::fs::create_dir_all(dir).unwrap();
+        for name in [
+            "nativelink",
+            "run.sh",
+            "relay.py",
+            "action-entry.sh",
+            "action-footprint.py",
+        ] {
+            std::fs::write(dir.join(name), name).unwrap();
+        }
+    }
+    std::fs::write(new.join("action-entry.sh"), "changed").unwrap();
+    assert!(runs_the_same(Role::Server, &old, &new).unwrap());
+    assert!(runs_the_same(Role::Relay, &old, &new).unwrap());
+    assert!(!runs_the_same(Role::Worker, &old, &new).unwrap());
+    std::fs::write(new.join("run.sh"), "changed").unwrap();
+    assert!(!runs_the_same(Role::Server, &old, &new).unwrap());
+    std::fs::remove_file(old.join("relay.py")).unwrap();
+    std::fs::write(new.join("run.sh"), "run.sh").unwrap();
+    assert!(!runs_the_same(Role::Relay, &old, &new).unwrap());
 }

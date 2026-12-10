@@ -1667,10 +1667,12 @@ logs/<role>.log there, and launchd writes what a process prints before its
 log opens to logs/<role>.launchd.log.
 
 `builds install` installs the server, this Mac's relay and its worker, and
-`builds host setup` a host's relay and worker; each reloads only a job whose
-program, config or job file changed. An install never stops a worker that
-runs an action: it tells the worker to take no new action, says that it waits
-for the worker's running actions, and loads the new worker once they end.
+`builds host setup` a host's relay and worker; each reloads a job only when
+its config, its job file or the files its process runs changed, so a change
+to the worker's scripts restarts no server or relay. An install never stops a
+worker that runs an action: it tells the worker to take no new action, says
+that it waits for the worker's running actions, and loads the new worker once
+they end.
 Then it writes /Volumes/Builds/nativelink/READY, which holds the .bazelrc
 lines of the `remote` config. `builds simulator devices <count>` gives each
 worker its new simulator count the same way. `builds host list` prints a line

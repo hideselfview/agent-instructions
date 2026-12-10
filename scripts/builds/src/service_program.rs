@@ -123,10 +123,11 @@ impl Held {
         Ok(into)
     }
 
-    /// Removes the folder of each key but <key>, which no job file names once
-    /// the job of <key> is loaded. A link among the folders, such as
+    /// Removes the folder of each key but those in <keep>: the key the job
+    /// files name once the jobs of it are loaded, and any folder a running
+    /// process still runs from. A link among the folders, such as
     /// NativeLink's `current`, stays.
-    pub fn remove_others(&self, key: &str) -> Result<()> {
+    pub fn remove_others(&self, keep: &[&str]) -> Result<()> {
         let dir = service_dir(&self.home, &self.service);
         let entries = std::fs::read_dir(&dir).context(|| format!("listing {}", dir.display()))?;
         for entry in entries {
@@ -136,7 +137,10 @@ impl Held {
                 .file_type()
                 .context(|| format!("reading {}", entry.path().display()))?
                 .is_dir();
-            if name == key || name.to_string_lossy().starts_with('.') || !is_folder {
+            if keep.iter().any(|key| name == *key)
+                || name.to_string_lossy().starts_with('.')
+                || !is_folder
+            {
                 continue;
             }
             let old = entry.path();

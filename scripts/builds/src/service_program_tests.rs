@@ -57,7 +57,7 @@ fn the_other_keys_folders_go() {
     let held = hold(&home, "pool").unwrap();
     let old = held.put("old", &program, "v").unwrap();
     let new = held.put("new", &program, "v").unwrap();
-    held.remove_others("new").unwrap();
+    held.remove_others(&["new"]).unwrap();
     assert!(new.is_file());
     assert!(!old.parent().unwrap().exists());
     assert!(home.join(FOLDER).join("pool/.lock").is_file());

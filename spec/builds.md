@@ -1880,10 +1880,14 @@ The spec uses these words:
   which an install writes once and never writes over. Each job runs Apple's bash
   on the scripts through a link beside the folders, which names the folder of
   the installed builds, so a job's file never changes with the folder. An
-  install restarts a job only when its job file, its config, the folder the link
-  names or, for a worker, the Mac's installed Xcodes changed, and an install
-  that changes none of them reloads nothing. It removes the other folders once
-  every job runs the new one.
+  install restarts a job only when its job file, its config, the files of the
+  folder that its process runs (the release and run.sh for the server; run.sh
+  and the relay script for a relay; the release, run.sh and the action scripts
+  for a worker) or, for a worker, the Mac's installed Xcodes changed, and an
+  install that changes none of them reloads nothing. A change to the worker's
+  scripts drains and restarts the workers alone, so the server and the actions
+  it tracks keep running. An install removes each other folder once no job runs
+  from it.
 - An install never stops a worker that runs an action. It tells the worker to
   take no new action, says that it waits for the worker's running actions, and
   loads the new worker once they end; no other worker starts on that Mac
