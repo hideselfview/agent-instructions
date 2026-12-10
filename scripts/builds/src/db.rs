@@ -391,6 +391,8 @@ const CARGO_RUN_USAGE_TABLE: &str = "CREATE TABLE builds_cargo_run_usage (run_id
 #[cfg(test)]
 const CARGO_RUN_CPU_TABLE: &str = "CREATE TABLE builds_cargo_run_cpu (run_id INTEGER);";
 #[cfg(test)]
+const REUSED_SHOTS_TABLE: &str = "CREATE TABLE app_build_reused_shots (run_id INTEGER);";
+#[cfg(test)]
 const CARGO_RUN_MEMORY_TABLE: &str = "CREATE TABLE builds_cargo_run_memory (run_id INTEGER);";
 #[cfg(test)]
 const RUN_USAGE_TABLE: &str = "CREATE TABLE builds_run_usage (run_id INTEGER);";
@@ -483,7 +485,11 @@ pub fn schema_before_compile_reasons() -> String {
 /// `migrate::BEFORE_SHOTS_TAKE_STAMP`.
 #[cfg(test)]
 pub fn schema_before_shots_take() -> String {
-    without_parts(schema(), &[SHOTS_TAKE_PART])
+    [
+        without_parts(schema(), &[SHOTS_TAKE_PART]).as_str(),
+        REUSED_SHOTS_TABLE,
+    ]
+    .join("\n")
 }
 
 /// The schema as it was before builds recorded the token time of each app

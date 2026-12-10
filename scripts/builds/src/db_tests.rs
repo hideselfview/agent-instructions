@@ -353,11 +353,12 @@ fn a_store_of_another_schema_that_lacks_an_index_is_refused() {
 fn store_that_lacks_a_table(scratch: &Scratch) -> std::path::PathBuf {
     let path = scratch.dir.join(DATABASE);
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(&schema_before_job_tokens()).unwrap();
+    conn.execute_batch(&without_parts(schema(), &[SHOTS_TAKE_PART]))
+        .unwrap();
     conn.pragma_update(
         None,
         "user_version",
-        crate::migrate::BEFORE_JOB_TOKENS_STAMP,
+        crate::migrate::BEFORE_SHOTS_TAKE_STAMP,
     )
     .unwrap();
     path
