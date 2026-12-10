@@ -992,8 +992,9 @@ once. New branches start from the base (`builds new`, `builds item take
 has checked out rebases the branch onto the base first, in that worktree:
   - It rebases when the branch starts at or before the base and lacks commits
     of the base, and only when the worktree has nothing uncommitted and no
-    rebase, merge, cherry-pick or revert in progress. Otherwise it builds the
-    branch as it is and prints one line that says why.
+    rebase, merge, cherry-pick or revert in progress, and no app build of the
+    branch or of its tip running. Otherwise it builds the branch as it is and
+    prints one line that says why.
   - A branch that holds commits of origin/main past the base needs a newer
     base: builds rebases it onto origin/main, then moves the base there, and
     prints that it moved the base. The base never moves backward, and only a

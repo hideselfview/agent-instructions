@@ -17,6 +17,11 @@ pub fn text(repo: &Path, args: &[&str]) -> Result<String> {
     )?)
 }
 
+/// The first 12 characters of a commit id.
+pub fn short(commit: &str) -> &str {
+    &commit[..commit.len().min(12)]
+}
+
 /// Whether <commit> is <rev> or reachable from it in the repo at <repo>. A
 /// failure of git itself, such as an unknown rev, is an error, not a no.
 pub fn is_ancestor(repo: &Path, commit: &str, rev: &str) -> Result<bool> {

@@ -156,10 +156,11 @@ pub fn landed_commits(lists: &Path, project: &str, id: Id) -> Result<Vec<String>
         Ok(conn) => conn,
         Err(why) => fail!("{why}"),
     };
-    Ok(match record::standing(&conn, id)? {
-        Some((Kind::Item, Some(How::Landed(commits)))) => commits,
-        _ => Vec::new(),
-    })
+    match record::standing(&conn, id)? {
+        Some((Kind::Item, Some(How::Landed(commits)))) => Ok(commits),
+        Some((Kind::Item, _)) => Ok(Vec::new()),
+        _ => fail!("project {project} has no item {id}"),
+    }
 }
 
 /// <project>'s items <ids>, in order, as the store in folder <lists> holds

@@ -31,7 +31,7 @@ pub fn line(worktree: &str, branch: &str, plan: &Plan) -> Option<String> {
     if plan.lacking == 0 {
         return None;
     }
-    let short = crate::shots_compare_again::short(&plan.target);
+    let short = crate::git::short(&plan.target);
     let lacking = crate::text::counted(plan.lacking, "commit", "commits");
     Some(if plan.moves_base {
         format!(

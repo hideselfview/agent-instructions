@@ -886,6 +886,15 @@ fn words(value: &str) -> Vec<String> {
     value.split_whitespace().map(str::to_string).collect()
 }
 
+/// The `.app-build` of the commit <rev> in the repository at <top>, or None
+/// when the commit has none.
+pub fn config_of(top: &Path, rev: &str) -> Result<Option<Config>> {
+    if run_git(top, &["ls-tree", "--name-only", rev, "--", CONFIG])?.is_empty() {
+        return Ok(None);
+    }
+    config_in(top, rev).map(Some)
+}
+
 /// The repo's `.app-build` at <commit>, read from the git repository at <top>
 /// without touching a checkout's tree.
 pub fn config_in(top: &Path, commit: &str) -> Result<Config> {

@@ -13,9 +13,9 @@ use std::path::Path;
 use crate::checkout::{Checkout, worktree_list};
 use crate::fail;
 use crate::fail::Result;
+use crate::git::short;
 use crate::output::note;
 use crate::places::Places;
-use crate::shots_compare_again::short;
 use boards::{git, git_text};
 
 /// What the rebase of a branch did.
@@ -105,20 +105,22 @@ pub fn rebase(places: &Places, repo: &str, source: &Path, reference: &str) -> Re
             return Ok(Rebase::Skipped(why));
         }
         let tip = crate::app_config::resolve(&top, reference)?;
+        let what = format!("the rebase of {reference} (process {})", std::process::id());
+        // A build runs in this worktree when it builds the tip, whatever ref
+        // it was asked for, so the commit's gate is held too.
         for lane in lanes_at(&top, &tip)? {
-            match crate::commit_gate::try_take_branch(
-                places,
-                repo,
-                lane,
-                reference,
-                &format!("the rebase of {reference} (process {})", std::process::id()),
-            )? {
-                Ok(gate) => gates.push(gate),
-                Err(holder) => {
-                    return Ok(Rebase::Skipped(format!(
-                        "a {} build of {reference} runs ({holder})",
-                        lane.word()
-                    )));
+            for taken in [
+                crate::commit_gate::try_take_branch(places, repo, lane, reference, &what)?,
+                crate::commit_gate::try_take_commit(places, repo, lane, &tip, &what)?,
+            ] {
+                match taken {
+                    Ok(gate) => gates.push(gate),
+                    Err(holder) => {
+                        return Ok(Rebase::Skipped(format!(
+                            "a {} build of {reference} runs ({holder})",
+                            lane.word()
+                        )));
+                    }
                 }
             }
         }
@@ -168,10 +170,7 @@ pub fn rebase(places: &Places, repo: &str, source: &Path, reference: &str) -> Re
 /// The apps that the repo of <top> builds at <commit>: none when the commit
 /// has no `.app-build`, so no app build runs there.
 fn lanes_at(top: &Path, commit: &str) -> Result<Vec<crate::lane::Lane>> {
-    match crate::git::file_text(top, commit, crate::app_config::CONFIG)? {
-        Some(text) => Ok(crate::app_config::parse_config(&text)?.lanes),
-        None => Ok(Vec::new()),
-    }
+    Ok(crate::app_config::config_of(top, commit)?.map_or_else(Vec::new, |config| config.lanes))
 }
 
 /// Why the worktree <top> takes no rebase: a rebase, merge, cherry-pick or

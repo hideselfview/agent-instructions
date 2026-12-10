@@ -156,8 +156,9 @@ The spec uses these words:
     branch onto the base in that worktree, before it picks its commit, when the
     branch starts at or before the base and lacks commits of the base. It
     rebases only when the worktree has nothing uncommitted and no rebase, merge,
-    cherry-pick or revert in progress; otherwise it builds the branch as it is
-    and prints one line that says why.
+    cherry-pick or revert in progress, and no app build of the branch or of its
+    tip running; otherwise it builds the branch as it is and prints one line
+    that says why.
   - A branch that holds commits of origin/main past the base needs a newer base:
     builds rebases it onto origin/main, moves the base there, and prints that it
     moved the base.

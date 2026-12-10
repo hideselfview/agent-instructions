@@ -131,6 +131,22 @@ pub fn try_take_branch(
     )
 }
 
+/// `try_take_branch` for the commit <commit>: builds of the commit, whatever
+/// ref each was asked for.
+pub fn try_take_commit(
+    places: &Places,
+    repo: &str,
+    lane: Lane,
+    commit: &str,
+    what: &str,
+) -> Result<std::result::Result<Gate, String>> {
+    crate::host_lock::try_hold(
+        &Of::Commit(commit).file(places, repo, lane),
+        what,
+        (Access::Exclusive, Descriptor::Closed),
+    )
+}
+
 /// Deletes the files in <folder> other than <kept> that no build took the
 /// gate of for a week before <now>, with their records: no build waits on one.
 fn sweep(folder: &Path, kept: &Path, now: SystemTime) {
