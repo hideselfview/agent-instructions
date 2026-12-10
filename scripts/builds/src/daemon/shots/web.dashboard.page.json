@@ -2841,19 +2841,58 @@
       "project": "bae",
       "agent": "side-14",
       "checkout": "/Users/dima/dev/bae-worktrees/side-14",
-      "command": "build //bae-macos:app"
+      "command": "build //bae-macos:app",
+      "progress": {
+       "targets": 1,
+       "targets_done": 0,
+       "targets_failed": 0,
+       "open": [
+        "//bae-macos:app"
+       ],
+       "actions": [
+        612,
+        1391
+       ],
+       "failures": []
+      }
      },
      {
       "project": "bae",
       "agent": "side-30",
       "checkout": "/Users/dima/dev/bae-worktrees/side-30",
-      "command": "test //crates/bae-import:unit_tests"
+      "command": "test //crates/bae-import:unit_tests",
+      "progress": {
+       "targets": 1,
+       "targets_done": 1,
+       "targets_failed": 1,
+       "open": [],
+       "actions": [
+        1391,
+        1391
+       ],
+       "failures": [
+        "//crates/bae-import:unit_tests: test FAILED"
+       ]
+      }
      },
      {
       "project": "builds",
       "agent": "side-11",
       "checkout": "/Users/dima/dev/agent-instructions-worktrees/side-11",
-      "command": "test //scripts/builds:unit_tests --test_filter=daemon::actions"
+      "command": "test //scripts/builds:unit_tests --test_filter=daemon::actions",
+      "progress": {
+       "targets": 1,
+       "targets_done": 0,
+       "targets_failed": 0,
+       "open": [
+        "//scripts/builds:unit_tests"
+       ],
+       "actions": [
+        1380,
+        1392
+       ],
+       "failures": []
+      }
      }
     ],
     "errors": []

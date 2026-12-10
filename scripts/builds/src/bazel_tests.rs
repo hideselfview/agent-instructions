@@ -23,6 +23,7 @@ fn a_test_gets_its_priority_and_downloads_only_the_test_reports() {
             Download::Reports,
         ),
         "id-1",
+        Path::new("/v/.invocations/id-1"),
     );
     assert_eq!(
         words,
@@ -32,6 +33,7 @@ fn a_test_gets_its_priority_and_downloads_only_the_test_reports() {
             "--remote_download_minimal",
             r"--remote_download_regex=.*/test\.(xml|log)$",
             "--invocation_id=id-1",
+            "--build_event_json_file=/v/.invocations/id-1/events.json",
             "//bae-store:unit_tests",
             "--test_filter=opens",
         ]
@@ -48,6 +50,7 @@ fn the_person_s_build_goes_first_and_a_download_keeps_bazel_s_default() {
             Download::TopLevel,
         ),
         "id-2",
+        Path::new("/v/.invocations/id-2"),
     );
     assert_eq!(
         words,
@@ -55,6 +58,7 @@ fn the_person_s_build_goes_first_and_a_download_keeps_bazel_s_default() {
             "build",
             "--remote_execution_priority=2",
             "--invocation_id=id-2",
+            "--build_event_json_file=/v/.invocations/id-2/events.json",
             "//:app",
         ]
     );
@@ -75,6 +79,7 @@ fn a_query_info_or_shutdown_gets_only_the_caller_s_words() {
         let words = words(
             &invocation(verb, &["deps(//a)"], Priority::Normal, Download::Reports),
             "id",
+            Path::new("/v/.invocations/id"),
         );
         assert_eq!(words, [verb.word(), "deps(//a)"], "{verb:?}");
         assert!(!verb.executes());
@@ -171,11 +176,12 @@ fn a_scheduler_that_is_not_ready_refuses_the_build() {
     assert!(said.contains("gives no answer at 127.0.0.1:9"), "{said}");
 }
 
-/// An invocation's file names who runs it while it runs and goes when it
-/// ends; `running` reads each file's owner; `sweep` deletes one whose process
-/// is gone, keeps a running one, and names a file that is no invocation's.
+/// An invocation's folder names who runs it while it runs and goes when it
+/// ends; `running` reads each folder's owner and Bazel's events; `sweep`
+/// deletes one whose process is gone, keeps a running one, and names an
+/// entry that is no invocation's.
 #[test]
-fn an_invocation_s_file_lives_while_it_runs_and_a_sweep_deletes_an_ended_one() {
+fn an_invocation_s_folder_lives_while_it_runs_and_a_sweep_deletes_an_ended_one() {
     let scratch = crate::testing::Scratch::new("bazel-owner");
     let places = scratch.places();
     let owner = |run: String| Owner {
@@ -188,24 +194,40 @@ fn an_invocation_s_file_lives_while_it_runs_and_a_sweep_deletes_an_ended_one() {
         command: "test //crates/x:unit_tests".into(),
     };
     let live = own(&places, "id-1", &owner(crate::remote::job_id())).unwrap();
-    let file = places.invocations().join("id-1");
+    let file = places.invocations().join("id-1").join(OWNER_FILE);
     let read: Owner = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
     assert_eq!(read, owner(read.run.clone()));
     let gone_run = format!("{}-1", crate::testing::gone_pid());
     let ended = own(&places, "id-2", &owner(gone_run.clone())).unwrap();
-    // A process that ends does not delete its file.
+    // A process that ends does not delete its folder.
     std::mem::forget(ended);
     std::fs::write(places.invocations().join("junk"), "{").unwrap();
-    // The dashboard reads each file's owner, and why a file names none.
-    let (mut owners, unread) = running(&places).unwrap();
-    owners.sort_by(|a, b| a.run.cmp(&b.run));
-    let mut both = vec![owner(read.run.clone()), owner(gone_run)];
-    both.sort_by(|a, b| a.run.cmp(&b.run));
-    assert_eq!(owners, both);
+    let events = include_str!("bazel_events/running.json");
+    std::fs::write(places.invocations().join("id-1").join(EVENTS_FILE), events).unwrap();
+    // The dashboard reads each folder's owner and events, and why an entry
+    // names no owner.
+    let (mut runs, unread) = running(&places).unwrap();
+    runs.sort_by(|a, b| a.owner.run.cmp(&b.owner.run));
+    let progress = crate::bazel_events::parse(events).unwrap();
+    let mut both = vec![
+        Running {
+            owner: owner(read.run.clone()),
+            events: Ok(Some(progress)),
+        },
+        Running {
+            owner: owner(gone_run),
+            events: Ok(None),
+        },
+    ];
+    both.sort_by(|a, b| a.owner.run.cmp(&b.owner.run));
+    assert_eq!(runs, both);
     let [unread] = unread.as_slice() else {
-        panic!("one file names no owner: {unread:?}");
+        panic!("one entry names no owner: {unread:?}");
     };
-    assert!(unread.contains("/junk: "), "{unread}");
+    assert!(
+        unread.ends_with("/junk is no invocation's folder"),
+        "{unread}"
+    );
     let holders = crate::job_claim::Holders::read().unwrap();
     let swept = sweep(&places, &holders).unwrap();
     let gone = places.invocations().join("id-2").display().to_string();

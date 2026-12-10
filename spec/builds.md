@@ -299,9 +299,11 @@ The spec uses these words:
   unless the command asks for it: builds downloads only each test's test.log and
   test.xml, and `--download` downloads the outputs of the targets the command
   names. Bazel prints each failed test's log and each test target's time. While
-  Bazel runs, a file in `/Volumes/Builds/.invocations` named for the invocation
-  id names its checkout, repo, project, claim and agent; the invocation deletes
-  it when Bazel ends, and `builds fix` deletes one whose builds process is gone.
+  Bazel runs, a folder in `/Volumes/Builds/.invocations` named for the
+  invocation id holds a file that names its checkout, repo, project, claim,
+  agent and command, and the event file that builds asks Bazel to write
+  (`--build_event_json_file`); the invocation deletes the folder when Bazel
+  ends, and `builds fix` deletes one whose builds process is gone.
 - `builds bazel build|test --affected` builds or tests every target of `//...`
   that the branch's changes reach: the files it changed since its merge base
   with origin/main, committed or not, and its untracked files. A file's label is
@@ -1017,16 +1019,23 @@ The spec uses these words:
   properties an action asks for and its priority), highest priority first, each
   with what it asks for, how many actions make it, its priority and how long the
   oldest of them has waited; then a group of the Bazel invocations that builds
-  runs, each with its project, worktree and command. A row shows the project,
-  the agent (the worktree) and the action. NativeLink's admin answers do not say
-  which invocation an action is part of, so an action's project and agent read
-  unknown. The dashboard reads the scheduler every 5 seconds while a page is
-  open and every minute otherwise. The action's text wraps within its column, so
-  the table keeps the width of its panel at any text length. A waiting job's
-  record in the ledger carries, for each of its hosts, the reason its latest
-  look found (as for the reasons above); the job rewrites the record when one of
-  these changes, and leaves it as it is after a look that changes none. The
-  dashboard's buttons that change state work only from this Mac.
+  runs, each with its project, worktree and command, and what Bazel's event file
+  says of it so far: its top-level targets done of all (a test target is done
+  when its test's summary comes) and how many failed, the targets still open,
+  its actions done of all as Bazel's last progress line counts them, and each
+  failed action and test. Bazel's event file times no running target or action,
+  and says how many actions ran remotely and how many the cache answered only in
+  its last event, after which builds deletes it, so the table shows neither. A
+  row shows the project, the agent (the worktree) and the action. NativeLink's
+  admin answers do not say which invocation an action is part of, so a waiting
+  action's project and agent read unknown. The dashboard reads the scheduler
+  every 5 seconds while a page is open and every minute otherwise. The action's
+  text wraps within its column, so the table keeps the width of its panel at any
+  text length. A waiting job's record in the ledger carries, for each of its
+  hosts, the reason its latest look found (as for the reasons above); the job
+  rewrites the record when one of these changes, and leaves it as it is after a
+  look that changes none. The dashboard's buttons that change state work only
+  from this Mac.
 
 ## Shared compile cache
 

@@ -15,10 +15,12 @@
 //! caller asks for more (`Download`). Bazel prints the rest: each failed
 //! test's log and the test times.
 //!
-//! While Bazel runs, a file in `Places::invocations` named for the invocation
-//! id names who runs it (`Owner`), so the dashboard can name the agent of each
-//! action NativeLink runs. The invocation deletes it when Bazel ends, and
-//! `builds fix` deletes one whose process is gone (`sweep`).
+//! While Bazel runs, a folder in `Places::invocations` named for the
+//! invocation id holds a file that names who runs it (`Owner`) and Bazel's
+//! event file (`--build_event_json_file`), so the dashboard can show whose
+//! Bazel runs go on and how far each has come (bazel_events.rs). The
+//! invocation deletes the folder when Bazel ends, and `builds fix` deletes
+//! one whose process is gone (`sweep`).
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -159,8 +161,15 @@ fn ready_file(places: &Places) -> PathBuf {
     places.root.join("nativelink/READY")
 }
 
-/// The words after bazelisk for <invocation>, with <id> its invocation id.
-pub fn words(invocation: &Invocation, id: &str) -> Vec<String> {
+/// The file in an invocation's folder that names its owner.
+const OWNER_FILE: &str = "owner.json";
+
+/// The file in an invocation's folder that Bazel writes its events to.
+const EVENTS_FILE: &str = "events.json";
+
+/// The words after bazelisk for <invocation>, with <id> its invocation id and
+/// <folder> its folder in `Places::invocations`.
+pub fn words(invocation: &Invocation, id: &str, folder: &Path) -> Vec<String> {
     let mut words = vec![invocation.verb.word().to_string()];
     if invocation.verb.executes() {
         words.push(format!(
@@ -172,6 +181,10 @@ pub fn words(invocation: &Invocation, id: &str) -> Vec<String> {
             words.push(r"--remote_download_regex=.*/test\.(xml|log)$".to_string());
         }
         words.push(format!("--invocation_id={id}"));
+        words.push(format!(
+            "--build_event_json_file={}",
+            folder.join(EVENTS_FILE).display()
+        ));
     }
     words.extend(invocation.args.iter().cloned());
     words
@@ -354,12 +367,12 @@ impl Owner {
     }
 }
 
-/// The file of a running invocation, deleted when the value is dropped.
+/// The folder of a running invocation, deleted when the value is dropped.
 struct Owned(PathBuf);
 
 impl Drop for Owned {
     fn drop(&mut self) {
-        if let Err(error) = std::fs::remove_file(&self.0)
+        if let Err(error) = std::fs::remove_dir_all(&self.0)
             && !crate::fail::gone(&error)
         {
             crate::output::note(format!("deleting {}: {error}", self.0.display()));
@@ -367,21 +380,32 @@ impl Drop for Owned {
     }
 }
 
-/// Writes <owner>'s file for invocation <id>.
+/// Makes the folder of invocation <id> with <owner>'s file in it: in a
+/// folder of another name that it then renames, so a reader never sees the
+/// folder without its owner.
 fn own(places: &Places, id: &str, owner: &Owner) -> Result<Owned> {
-    let folder = places.invocations();
-    std::fs::create_dir_all(&folder).context(|| format!("making {}", folder.display()))?;
-    let file = folder.join(id);
+    let made = places.invocations().join(format!(".{id}.new"));
+    std::fs::create_dir_all(&made).context(|| format!("making {}", made.display()))?;
     let text = serde_json::to_string(owner).context(|| "writing the invocation's owner".into())?;
-    crate::whole_file::write(&file, text)?;
-    Ok(Owned(file))
+    crate::whole_file::write(&made.join(OWNER_FILE), text)?;
+    let folder = places.invocations().join(id);
+    std::fs::rename(&made, &folder)
+        .context(|| format!("renaming {} to {}", made.display(), folder.display()))?;
+    Ok(Owned(folder))
 }
 
-/// The owners of the invocations that run now, by their files in
-/// `Places::invocations`, and, apart, why each file that does not read as an
-/// owner fails. A file that goes while it is read is an invocation that
-/// ended.
-pub fn running(places: &Places) -> Result<(Vec<Owner>, Vec<String>)> {
+/// An invocation that runs now: who runs it, and what Bazel's event file
+/// says of it so far, or why the file could not be read.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Running {
+    pub owner: Owner,
+    pub events: std::result::Result<Option<crate::bazel_events::Progress>, String>,
+}
+
+/// The invocations that run now, by their folders in `Places::invocations`,
+/// and, apart, why each folder whose owner cannot be read fails. A folder
+/// that goes while it is read is an invocation that ended.
+pub fn running(places: &Places) -> Result<(Vec<Running>, Vec<String>)> {
     let folder = places.invocations();
     let entries = match std::fs::read_dir(&folder) {
         Ok(entries) => entries,
@@ -393,26 +417,34 @@ pub fn running(places: &Places) -> Result<(Vec<Owner>, Vec<String>)> {
         let path = entry
             .context(|| format!("listing {}", folder.display()))?
             .path();
-        let text = match std::fs::read_to_string(&path) {
+        if !path.is_dir() {
+            unread.push(format!("{} is no invocation's folder", path.display()));
+            continue;
+        }
+        let file = path.join(OWNER_FILE);
+        let text = match std::fs::read_to_string(&file) {
             Ok(text) => text,
             Err(error) if crate::fail::gone(&error) => continue,
             Err(error) => {
-                unread.push(format!("reading {}: {error}", path.display()));
+                unread.push(format!("reading {}: {error}", file.display()));
                 continue;
             }
         };
         match serde_json::from_str::<Owner>(&text) {
-            Ok(owner) => owners.push(owner),
-            Err(error) => unread.push(format!("reading {}: {error}", path.display())),
+            Ok(owner) => owners.push(Running {
+                owner,
+                events: crate::bazel_events::read(&path.join(EVENTS_FILE)).map_err(Fail::text),
+            }),
+            Err(error) => unread.push(format!("reading {}: {error}", file.display())),
         }
     }
     unread.sort();
     Ok((owners, unread))
 }
 
-/// Deletes the file of each invocation whose builds process is gone
-/// (`Holders::holder`), and lists the files that name no run of builds. A
-/// file it cannot delete goes in `undeleted`.
+/// Deletes the folder of each invocation whose builds process is gone
+/// (`Holders::holder`), and lists the entries that name no run of builds. A
+/// folder it cannot delete goes in `undeleted`.
 pub fn sweep(
     places: &Places,
     holders: &crate::job_claim::Holders,
@@ -428,13 +460,13 @@ pub fn sweep(
         let path = entry
             .context(|| format!("listing {}", folder.display()))?
             .path();
-        let run = std::fs::read_to_string(&path)
+        let run = std::fs::read_to_string(path.join(OWNER_FILE))
             .ok()
             .and_then(|text| serde_json::from_str::<Owner>(&text).ok())
             .map(|owner| owner.run);
         match run.as_deref().and_then(|run| holders.holder(run)) {
             Some(crate::job_claim::Holder::Runs) => {}
-            Some(crate::job_claim::Holder::Gone) => match std::fs::remove_file(&path) {
+            Some(crate::job_claim::Holder::Gone) => match std::fs::remove_dir_all(&path) {
                 Ok(()) => swept.deleted.push(path.display().to_string()),
                 Err(error) => swept
                     .undeleted
@@ -479,11 +511,11 @@ fn start(invocation: &Invocation, keep: bool) -> Result<(i32, Kept)> {
     }
     let id = invocation_id()?;
     let owner = Owner::of(&places, invocation, crate::ack::agent::from_env()?)?;
-    let _owned = own(&places, &id, &owner)?;
+    let owned = own(&places, &id, &owner)?;
     let (program, home) = bazelisk(&places);
     let mut command = std::process::Command::new(&program);
     command
-        .args(words(invocation, &id))
+        .args(words(invocation, &id, &owned.0))
         .current_dir(&invocation.checkout)
         .env("BAZELISK_HOME", &home)
         .stdin(Stdio::null());

@@ -9,15 +9,25 @@ const QUEUED: &str = include_str!("../../nativelink/admin-demand-busy.json");
 /// When the queue's action had waited 2.5 s.
 const NOW_MS: u64 = 1_796_933_995_768;
 
-fn owner(checkout: &str, project: Option<&str>, command: &str) -> Owner {
-    Owner {
-        run: "1-1".into(),
-        checkout: checkout.into(),
-        repo: Some("bae".into()),
-        project: project.map(str::to_string),
-        claim: None,
-        agent: None,
-        command: command.into(),
+/// A run of <command> in <checkout> for <project>, whose event file says
+/// <events>.
+fn run(
+    checkout: &str,
+    project: Option<&str>,
+    command: &str,
+    events: std::result::Result<Option<Progress>, String>,
+) -> Running {
+    Running {
+        owner: crate::bazel::Owner {
+            run: "1-1".into(),
+            checkout: checkout.into(),
+            repo: Some("bae".into()),
+            project: project.map(str::to_string),
+            claim: None,
+            agent: None,
+            command: command.into(),
+        },
+        events,
     }
 }
 
@@ -102,25 +112,43 @@ fn the_queue_reads_as_one_row_for_each_request() {
     );
 }
 
-/// Each invocation's row names its project, its worktree and its command,
-/// by project and then worktree; a file that names no owner, and a part the
-/// daemon could not read, each show as an error while the rest shows.
+/// Each invocation's row names its project, its worktree, its command and
+/// what Bazel's events say of it, by project and then worktree; a folder
+/// that names no owner, an event file that cannot be read and a part the
+/// daemon could not read each show as an error while the rest shows.
 #[test]
 fn the_invocations_name_their_project_worktree_and_command() {
+    let progress = Progress {
+        targets: 2,
+        targets_done: 1,
+        actions: Some((10, 40)),
+        open: vec!["//c:d".to_string()],
+        ..Progress::default()
+    };
     let reading = Reading {
         workers: Err("connecting: refused".to_string()),
         invocations: Ok((
             vec![
-                owner("/w/bae-worktrees/side-2", Some("bae"), "test //a:b"),
-                owner("/w/agent-instructions", None, "build //..."),
-                owner("/w/bae-worktrees/side-1", Some("bae"), "build //c"),
+                run(
+                    "/w/bae-worktrees/side-2",
+                    Some("bae"),
+                    "test //a:b",
+                    Ok(Some(progress.clone())),
+                ),
+                run("/w/agent-instructions", None, "build //...", Ok(None)),
+                run(
+                    "/w/bae-worktrees/side-1",
+                    Some("bae"),
+                    "build //c",
+                    Err("Bazel's event 3 is not JSON".to_string()),
+                ),
             ],
             vec!["reading /v/.invocations/x: EOF".to_string()],
         )),
         ..reading()
     };
     let page = page(&reading, NOW_MS);
-    let rows: Vec<(Option<&str>, &str, &str)> = page
+    let rows: Vec<(Option<&str>, &str, &str, Option<&Progress>)> = page
         .invocations
         .iter()
         .map(|row| {
@@ -128,15 +156,16 @@ fn the_invocations_name_their_project_worktree_and_command() {
                 row.project.as_deref(),
                 row.agent.as_str(),
                 row.command.as_str(),
+                row.progress.as_ref(),
             )
         })
         .collect();
     assert_eq!(
         rows,
         vec![
-            (None, "agent-instructions", "build //..."),
-            (Some("bae"), "side-1", "build //c"),
-            (Some("bae"), "side-2", "test //a:b"),
+            (None, "agent-instructions", "build //...", None),
+            (Some("bae"), "side-1", "build //c", None),
+            (Some("bae"), "side-2", "test //a:b", Some(&progress)),
         ]
     );
     assert!(page.workers.is_empty());
@@ -145,6 +174,8 @@ fn the_invocations_name_their_project_worktree_and_command() {
         page.errors,
         vec![
             "NativeLink's workers: connecting: refused".to_string(),
+            "Bazel's events of the run in /w/bae-worktrees/side-1: Bazel's event 3 is not JSON"
+                .to_string(),
             "reading /v/.invocations/x: EOF".to_string(),
         ]
     );

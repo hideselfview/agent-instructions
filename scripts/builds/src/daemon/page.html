@@ -179,6 +179,8 @@ table.actions { border-collapse: collapse; width: 100%; font-size: 12.5px; }
 .actions-group .cells { display: flex; gap: 3px; }
 .actions-group .cell { width: 10px; height: 16px; border-radius: 2px; border: 1px solid var(--line); }
 .actions-group .cell.taken { background: var(--accent); border-color: var(--accent); }
+.actions td.action .facts { margin-top: 3px; font-size: 11.5px; color: var(--muted); }
+.actions td.action .failure { margin-top: 2px; font-size: 11.5px; color: var(--bad); }
 
 @media (max-width: 600px) {
   .page { padding: 0 16px 40px; gap: 16px; }
@@ -539,11 +541,24 @@ function worktreeCard(c) {
 // takes, and the counted resources its actions hold; then the actions that
 // wait in the scheduler's queue, one row for each request with how many
 // actions make it, its priority and how long the oldest has waited; then the
-// Bazel invocations that builds runs.
-// NativeLink names no invocation of an action, so an action's project and
-// agent read unknown.
+// Bazel invocations that builds runs, each with what Bazel's events say of it.
+// NativeLink names no invocation of an action, so a queued action's project
+// and agent read unknown.
 function waitedWords(ms) {
   return ms < 1000 ? "\u2014" : span(ms);
+}
+// What Bazel's events say of a run: its targets and actions done so far, the
+// targets it still builds or tests, and each failure.
+function runFacts(p) {
+  if (!p) return [];
+  const facts = [
+    p.targets ? p.targets_done + " of " + p.targets + " targets" + (p.targets_failed ? " (" + p.targets_failed + " failed)" : "") : null,
+    p.actions ? p.actions[0].toLocaleString() + " of " + p.actions[1].toLocaleString() + " actions" : null,
+    p.open.length ? "open: " + p.open.slice(0, 3).join(", ") + (p.open.length > 3 ? " and " + (p.open.length - 3) + " more" : "") : null,
+  ].filter(Boolean);
+  return [h("div", {class: "facts"}, facts.join(" \u00b7 ")),
+    ...p.failures.slice(0, 3).map(f => h("div", {class: "failure", title: f}, f)),
+    p.failures.length > 3 ? h("div", {class: "failure"}, (p.failures.length - 3) + " more failures") : null];
 }
 function actionsView() {
   const actions = state.actions;
@@ -573,7 +588,7 @@ function actionsView() {
     ...actions.invocations.map(i => h("tr", {},
       i.project === null ? h("td", {class: "unknown", title: "builds could not tell the project of " + i.checkout}, "unknown") : h("td", {class: "project"}, i.project),
       h("td", {class: "agent"}, i.agent),
-      h("td", {class: "action", title: i.checkout}, "bazel " + i.command),
+      h("td", {class: "action"}, h("div", {title: i.checkout}, "bazel " + i.command), ...runFacts(i.progress)),
       h("td", {}), h("td", {}), h("td", {})))];
   const rows = [...workers, ...waiting, ...invocations];
   const table = rows.length ? h("div", {class: "actions-card"}, h("table", {class: "actions"},

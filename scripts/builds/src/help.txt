@@ -481,9 +481,11 @@ builds skips each target this Mac's platform cannot build, as //... does,
 and names on stderr each file that no target reads, which is no failure.
 When the changes reach no target, builds says so and runs no Bazel.
 
-While Bazel runs, builds keeps a file for the invocation in
-/Volumes/Builds/.invocations that names its checkout, repo, project, claim
-and agent, so the dashboard can name who runs each action.
+While Bazel runs, builds keeps a folder for the invocation in
+/Volumes/Builds/.invocations with a file that names its checkout, repo,
+project, claim, agent and command, and Bazel's event file
+(--build_event_json_file), so the dashboard can show whose Bazel runs go on
+and how far each has come.
 
   {bazel}
       Runs Bazel's build, test, run, query, cquery, aquery, info or shutdown
@@ -1366,10 +1368,12 @@ STATUS, FIXES AND THE DASHBOARD
       runs there, and the cores, simulators and display its actions hold;
       then the actions that wait in NativeLink's queue, one row for each
       request, with what it asks for, how many actions make it, its priority
-      and how long the oldest has waited; then the Bazel
-      invocations that builds runs, each with its project, worktree and
-      command. NativeLink does not say which invocation an action is part
-      of, so the table names no action's project or worktree. The daemon
+      and how long the oldest has waited; then the Bazel invocations that
+      builds runs, each with its project, worktree and command, and from
+      Bazel's event file its targets and actions done, the targets still
+      open and its failures. NativeLink does not say which
+      invocation an action is part of, so the table names no waiting
+      action's project or worktree. The daemon
       reads NativeLink every 5 seconds while a page is open and every minute
       otherwise. Below the table come each repo's worktree cards, under a
       Worktrees heading, and the lists: Waiting on you (the stack, in the order

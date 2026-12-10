@@ -2,21 +2,24 @@
 //! actions on each NativeLink worker hold, and the actions that wait in the
 //! scheduler's queue with what each asks for, from the scheduler's admin
 //! endpoints (nativelink_workers.rs, nativelink_queue.rs); and the Bazel
-//! invocations that builds runs now, from their files (bazel.rs `running`).
+//! invocations that builds runs now, from their folders (bazel.rs
+//! `running`), each with how far it has come by Bazel's event file
+//! (bazel_events.rs).
 //!
 //! NativeLink 1.9.4's admin answers name no invocation, target or mnemonic of
 //! an action: the workers' answer counts each worker's running actions and
 //! what they hold, and the queue's gives each queued action its priority, the
 //! properties it asks for and when it was queued. So the table names no
 //! project or agent of an action; the rows of the invocations name whose
-//! Bazel runs go on.
+//! Bazel runs go on, and Bazel's own events say what each has done.
 
 use std::net::Ipv4Addr;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::bazel::Owner;
+use crate::bazel::Running;
+use crate::bazel_events::Progress;
 use crate::nativelink_queue::Queued;
 use crate::nativelink_workers::{COUNTED, Worker};
 use crate::places::Places;
@@ -27,9 +30,9 @@ use crate::reservations::Priority;
 pub struct Reading {
     pub workers: Result<Vec<Worker>, String>,
     pub queued: Result<Vec<Queued>, String>,
-    /// The owners of the invocations, and why each file that names none
+    /// The running invocations, and why each folder that names no owner
     /// could not be read.
-    pub invocations: Result<(Vec<Owner>, Vec<String>), String>,
+    pub invocations: Result<(Vec<Running>, Vec<String>), String>,
 }
 
 /// Asks the scheduler, through this Mac's relay, for its workers and its
@@ -86,6 +89,8 @@ pub struct InvocationRow {
     pub checkout: String,
     /// Bazel's verb and the words after it.
     pub command: String,
+    /// What Bazel's event file says so far; None before Bazel writes it.
+    pub progress: Option<Progress>,
 }
 
 /// What the page's actions table draws.
@@ -131,8 +136,16 @@ pub fn page(reading: &Reading, now_ms: u64) -> ActionsPage {
         Err(error) => page.errors.push(format!("NativeLink's queue: {error}")),
     }
     match &reading.invocations {
-        Ok((owners, unread)) => {
-            page.invocations = owners.iter().map(invocation_row).collect();
+        Ok((runs, unread)) => {
+            for run in runs {
+                if let Err(error) = &run.events {
+                    page.errors.push(format!(
+                        "Bazel's events of the run in {}: {error}",
+                        run.owner.checkout
+                    ));
+                }
+            }
+            page.invocations = runs.iter().map(invocation_row).collect();
             page.invocations.sort_by(|a, b| {
                 (&a.project, &a.agent, &a.command).cmp(&(&b.project, &b.agent, &b.command))
             });
@@ -198,12 +211,14 @@ fn waiting_row(action: &Queued, now_ms: u64) -> WaitingRow {
     }
 }
 
-fn invocation_row(owner: &Owner) -> InvocationRow {
+fn invocation_row(run: &Running) -> InvocationRow {
+    let owner = &run.owner;
     InvocationRow {
         project: owner.project.clone(),
         agent: crate::checkout::file_name(Path::new(&owner.checkout)),
         checkout: owner.checkout.clone(),
         command: owner.command.clone(),
+        progress: run.events.clone().ok().flatten(),
     }
 }
 
