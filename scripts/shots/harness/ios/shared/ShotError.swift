@@ -6,6 +6,7 @@ enum ShotError: Error, CustomStringConvertible {
     case unset(String)
     case unknownSelection(String)
     case noBoardSize(String)
+    case unreadableBoardSize(String)
     /// A component scene's board is wider or taller than the screen.
     case offScreen(String, CGSize, CGSize)
     /// The shots host app showed no mark for what the UI test waited on.
@@ -44,6 +45,8 @@ enum ShotError: Error, CustomStringConvertible {
                 + "sets it and its TEST_RUNNER_ copy"
         case .unknownSelection(let prefix):
             "no scene the run takes starts with \(prefix)"
+        case .unreadableBoardSize(let entry):
+            "the board sizes hold the unreadable entry \(entry)"
         case .noBoardSize(let id):
             "the boards' sizes list none for component scene \(id)"
         case .offScreen(let id, let size, let screen):
