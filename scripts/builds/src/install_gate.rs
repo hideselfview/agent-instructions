@@ -143,9 +143,10 @@ pub const STATE_VARIABLE: &str = "BUILDS_STATE_USE";
 /// rule's file and deletes each repo's sets of app checkouts, their removal
 /// and owner records, locks and queues (install.rs `move_to_format_16`).
 /// Format 17 added to each app build's record whether one of its steps runs
-/// Gradle, and format 18 takes that out again with the Gradle lock: the
-/// ledger's reservations and waiting jobs lose their Gradle field, and no
-/// look names a wait for the Gradle lock.
+/// Gradle, and format 18 takes that out again with the Gradle lock file: the
+/// ledger alone records who holds the Gradle daemons, shared by each Gradle
+/// step and alone by the builds daemon's stop of idle ones
+/// (reservations.rs `hold_gradle_daemons`).
 pub const FORMAT: u32 = 18;
 
 /// Runs the program at this program's path with this process's arguments in

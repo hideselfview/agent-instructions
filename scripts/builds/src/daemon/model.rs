@@ -281,8 +281,9 @@ struct PageRead {
     compile_cache: Vec<crate::sccache_history::HostRates>,
     compile_cache_error: Option<String>,
     /// The hosts whose simulator devices could not be kept to the person's
-    /// count in the last round, each with what went wrong.
-    device_errors: Vec<(String, String)>,
+    /// count, or whose idle Gradle daemons could not be stopped, in the last
+    /// round, each with what went wrong.
+    upkeep_errors: Vec<(String, String)>,
     /// Why the last `builds fix` run failed (daemon/fixes.rs).
     fix_error: Option<String>,
     host_scan: Option<Arc<crate::health::Scanned>>,
@@ -890,25 +891,26 @@ impl Model {
             if self.stopped.load(Ordering::SeqCst) {
                 return;
             }
-            // Each host keeps the person's count of simulator devices booted;
-            // a host that fails stays as it is until the next round, and the
-            // dashboard shows why. When the hosts or the live rule cannot be
-            // read, no host changes, and the dashboard shows that error for
-            // every host. The Gradle and Kotlin daemons are no part of the
-            // round: each Mac starts them once, and they serve every later
-            // Gradle step.
-            let device_errors = match crate::host::all(&self.places)
+            // Each host keeps the person's count of simulator devices booted,
+            // and a host whose memory pressure is not normal stops builds'
+            // idle Gradle and Kotlin daemons (gradle_daemons.rs); a host that
+            // fails stays as it is until the next round, and the dashboard
+            // shows why. When the hosts or the live rule cannot be read, no
+            // host changes, and the dashboard shows that error for every host.
+            let upkeep_errors = match crate::host::all(&self.places)
                 .and_then(|hosts| Ok((hosts, crate::reservations::Rule::live(&self.places)?)))
             {
                 Ok((hosts, rule)) => {
                     let mut errors = Vec::new();
                     for host in hosts {
-                        if let Err(error) = crate::simulator_lock::keep_kept_devices(
+                        let devices = crate::simulator_lock::keep_kept_devices(
                             &self.places,
                             &ssh,
                             &host,
                             &rule,
-                        ) {
+                        );
+                        let daemons = crate::gradle_daemons::stop_idle(&self.places, &ssh, &host);
+                        if let Err(error) = crate::fail::both(devices, daemons) {
                             errors.push((host.name, error.text()));
                         }
                     }
@@ -921,8 +923,8 @@ impl Model {
             };
             {
                 let mut state = self.state.lock().expect("no panic holding it");
-                if state.page.device_errors != device_errors {
-                    state.page.device_errors = device_errors;
+                if state.page.upkeep_errors != upkeep_errors {
+                    state.page.upkeep_errors = upkeep_errors;
                     self.changes.advance();
                 }
             }
@@ -1749,7 +1751,7 @@ impl Model {
             host_cpu: state.host_cpu,
             compile_cache: state.compile_cache,
             compile_cache_error: state.compile_cache_error,
-            device_errors: state.device_errors,
+            upkeep_errors: state.upkeep_errors,
             fix_error: state.fix_error,
             jobs,
             simulator,
@@ -2217,8 +2219,9 @@ pub struct Page {
     /// Why the history behind `compile_cache` could not be read.
     pub compile_cache_error: Option<String>,
     /// The hosts whose simulator devices could not be kept to the person's
-    /// count, each with what went wrong.
-    pub device_errors: Vec<(String, String)>,
+    /// count, or whose idle Gradle daemons could not be stopped, each with
+    /// what went wrong.
+    pub upkeep_errors: Vec<(String, String)>,
     /// Why the last `builds fix` run failed, so that some fixes may not have
     /// run.
     pub fix_error: Option<String>,

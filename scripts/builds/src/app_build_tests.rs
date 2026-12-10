@@ -3445,13 +3445,20 @@ fn a_cargo_step_of_the_android_lane_is_a_cargo_job() {
 }
 
 /// A step that runs Gradle is a Gradle job, and its hold measures the
-/// Gradle daemons. It asks its host for no thing: every Gradle step shares
-/// the Mac's daemons, which builds never stops.
+/// Gradle daemons. It asks its host for the Gradle daemons, which every
+/// Gradle step shares and only the builds daemon's stop of idle ones holds
+/// alone (reservations.rs `hold_gradle_daemons`).
 #[test]
-fn a_gradle_step_is_a_gradle_job_that_asks_for_no_thing() {
+fn a_gradle_step_is_a_gradle_job_that_asks_for_the_gradle_daemons() {
     let config = android_tools();
     let ask = ask_of(&config.steps[1]);
     assert_eq!(ask.job, crate::reservations::Job::Gradle);
-    assert_eq!(ask.things, crate::reservations::Things::default());
+    assert_eq!(
+        ask.things,
+        crate::reservations::Things {
+            gradle: true,
+            ..Default::default()
+        }
+    );
     assert!(uses_gradle(&config.steps[1]));
 }

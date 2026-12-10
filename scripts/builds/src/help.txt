@@ -1505,16 +1505,23 @@ of the toolchain and the tools before they reserve their place (above), and
 hold no core token while they wait.
 
 builds keeps one record on this Mac for each host, of the things on it that
-one job at a time holds: each of its simulator devices by name and its
-windows, and of who holds each. A job asks the record once for the things it
-uses (a simulator device for a simulator or shots step whatever the number of
-its scenes, the windows for a step that opens them, and the windows alone for
-`builds remote run` on a Mac). It gets all of them at once on one host, or
+one job at a time holds: each of its simulator devices by name, its windows
+and its Gradle daemons, and of who holds each. A job asks the record once for
+the things it uses (a simulator device for a simulator or shots step whatever
+the number of its scenes, the windows for a step that opens them, the windows
+alone for `builds remote run` on a Mac, and the Gradle daemons for a step
+that runs Gradle). It gets all of them at once on one host, or
 waits holding none of them, and holds them until its last process exits. A job
 that uses none of them gets its place at once, unless builds is paused. Two
 jobs never share a simulator device, and two jobs share the windows only when
-both share them. Each Mac starts the Gradle and Kotlin daemons once, every
-Gradle step on it shares them, and builds never stops them. A job takes a
+both share them. Every Gradle step shares the Gradle daemons: a Gradle build
+starts a daemon when every one it could use is busy, so a Mac runs one for
+each Gradle build that ran there at once, until Gradle's or Kotlin's idle
+timeout ends it. On a host whose memory pressure is not normal, the builds
+daemon stops builds' Gradle and Kotlin daemons each round when no Gradle step
+there holds or waits for them, holding them alone meanwhile, so idle daemons
+never keep the pool from handing out tokens; a Gradle step that asks for the
+host meanwhile waits for the stop. A job takes a
 booted device that no job holds first, then another device builds knows, then
 a new one (`builds-1`, `builds-2` and on), among the first N, where N is the
 number of devices the live rule keeps booted (`devices-N`). It takes a device

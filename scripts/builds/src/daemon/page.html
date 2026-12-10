@@ -812,7 +812,7 @@ function render() {
   const hostRows = [hostFigure("local", state.load, null, rateOf("local"), state.local_memory, state.volume, devicesOf("local")),
     ...state.hosts.map(host => hostFigure(host.name, host.load && {now: host.load, cores: host.cores, history: host.history}, host, rateOf(host.name), host.memory, null, devicesOf(host.name)))];
   document.getElementById("top").replaceChildren(...hostRows,
-    ...state.device_errors.map(([host, why]) => figure("bad line", why, h("div", {class: "row"}, h("span", {class: "h"}, host), h("span", {class: "v"}, "cannot boot or shut down its simulator devices")))),
+    ...state.upkeep_errors.map(([host, why]) => figure("bad line", why, h("div", {class: "row"}, h("span", {class: "h"}, host), h("span", {class: "v"}, "cannot keep its simulator devices or stop idle Gradle daemons")))),
     ...(state.compile_cache_error ? [figure("bad line", state.compile_cache_error, h("div", {class: "row"}, h("span", {class: "h"}, "cache"), h("span", {class: "v"}, "history not readable")))] : []));
   jobsView();
   findingsView();

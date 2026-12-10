@@ -52,18 +52,21 @@ fn standing(asked: Ask<'_>, standing: Standing) -> Ask<'_> {
 /// The things of a job in the simulator.
 const SIMULATOR: Things = Things {
     simulator: true,
+    gradle: false,
     window: None,
 };
 
 /// The things of a job that uses the windows alone.
 const WINDOWS_ALONE: Things = Things {
     simulator: false,
+    gradle: false,
     window: Some(Access::Exclusive),
 };
 
 /// The things of a job that shares the windows.
 const WINDOWS_SHARED: Things = Things {
     simulator: false,
+    gradle: false,
     window: Some(Access::Shared),
 };
 
@@ -371,6 +374,14 @@ fn a_job_ahead_keeps_off_only_a_job_that_wants_the_thing_it_waits_for() {
     assert!(!now.kept_by(&device, WINDOWS_ALONE));
     let shared = waiter_for(WINDOWS_SHARED);
     assert!(!now.kept_by(&shared, WINDOWS_SHARED), "both share them");
+    let gradle = Things {
+        gradle: true,
+        ..Things::default()
+    };
+    assert!(
+        !now.kept_by(&waiter_for(gradle), gradle),
+        "the daemons are shared"
+    );
     // A job ahead that wants a device and the windows waits for the held
     // windows, which a job in the simulator alone does not use.
     let held = Ledger {
@@ -392,6 +403,7 @@ fn a_job_ahead_keeps_off_only_a_job_that_wants_the_thing_it_waits_for() {
     let both = waiter_for(Things {
         simulator: true,
         window: Some(Access::Exclusive),
+        ..Things::default()
     });
     assert!(!now.kept_by(&both, SIMULATOR));
     assert!(now.kept_by(&both, WINDOWS_ALONE));
@@ -419,10 +431,22 @@ fn a_job_waits_for_the_pause_a_held_thing_a_job_ahead_or_a_lock_in_that_order() 
                 },
                 Use::Run,
             ),
+            held_on_mac(
+                Named {
+                    gradle: true,
+                    ..Named::default()
+                },
+                Use::Upkeep,
+            ),
         ],
         waiting: Vec::new(),
     };
     let now = HostNow::new(&host, &ledger, Vec::new(), rule);
+    let gradle = Things {
+        gradle: true,
+        ..Things::default()
+    };
+    assert_eq!(now.why_waits(gradle, false, false), WaitReason::Gradle);
     assert_eq!(
         now.why_waits(WINDOWS_SHARED, true, false),
         WaitReason::Paused
@@ -602,7 +626,7 @@ fn a_reservation_of_a_process_that_ended_counts_for_nothing() {
     let file = dir.join(format!("reserved.{pid}.0"));
     std::fs::write(
         &file,
-        "mac\trun\t\texclusive\ta run that ended\t\tnormal\t\t0\n",
+        "mac\trun\t\t\texclusive\ta run that ended\t\tnormal\t\t0\n",
     )
     .unwrap();
     assert!(read(&places).unwrap().reserved.is_empty());
@@ -645,6 +669,54 @@ fn an_upkeep_hold_holds_what_no_job_holds() {
     assert_eq!(record.named.devices, ["builds-2"]);
     assert_eq!(ledger.jobs_on()["mac"], 1, "the stop is no job");
     drop((stop, running));
+}
+
+/// A Gradle step, as a job that runs Gradle asks for it.
+fn gradle_step(hosts: &[Capacity]) -> Ask<'_> {
+    using(
+        ask(Job::Gradle, hosts, None),
+        Things {
+            gradle: true,
+            ..Things::default()
+        },
+    )
+}
+
+/// The stop of idle Gradle daemons holds them only while no Gradle step
+/// holds them; while it does, a Gradle step waits and any other job starts.
+#[test]
+fn a_stop_of_idle_gradle_daemons_holds_them_only_while_no_gradle_step_does() {
+    let scratch = Scratch::new("ledger-gradle-stop");
+    let places = scratch.places();
+    let hosts = [capacity("mac", 14)];
+    let step = take_at_once(&places, &gradle_step(&hosts));
+    assert!(
+        hold_gradle_daemons(&places, "mac", "the stop")
+            .unwrap()
+            .is_none(),
+        "a Gradle step builds in them"
+    );
+    drop(step);
+    let stop = hold_gradle_daemons(&places, "mac", "the stop")
+        .unwrap()
+        .expect("no step holds them");
+    let ledger = read(&places).unwrap();
+    let record = ledger
+        .reserved
+        .iter()
+        .find(|held| held.uses == Use::Upkeep)
+        .unwrap();
+    assert!(record.named.gradle);
+    drop(take_at_once(&places, &ask(Job::Cargo, &hosts, None)));
+    let (waiting, started) = start_waiting(&places, &hosts, gradle_step, normal());
+    let released = Instant::now();
+    drop(stop);
+    let step = waiting.join().unwrap();
+    assert!(
+        started.recv().unwrap() >= released,
+        "the step waited for the stop"
+    );
+    drop(step);
 }
 
 /// A process that holds an upkeep hold for itself (the dashboard's shutdown

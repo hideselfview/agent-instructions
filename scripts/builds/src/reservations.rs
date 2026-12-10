@@ -1,5 +1,5 @@
 //! Each host's record of who holds its things: each of its simulator
-//! devices by name and its windows. Every `builds cargo`
+//! devices by name, its windows and its Gradle daemons. Every `builds cargo`
 //! run, every step of an app build and every `builds run` job asks the
 //! record once for the things it needs (`Ask`, `Things`), gets all of them at
 //! once on one host or waits holding none of them, and holds a reservation
@@ -21,8 +21,14 @@
 //! boots it. The devices the host keeps booted are the person's count
 //! (simulator_devices.rs): no wait boots another.
 //!
-//! A thing is a lock file on the build volume (host_lock.rs): a device's
-//! lease (simulator_lock.rs) and the window lock (window_lock.rs).
+//! A device and the windows are each a lock file on the build volume
+//! (host_lock.rs): a device's lease (simulator_lock.rs) and the window lock
+//! (window_lock.rs). The Gradle daemons are a thing of the ledger alone: a
+//! Gradle step's reservation names them, shared with every other Gradle
+//! step, and the builds daemon's stop of idle daemons holds them alone
+//! (`hold_gradle_daemons`), so no stop ends a daemon that a step builds in.
+//! The daemons outlive the step that started them, so no lock of theirs
+//! could pass to the step's processes.
 //! The job takes each one under the ledger's lock and passes the device's and
 //! the windows' lock to its commands, so a lease lasts as long as the
 //! processes that hold it. A reservation names the things it holds, so the
@@ -371,6 +377,9 @@ pub fn drop_checkout_words(places: &Places) -> Result<()> {
 pub struct Things {
     /// Whether it runs in one of the host's simulator devices.
     pub simulator: bool,
+    /// Whether it runs Gradle, which builds in the host's Gradle daemons.
+    /// Every Gradle step shares them.
+    pub gradle: bool,
     /// The access it takes the host's window lock with (window_lock.rs),
     /// when it opens windows.
     pub window: Option<Access>,
@@ -379,7 +388,8 @@ pub struct Things {
 impl Things {
     /// Whether a job that uses these and a job that uses <other> want one
     /// thing that only one of them can hold: a simulator device, which a job
-    /// takes alone, or the windows, when either takes them alone.
+    /// takes alone, or the windows, when either takes them alone. The Gradle
+    /// daemons are shared.
     fn contends_with(self, other: Things) -> bool {
         let windows = match (self.window, other.window) {
             (Some(mine), Some(theirs)) => mine == Access::Exclusive || theirs == Access::Exclusive,
@@ -432,13 +442,15 @@ struct Holds {
 impl Holds {
     /// What these locks hold, as a reservation's record names it, with the
     /// window lock held with <window>.
-    fn named(&self, window: Option<Access>) -> Named {
+    /// The Gradle daemons, which no lock holds, are named when <gradle>.
+    fn named(&self, window: Option<Access>, gradle: bool) -> Named {
         Named {
             devices: self
                 .devices
                 .iter()
                 .map(crate::simulator_lock::Lease::device)
                 .collect(),
+            gradle,
             window,
         }
     }
@@ -580,7 +592,7 @@ impl Reservation {
         std::fs::create_dir_all(&dir).unwrap();
         let number = MADE.fetch_add(1, Ordering::SeqCst);
         let path = dir.join(format!("reserved.{}.{number}", std::process::id()));
-        std::fs::write(&path, format!("{host}\trun\t\t\ta test\t\tnormal\t\t0\n")).unwrap();
+        std::fs::write(&path, format!("{host}\trun\t\t\t\ta test\t\tnormal\t\t0\n")).unwrap();
         Reservation::for_test(path, host, cores)
     }
 
@@ -594,7 +606,7 @@ impl Reservation {
         let path = dir.join(format!("waiting.{:040}.{}.{number}", 1, std::process::id()));
         std::fs::write(
             path,
-            format!("normal\txcodebuild\t0\texclusive\ta window step\t\t{host}\t\n"),
+            format!("normal\txcodebuild\t0\t0\texclusive\ta window step\t\t{host}\t\n"),
         )
         .unwrap();
     }
@@ -709,6 +721,9 @@ impl Drop for Waiting {
 pub struct Named {
     /// The simulator devices it leases: `builds-2`.
     pub devices: Vec<String>,
+    /// Whether it holds the Gradle daemons: shared for a Gradle step,
+    /// alone for the builds daemon's stop of idle ones (`Use::Upkeep`).
+    pub gradle: bool,
     /// How it holds the window lock.
     pub window: Option<Access>,
 }
@@ -719,7 +734,8 @@ pub enum Use {
     /// A job runs with them.
     Run,
     /// The builds daemon boots or shuts down devices to keep the person's
-    /// count (simulator_lock.rs `keep_devices`), or setup moves a device.
+    /// count (simulator_lock.rs `keep_devices`) or stops idle Gradle daemons
+    /// (gradle_daemons.rs), or setup moves a device.
     Upkeep,
 }
 
@@ -791,10 +807,11 @@ impl Held {
     /// The text of its record in the ledger.
     pub(crate) fn record(&self) -> String {
         format!(
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
             self.host,
             self.uses.word(),
             self.named.devices.join(","),
+            if self.named.gradle { "1" } else { "" },
             access_word(self.named.window),
             field(&self.what),
             field(self.worktree.as_deref().unwrap_or("")),
@@ -1009,6 +1026,7 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
                     host,
                     uses,
                     devices,
+                    gradle,
                     window,
                     what,
                     worktree,
@@ -1017,11 +1035,12 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
                     started,
                 ],
             ) => {
-                let person = match *person {
-                    "1" => true,
-                    "" => false,
+                let flag = |field: &str| match field {
+                    "1" => Ok(true),
+                    "" => Ok(false),
                     _ => fail!("{} is not a reservation: {text:?}", path.display()),
                 };
+                let (person, gradle) = (flag(person)?, flag(gradle)?);
                 let (Some(uses), Some(window), Some(priority), Ok(started)) = (
                     Use::parse(uses),
                     parse_access(window),
@@ -1042,6 +1061,7 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
                     uses,
                     named: Named {
                         devices: names_in(devices),
+                        gradle,
                         window,
                     },
                     what: what.to_string(),
@@ -1056,6 +1076,7 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
                     priority,
                     job,
                     simulator,
+                    gradle,
                     window,
                     what,
                     worktree,
@@ -1081,6 +1102,7 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
                     worktree: (!worktree.is_empty()).then(|| worktree.to_string()),
                     things: Things {
                         simulator: *simulator == "1",
+                        gradle: *gradle == "1",
                         window,
                     },
                     hosts: hosts.split(',').map(str::to_string).collect(),
@@ -1218,7 +1240,8 @@ impl<'a> HostNow<'a> {
 
     /// The things of <things> that a reservation holds there in a way that
     /// keeps a job that asks for them out: the windows, held alone or wanted
-    /// alone; every device a job may use there.
+    /// alone; the Gradle daemons, held by a stop of idle ones; every device a
+    /// job may use there.
     pub(crate) fn waits_for(&self, things: Things) -> Things {
         let window = things.window.filter(|wanted| {
             self.held.iter().any(|held| {
@@ -1229,8 +1252,16 @@ impl<'a> HostNow<'a> {
         });
         Things {
             simulator: things.simulator && self.devices_to_try().next().is_none(),
+            gradle: things.gradle && self.gradle_stopping(),
             window,
         }
+    }
+
+    /// Whether a stop of idle Gradle daemons holds them there.
+    fn gradle_stopping(&self) -> bool {
+        self.held
+            .iter()
+            .any(|held| held.uses == Use::Upkeep && held.named.gradle)
     }
 
     /// Whether <waiter>, a job ahead in line of a job that uses <things>,
@@ -1253,6 +1284,7 @@ impl<'a> HostNow<'a> {
     fn waits_for_a_thing_unused(&self, waiter: &Waiter, things: Things) -> bool {
         let waits = self.waits_for(waiter.things);
         (waits.window.is_some() && things.window.is_none())
+            || (waits.gradle && !things.gradle)
             || (waits.simulator && !things.simulator)
     }
 
@@ -1266,6 +1298,8 @@ impl<'a> HostNow<'a> {
             WaitReason::Paused
         } else if held.window.is_some() {
             WaitReason::Windows
+        } else if held.gradle {
+            WaitReason::Gradle
         } else if held.simulator {
             WaitReason::Device
         } else if kept {
@@ -1291,11 +1325,15 @@ enum Taken {
 /// the lock files of the build volume: the windows with its access, and the
 /// first device of `HostNow::devices_to_try` that it can lease. Each lock
 /// passes to the job's processes. A lock that a process outside the ledger
-/// holds is one the job waits for.
+/// holds is one the job waits for. A Gradle job waits while a stop of idle
+/// Gradle daemons holds them there, which only the ledger records.
 fn take(places: &Places, what: &str, request: &Request, now: &HostNow) -> Result<Taken> {
     let host = now.host.host.as_str();
     let mut holds = Holds::default();
     let mut unrecorded = Vec::new();
+    if request.things.gradle && now.gradle_stopping() {
+        return Ok(Taken::Waits(unrecorded));
+    }
     if let Some(access) = request.things.window {
         let file = places.app_window_lock_file(host);
         match crate::host_lock::try_hold(
@@ -1353,6 +1391,8 @@ pub enum WaitReason {
     Paused,
     /// A reservation holds the windows in a way that keeps the job out.
     Windows,
+    /// A stop of idle Gradle daemons holds them there.
+    Gradle,
     /// Reservations hold every device that a job may use there.
     Device,
     /// A job ahead of it in line waits there for a thing it wants too
@@ -1368,6 +1408,7 @@ impl WaitReason {
         match self {
             WaitReason::Paused => "paused",
             WaitReason::Windows => "windows",
+            WaitReason::Gradle => "gradle",
             WaitReason::Device => "device",
             WaitReason::Line => "line",
             WaitReason::Lock => "lock",
@@ -1382,9 +1423,10 @@ impl WaitReason {
     }
 
     /// Every reason, in the order `HostNow::why_waits` tries them.
-    pub const ALL: [WaitReason; 5] = [
+    pub const ALL: [WaitReason; 6] = [
         WaitReason::Paused,
         WaitReason::Windows,
+        WaitReason::Gradle,
         WaitReason::Device,
         WaitReason::Line,
         WaitReason::Lock,
@@ -1475,10 +1517,11 @@ pub fn reserve(places: &Places, ask: &Ask, say: &dyn Fn(String)) -> Result<Reser
     let mut pending = Waiting::write(
         waiting,
         format!(
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t",
             request.standing.priority.word(),
             request.job.word(),
             flag(request.things.simulator),
+            flag(request.things.gradle),
             access_word(request.things.window),
             field(ask.what),
             field(ask.worktree.unwrap_or("")),
@@ -1530,7 +1573,7 @@ pub fn reserve(places: &Places, ask: &Ask, say: &dyn Fn(String)) -> Result<Reser
                         id,
                         host,
                         uses: Use::Run,
-                        named: holds.named(request.things.window),
+                        named: holds.named(request.things.window, request.things.gradle),
                         what: ask.what.to_string(),
                         worktree: ask.worktree.map(str::to_string),
                         standing: request.standing,
@@ -1606,11 +1649,12 @@ impl Reservation {
     }
 }
 
-/// The words that name the things a job uses: "a simulator device and the
-/// windows".
+/// The words that name the things a job uses: "a simulator device, the
+/// Gradle daemons and the windows".
 fn things_words(things: Things) -> String {
     let named: Vec<String> = [
         things.simulator.then_some("a simulator device"),
+        things.gradle.then_some("the Gradle daemons"),
         things.window.map(|access| match access {
             Access::Shared => "the windows, shared",
             Access::Exclusive => "the windows alone",
@@ -1677,16 +1721,44 @@ pub fn hold_free(places: &Places, host: &str, what: &str, devices: &[String]) ->
         }
     }
     Ok(Upkeep {
-        hold: upkeep_hold(&dir, host, what, holds)?,
+        hold: upkeep_hold(&dir, (host, what), holds, false)?,
         left,
     })
 }
 
+/// Holds <host>'s Gradle daemons alone for <what>, the builds daemon's stop
+/// of idle ones (gradle_daemons.rs), when no Gradle step holds them there
+/// and none waits for that host; None otherwise. While the reservation
+/// lasts, a Gradle step that asks for the host waits (`take`). Each hold
+/// changes the ledger, which wakes every job that waits, so a caller asks
+/// only when there are daemons to stop.
+pub fn hold_gradle_daemons(places: &Places, host: &str, what: &str) -> Result<Option<Reservation>> {
+    let (dir, lock) = open(places)?;
+    let ledger = read_locked(&dir, &lock)?;
+    let used = ledger
+        .reserved
+        .iter()
+        .any(|held| held.host == host && held.named.gradle);
+    let wanted = ledger
+        .waiting
+        .iter()
+        .any(|waiter| waiter.things.gradle && waiter.hosts.iter().any(|name| name == host));
+    if used || wanted {
+        return Ok(None);
+    }
+    upkeep_hold(&dir, (host, what), Holds::default(), true).map(Some)
+}
+
 /// The reservation of `Use::Upkeep` on <host> for <what> that holds
-/// <holds>, written to the ledger's folder <dir> under its lock, which the
-/// caller holds: its drop lets each lock go, then takes the folder's lock to
-/// remove its record.
-fn upkeep_hold(dir: &Path, host: &str, what: &str, holds: Holds) -> Result<Reservation> {
+/// <holds>, and the Gradle daemons when <gradle>, written to the ledger's
+/// folder <dir> under its lock, which the caller holds: its drop lets each
+/// lock go, then takes the folder's lock to remove its record.
+fn upkeep_hold(
+    dir: &Path,
+    (host, what): (&str, &str),
+    holds: Holds,
+    gradle: bool,
+) -> Result<Reservation> {
     let pid = std::process::id();
     let number = MADE.fetch_add(1, Ordering::SeqCst);
     let path = dir.join(format!("reserved.{pid}.{number}"));
@@ -1695,7 +1767,7 @@ fn upkeep_hold(dir: &Path, host: &str, what: &str, holds: Holds) -> Result<Reser
         id: format!("{pid}.{number}"),
         host: host.to_string(),
         uses: Use::Upkeep,
-        named: holds.named(None),
+        named: holds.named(None, gradle),
         what: what.to_string(),
         worktree: None,
         standing: Standing::waits(Priority::Normal),

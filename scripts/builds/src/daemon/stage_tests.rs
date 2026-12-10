@@ -23,7 +23,7 @@ fn state() -> Value {
         "hosts": [],
         "compile_cache": [],
         "compile_cache_error": null,
-        "device_errors": [],
+        "upkeep_errors": [],
         "fix_error": null,
         "jobs": { "pools": [], "projects": [], "errors": [] },
         "simulator": [{ "host": "local", "booted": 1, "waiting": 0 }],

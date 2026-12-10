@@ -16,7 +16,7 @@ const FIXTURE: &str = r##"{
       "version": 1, "generated_at": 1700000000, "root": "/v",
       "volume": { "free_kib": 10, "floor_kib": 5, "hard_floor_kib": 2, "size_kib": 3 },
       "load": null, "health": null, "health_error": null, "hosts": [],
-      "compile_cache": [], "compile_cache_error": null, "device_errors": [], "core_jobs": [], "repos": []
+      "compile_cache": [], "compile_cache_error": null, "upkeep_errors": [], "core_jobs": [], "repos": []
     },
     "lists": { "projects": [] },
     "hooks": { "projects": [] }

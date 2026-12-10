@@ -1144,6 +1144,7 @@ fn kind_of(step: &Step) -> StepKind {
 fn things_of(step: &Step) -> crate::reservations::Things {
     crate::reservations::Things {
         simulator: step.simulator.is_some(),
+        gradle: uses_gradle(step),
         window: step.window,
     }
 }
@@ -1191,8 +1192,9 @@ fn step_variables(
         .collect()
 }
 
-/// Whether <step> uses the Gradle daemons: a step that runs Gradle, and no
-/// other.
+/// Whether <step> uses the Gradle daemons, which its reservation holds
+/// shared while it runs (reservations.rs `Things::gradle`): a step that runs
+/// Gradle, and no other.
 fn uses_gradle(step: &Step) -> bool {
     step.tool == crate::app_config::Tool::Gradle
 }

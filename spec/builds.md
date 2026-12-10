@@ -680,10 +680,11 @@ The spec uses these words:
   processes used in each interval of about 5 seconds of its run, which shows its
   peaks. Each time a waiting job looks at the hosts, builds takes for each host
   the first reason of these that keeps the job off it: builds is paused; a job
-  there holds the windows the job needs; jobs hold every simulator device the
-  job may use there; a job ahead of it in line waits there for a thing the job
-  uses too; or a process outside builds' records holds a lock the job needs. The
-  job's record in the ledger carries the reasons of its latest look.
+  there holds the windows the job needs; a stop of idle Gradle daemons holds
+  them there; jobs hold every simulator device the job may use there; a job
+  ahead of it in line waits there for a thing the job uses too; or a process
+  outside builds' records holds a lock the job needs. The job's record in the
+  ledger carries the reasons of its latest look.
 - builds records, for each `builds cargo` run that reserves its own place, the
   CPU time of every process cargo starts, the compiles that sccache's server
   runs for it included, and how long cargo ran, measured on the host that ran it
@@ -1053,13 +1054,16 @@ The spec uses these words:
   before the first step it admits that its store of kept outputs does not
   already serve.
 - builds keeps one record for each host of the things on it that one job at a
-  time holds: each of its simulator devices by name and its windows, and of who
-  holds each. A job asks the record once for the things it uses (a simulator
-  device or the windows), gets all of them at once on one host or waits holding
-  none, and holds them until its last process exits. An app build's step runs
-  Gradle only when a `runs gradle` line of `.app-build` says so, since builds
-  cannot tell a step's build tool from its script: bae's Android bridges run
-  cargo. A `runs` line names steps by their names, test lines as
+  time holds: each of its simulator devices by name, its windows and its Gradle
+  daemons, and of who holds each. A job asks the record once for the things it
+  uses (a simulator device, the windows or the Gradle daemons), gets all of them
+  at once on one host or waits holding none, and holds them until its last
+  process exits. Every Gradle step shares the Gradle daemons, and only the
+  builds daemon's stop of idle ones holds them alone. An app build's step runs
+  Gradle, and uses the Gradle daemons, only when a `runs gradle` line of
+  `.app-build` says so, since builds cannot tell a step's build tool from its
+  script: bae's Android bridges run cargo, so they wait for no stop of the
+  Gradle daemons. A `runs` line names steps by their names, test lines as
   `test:<app>[:<name>]` and shots lines as `shots:<app>`, with their tool
   (cargo, xcodebuild, gradle or script), the job the step counts as in the lines
   that name the jobs that wait; a step that no `runs` line names runs a script.
@@ -1129,13 +1133,21 @@ The spec uses these words:
   a process to the efficiency cores.
 - A step leaves the devices it booted booted, and its Gradle daemon and Kotlin
   daemon running. The next step that leases a booted device skips the boot, and
-  a step leases a booted device before any other. Each Mac starts the Gradle and
-  Kotlin daemons once, and every later Gradle step on that Mac uses them: every
-  Gradle step shares them and waits for nothing to use them. builds never stops
-  them, and they run until Gradle or Kotlin ends them, as each does after its
-  own idle timeout. An idle daemon holds no core token: each task gives its
-  tokens back when it finishes, and the pool frees every token of a job that
-  ends.
+  a step leases a booted device before any other. A Gradle build starts a Gradle
+  daemon when every daemon it could use is busy, so a Mac runs one Gradle daemon
+  for each Gradle build that ran there at once, and each later Gradle step uses
+  one that is idle. Every Gradle step shares the daemons, and each daemon runs
+  until Gradle or Kotlin ends it after its own idle timeout (3 hours for
+  Gradle's). An idle daemon holds no core token: each task gives its tokens back
+  when it finishes, and the pool frees every token of a job that ends. An idle
+  daemon keeps its memory, though, and the pool hands out no token while the
+  memory pressure is not normal, so each round, on a host whose memory pressure
+  is not normal, the builds daemon stops every Gradle and Kotlin daemon that a
+  job of builds started there, when no Gradle step there holds or waits for
+  them. While it stops them, it holds the host's Gradle daemons alone in the
+  host's record, so a Gradle step that asks for that host waits for the stop and
+  then starts a daemon of its own. The person's own daemons, which carry no
+  reservation id, stay.
 - builds keeps exactly the number of simulator devices booted that the person
   sets, one unless they change it, and never boots or shuts one down on its own
   account: no wait, idle time or load changes the number.

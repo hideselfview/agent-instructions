@@ -1290,7 +1290,7 @@
     }
    ],
    "compile_cache_error": null,
-   "device_errors": [],
+   "upkeep_errors": [],
    "fix_error": null,
    "repos": [],
    "jobs": {
