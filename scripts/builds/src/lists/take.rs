@@ -572,7 +572,15 @@ fn move_base_for_waits(
                 Wait::Foreign { project, item } => {
                     // Only an item that landed or finished has work to wait
                     // for; the load holds that state already.
-                    if lists.foreign_item_read(project, *item).met() {
+                    let read = lists.foreign_item_read(project, *item);
+                    if let crate::lists::item_wait_foreign::ForeignState::Unreadable(why) =
+                        &read.state
+                    {
+                        note(format!(
+                            "builds could not read item {item} of project {project}, so it did not look for work landed past {repo}'s build base: {why}"
+                        ));
+                    }
+                    if read.met() {
                         landed.extend(crate::lists::item_wait_foreign::landed_commits(
                             &tool.places.lists,
                             project,
