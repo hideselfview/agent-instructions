@@ -45,7 +45,10 @@
 //! its links and fail once that checkout is removed. Before the clone is
 //! placed, the record of each run whose `cargo:` lines name another checkout
 //! is deleted from it (`OtherCheckouts::forget_runs_in`), and cargo runs those
-//! scripts again.
+//! scripts again. A path in the run's own OUT_DIR does not count: cargo
+//! replaces the OUT_DIR the run recorded (`root-output`) with the clone's when
+//! it reads the lines, so the C libraries that aws-lc-sys and libsqlite3-sys
+//! build there are reused.
 //!
 //! The clone is made beside its destination and renamed over the empty folder,
 //! so the folder is empty or whole. Every incremental folder is then deleted,
@@ -157,8 +160,8 @@ fn hold_folders(guard: Guard, folders: &[PathBuf]) -> Result<Option<Hold>> {
 
 /// Clones <from> to <to>, an empty folder, as one step: the clone is made
 /// beside <to>, its build script runs that name a checkout but <others>' own
-/// are forgotten (`OtherCheckouts::forget_runs_in`), and it is renamed over <to>, so <to> is empty or
-/// whole. A clone that fails is deleted, and a failure to delete it is part of
+/// outside their own OUT_DIR are forgotten (`OtherCheckouts::forget_runs_in`),
+/// and it is renamed over <to>, so <to> is empty or whole. A clone that fails is deleted, and a failure to delete it is part of
 /// the error.
 fn clone_into_place(from: &Path, to: &Path, others: &OtherCheckouts) -> Result<()> {
     let staging = to.with_file_name(format!(

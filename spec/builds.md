@@ -105,7 +105,12 @@ The spec uses these words:
   take that checkout's file times, so cargo reads the cloned builds as fresh;
   `builds setup` clones only while no `builds cargo` run holds the checkout's
   build folder; when any folder of the worktree already holds a build, the file
-  times stay as they are. A folder that holds any file is never cloned into.
+  times stay as they are. A folder that holds any file is never cloned into. The
+  clone keeps every build script run except one whose `cargo:` lines name
+  another checkout outside the run's own OUT_DIR, such as a link search into
+  another checkout's FFmpeg; cargo runs that script again. Cargo replaces a
+  run's own OUT_DIR with the clone's when it reads the run's lines, so the C
+  libraries that aws-lc-sys and libsqlite3-sys build stay built.
 - In a claimed side worktree, builds refuses an agent's app build, cargo,
   review, land, checks and item commands on any branch but the branch of the
   item that runs there.

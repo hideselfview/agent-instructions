@@ -551,6 +551,89 @@ fn a_new_target_forgets_the_build_script_runs_that_name_any_other_checkout() {
     }
 }
 
+/// A C library's build script prints a link search into its own OUT_DIR,
+/// which in the source's folder names the source checkout. Cargo replaces
+/// that OUT_DIR (its `root-output`) with the clone's when it reads the lines,
+/// so the clone keeps the run; a run that also names another checkout's
+/// sources, or another run's OUT_DIR, is still forgotten.
+#[test]
+fn a_new_target_keeps_the_runs_that_name_only_their_own_out_dir() {
+    let scratch = Scratch::new("warm-own-out-dir");
+    let tool = scratch.tool(0);
+    let (main, source) = warm_main(&scratch, &tool);
+    let profile = source.join("debug");
+    // (package, hash, shared layout, OUT_DIR as cargo ran it, lines, forgotten)
+    let through_tree = main.join("target/debug/build/aws-lc-sys/1111111111111111/out");
+    let in_root = profile.join("build/sqlite-sys-2222222222222222/out");
+    let other_run = main.join("target/debug/build/aws-lc-sys/1111111111111111/out/include");
+    let runs = [
+        (
+            "aws-lc-sys",
+            "1111111111111111",
+            false,
+            &through_tree,
+            format!(
+                "cargo:rustc-link-search=native={0}\ncargo:include={0}/include\n",
+                through_tree.display()
+            ),
+            false,
+        ),
+        (
+            "sqlite-sys",
+            "2222222222222222",
+            true,
+            &in_root,
+            format!("cargo:rustc-link-search=native={}\n", in_root.display()),
+            false,
+        ),
+        (
+            "ffmpeg-sys",
+            "3333333333333333",
+            false,
+            &main.join("target/debug/build/ffmpeg-sys/3333333333333333/out"),
+            format!(
+                "cargo:rustc-link-search=native={}/target/debug/build/ffmpeg-sys/3333333333333333/out\ncargo:rustc-link-search=native={}/bae-ffmpeg/dist/lib\n",
+                main.display(),
+                main.display()
+            ),
+            true,
+        ),
+        (
+            "uses-aws-lc",
+            "4444444444444444",
+            false,
+            &main.join("target/debug/build/uses-aws-lc/4444444444444444/out"),
+            format!("cargo:include={}\n", other_run.display()),
+            true,
+        ),
+    ];
+    for (package, hash, shared, out_dir, printed, _) in &runs {
+        build_script_run(&profile, package, hash, *shared, printed);
+        let root_output = if *shared {
+            profile.join(format!("build/{package}-{hash}/root-output"))
+        } else {
+            profile.join(format!("build/{package}/{hash}/run/root-output"))
+        };
+        std::fs::write(root_output, out_dir.display().to_string()).unwrap();
+    }
+
+    new_worktree(&scratch, &tool, &main);
+
+    let new_profile = tool.places.root.join("demo/side-1/target/debug");
+    for (package, hash, shared, _, _, forgotten) in &runs {
+        let fingerprint = if *shared {
+            new_profile.join(format!(".fingerprint/{package}-{hash}"))
+        } else {
+            new_profile.join(format!("build/{package}/{hash}/fingerprint"))
+        };
+        assert_eq!(
+            !fingerprint.exists(),
+            *forgotten,
+            "{package}: only a run that names another checkout outside its own OUT_DIR is forgotten"
+        );
+    }
+}
+
 /// A clone keeps the times of its folders as well as its files, so the build
 /// copies in it are as old as their sources say (units' last use is the
 /// fingerprint folder's time).

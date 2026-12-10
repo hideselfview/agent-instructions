@@ -10,6 +10,13 @@
 //! once that checkout is removed (and read another checkout's files until
 //! then). A clone deletes each run whose lines name another checkout, so cargo runs
 //! the script again where it now builds.
+//!
+//! A run's own OUT_DIR is the exception: a script that builds a C library
+//! (aws-lc-sys, libsqlite3-sys) prints a `rustc-link-search` line into its
+//! OUT_DIR, which in a clone is under the source checkout's folders. Cargo
+//! records that OUT_DIR in the run's `root-output` file, and when it reads
+//! the run's lines again it replaces it with the run's OUT_DIR where the
+//! folder now is, so those lines name the clone without a new run.
 
 use std::path::{Path, PathBuf};
 
@@ -65,21 +72,23 @@ impl OtherCheckouts {
         Ok(())
     }
 
+    /// Do <unit>'s `cargo:` lines name another checkout anywhere but in the
+    /// run's own OUT_DIR, which cargo replaces with the new one?
     fn printed_by(&self, unit: &Unit) -> Result<bool> {
-        let Some(printed) = unit.printed() else {
+        let (Some(printed), Some(root_output)) = (unit.printed(), unit.root_output()) else {
             return Ok(false);
         };
-        let bytes = match std::fs::read(&printed) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-            Err(error) => {
-                return Err(error).context(|| format!("reading {}", printed.display()));
-            }
+        let Some(bytes) = read_if_present(&printed)? else {
+            return Ok(false);
         };
+        let own_out_dir = read_if_present(&root_output)?.filter(|dir| !dir.is_empty());
         Ok(bytes
             .split(|byte| *byte == b'\n')
             .filter(|line| line.starts_with(b"cargo:"))
-            .any(|line| self.named_by(line)))
+            .any(|line| match &own_out_dir {
+                Some(dir) => self.named_by(&without(line, dir)),
+                None => self.named_by(line),
+            }))
     }
 
     fn named_by(&self, line: &[u8]) -> bool {
@@ -110,6 +119,31 @@ impl OtherCheckouts {
                 })
             })
     }
+}
+
+/// <path>'s bytes; None when there is no such file.
+fn read_if_present(path: &Path) -> Result<Option<Vec<u8>>> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).context(|| format!("reading {}", path.display())),
+    }
+}
+
+/// <line> with every occurrence of <part> taken out, as cargo replaces a
+/// run's recorded OUT_DIR in its lines: by plain text, wherever it appears.
+fn without(line: &[u8], part: &[u8]) -> Vec<u8> {
+    let mut kept = Vec::with_capacity(line.len());
+    let mut at = 0;
+    while at < line.len() {
+        if line[at..].starts_with(part) {
+            at += part.len();
+        } else {
+            kept.push(line[at]);
+            at += 1;
+        }
+    }
+    kept
 }
 
 /// Does <byte> go on a folder's name, so side-1 is not found in side-15?

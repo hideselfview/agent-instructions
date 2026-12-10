@@ -109,6 +109,16 @@ impl Unit {
             Place::Own { folder } => Some(folder.join("run/stdout")),
         }
     }
+
+    /// The file a build script's run wrote its OUT_DIR to, beside its
+    /// `cargo:` lines; None for a unit that is no run. Cargo reads it when
+    /// it reads the lines again, and replaces that OUT_DIR in them with
+    /// the run's OUT_DIR where the folder now is, so a moved or cloned
+    /// folder's run names its own new folder.
+    pub fn root_output(&self) -> Option<PathBuf> {
+        self.printed()
+            .map(|printed| printed.with_file_name("root-output"))
+    }
 }
 
 /// The units of one profile folder, in the order they were found.
