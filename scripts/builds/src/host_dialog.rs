@@ -1,16 +1,19 @@
-//! What builds does when a system dialog covers the apps of a host that
-//! holds a step (host_display.rs `WaitReason::SystemAlert` and
-//! `LoginWindowDialog`): within a minute it tells the person, loudly, and
-//! while the dialog stands it repeats the notification every
-//! `REPEAT_SECONDS` seconds, keeps one your-step question first on the
-//! stack with the host, the dialog and each held build, makes each held
-//! build's item wait on it, and closes the question with the time the dialog
-//! ended.
+//! What builds does when a system dialog covers the apps of a Mac that work
+//! waits for (host_display.rs `WaitReason::SystemAlert` and
+//! `LoginWindowDialog`): a host that holds a step of an app build, or any
+//! Mac while actions that ask for a display wait in NativeLink's queue, since
+//! a Mac's display worker takes none while a dialog covers its screen
+//! (nativelink_service.rs). It tells the person, loudly, and while the
+//! dialog stands it repeats the notification every `REPEAT_SECONDS`
+//! seconds, keeps one your-step question first on the stack with the host,
+//! the dialog and what waits, makes each held build's item wait on it, and
+//! closes the question with the time the dialog ended.
 //!
 //! Whatever process reads the dialog first calls `reconcile`: the build whose
-//! step the dialog holds (app_job.rs `AppJob::hold_display`, once a minute) and the
-//! dashboard's daemon (daemon/model.rs, with each reading of the hosts). The
-//! stack holds all the state a call needs except when it last notified,
+//! step the dialog holds (app_job.rs `AppJob::hold_display`, once a minute),
+//! the dashboard's daemon (daemon/model.rs, with each reading of the hosts)
+//! and `builds fix` (fix.rs, every 5 minutes, with the scheduler's queue).
+//! The stack holds all the state a call needs except when it last notified,
 //! which the file `host-dialog-notices.json` in builds' caches folder keeps.
 
 use std::collections::BTreeSet;
@@ -105,32 +108,76 @@ fn question_title(host: &str) -> String {
     format!("A system dialog covers the apps on {}", place(host))
 }
 
-fn builds_words(builds: &[&HeldBuild]) -> String {
-    builds
-        .iter()
-        .map(|build| build.words())
-        .collect::<Vec<_>>()
-        .join("; ")
+/// What a dialog on a host keeps waiting.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Waiting<'a> {
+    /// The steps of these app builds, which the host holds.
+    Builds(Vec<&'a HeldBuild>),
+    /// This many actions that ask for a display, in NativeLink's queue.
+    Queued(usize),
 }
 
-fn notice_for(host: &str, dialogs: &[WaitReason], builds: &[&HeldBuild]) -> Notice {
+impl Waiting<'_> {
+    fn is_empty(&self) -> bool {
+        match self {
+            Waiting::Builds(builds) => builds.is_empty(),
+            Waiting::Queued(count) => *count == 0,
+        }
+    }
+
+    /// The held builds, whose items wait on the question.
+    fn builds(&self) -> &[&HeldBuild] {
+        match self {
+            Waiting::Builds(builds) => builds,
+            Waiting::Queued(_) => &[],
+        }
+    }
+
+    /// `the mac app build of bae in side-3, step test`, or `2 actions that
+    /// ask for a display, in NativeLink's queue`.
+    fn words(&self) -> String {
+        match self {
+            Waiting::Builds(builds) => builds
+                .iter()
+                .map(|build| build.words())
+                .collect::<Vec<_>>()
+                .join("; "),
+            Waiting::Queued(count) => format!(
+                "{} that {} for a display, in NativeLink's queue",
+                crate::text::counted(*count, "action", "actions"),
+                if *count == 1 { "asks" } else { "ask" }
+            ),
+        }
+    }
+}
+
+fn notice_for(host: &str, dialogs: &[WaitReason], waiting: &Waiting) -> Notice {
     Notice {
         title: format!("Dialog on {} holds builds", place(host)),
         text: format!(
             "On {}, {}. Waiting: {}.",
             place(host),
             WaitReason::join_words(dialogs),
-            builds_words(builds)
+            waiting.words()
         ),
     }
 }
 
-fn details_for(host: &str, dialogs: &[WaitReason], builds: &[&HeldBuild]) -> String {
+fn details_for(host: &str, dialogs: &[WaitReason], waiting: &Waiting) -> String {
+    let holds = match waiting {
+        Waiting::Builds(_) => format!(
+            "builds holds these steps until the dialog ends: {}",
+            waiting.words()
+        ),
+        Waiting::Queued(_) => format!(
+            "Its display worker takes no action until the dialog ends, and {} wait for a Mac that can show windows",
+            waiting.words()
+        ),
+    };
     format!(
-        "On {}, {}. builds holds these steps until the dialog ends: {}. Answer or close the dialog at that Mac. builds closes this question itself when the dialog ends.",
+        "On {}, {}. {holds}. Answer or close the dialog at that Mac. builds closes this question itself when the dialog ends.",
         place(host),
         WaitReason::join_words(dialogs),
-        builds_words(builds)
     )
 }
 
@@ -175,22 +222,22 @@ fn lists_of<'a>(loaded: &'a [store::Loaded], store: &Store) -> Result<&'a Lists>
 }
 
 /// Puts the question for the dialog of <host> on <store>'s stack, and makes
-/// each item there that runs for one of <builds> wait on it; changes the
-/// details of the question that is there. The question blocks nothing when
-/// no such item exists.
+/// each item there that runs for a held build of <waiting> wait on it;
+/// changes the details of the question that is there. The question blocks
+/// nothing when no such item exists.
 fn ask_in(
     store: &Store,
     host: &str,
     dialogs: &[WaitReason],
-    builds: &[&HeldBuild],
+    waiting: &Waiting,
     stamp: &Stamp,
     names_every_build: bool,
 ) -> Result<()> {
     store.write(stamp, &format!("dialog on {host}"), |db| {
         let lists = store::read(db)?;
-        let details = details_for(host, dialogs, builds);
+        let details = details_for(host, dialogs, waiting);
         let existing = lists.open_your_step(&question_title(host));
-        let items = waiting_items(&lists, builds, existing);
+        let items = waiting_items(&lists, waiting.builds(), existing);
         let id = match existing {
             Some(id) => {
                 if names_every_build {
@@ -205,12 +252,21 @@ fn ask_in(
                     details,
                     kind: QuestionKind::YourStep,
                     effect: Effect::SlowsAgents,
-                    blocks_nothing: items
-                        .is_empty()
-                        .then(|| "no running item is for a held build".to_string()),
-                    first: Some(
-                        "builds holds steps on the whole host until the dialog ends".to_string(),
-                    ),
+                    blocks_nothing: items.is_empty().then(|| match waiting {
+                        Waiting::Builds(_) => "no running item is for a held build".to_string(),
+                        Waiting::Queued(_) => {
+                            "the queue does not say which item's actions wait".to_string()
+                        }
+                    }),
+                    first: Some(match waiting {
+                        Waiting::Builds(_) => {
+                            "builds holds steps on the whole host until the dialog ends".to_string()
+                        }
+                        Waiting::Queued(_) => {
+                            "the Mac takes no action that shows windows until the dialog ends"
+                                .to_string()
+                        }
+                    }),
                     plan: None,
                     origin: None,
                 },
@@ -296,24 +352,31 @@ fn end_in(store: &Store, host: &str, stamp: &Stamp) -> Result<()> {
     )
 }
 
-/// The steps that a reading of the dialogs knows hosts hold for them.
+/// The work that a reading of the dialogs knows waits for them.
 #[derive(Clone, Copy)]
 pub enum Held<'a> {
     /// Every held step, as health shows them.
     Every(&'a [HeldBuild]),
     /// A build's own step, which its own process knows of.
     Own(&'a HeldBuild),
+    /// This many actions that ask for a display, in NativeLink's queue: a
+    /// dialog on any Mac keeps its display worker from taking them.
+    Queued(usize),
 }
 
 /// Brings the stack and the person's notifications up to date with what
-/// <observed> shows of each host's dialogs, given the steps <held> that
-/// hosts hold, at <now>.
+/// <observed> shows of each host's dialogs, given the work <held> that waits
+/// for them, at <now>.
 ///
 /// - A host with a dialog and a held build: its question is on the stack,
 ///   with each held build's item waiting on it, and the person gets a
 ///   notification through <notify> when they got none for the dialog in the
 ///   last `REPEAT_SECONDS` seconds. The question goes on the stack of each
 ///   project that has a repo of a held build.
+/// - A host with a dialog while actions that ask for a display wait in the
+///   queue (`Held::Queued`): the same, on the stack of each project, with no
+///   item waiting on it, since the queue does not say whose actions they
+///   are.
 /// - A host with no dialog: its question closes and its notification record
 ///   goes.
 ///
@@ -333,9 +396,10 @@ pub fn reconcile(
     now: i64,
     notify: &dyn Fn(&Notice) -> Result<()>,
 ) -> Result<()> {
-    let (held, names_every_build) = match held {
-        Held::Every(every) => (every, true),
-        Held::Own(own) => (std::slice::from_ref(own), false),
+    let (held, queued, names_every_build) = match held {
+        Held::Every(every) => (every, None, true),
+        Held::Own(own) => (std::slice::from_ref(own), None, false),
+        Held::Queued(count) => (&[][..], Some(count), true),
     };
     let stamp = Stamp {
         at: now,
@@ -346,7 +410,10 @@ pub fn reconcile(
     let mut notified: Vec<Notified> = crate::readings_file::read(&file)?;
     let before = notified.clone();
     for seen in observed {
-        let builds: Vec<&HeldBuild> = held.iter().filter(|b| b.host == seen.host).collect();
+        let waiting = match queued {
+            Some(count) => Waiting::Queued(count),
+            None => Waiting::Builds(held.iter().filter(|b| b.host == seen.host).collect()),
+        };
         if seen.dialogs.is_empty() {
             for store in &stores {
                 if lists_of(loaded, store)?
@@ -359,30 +426,34 @@ pub fn reconcile(
             notified.retain(|n| n.host != seen.host);
             continue;
         }
-        if builds.is_empty() {
+        if waiting.is_empty() {
             continue;
         }
-        for store in store::stores_holding_any(
-            places,
-            &builds
-                .iter()
-                .map(|build| build.repo.as_str())
-                .collect::<Vec<_>>(),
-        )? {
+        let asked = match &waiting {
+            Waiting::Builds(builds) => store::stores_holding_any(
+                places,
+                &builds
+                    .iter()
+                    .map(|build| build.repo.as_str())
+                    .collect::<Vec<_>>(),
+            )?,
+            Waiting::Queued(_) => stores.clone(),
+        };
+        for store in asked {
             let lists = lists_of(loaded, &store)?;
             let existing = lists.open_your_step(&question_title(&seen.host));
             let said = existing
                 .and_then(|id| lists.question(id))
                 .is_some_and(|question| {
                     !names_every_build
-                        || question.details == details_for(&seen.host, &seen.dialogs, &builds)
+                        || question.details == details_for(&seen.host, &seen.dialogs, &waiting)
                 });
-            if !said || !waiting_items(lists, &builds, existing).is_empty() {
+            if !said || !waiting_items(lists, waiting.builds(), existing).is_empty() {
                 ask_in(
                     &store,
                     &seen.host,
                     &seen.dialogs,
-                    &builds,
+                    &waiting,
                     &stamp,
                     names_every_build,
                 )?;
@@ -393,7 +464,7 @@ pub fn reconcile(
             .find(|n| n.host == seen.host)
             .is_none_or(|n| now - n.at >= REPEAT_SECONDS);
         if due {
-            notify(&notice_for(&seen.host, &seen.dialogs, &builds))?;
+            notify(&notice_for(&seen.host, &seen.dialogs, &waiting))?;
             notified.retain(|n| n.host != seen.host);
             notified.push(Notified {
                 host: seen.host.clone(),

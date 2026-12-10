@@ -182,6 +182,8 @@ mod manifest;
 mod merged_command;
 mod migrate;
 mod model_tier;
+mod nativelink_admin;
+mod nativelink_queue;
 mod nativelink_service;
 mod nativelink_workers;
 mod orphans;

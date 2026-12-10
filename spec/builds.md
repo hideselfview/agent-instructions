@@ -1370,7 +1370,10 @@ The spec uses these words:
   dialog covers it, Automation Mode asks for no password, and its lid is open or
   it has another display. Otherwise the action waits in the scheduler's queue
   until a Mac can show windows, and the display worker's log says why its Mac
-  cannot.
+  cannot. While such an action waits and a system alert or loginwindow dialog
+  covers a Mac's apps, `builds fix` notifies the person on this Mac every 5
+  minutes and puts a your-step question first on the stack of each project,
+  which closes when the dialog ends.
 - A build never runs a step that opens windows or drives the UI (XCTest UI
   tests, shots shown in a window) on a host whose Automation Mode asks for a
   password, because macOS then shows a password prompt on that Mac's screen and

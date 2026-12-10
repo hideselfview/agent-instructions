@@ -6,10 +6,13 @@
 //! deletes the run folders of ended runs, stops processes whose caller is
 //! gone, releases claims on worktrees that stood still, loads again each
 //! NativeLink server or worker job that launchd has loaded with no process
-//! (nativelink_service.rs `revive`), and puts the stack question for a
-//! missing UI test setting. Each fix writes one line to the log
-//! (`fix_log`). A host that does not answer, a host whose git fails and a
-//! worktree with uncommitted work stay as they are, since they need a person.
+//! (nativelink_service.rs `revive`), tells the person of a system dialog
+//! that keeps a Mac's display worker from the actions that wait in
+//! NativeLink's queue for a display (`ask_for_dialogs`), and puts the stack
+//! question for a missing UI test setting. Each fix writes one line to the
+//! log (`fix_log`). A host that does not answer, a host whose git fails and
+//! a worktree with uncommitted work stay as they are, since they need a
+//! person.
 //! `builds fix --stop-junk` also stops the junk agent shells and the zombie
 //! processes of a host that nothing else stops.
 
@@ -62,6 +65,46 @@ fn log(tool: &Tool, lines: &[String]) {
     for line in lines {
         routine(&tool.places.home, tool.now, line);
     }
+}
+
+/// Counts the actions that ask for a display in NativeLink's queue, and
+/// brings the dialog questions and the person's notifications up to date
+/// with what <scans> show of each Mac's dialogs (host_dialog.rs `reconcile`):
+/// a dialog on a Mac keeps its display worker from every such action. A
+/// scheduler that does not answer changes nothing, and says so.
+fn ask_for_dialogs(
+    tool: &Tool,
+    scans: &[(
+        crate::host::Host,
+        std::result::Result<crate::host_scan::Scan, String>,
+    )],
+) -> Result<()> {
+    let queued = match crate::nativelink_queue::read(
+        std::net::Ipv4Addr::LOCALHOST,
+        crate::nativelink_service::WORKER_PORT,
+    ) {
+        Ok(queued) => queued,
+        Err(error) => {
+            crate::output::note(format!(
+                "could not read which actions wait for a display: {}",
+                error.text()
+            ));
+            return Ok(());
+        }
+    };
+    let waiting = queued
+        .iter()
+        .filter(|action| action.asks_for_display())
+        .count();
+    let loaded = crate::lists::store::load_all(&tool.places).map_err(Fail::Message)?;
+    crate::host_dialog::reconcile(
+        &tool.places,
+        &loaded,
+        &crate::host_dialog::observations_of(scans),
+        crate::host_dialog::Held::Queued(waiting),
+        tool.now,
+        &|notice| crate::host_dialog::post(&tool.system, notice),
+    )
 }
 
 /// Runs every fix, in the order that lets a later one read what an earlier
@@ -188,6 +231,11 @@ fn fix_pass(tool: &Tool, timing: &mut crate::fix_timing::Timing) -> Result<()> {
     }
     timing.done("sweep run folders");
     let scans: Vec<_> = hosts.iter().cloned().zip(scans).collect();
+    ask_for_dialogs(tool, &scans).context(|| {
+        "telling you of a dialog that keeps actions that ask for a display waiting, or closing its question"
+            .to_string()
+    })?;
+    timing.done("dialogs over display actions");
     let orphans = crate::orphans::find(&scans, &holders);
     let scanned = Scanned::judge(&tool.places, scans, &holders, tool.now);
     let stops = crate::fixes::stop_orphans(orphans, &|host, script| {

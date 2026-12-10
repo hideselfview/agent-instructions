@@ -272,3 +272,88 @@ fn a_builds_own_reading_leaves_the_question_of_every_held_build() {
     assert_eq!(store.revision().unwrap(), asked, "the own reading wrote");
     assert_eq!(store.load().unwrap().questions[0].details, details);
 }
+
+/// A reading of every dialog with the scheduler's queue as recorded, which
+/// holds one action that asks for a display.
+fn see_queue(demo: &Demo, observed: &[Observation], answer: &str, at: i64) {
+    let waiting = crate::nativelink_queue::parse(answer)
+        .unwrap()
+        .iter()
+        .filter(|action| action.asks_for_display())
+        .count();
+    let places = demo.scratch.places();
+    let loaded = crate::lists::store::load_all(&places).unwrap();
+    reconcile(
+        &places,
+        &loaded,
+        observed,
+        Held::Queued(waiting),
+        at,
+        &|notice| {
+            demo.notices.borrow_mut().push(notice.clone());
+            Ok(())
+        },
+    )
+    .unwrap();
+}
+
+/// A dialog on a Mac while an action that asks for a display waits in the
+/// queue notifies the person and puts one question first on the stack of
+/// each project, blocking nothing, since the queue names no item; the
+/// dialog's end closes each. A queue with no such action asks nothing.
+#[test]
+fn a_dialog_over_a_queued_display_action_asks_each_project() {
+    let (demo, store, id) = Demo::new("dialog-queued");
+    let other = crate::lists::fixtures::make_store_named(&demo.scratch.places(), "other", &["web"]);
+    let answer = crate::nativelink_queue::tests::ANSWER;
+    let at = NOON + 100;
+    let no_display = answer.replace("\"display\":\"1\",", "");
+    see_queue(&demo, &shown(&lines(true)), &no_display, at);
+    assert!(demo.notices.borrow().is_empty());
+    assert!(store.load().unwrap().questions.is_empty());
+
+    see_queue(&demo, &shown(&lines(true)), answer, at);
+    let notices = demo.notices.borrow().clone();
+    assert_eq!(notices.len(), 1);
+    assert!(
+        notices[0]
+            .text
+            .contains("1 action that asks for a display, in NativeLink's queue"),
+        "{}",
+        notices[0].text
+    );
+    for store in [&store, &other] {
+        let lists = store.load().unwrap();
+        let [question] = lists.questions.as_slice() else {
+            panic!("one question: {:?}", lists.questions);
+        };
+        assert_eq!(question.kind, QuestionKind::YourStep);
+        assert!(matches!(
+            question.placed.as_ref().map(|placed| placed.at),
+            Some(Position::First { .. })
+        ));
+        assert!(question.blocks_nothing.is_some());
+        for named in [
+            "host m1",
+            "a dialog of loginwindow",
+            "display worker takes no action",
+            "1 action that asks for a display",
+        ] {
+            assert!(
+                question.details.contains(named),
+                "{named}: {}",
+                question.details
+            );
+        }
+    }
+    assert!(store.load().unwrap().item(id).unwrap().waits.is_empty());
+
+    // The same reading writes nothing again; the dialog's end closes both.
+    let asked = store.revision().unwrap();
+    see_queue(&demo, &shown(&lines(true)), answer, at + 60);
+    assert_eq!(store.revision().unwrap(), asked);
+    see_queue(&demo, &shown(&lines(false)), answer, at + 120);
+    assert!(store.load().unwrap().questions.is_empty());
+    assert!(other.load().unwrap().questions.is_empty());
+    assert_eq!(demo.notices.borrow().len(), 1);
+}

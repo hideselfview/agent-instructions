@@ -61,20 +61,6 @@ fn a_draining_worker_says_so() {
     );
 }
 
-/// Only a 200 answer with a body is the list.
-#[test]
-fn reads_only_a_whole_answer() {
-    assert_eq!(
-        body("HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n[]").unwrap(),
-        "[]"
-    );
-    let missing = body("HTTP/1.1 404 Not Found\r\n\r\nNo scheduler named 'main'")
-        .unwrap_err()
-        .text();
-    assert!(missing.contains("No scheduler named 'main'"), "{missing}");
-    assert!(body("HTTP/1.1 200 OK\r\n").is_err());
-}
-
 /// A Mac's display worker is the one named `<host>-display-`, which is not
 /// the Mac's worker, and its line says so.
 #[test]

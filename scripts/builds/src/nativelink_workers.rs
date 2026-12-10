@@ -1,26 +1,19 @@
 //! The NativeLink scheduler's workers, as the scheduler's admin endpoint
-//! lists them. The 1.9.4 binary serves the list on the workers' port at
-//! `/admin/scheduler/<scheduler>/workers`, as JSON: one object per connected
-//! worker, with its id, its running actions, its slots and its properties.
-//! `builds host list` shows one line for each worker of each Mac, and an install
-//! reads how many actions a worker runs before it drains it
-//! (nativelink_service.rs).
+//! lists them (nativelink_admin.rs). The 1.9.4 binary serves the list on the
+//! workers' port at `/admin/scheduler/<scheduler>/workers`, as JSON: one
+//! object per connected worker, with its id, its running actions, its slots
+//! and its properties. `builds host list` shows one line for each worker of
+//! each Mac, and an install reads how many actions a worker runs before it
+//! drains it (nativelink_service.rs).
 
 use std::collections::BTreeMap;
-use std::io::{Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpStream};
-use std::time::Duration;
+use std::net::Ipv4Addr;
 
-use crate::fail;
 use crate::fail::{Context, Result};
 
 /// The endpoint's path, under the scheduler's name in the server's config
 /// (nativelink/server.json5.in).
 pub const PATH: &str = "/admin/scheduler/MAIN/workers";
-
-/// How long a read of the endpoint may take: the scheduler answers on this
-/// Mac, or over the cable through the relay, in milliseconds.
-const LIMIT: Duration = Duration::from_secs(2);
 
 /// The properties a worker counts: an action that asks for N of one takes N
 /// while it runs (nativelink/server.json5.in, `minimum`).
@@ -61,40 +54,14 @@ pub fn parse(json: &str) -> Result<Vec<Worker>> {
 }
 
 /// The workers the scheduler at <address> lists now. Fails when it does not
-/// answer within `LIMIT` or answers something else than the list.
+/// answer in time or answers something else than the list.
 pub fn read(address: Ipv4Addr, port: u16) -> Result<Vec<Worker>> {
-    let socket = SocketAddr::from((address, port));
-    let doing = || format!("asking the NativeLink scheduler at {socket} for its workers");
-    let mut stream = TcpStream::connect_timeout(&socket, LIMIT).context(doing)?;
-    stream.set_read_timeout(Some(LIMIT)).context(doing)?;
-    stream.set_write_timeout(Some(LIMIT)).context(doing)?;
-    write!(
-        stream,
-        "GET {PATH} HTTP/1.1\r\nHost: {socket}\r\nConnection: close\r\n\r\n"
-    )
-    .context(doing)?;
-    let mut answer = Vec::new();
-    stream.read_to_end(&mut answer).context(doing)?;
-    parse(&body(&String::from_utf8_lossy(&answer))?)
-}
-
-/// The body of the HTTP answer <answer>, which must say 200 and give its
-/// length, as the 1.9.4 binary's answers do.
-fn body(answer: &str) -> Result<String> {
-    let Some((head, body)) = answer.split_once("\r\n\r\n") else {
-        fail!("the NativeLink scheduler's answer to {PATH} has no body: {answer:?}");
-    };
-    let status = head.lines().next().unwrap_or("");
-    if status.split_whitespace().nth(1) != Some("200") {
-        fail!("the NativeLink scheduler answered {PATH} with {status:?}: {body}");
-    }
-    if head
-        .to_ascii_lowercase()
-        .contains("transfer-encoding: chunked")
-    {
-        fail!("the NativeLink scheduler sent {PATH} in chunks, which builds does not read");
-    }
-    Ok(body.to_string())
+    parse(&crate::nativelink_admin::get(
+        address,
+        port,
+        PATH,
+        "its workers",
+    )?)
 }
 
 /// What `builds host list` says of the worker of <role> of builds' host

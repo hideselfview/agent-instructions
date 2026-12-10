@@ -1651,7 +1651,8 @@ service runs as a LaunchAgent in the logged-in desktop session of its Mac:
     only when `builds host can-show-windows` (HOSTS) says the Mac can show
     windows now. Otherwise the scheduler queues the action again, and the
     worker's log, display/logs/worker.log, says why the Mac cannot show
-    windows. While no Mac can show windows, the action waits in the queue.
+    windows. While no Mac can show windows, the action waits in the queue,
+    and for a system dialog `builds fix` tells you (DISK).
   - Each Mac runs a relay (local.nativelink-relay) that carries a host's
     connections over the cable: on this Mac from the cable's address to
     127.0.0.1, on a host from 127.0.0.1 to this Mac.
@@ -1995,6 +1996,11 @@ STATUS, FIXES AND THE DASHBOARD
         - asks each host for a cleanup when its volume is under the floor;
         - deletes the run folders of runs that ended;
         - stops processes whose caller is gone;
+        - while an action that asks for a display waits in NativeLink's
+          queue and a system alert or a loginwindow dialog covers a Mac's
+          apps, notifies you on this Mac (again every 5 minutes) and puts a
+          your-step question first on each project's stack that names the
+          Mac and the dialog, and closes it once the dialog ends;
         - releases the claim of a worktree that holds nothing origin/main
           lacks and that nothing has moved for 2 hours (its claim, git,
           review, landing or a process that works for it), and stops the
