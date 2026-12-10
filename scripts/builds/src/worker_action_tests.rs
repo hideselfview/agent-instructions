@@ -314,6 +314,10 @@ fn the_xcode_of_an_action_is_the_one_its_version_names() {
     assert_eq!(dir(Some("27.2.0")).unwrap(), "/A/Developer");
     assert!(dir(Some("27.2.0.99Z9")).unwrap_err().contains("99Z9"));
     assert!(dir(Some("25.0")).is_err());
+    let error = developer_dir("27B52 27.2 \n26C1 26.0.1 /B/Developer", None)
+        .unwrap_err()
+        .text();
+    assert!(error.contains("\"27B52 27.2 \""), "{error}");
 }
 
 #[test]

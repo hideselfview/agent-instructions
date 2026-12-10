@@ -166,23 +166,24 @@ fn three_part(version: &str) -> String {
 /// with no build, by its version. With nothing wanted, the first, which
 /// xcode-select names.
 fn developer_dir(xcodes: &str, wanted: Option<&str>) -> Result<String> {
-    let installed = || {
-        xcodes.lines().filter_map(|line| {
-            let (build, rest) = line.split_once(' ')?;
-            let (version, dir) = rest.split_once(' ')?;
-            (!dir.is_empty()).then_some((build, version, dir))
+    let installed = xcodes
+        .lines()
+        .map(|line| match line.splitn(3, ' ').collect::<Vec<_>>()[..] {
+            [build, version, dir] if !dir.is_empty() => Ok((build, version, dir)),
+            _ => fail!("NL_XCODES has a line that is not BUILD VERSION DEVELOPER_DIR: {line:?}"),
         })
-    };
+        .collect::<Result<Vec<_>>>()?;
+    let mut installed = installed.into_iter();
     let found = match wanted {
-        None => installed().next(),
+        None => installed.next(),
         // Bazel writes VERSION or VERSION.BUILD, and a build has a letter.
         Some(wanted) => match wanted
             .rsplit('.')
             .next()
             .filter(|last| last.bytes().any(|byte| byte.is_ascii_alphabetic()))
         {
-            Some(build) => installed().find(|(installed, _, _)| *installed == build),
-            None => installed().find(|(_, version, _)| three_part(version) == three_part(wanted)),
+            Some(build) => installed.find(|(installed, _, _)| *installed == build),
+            None => installed.find(|(_, version, _)| three_part(version) == three_part(wanted)),
         },
     };
     match (found, wanted) {
