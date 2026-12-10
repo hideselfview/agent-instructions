@@ -693,17 +693,27 @@ pub fn install(places: &Places, system: &System, here: &Here) -> Result<()> {
     };
     let inputs = worker_inputs(&folder, &root)?;
     let builds = home.join(".local/bin/builds");
+    let programs_dir = crate::service_program::programs_dir(home, SERVICE);
     // For each worker: whether its config changed, and whether the installed
-    // Xcodes differ from those it read when it started.
+    // Xcodes differ from those it read when it started. A worker whose
+    // config, Xcodes and files are the same keeps a config that names the
+    // folder it runs from, so a change to another role's script, such as
+    // the relay's, restarts no worker.
     let mut workers = Vec::new();
     for role in Role::WORKERS {
         let own = role.folder(&root);
+        let file = own.join("conf/worker.json5");
         let started = std::fs::read_to_string(own.join("run/worker.started")).unwrap_or_default();
-        let config = write(
-            &own.join("conf/worker.json5"),
-            &worker_config(role, &root, &folder, here, &builds),
-        )?;
-        workers.push((role, config, started.trim() != inputs.trim()));
+        let xcodes_changed = started.trim() != inputs.trim();
+        let stays = match running_folder(places, system, role, &programs_dir)? {
+            Some(old) if !xcodes_changed && runs_the_same(role, &old, &folder)? => {
+                std::fs::read_to_string(&file).ok()
+                    == Some(worker_config(role, &root, &old, here, &builds))
+            }
+            _ => false,
+        };
+        let config = !stays && write(&file, &worker_config(role, &root, &folder, here, &builds))?;
+        workers.push((role, config, xcodes_changed));
     }
     let jobs = here.jobs();
     for role in Role::ALL {
@@ -711,7 +721,6 @@ pub fn install(places: &Places, system: &System, here: &Here) -> Result<()> {
             remove_job(places, system, role)?;
         }
     }
-    let programs_dir = crate::service_program::programs_dir(home, SERVICE);
     let mut changed = switched || server_changed || workers.iter().any(|(_, config, _)| *config);
     // The folders of the jobs that keep running, which stay on disk.
     let mut kept = vec![key.clone()];
