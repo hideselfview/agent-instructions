@@ -641,6 +641,24 @@ pub fn clean(tool: &Tool, run: Run) -> Result<Cleaned> {
             Evicted::Gone => {}
         }
     }
+    for base in crate::bazel_outputs::gone(crate::bazel_outputs::list(&tool.places)?) {
+        let (path, top) = (base.path.display(), base.checkout.display());
+        if run.dry() {
+            note(format!(
+                "would delete Bazel's output base {path} (checkout {top} is gone)"
+            ));
+            continue;
+        }
+        match delete(tool, &base.path, Recreate::No, Removal::Background)? {
+            Evicted::Deleted => note(format!(
+                "deleted Bazel's output base {path} (checkout {top} is gone)"
+            )),
+            Evicted::InUse => note(format!(
+                "checkout {top} is gone but its Bazel output base {path} is in use, kept"
+            )),
+            Evicted::Gone => {}
+        }
+    }
     prune_shared(tool, run)?;
     prune_agents(tool, run)?;
     // Read again: the roots of the checkouts that are gone were deleted above.

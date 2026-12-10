@@ -48,6 +48,7 @@ mod app_timing;
 mod app_tree;
 mod args;
 mod awake;
+mod bazel_outputs;
 mod branch_end;
 mod brief;
 mod build_app;

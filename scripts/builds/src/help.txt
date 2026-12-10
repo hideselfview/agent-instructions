@@ -1811,9 +1811,9 @@ floor (below). One cleanup service on each host runs every 6 hours and
 whenever a builds command finds the volume under the floor. A capped store's
 writer also deletes the store's least recently used units, to make room for
 what it writes (below). Whatever the free space, the cleanup also deletes
-what nothing references, such as the build roots of gone worktrees, and what
-no later build reads, such as temporary folders and the shots runs over their
-cap. sccache keeps its own disk cache under 30 GiB.
+what nothing references, such as the build roots and Bazel output bases of
+gone worktrees, and what no later build reads, such as temporary folders and
+the shots runs over their cap. sccache keeps its own disk cache under 30 GiB.
 
 The cleanup walks folders on its own threads and deletes them with `rm`, and
 none of these takes a core token, so while it runs it joins the host's token
@@ -1849,8 +1849,9 @@ keys of the stored steps and the records of the hit store; the shared
 caches' entries; and in the side and job worktrees, free
 ones included, cargo's build copies, the Xcode trees and SwiftPM builds
 inside a folder, and the folders that hold neither. Then the rest of those
-worktrees' folders, each whole. Then the free side worktrees, each retired
-whole, the least recently built first. Only then the same as the first two
+worktrees' folders, each whole. Then the Bazel output bases of the free side
+worktrees, each whole, the least recently written first. Then the free side
+worktrees, each retired whole, the least recently built first. Only then the same as the first two
 steps in the worktrees that a claim, an agent or a job holds. A cache entry is
 a part of a cache that its tool fetches or makes again when it is missing,
 such as a Gradle module version or a Swift packages folder: builds never

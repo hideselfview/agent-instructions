@@ -92,7 +92,14 @@ impl Slot {
 /// bytes nothing references, in the trash, for the next emptier. Returns
 /// whether <path> is gone.
 pub fn remove_or_warn(path: &Path) -> bool {
-    match std::fs::remove_dir_all(path) {
+    let removed = std::fs::remove_dir_all(path).or_else(|error| {
+        if error.kind() != std::io::ErrorKind::PermissionDenied {
+            return Err(error);
+        }
+        make_writable(path)?;
+        std::fs::remove_dir_all(path)
+    });
+    match removed {
         Ok(()) => true,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
         Err(error) => {
@@ -105,9 +112,36 @@ pub fn remove_or_warn(path: &Path) -> bool {
     }
 }
 
+/// Gives the owner read, write and search permission on each folder in
+/// <path> that lacks one, as Bazel leaves the folders of its outputs, so
+/// their entries can be removed.
+fn make_writable(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut folders = vec![path.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        let meta = std::fs::symlink_metadata(&folder)?;
+        if !meta.is_dir() {
+            continue;
+        }
+        let mode = meta.permissions().mode();
+        if mode & 0o700 != 0o700 {
+            std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode | 0o700))?;
+        }
+        for entry in std::fs::read_dir(&folder)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                folders.push(entry.path());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// `rm -rf <paths>`, detached, so it finishes after this process and its
 /// terminal are gone, then `rmdir <then_rmdir>` (failing
-/// harmlessly while something is left in it). The files in <holds> stay open
+/// harmlessly while something is left in it). When `rm` fails, as on a
+/// folder without write permission that Bazel left, it gives the owner
+/// write permission on every folder and removes again. The files in <holds> stay open
 /// in it, so their locks last as long as it runs. <volume> is the build
 /// volume that records it (process.rs).
 pub fn spawn_rm(
@@ -120,7 +154,7 @@ pub fn spawn_rm(
     let mut command = Command::new("sh");
     command
         .arg("-c")
-        .arg("rm -rf -- \"$@\"; [ -n \"$RMDIR\" ] && rmdir -- \"$RMDIR\" 2>/dev/null; exit 0")
+        .arg("rm -rf -- \"$@\" 2>/dev/null || { chmod -R u+rwx -- \"$@\" 2>/dev/null; rm -rf -- \"$@\"; }; [ -n \"$RMDIR\" ] && rmdir -- \"$RMDIR\" 2>/dev/null; exit 0")
         .arg("rm")
         .args(paths)
         .env("RMDIR", then_rmdir.unwrap_or(Path::new("")))

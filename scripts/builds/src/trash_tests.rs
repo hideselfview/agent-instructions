@@ -208,3 +208,20 @@ fn a_slot_this_commands_removal_could_not_finish_is_not_counted_again() {
     empty_now(&places, &deleted).unwrap();
     assert_eq!(deleted.folders(), 1);
 }
+
+/// A folder whose subfolders Bazel left without write permission is
+/// removed whole.
+#[test]
+fn removes_a_tree_with_read_only_folders() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = crate::testing::Scratch::new("trash-read-only");
+    let tree = scratch.dir.join("tree");
+    let inner = tree.join("out/bin");
+    std::fs::create_dir_all(&inner).unwrap();
+    std::fs::write(inner.join("lib.a"), "x").unwrap();
+    for dir in [&inner, &tree.join("out")] {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    }
+    assert!(remove_or_warn(&tree));
+    assert!(!tree.exists());
+}

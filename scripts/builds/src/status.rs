@@ -589,6 +589,12 @@ pub fn cmd_status(tool: &mut Tool, ssh: &Ssh, args: &crate::args::Args) -> Resul
                 "nativelink (the NativeLink service)",
                 human(tool.measure(&entry)?.kib)
             ));
+        } else if entry == tool.places.root.join(crate::bazel_outputs::FOLDER) && entry.is_dir() {
+            out.push(format!(
+                "{:<38} {:>8}",
+                "bazel (Bazel's output bases and caches)",
+                human(tool.measure(&entry)?.kib)
+            ));
         } else if entry == tool.places.agents() && entry.is_dir() {
             let measured = tool.measure(&entry)?;
             out.push(format!(

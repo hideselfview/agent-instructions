@@ -393,6 +393,7 @@ impl Places {
             || name == AGENTS_FOLDER
             || name == crate::web_picture::FOLDER
             || name == crate::simulator::DATA_FOLDER
+            || name == crate::bazel_outputs::FOLDER
             || name == crate::nativelink_service::FOLDER
             || name.starts_with('.')
     }

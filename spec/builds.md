@@ -1777,6 +1777,8 @@ The spec uses these words:
     neither;
   - what is left of those worktrees' build folders, each folder whole, the least
     recently written first;
+  - the Bazel output bases of the free side worktrees, each whole, the least
+    recently written first;
   - each free side worktree, retired whole with what is left of its build root,
     the least recently built first, so a shortfall smaller than a worktree takes
     the worktree's oldest builds and leaves the worktree;
@@ -1837,10 +1839,10 @@ The spec uses these words:
   step that adds a run never sees.
 - Besides the floor's deletions, the cleanup deletes, whatever the volume's free
   space, only what nothing references and what no later build reads:
-  - what nothing references: the build roots of worktrees that are gone, cargo's
-    git checkouts that no `Cargo.lock` pins, the installed tool versions that no
-    checkout names, the clone store's files that no other file is a clone of,
-    and what a writer left half made;
+  - what nothing references: the build roots and the Bazel output bases of
+    worktrees that are gone, cargo's git checkouts that no `Cargo.lock` pins,
+    the installed tool versions that no checkout names, the clone store's files
+    that no other file is a clone of, and what a writer left half made;
   - what no later build reads: build output in the temporary folders that
     nothing wrote to for 30 minutes, the temporary folders of tests and Swift
     tools older than a day, the scratch entries of ended Claude Code sessions,
