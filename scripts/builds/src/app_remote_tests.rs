@@ -63,10 +63,13 @@ fn setup(name: &str, lane: Lane) -> Setup {
     );
     // The checkout's guard is held by a `builds __hold-guard` that says so
     // and runs until the connection ends.
+    // A stored step's outputs that this Mac sends are unpacked into
+    // `received` in the folder the command runs in.
     host_builds(
         &home,
         r#"case "$1" in
 __hold-guard) echo "$2" >> "$HOME/guards.txt"; echo held; cat >/dev/null ;;
+__stored-step) echo "builds $* in $(pwd)" >> "$HOME/runs.txt"; mkdir -p received && tar -xf - -C received ;;
 *) echo "builds $*" >> "$HOME/runs.txt" ;;
 esac"#,
     );
@@ -370,8 +373,20 @@ fn assert_outputs_arrived(top: &Path) {
     );
 }
 
+/// The wrapped command of a stored step `bridge` whose outputs are
+/// <outputs>.
+fn stored_step(outputs: &[String]) -> Vec<String> {
+    crate::step_store::Stored {
+        inputs: vec!["src".to_string()],
+        outputs: outputs.to_vec(),
+        env: Vec::new(),
+        deps: Vec::new(),
+    }
+    .wrap("bridge", &["./make.sh".to_string()])
+}
+
 #[test]
-fn a_stored_steps_outputs_reach_the_hosts_tree_as_what_their_paths_name() {
+fn a_stored_steps_outputs_reach_the_hosts_store_command_as_what_their_paths_name() {
     let s = setup("remote-app-send-outputs", Lane::MAC);
     let mut app = remote_app(&s);
     let here = s.places.root.join("copy");
@@ -380,17 +395,20 @@ fn a_stored_steps_outputs_reach_the_hosts_tree_as_what_their_paths_name() {
         &s.places.root.join("main"),
         &s.places.root.join("volume"),
     );
-    // The host's tree holds an earlier copy's link, which names this Mac's
-    // main checkout.
+    let wrapped = stored_step(&outputs);
+    app.send_outputs(&wrapped, &here).unwrap();
     let wt = job_worktree(&s);
-    std::fs::create_dir_all(wt.join("cfg")).unwrap();
-    std::os::unix::fs::symlink(
-        s.places.root.join("gone/Features.xcconfig"),
-        wt.join("cfg/Features.xcconfig"),
-    )
-    .unwrap();
-    app.send_outputs(&outputs, &here).unwrap();
-    assert_outputs_arrived(&wt);
+    assert_outputs_arrived(&wt.join("received"));
+    let runs = std::fs::read_to_string(s.home.join("runs.txt")).unwrap();
+    let words = crate::step_store::Stored::receiving(&wrapped);
+    assert!(
+        runs.contains(&format!(
+            "builds {} in {}",
+            words[1..].join(" "),
+            wt.display()
+        )),
+        "the host's builds takes the outputs in the worktree: {runs}"
+    );
     assert!(
         here.join("cfg/Features.xcconfig").is_symlink(),
         "the copy leaves the tree the step ran in as it was"
@@ -398,18 +416,13 @@ fn a_stored_steps_outputs_reach_the_hosts_tree_as_what_their_paths_name() {
 }
 
 #[test]
-fn a_stored_steps_outputs_reach_this_macs_tree_as_what_their_paths_name() {
+fn a_stored_steps_outputs_reach_this_mac_as_what_their_paths_name() {
     let s = setup("remote-app-bring-outputs", Lane::MAC);
     let mut app = remote_app(&s);
     let wt = job_worktree(&s);
     let outputs = lay_out_outputs(&wt, &s.home.join("dev/demo/main"), &s.home.join("volume"));
-    let into = s.places.root.join("copy");
-    std::fs::create_dir_all(into.join("cfg")).unwrap();
-    std::os::unix::fs::symlink(
-        s.places.root.join("gone/Features.xcconfig"),
-        into.join("cfg/Features.xcconfig"),
-    )
-    .unwrap();
+    let into = s.places.root.join("received");
+    std::fs::create_dir_all(&into).unwrap();
     app.bring_outputs(&outputs, &into).unwrap();
     assert_outputs_arrived(&into);
 }
@@ -426,7 +439,7 @@ fn an_output_that_links_to_nothing_fails_its_copy_naming_it() {
     )
     .unwrap();
     let error = app
-        .send_outputs(&["cfg/Features.xcconfig".to_string()], &here)
+        .send_outputs(&stored_step(&["cfg/Features.xcconfig".to_string()]), &here)
         .unwrap_err()
         .text();
     assert!(error.contains("cfg/Features.xcconfig"), "{error}");

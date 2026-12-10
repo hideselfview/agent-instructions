@@ -1123,9 +1123,10 @@ The spec uses these words:
 - builds refuses an app build that names every shot of a lane, except as an
   explicit full run, and a step that only CI runs.
 - A step that `.app-build` declares stored (`stored <step> inputs`, `outputs`,
-  `env`, `deps`) runs once per key on each host. Its key hashes the step's
-  command, the git blobs of every file its input pathspecs match at HEAD, the
-  declared variables' values and its program's bytes. When the host's store
+  `env`, `deps`) runs once per key on either Mac: the outputs of a run on the
+  other Mac go into the store of the build's Mac too (below). Its key hashes the
+  step's command, the git blobs of every file its input pathspecs match at HEAD,
+  the declared variables' values and its program's bytes. When the host's store
   (`caches/steps` on the build volume) holds the key, builds puts the kept
   outputs in the checkout, writing only files whose bytes differ and deleting
   files that an output folder or an output pattern's matches hold and the kept
@@ -1194,9 +1195,15 @@ The spec uses these words:
   in each pool at once and runs on the Mac where it would finish first, in the
   build's worktree there (a job worktree at the same commit), through that Mac's
   own store; then builds copies the outputs its `stored` lines declare to the
-  build's worktree. builds copies each output as the store keeps it: an output
-  whose path is a link, such as a worktree's link to its main checkout's copy of
-  a file, arrives as the file or folder the link names, and a link inside an
+  build's Mac. That Mac unpacks them into a staging folder of its store, puts
+  them in the build's worktree as it puts kept outputs in place, writing only
+  the files whose bytes differ, so an unchanged file keeps its inode and
+  modification time, and keeps them in its store under the key that the step's
+  inputs have in the build's worktree, as a run there would. So a stored step
+  that ran on either Mac is a store hit on both. A step that fails there sends
+  nothing back. builds copies each output as the store keeps it: an output whose
+  path is a link, such as a worktree's link to its main checkout's copy of a
+  file, arrives as the file or folder the link names, and a link inside an
   output folder arrives as a link. A declared output that the step's worktree
   lacks, or whose link names nothing, fails the step and names the output. On
   the other Mac the step's time grows by the copy of its outputs, at the rate

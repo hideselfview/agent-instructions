@@ -989,6 +989,7 @@ fn run_steps(
             prepared: false,
             pool_root: held.pool_root(),
             other,
+            looked: None,
         },
     )
 }
@@ -1245,6 +1246,11 @@ struct LocalSteps<'a> {
     /// The build's tree on the other Mac, where its stored steps may run;
     /// None for a runner whose steps all run in <top>.
     other: Option<OtherMac<'a>>,
+    /// The stored step that the last look in the store missed, and the key
+    /// of its inputs in <top> (None when they differ from HEAD), whose lock
+    /// the run holds: the outputs of the step that come back from the other
+    /// Mac are kept here under that key.
+    looked: Option<(String, Option<String>)>,
 }
 
 /// The tree on the other Mac of a build whose tree is on this Mac, where its
@@ -1309,18 +1315,23 @@ impl StepRunner for LocalSteps<'_> {
     }
 
     fn reuse_stored(&mut self, step: &Step) -> Result<crate::step_store::Look> {
+        self.looked = None;
         let Some((name, stored, command)) = crate::step_store::Stored::unwrap(&step.command) else {
             return no_stored_step();
         };
         let root = crate::step_store::root(&Places::from_env()?);
-        crate::step_store::look(
+        let look = crate::step_store::look(
             &root,
             self.top,
             &name,
             &stored,
             &command,
             crate::step_store::Lock::Take,
-        )
+        )?;
+        if let crate::step_store::Look::Absent { key, .. } = &look {
+            self.looked = Some((name, key.clone()));
+        }
+        Ok(look)
     }
 
     fn runs_away(&self) -> bool {
@@ -1383,9 +1394,11 @@ impl StepRunner for LocalSteps<'_> {
         overrun: &group_run::OverrunWatch,
     ) -> Result<Within> {
         // A stored step that reserved on the other Mac runs in the build's
-        // tree there, and its outputs come back here (`movable`).
+        // tree there, and its outputs come back here (`movable`), into this
+        // Mac's store under the key the look found (`looked`).
         if reservation.host != crate::host::LOCAL {
             let top = self.top;
+            let looked = self.looked.take();
             let remote = self.other.as_mut().and_then(|other| {
                 let with = other.with;
                 other
@@ -1401,7 +1414,9 @@ impl StepRunner for LocalSteps<'_> {
                     reservation.host
                 );
             };
-            let Some(outputs) = movable(step) else {
+            let Some((name, stored, _)) =
+                movable(step).and_then(|_| crate::step_store::Stored::unwrap(&step.command))
+            else {
                 fail!(
                     "step {} runs on host {}, and only a stored step runs on a Mac other than its build's",
                     step.name,
@@ -1420,7 +1435,30 @@ impl StepRunner for LocalSteps<'_> {
                 read,
                 overrun,
             );
-            return bring_back(ran, || remote.bring_outputs(&outputs, top));
+            // A step that did not pass made no outputs for its inputs, so
+            // none come back.
+            if !matches!(ran, Ok(Within::Finished)) {
+                return ran;
+            }
+            let key = looked
+                .filter(|(looked, _)| *looked == name)
+                .and_then(|(_, key)| key);
+            let root = crate::step_store::root(&Places::from_env()?);
+            return bring_back(ran, || {
+                let changed = crate::step_store::receive(
+                    &root,
+                    top,
+                    &name,
+                    &stored,
+                    key.as_deref(),
+                    |files| remote.bring_outputs(&stored.outputs, files),
+                )?;
+                note(format!(
+                    "step {name}: builds put in place the outputs host {} made, {changed} files changed",
+                    reservation.host
+                ));
+                Ok(())
+            });
         }
         let (top, shots) = (self.top, self.shots);
         let kept = group_run::Captured::default();
@@ -1638,6 +1676,7 @@ impl StepRunner for RemoteSteps<'_> {
                 prepared: false,
                 pool_root: &with.places.token_pool,
                 other: None,
+                looked: None,
             }
             .run(
                 step,
@@ -1651,10 +1690,13 @@ impl StepRunner for RemoteSteps<'_> {
             );
             let top = copy.top.clone();
             // A stored step's outputs go to the build's tree on the host
-            // (`movable`).
-            let ran = match movable(step) {
-                Some(outputs) => bring_back(ran, || self.remote.send_outputs(&outputs, &top)),
-                None => ran,
+            // (`movable`), and into the host's store; a step that did not
+            // pass made no outputs for its inputs, so none go.
+            let ran = match (movable(step), &ran) {
+                (Some(_), Ok(Within::Finished)) => {
+                    bring_back(ran, || self.remote.send_outputs(&step.command, &top))
+                }
+                _ => ran,
             };
             return bring_back(ran, || {
                 copy_results(&top, with.results, &self.remote.local_folder())

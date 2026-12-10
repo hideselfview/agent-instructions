@@ -936,10 +936,11 @@ cat .new"#,
         Ok(Some(kib * 1024))
     }
 
-    /// Replaces what the output patterns <outputs> of a stored step
-    /// (step_store.rs `matches`) name in the checkout <into> on this Mac
-    /// with what they name in the worktree, which the step ran in, as
-    /// `outputs_tar_script` carries them.
+    /// Unpacks what the output patterns <outputs> of a stored step
+    /// (step_store.rs `matches`) name in the worktree, which the step ran in,
+    /// into the empty folder <into> on this Mac, under their paths in the
+    /// worktree, as `outputs_tar_script` carries them; step_store.rs
+    /// `receive` puts them in place from there.
     pub fn bring_outputs(&mut self, outputs: &[String], into: &Path) -> Result<()> {
         let mut paths = Vec::new();
         for output in outputs {
@@ -951,53 +952,51 @@ cat .new"#,
                     self.host.name
                 );
             }
-            for path in crate::step_store::matches(into, output)? {
-                crate::step_store::remove_any(&into.join(path))?;
-            }
             paths.extend(there);
         }
         if paths.is_empty() {
             return Ok(());
         }
-        crate::remote::unpack_with(
+        crate::remote::unpack(
             self.transport()
                 .command(&outputs_tar_script(&self.locate(), &paths))?,
-            (into, crate::remote::Links::Follow),
+            into,
             &format!("the outputs of a step from host {}", self.host.name),
-            crate::remote::pipe,
         )
     }
 
-    /// Replaces what the output patterns <outputs> of a stored step name in
-    /// the worktree with what they name in the checkout <from> on this Mac,
-    /// which the step ran in, as `outputs_tar_script` carries them.
-    pub fn send_outputs(&mut self, outputs: &[String], from: &Path) -> Result<()> {
+    /// Sends the outputs of the stored step whose wrapped command is
+    /// <wrapped> (step_store.rs `Stored::wrap`), which it wrote in the
+    /// checkout <from> on this Mac, to the worktree, as `outputs_tar_script`
+    /// carries them, to `builds __stored-step` with `--receive` in the
+    /// worktree on the host, which puts them in place, writing only the files
+    /// whose bytes differ, and keeps them in the host's store
+    /// (step_store.rs `receive`).
+    pub fn send_outputs(&mut self, wrapped: &[String], from: &Path) -> Result<()> {
+        let Some((_, stored, _)) = crate::step_store::Stored::unwrap(wrapped) else {
+            fail!("{} is no stored step's command", wrapped.join(" "));
+        };
         let mut here = Vec::new();
-        let mut there = Vec::new();
-        for output in outputs {
+        for output in &stored.outputs {
             let found = crate::step_store::matches(from, output)?;
             if found.is_empty() && !output.contains('*') {
                 fail!("step's output {output} is not in {}", from.display());
             }
             here.extend(found);
-            there.extend(self.output_matches(output)?);
-        }
-        if !there.is_empty() {
-            self.run_in(
-                &format!("rm -rf -- {}", shell_line(&there)),
-                "removing a stored step's old outputs",
-            )?;
-        }
-        if here.is_empty() {
-            return Ok(());
         }
         let mut tar = Command::new("sh");
-        tar.arg("-c")
-            .arg(outputs_tar_script(&from.to_string_lossy(), &here));
+        tar.arg("-c").arg(if here.is_empty() {
+            // An empty archive: the outputs' patterns match nothing, so the
+            // host deletes their matches there.
+            "tar -cf - -T /dev/null".to_string()
+        } else {
+            outputs_tar_script(&from.to_string_lossy(), &here)
+        });
         let receive = self.transport().command(&format!(
-            "cd {} && tar {}",
+            "{}cd {} && {}",
+            crate::remote::builds_root_lines(&self.places, &self.host),
             sh_quote(&self.locate()),
-            crate::remote::Links::Follow.extract_flags().join(" ")
+            shell_line(&crate::step_store::Stored::receiving(wrapped))
         ))?;
         crate::remote::pipe(
             tar,

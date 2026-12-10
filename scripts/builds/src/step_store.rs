@@ -27,6 +27,15 @@
 //!   pathspec covers fails the step, since its key leaves that file out.
 //!   Then builds keeps the outputs under the key.
 //!
+//! A step that ran on another Mac (app_build.rs) sends its outputs back as a
+//! tar archive, which builds unpacks into a staging folder of the store, puts
+//! in place from there as it puts kept outputs in place, then keeps under the
+//! key that the step's inputs have in the receiving checkout (`receive`). On
+//! this Mac that is the key whose lock the build holds; on the other Mac,
+//! where the outputs reach the build's tree, `builds __stored-step` with
+//! `--receive` reads the archive on its stdin and takes the key's lock. So a
+//! step that ran on either Mac is a hit on both.
+//!
 //! An output with a `*` in a path segment names every path that matches it;
 //! putting such an output in place deletes the matches that the kept outputs
 //! lack. builds copies each file into and out of the store as a clone where
@@ -69,6 +78,11 @@ pub const COMMAND: &str = "__stored-step";
 /// The word after a step's declaration that says the caller holds the lock of
 /// the step's key, so the command takes none (`locked`).
 const LOCKED: &str = "--locked";
+
+/// The word after a step's declaration that has the command run nothing and
+/// instead put in place and keep the step's outputs that another Mac made,
+/// which it reads as a tar archive on its stdin (`receiving`).
+const RECEIVE: &str = "--receive";
 
 /// What the line a step prints when it put kept outputs in place and ran
 /// nothing says, by which app_build.rs records the run as reused work, so
@@ -117,11 +131,14 @@ impl Stored {
     /// The words <wrapped>, which `wrap` made, with the word that says the
     /// caller holds the lock of the step's key.
     pub fn locked(wrapped: &[String]) -> Vec<String> {
-        let mut words = wrapped.to_vec();
-        if let Some(at) = words.iter().position(|word| word == "--") {
-            words.insert(at, LOCKED.to_string());
-        }
-        words
+        with_word(wrapped, LOCKED)
+    }
+
+    /// The words <wrapped>, which `wrap` made, as the command that puts in
+    /// place and keeps the step's outputs that another Mac made, read as a
+    /// tar archive on its stdin (`RECEIVE`).
+    pub fn receiving(wrapped: &[String]) -> Vec<String> {
+        with_word(wrapped, RECEIVE)
     }
 
     /// The step, declaration and command that `wrap` made <words> from, or
@@ -166,13 +183,23 @@ impl Stored {
     }
 }
 
+/// <wrapped>, which `Stored::wrap` made, with <word> after the declaration.
+fn with_word(wrapped: &[String], word: &str) -> Vec<String> {
+    let mut words = wrapped.to_vec();
+    if let Some(at) = words.iter().position(|each| each == "--") {
+        words.insert(at, word.to_string());
+    }
+    words
+}
+
 /// The store's folder on the build volume.
 pub fn root(places: &Places) -> PathBuf {
     places.caches().join("steps")
 }
 
-/// Runs `builds __stored-step <step> <declaration> -- <command>...` in the
-/// current folder, the checkout's top, and returns the exit code to end with.
+/// Runs `builds __stored-step <step> <declaration> [--locked|--receive] --
+/// <command>...` in the current folder, the checkout's top, and returns the
+/// exit code to end with.
 pub fn run_command(args: &[std::ffi::OsString]) -> Result<i32> {
     let mut words = Vec::new();
     for arg in args {
@@ -187,9 +214,10 @@ pub fn run_command(args: &[std::ffi::OsString]) -> Result<i32> {
     let [step, declaration, rest @ ..] = words.as_slice() else {
         fail!("{COMMAND} needs a step, its declaration, -- and its command");
     };
-    let (lock, rest) = match rest {
-        [word, rest @ ..] if word == LOCKED => (Lock::Held, rest),
-        rest => (Lock::Take, rest),
+    let (mode, rest) = match rest {
+        [word, rest @ ..] if word == LOCKED => (Some(Lock::Held), rest),
+        [word, rest @ ..] if word == RECEIVE => (None, rest),
+        rest => (Some(Lock::Take), rest),
     };
     let [dashes, command @ ..] = rest else {
         fail!("{COMMAND} needs -- and the step's command after its declaration");
@@ -202,7 +230,91 @@ pub fn run_command(args: &[std::ffi::OsString]) -> Result<i32> {
     let top =
         std::env::current_dir().context(|| format!("{COMMAND}: reading the current folder"))?;
     let places = Places::from_env()?;
-    run(&root(&places), &top, step, &stored, command, lock)
+    match mode {
+        Some(lock) => run(&root(&places), &top, step, &stored, command, lock),
+        None => receive_stdin(&root(&places), &top, step, &stored, command),
+    }
+}
+
+/// Puts in place in <top> the outputs of step <step> with <command> that
+/// another Mac made, which come as a tar archive on stdin, and keeps them
+/// under the key the step's inputs have in <top>, holding the key's lock
+/// while it does (`receive`). Inputs that differ from HEAD have no key, so
+/// builds then keeps nothing.
+fn receive_stdin(
+    root: &Path,
+    top: &Path,
+    step: &str,
+    stored: &Stored,
+    command: &[String],
+) -> Result<i32> {
+    let (key, _lock) = match key(top, step, stored, command)? {
+        Key::Of(key) => {
+            let lock = lock_key(root, step, &key)?;
+            (Some(key), Some(lock))
+        }
+        Key::Changed(changed) => {
+            note(format!(
+                "builds keeps nothing of the outputs of step {step} from another Mac: inputs differ from HEAD ({changed})"
+            ));
+            (None, None)
+        }
+    };
+    let changed = receive(root, top, step, stored, key.as_deref(), untar_stdin)?;
+    note(format!(
+        "step {step}: builds put in place the outputs another Mac made, {changed} files changed"
+    ));
+    Ok(0)
+}
+
+/// Unpacks the tar archive on this process's stdin into the folder <into>.
+fn untar_stdin(into: &Path) -> Result<()> {
+    let status = Command::new("tar")
+        .args(["-xf", "-", "-C"])
+        .arg(into)
+        .status()
+        .context(|| "running tar".to_string())?;
+    if !status.success() {
+        fail!(
+            "unpacking the outputs into {} failed ({status})",
+            into.display()
+        );
+    }
+    Ok(())
+}
+
+/// Puts in place in <top> the outputs of step <step> that another Mac made,
+/// which <unpack> writes into the empty folder it is given, under their
+/// paths in the checkout, as the step left them there. builds unpacks them
+/// into a staging folder of the store at <root>, puts them in place from
+/// there as it puts kept outputs in place, writing only the files whose
+/// bytes differ (`put_in_place`), then keeps them under <key> as a run of
+/// the step here would (`keep`); with no key it keeps nothing. The caller
+/// holds the key's lock. Returns how many files it wrote or deleted.
+pub fn receive(
+    root: &Path,
+    top: &Path,
+    step: &str,
+    stored: &Stored,
+    key: Option<&str>,
+    unpack: impl FnOnce(&Path) -> Result<()>,
+) -> Result<usize> {
+    let entry = root.join(step).join(key.unwrap_or_default());
+    let staging = capped_store::stage(root, entry, &format!("{step}-received"))?;
+    let files = staging.dir().join(FILES);
+    let placed = std::fs::create_dir_all(&files)
+        .context(|| format!("creating {}", files.display()))
+        .and_then(|()| unpack(&files))
+        .and_then(|()| put_in_place(&files, top, &stored.outputs));
+    let changed = match placed {
+        Ok(changed) => changed,
+        Err(error) => return crate::fail::with_cleanup(Err(error), staging.discard()),
+    };
+    match key {
+        Some(key) => keep(root, CAP_KIB, step, key, staging)?,
+        None => staging.discard()?,
+    }
+    Ok(changed)
 }
 
 /// What a look into the store found for a step.
@@ -368,7 +480,7 @@ fn run_capped(
         return Ok(code);
     }
     check_deps(top, step, stored)?;
-    let staging = capped_store::stage(root, entry.clone(), &format!("{step}-{short}"))?;
+    let staging = capped_store::stage(root, entry, &format!("{step}-{short}"))?;
     let files = staging.dir().join(FILES);
     for output in &stored.outputs {
         let found = matches(top, output)?;
@@ -382,6 +494,23 @@ fn run_capped(
             clone_tree(&source, &files.join(&path))?;
         }
     }
+    keep(root, cap_kib, step, &key, staging)?;
+    Ok(0)
+}
+
+/// Keeps the outputs in <staging>, under its `FILES`, as the key <key> of
+/// step <step> in the store at <root> capped at <cap_kib>, first deleting the
+/// least recently used keys until it fits (store_room.rs). A key that another
+/// run kept meanwhile stays as it is, since its outputs are the same.
+fn keep(
+    root: &Path,
+    cap_kib: u64,
+    step: &str,
+    key: &str,
+    staging: capped_store::Staging,
+) -> Result<()> {
+    let short = &key[..12];
+    let entry = root.join(step).join(key);
     std::fs::write(staging.dir().join(USED), b"")
         .context(|| format!("writing {}", staging.dir().join(USED).display()))?;
     let room = crate::store_room::Room { root, cap_kib };
@@ -419,7 +548,7 @@ fn run_capped(
             crate::text::human(cap_kib)
         ));
     }
-    Ok(0)
+    Ok(())
 }
 
 /// A step's key, or why it has none.

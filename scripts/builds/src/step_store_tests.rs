@@ -385,3 +385,80 @@ fn a_command_that_the_caller_locked_takes_no_lock_of_its_own() {
     assert!(wrapped.contains(&"--locked".to_string()));
     assert_eq!(wrapped.last(), command.last());
 }
+
+/// Writes, under <files>, the outputs that `checkout`'s step makes, as the
+/// archive from another Mac holds them.
+fn made_elsewhere(files: &Path) -> Result<()> {
+    std::fs::create_dir_all(files.join("out")).unwrap();
+    std::fs::create_dir_all(files.join("gen")).unwrap();
+    std::fs::write(files.join("out/lib"), "one").unwrap();
+    std::fs::write(files.join("gen/A.kt"), "k\n").unwrap();
+    std::fs::write(files.join("gen/B.kt"), "k\n").unwrap();
+    Ok(())
+}
+
+#[test]
+fn outputs_from_another_mac_are_put_in_place_by_their_bytes_and_kept() {
+    use std::os::unix::fs::MetadataExt;
+    let scratch = Scratch::new("step-store-receive");
+    let root = scratch.dir.join("store");
+    let (one, two) = (scratch.dir.join("one"), scratch.dir.join("two"));
+    let (stored, command) = checkout(&one);
+    checkout(&two);
+    std::fs::create_dir_all(one.join("out")).unwrap();
+    std::fs::create_dir_all(one.join("gen")).unwrap();
+    std::fs::write(one.join("out/lib"), "one").unwrap();
+    std::fs::write(one.join("gen/A.kt"), "old\n").unwrap();
+    std::fs::write(one.join("gen/Stale.kt"), "old\n").unwrap();
+    let before = std::fs::metadata(one.join("out/lib")).unwrap();
+    let Key::Of(key) = key(&one, "bridge", &stored, &command).unwrap() else {
+        panic!("the inputs are those of HEAD");
+    };
+    let changed = receive(&root, &one, "bridge", &stored, Some(&key), made_elsewhere).unwrap();
+    assert_eq!(changed, 3, "A.kt and B.kt written, Stale.kt deleted");
+    let after = std::fs::metadata(one.join("out/lib")).unwrap();
+    assert_eq!(
+        (after.ino(), after.mtime(), after.mtime_nsec()),
+        (before.ino(), before.mtime(), before.mtime_nsec()),
+        "a file with the same bytes keeps its inode and time"
+    );
+    assert_eq!(
+        std::fs::read_to_string(one.join("gen/A.kt")).unwrap(),
+        "k\n"
+    );
+    assert!(!one.join("gen/Stale.kt").exists());
+    assert_eq!(runs(&one), 0, "the step ran nowhere here");
+    run(&root, &two, "bridge", &stored, &command, Lock::Take).unwrap();
+    assert_eq!(runs(&two), 0, "the store kept what came from the other Mac");
+    assert_eq!(std::fs::read_to_string(two.join("out/lib")).unwrap(), "one");
+    let wrapped = Stored::receiving(&stored.wrap("bridge", &command));
+    assert!(wrapped.contains(&RECEIVE.to_string()));
+    assert_eq!(wrapped.last(), command.last());
+}
+
+#[test]
+fn outputs_from_another_mac_with_no_key_are_put_in_place_and_not_kept() {
+    let scratch = Scratch::new("step-store-receive-unkept");
+    let root = scratch.dir.join("store");
+    let top = scratch.dir.join("one");
+    let (stored, _) = checkout(&top);
+    receive(&root, &top, "bridge", &stored, None, made_elsewhere).unwrap();
+    assert_eq!(std::fs::read_to_string(top.join("out/lib")).unwrap(), "one");
+    assert!(
+        capped_store::entries_in(&root.join("bridge"))
+            .unwrap()
+            .is_empty(),
+        "nothing is kept"
+    );
+    assert!(
+        capped_store::entries_in(&root)
+            .unwrap()
+            .iter()
+            .all(|(name, _)| !name.starts_with(".staging")),
+        "no staging folder is left"
+    );
+    let missing = receive(&root, &top, "bridge", &stored, None, |_| Ok(()))
+        .unwrap_err()
+        .text();
+    assert!(missing.contains("out/lib"), "{missing}");
+}
