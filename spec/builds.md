@@ -131,6 +131,14 @@ The spec uses these words:
   and refuses a message for a running session whose item runs in another folder,
   naming the agent and both folders, because a running session cannot move: the
   caller stops the agent and resumes it.
+- Work that restarts on a branch that origin/main moved past rebases on
+  origin/main before its first build or test run, so its builds reuse the cache
+  of main's builds. `builds agent resume` fetches origin in each worktree of the
+  agent, and for each branch that lacks commits of origin/main, its message
+  tells the agent to rebase the branch first and says how many commits it lacks.
+  `builds item take` of a worktree it did not make, one that the item kept or
+  that `--worktree` names, prints the same line for that worktree. A fetch that
+  fails fails the command.
 
 ## The lists
 

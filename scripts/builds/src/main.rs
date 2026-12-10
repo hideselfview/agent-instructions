@@ -198,6 +198,7 @@ mod remote;
 mod remote_worktrees;
 mod repo_lanes;
 mod reservations;
+mod restart_rebase;
 mod review;
 mod roots;
 mod rules_on_edit;

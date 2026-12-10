@@ -278,7 +278,12 @@ WHAT AN IMPLEMENTING AGENT DOES
      settle, such as a difference between a bae app and its board, goes back
      to no one: the agent settles it as the project file says and names it in
      the report (step 11).
-  2. Branch from origin/main in its claimed worktree.
+  2. Branch from origin/main in its claimed worktree. Work that restarts on a
+     branch that origin/main moved past, as after `builds agent resume` or a
+     take of a worktree the item kept, rebases on origin/main before its first
+     build or test run, so its builds reuse the cache of main's builds. builds
+     says so, with how many commits the branch lacks, in the message of the
+     resume and in the take's output.
   3. Implement the brief. When the work fits something to an existing set,
      such as tokens, components or a pattern, give each value with no exact
      match the nearest one, and list each such choice in the report (step 11).
@@ -771,7 +776,9 @@ message as DISPATCH says. A message that needs nothing from the person needs
 no message to them.
 
 When an agent ends, the coordinator keeps work moving: it starts ready work,
-unblocks stopped items and answers agents.
+unblocks stopped items and answers agents. An agent it resumes, or a fresh
+agent that takes the worktree an ended agent kept, rebases its branch on
+origin/main before it builds (WHAT AN IMPLEMENTING AGENT DOES, step 2).
 
 It proposes an improvement only when the records show the same waste more than
 once, how much time it cost, and its cause, confirmed in the code or the logs.

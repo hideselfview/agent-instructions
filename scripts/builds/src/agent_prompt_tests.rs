@@ -126,6 +126,7 @@ fn a_resume_message_adds_the_new_items_the_land_command_and_the_trailer() {
     let text = resume_message(
         "demo",
         "Take this next.\n",
+        &[],
         &places,
         &[7, 9],
         &new,
@@ -136,8 +137,23 @@ fn a_resume_message_adds_the_new_items_the_land_command_and_the_trailer() {
         "Take this next.\n\nYour worktree is /w/side-3, on branch work. Land it with `builds land /w/side-3 --done 7 --done 9 --project demo`.\n\n#9 New item\n\nEnd every commit message with this line:\nCo-Authored-By: X\n"
     );
     assert_eq!(
-        resume_message("demo", "Go on.", &places, &[7], &[], "T"),
+        resume_message("demo", "Go on.", &[], &places, &[7], &[], "T"),
         "Go on.\n"
+    );
+}
+
+/// A resumed agent whose branch origin/main moved past reads, right after
+/// the coordinator's words, that it rebases before it builds.
+#[test]
+fn a_resume_message_says_to_rebase_a_branch_behind_main_first() {
+    let places = [Place {
+        worktree: "/w/side-3".into(),
+        branch: "work".into(),
+    }];
+    let rebase = [crate::restart_rebase::line("/w/side-3", "work", 4).unwrap()];
+    assert_eq!(
+        resume_message("demo", "Go on.", &rebase, &places, &[7], &[], "T"),
+        "Go on.\n\nBranch work in /w/side-3 lacks 4 commits of origin/main: rebase it on origin/main before your first build or test run, so its builds reuse the cache of main's builds.\n"
     );
 }
 

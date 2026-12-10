@@ -495,7 +495,17 @@ pub fn take(tool: &Tool, ssh: &Ssh, args: &Args, cwd: &Path) -> Result<()> {
         } else {
             places_named(args)?
         };
-        return request.run(&places);
+        request.run(&places)?;
+        // A worktree the take did not make holds work from before, whose
+        // branch origin/main may have moved past.
+        for line in crate::restart_rebase::lines(
+            places
+                .iter()
+                .map(|place| (place.top.as_str(), place.branch.as_str())),
+        )? {
+            note(line);
+        }
+        return Ok(());
     }
     if !args.values("worktree").is_empty() {
         fail!(

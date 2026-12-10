@@ -1169,9 +1169,22 @@ pub fn resume(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Resu
     };
     let texts = item_texts(&lists, &ids, tool.now)?;
     let new_items = item_refs(&ids, &texts);
+    // A worktree that is gone holds no branch to rebase; resume refuses to
+    // start the agent there below.
+    let mut present = Vec::new();
+    for place in joined.work.places() {
+        if Path::new(&place.worktree)
+            .try_exists()
+            .context(|| format!("reading the folder {}", place.worktree))?
+        {
+            present.push((place.worktree.as_str(), place.branch.as_str()));
+        }
+    }
+    let rebase = crate::restart_rebase::lines(present)?;
     let message = crate::agent_prompt::resume_message(
         &lists.project,
         &base,
+        &rebase,
         joined.work.places(),
         &joined.landing,
         &new_items,

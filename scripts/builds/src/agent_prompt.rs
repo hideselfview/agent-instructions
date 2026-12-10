@@ -1,5 +1,6 @@
 //! The opening prompt of an agent that `builds agent run` starts, and the
-//! message that `builds agent resume` adds items with. builds writes both
+//! message that `builds agent resume` wakes an agent with and adds items
+//! with. builds writes both
 //! from what the store and the files hold: no template file exists, and the
 //! only text the code holds is each role's opening line.
 
@@ -154,18 +155,22 @@ impl Opening<'_> {
     }
 }
 
-/// The message that gives a resumed agent <message>, then, for each of the
-/// <new_items>, the worktrees with the land command for <all_ids>, the item
-/// text and the commit trailer again.
+/// The message that gives a resumed agent <message>, then each of <rebase>,
+/// the lines that tell it to rebase a branch that origin/main moved past
+/// (restart_rebase.rs), then, for each of the <new_items>, the worktrees with
+/// the land command for <all_ids>, the item text and the commit trailer
+/// again.
 pub fn resume_message(
     project: &str,
     message: &str,
+    rebase: &[String],
     place_list: &[Place],
     all_ids: &[u32],
     new_items: &[Item],
     trailer_line: &str,
 ) -> String {
     let mut parts = vec![message.trim_end().to_string()];
+    parts.extend(rebase.iter().cloned());
     if !new_items.is_empty() {
         if !place_list.is_empty() {
             parts.push(places(project, place_list, all_ids));
