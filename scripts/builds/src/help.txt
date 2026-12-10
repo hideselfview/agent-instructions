@@ -1030,6 +1030,13 @@ runs, and waits in the scheduler's queue while no worker has N left.
     worker offers the cores the Mac's worker leaves as its cpu_count (4 of
     14, 3 of 10) and no simulator.
 
+An action that asks for several cores would wait while younger 1-core
+actions take each core that frees. Once it has waited 10 seconds and a
+worker gave its room to younger actions, the scheduler holds one worker that
+fits it (reservation_hold): the worker takes no other action until enough of
+its cores are free, then runs the held action. A hold lasts at most 10
+minutes, and the scheduler holds at most two workers at once.
+
 A BUILD file asks for a counted property with `exec_properties`, such as
 `exec_properties = {"simulator": "1"}`. READY's lines make every action ask
 for one core (`--remote_default_exec_properties=cpu_count=1`), and a target's

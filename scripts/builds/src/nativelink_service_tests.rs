@@ -209,7 +209,8 @@ fn a_device_count_changes_only_the_simulator_count() {
 
 /// The server's config keeps its stores under the service's folder with the
 /// caps, listens on 127.0.0.1 alone, serves the admin endpoint that lists
-/// the workers, and declares the workers' pool exact.
+/// the workers, declares the workers' pool exact, and holds a worker for an
+/// action that asks for more cores than younger actions leave free.
 #[test]
 fn the_server_config_caps_its_stores_and_listens_on_loopback() {
     let text = server_config(Path::new("/Volumes/Builds/nativelink"));
@@ -220,6 +221,11 @@ fn the_server_config_caps_its_stores_and_listens_on_loopback() {
         10 * GIB
     )));
     assert!(text.contains(&format!("eviction_policy: {{ max_bytes: {} }}", 2 * GIB)));
+    assert!(
+        text.contains(
+            "reservation_hold: { hold_after_s: 10, max_hold_s: 600, max_held_workers: 2 },"
+        )
+    );
     assert!(text.contains("socket_address: \"127.0.0.1:50051\""));
     assert!(text.contains("socket_address: \"127.0.0.1:50061\""));
     assert!(!text.contains("10.77"));

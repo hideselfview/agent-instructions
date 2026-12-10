@@ -658,7 +658,11 @@ The spec uses these words:
   resources: the simulator devices its Mac keeps booted, and a display, which
   each Mac's display worker offers (Shots). Each action names what it needs, and
   the scheduler runs it only on a worker where that is free, the oldest action
-  first. The other actions wait in the scheduler's queue.
+  first. The other actions wait in the scheduler's queue. An action that asks
+  for several cores starts about when that many cores of one worker free up:
+  once it has waited 10 seconds while younger actions took the cores that freed,
+  the scheduler gives one worker that fits it no other action until it fits, for
+  at most 10 minutes.
 - Only this Mac's keychain holds the person's signing identity, so an action
   that signs with it asks for signing, and only this Mac's worker offers it.
 - A worker starts no action while its Mac's memory pressure is above normal, so

@@ -57,6 +57,14 @@
         },
         // The worker with the fewest running actions takes the next one.
         allocation_strategy: "least_loaded",
+        // Each time a core frees, a younger 1-core action would take it, so
+        // an action that asks for N cores would never find N free. Once the
+        // oldest such action has waited hold_after_s and a worker gave its
+        // room to younger actions, the scheduler holds one worker that fits
+        // it: the worker takes no other action until N of its cores are
+        // free, and runs the held action then. A hold ends after max_hold_s
+        // at most.
+        reservation_hold: { hold_after_s: 10, max_hold_s: 600, max_held_workers: 2 },
         // The cable to m1 drops for some seconds at times; a worker that
         // sends nothing for this long is dropped and its actions requeued.
         worker_timeout_s: 30,
