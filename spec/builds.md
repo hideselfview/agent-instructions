@@ -1743,9 +1743,10 @@ The spec uses these words:
     job holds.
 - The floor never deletes what something wrote or used in the last 30 minutes,
   what a build or a process uses, sccache's cache, or a main checkout's builds,
-  which the person runs and tests. When everything left is one of these and the
-  volume is still under the floor, the floor warns and names the biggest
-  folders.
+  which the person runs and tests. A main checkout's builds include each
+  DerivedData entry whose `info.plist` names a workspace in that checkout. When
+  everything left is one of these and the volume is still under the floor, the
+  floor warns and names the biggest folders.
 - App build placement passes another Mac over for its disk only under that
   floor, the same figure under which `builds fix` asks that Mac for a cleanup.
 - Each host's cleanup service runs a cleanup every 6 hours, at the same times of

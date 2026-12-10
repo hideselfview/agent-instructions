@@ -285,3 +285,48 @@ fn under_the_floor_idle_cache_entries_go_but_settings_and_sccache_stay() {
         "the floor deleted sccache's output, which the server still counts"
     );
 }
+
+/// Under the floor, a DerivedData entry whose `info.plist` names a workspace
+/// in a main checkout stays, and one of a side worktree's workspace goes.
+#[cfg(target_os = "macos")]
+#[test]
+fn main_checkouts_derived_data_stays() {
+    let scratch = Scratch::new("floor-derived");
+    let tool = scratch.tool(0);
+    three_checkouts(&scratch, &tool);
+    let entry = |name: &str, workspace: &std::path::Path| {
+        let path = tool.places.derived_data().join(name);
+        fill(&path.join("Build/blob"), 2048);
+        std::fs::write(
+            path.join("info.plist"),
+            format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\t<key>WorkspacePath</key>\n\t<string>{}</string>\n</dict>\n</plist>\n",
+                workspace.display()
+            ),
+        )
+        .unwrap();
+        age_all(&path, 2);
+        path
+    };
+    let top = |name: &str| {
+        Checkout::find(&scratch.dir.join(name).display().to_string())
+            .unwrap()
+            .top
+    };
+    let main = entry("demo-main", &top("demo").join("demo.xcodeproj"));
+    let side = entry(
+        "demo-side",
+        &top("demo-worktrees/side-1").join("demo.xcodeproj"),
+    );
+    let tool = scratch.tool(1 << 30);
+    let roots = all_roots(&tool.places).unwrap();
+    keep_floor(&tool, &roots, Run::Real).unwrap();
+    assert!(
+        main.join("Build/blob").exists(),
+        "the floor deleted main's DerivedData"
+    );
+    assert!(
+        !side.exists(),
+        "the floor kept a side worktree's idle DerivedData"
+    );
+}

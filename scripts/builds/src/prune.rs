@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use crate::checkout::Root;
 use crate::evict::{Evicted, Recreate, Removal};
-use crate::fail::Result;
+use crate::fail::{Context, Result};
 use crate::manifest::build_dirs;
 use crate::output::note;
 use crate::places::{FLOOR_IDLE_MINUTES, Places};
@@ -78,6 +78,30 @@ pub struct Entry {
     pub path: PathBuf,
     pub kib: u64,
     pub newest: i64,
+    /// The workspace or project the entry builds, as its `info.plist` names
+    /// it (`workspace_of`).
+    pub workspace: Option<PathBuf>,
+}
+
+/// The workspace or project that the DerivedData entry <entry> builds: the
+/// `WorkspacePath` of the `info.plist` that Xcode and xcodebuild write in it.
+/// None when the entry has no such file or the file names no workspace.
+fn workspace_of(entry: &Path) -> Result<Option<PathBuf>> {
+    let plist = entry.join("info.plist");
+    if !plist.is_file() {
+        return Ok(None);
+    }
+    let read = std::process::Command::new("plutil")
+        .args(["-extract", "WorkspacePath", "raw", "-o", "-"])
+        .arg(&plist)
+        .output()
+        .context(|| format!("running plutil on {}", plist.display()))?;
+    if !read.status.success() {
+        return Ok(None);
+    }
+    let text = String::from_utf8_lossy(&read.stdout);
+    let path = text.trim_end_matches('\n');
+    Ok((!path.is_empty()).then(|| PathBuf::from(path)))
 }
 
 /// DerivedData as a whole, and its entries, least recently written first,
@@ -94,12 +118,15 @@ pub fn derived_data(tool: &Tool) -> Result<(Measure, Vec<Entry>)> {
         .into_iter()
         .skip(1)
         .zip(measures)
-        .map(|(path, measured)| Entry {
-            path,
-            kib: measured.kib,
-            newest: measured.newest.unwrap_or(0),
+        .map(|(path, measured)| {
+            Ok(Entry {
+                workspace: workspace_of(&path)?,
+                path,
+                kib: measured.kib,
+                newest: measured.newest.unwrap_or(0),
+            })
         })
-        .collect();
+        .collect::<Result<_>>()?;
     entries.sort_by(|a, b| a.newest.cmp(&b.newest).then_with(|| a.path.cmp(&b.path)));
     Ok((total, entries))
 }

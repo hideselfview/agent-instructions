@@ -36,7 +36,8 @@
 //! It never deletes what was written or used in the last FLOOR_IDLE_MINUTES
 //! (a build between two of its steps holds no file open), what a build or a
 //! process uses, sccache's cache (which bounds itself), or a main checkout's
-//! builds, which the person runs and tests.
+//! builds, which the person runs and tests: its build folders, and each
+//! DerivedData entry whose `info.plist` names a workspace in it.
 //!
 //! The target and the checkouts' sizes, measured on 2026-12-08 on this Mac's
 //! 460 GiB APFS container (the build volume shares it with the system and the
@@ -383,13 +384,14 @@ fn delete_lru(
 }
 
 /// The candidates of the floor's step that no claim, agent or job holds
-/// (module doc, step 2): the <free> side worktrees, DerivedData's entries,
-/// the shared caches' entries and the parts of <worktrees>' unclaimed build
-/// folders.
+/// (module doc, step 2): the <free> side worktrees, DerivedData's entries
+/// but those of a workspace in one of the main checkouts <mains>, the shared
+/// caches' entries and the parts of <worktrees>' unclaimed build folders.
 fn unclaimed_parts(
     tool: &Tool,
     free: Vec<FreeWorktree>,
     worktrees: &Worktrees,
+    mains: &[PathBuf],
 ) -> Result<Vec<Candidate>> {
     let mut candidates = Vec::new();
     for worktree in free {
@@ -402,6 +404,11 @@ fn unclaimed_parts(
     }
     let (_, entries) = derived_data(tool)?;
     for entry in entries {
+        if let Some(workspace) = &entry.workspace
+            && mains.iter().any(|top| workspace.starts_with(top))
+        {
+            continue;
+        }
         candidates.push(Candidate {
             what: What::Folder {
                 path: entry.path,
@@ -475,8 +482,14 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
         .map(|worktree| worktree.checkout.top.clone())
         .collect();
     let worktrees = Worktrees::read(roots, &retiring, &free_tops)?;
+    let mains: Vec<PathBuf> = roots
+        .iter()
+        .filter_map(|root| root.live.as_ref())
+        .filter(|checkout| checkout.is_main())
+        .map(|checkout| checkout.top.clone())
+        .collect();
     if free.kib < target {
-        let parts = unclaimed_parts(tool, free_worktrees, &worktrees)?;
+        let parts = unclaimed_parts(tool, free_worktrees, &worktrees, &mains)?;
         delete_lru(tool, &retiring, &mut free, target, parts)?;
     }
     if free.kib < target {
@@ -563,7 +576,7 @@ fn warn_left(tool: &Tool, roots: &[Root], worktrees: &Worktrees, free: u64) -> R
     let derived_kib = kib.next().expect("measured");
     if derived.is_dir() {
         lines.push(format!(
-            "    {}  {} (entries in use or written lately)",
+            "    {}  {} (the main checkouts' entries, and entries in use or written lately)",
             human(derived_kib),
             derived.display()
         ));
