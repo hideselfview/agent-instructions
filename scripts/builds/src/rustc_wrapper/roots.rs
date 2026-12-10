@@ -44,6 +44,11 @@ impl Roots {
         &self.folder
     }
 
+    /// The checkout `builds cargo` builds, None outside `builds cargo`.
+    pub fn checkout(&self) -> Option<&Path> {
+        self.checkout.as_deref()
+    }
+
     /// The roots as texts; None when one is no text.
     pub fn texts(&self) -> Option<Vec<&str>> {
         std::iter::once(&self.folder)

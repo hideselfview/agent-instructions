@@ -3,8 +3,8 @@
 //! `--remap-path-prefix=<folder>=.` for the folder cargo runs rustc in, and
 //! for a crate whose build script wrote files into its OUT_DIR
 //! `--remap-path-prefix=<OUT_DIR>=/OUT_DIR` after it. It sets
-//! `SCCACHE_BASEDIRS` to that folder, the cargo home and the home folder for
-//! the compile.
+//! `SCCACHE_BASEDIRS` to that folder, the checkout `builds cargo` builds, the
+//! cargo home and the home folder for the compile.
 //!
 //! cargo runs rustc for a workspace crate in the checkout's top folder, so
 //! the paths rustc records in what it writes (debug information's source
@@ -19,10 +19,12 @@
 //!
 //! The added arguments and rustc's own (`--out-dir`, the source path, `-L`)
 //! name the checkout, and sccache hashes its arguments. `SCCACHE_BASEDIRS`
-//! has sccache strip the folder, the cargo home and the home folder (the Macs'
-//! home folders have different names), from the arguments, the working folder and
-//! the `CARGO_*` and `env!` variables before it hashes them, so a crate built
-//! in one checkout hits the cache in every other. The remap cannot rewrite a
+//! has sccache strip the folder, the checkout, the cargo home and the home
+//! folder (the Macs' home folders have different names), from the arguments,
+//! the working folder and the `CARGO_*` and `env!` variables before it hashes
+//! them, so a crate built in one checkout hits the cache in every other. A
+//! dependency compiles in its source folder in the cargo home, so only the
+//! checkout strips its OUT_DIR remap, which names the checkout's target. The remap cannot rewrite a
 //! path a crate compiles in as text, such as `env!("CARGO_MANIFEST_DIR")`,
 //! so `SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS` has sccache hash those two
 //! variables with the folder left in: a crate that reads them gets only its
@@ -150,18 +152,25 @@ const BASEDIRS: &str = "SCCACHE_BASEDIRS";
 const VERBATIM: &str = "SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS";
 
 /// The folders sccache strips from a compile's paths before it hashes them:
-/// <folder>, the checkout, then <homes>: the cargo home and the home folder,
-/// which hold the registry sources of the crates the checkout depends on, the
-/// rustup toolchain's compiler and builds' linker, all of which a compile's
-/// arguments name. The Macs' home folders have different names, so without
-/// them each Mac hashes its own key and the shared compile cache
-/// (shared_cache.rs) never hits across them. The folders are joined with `:`,
-/// as sccache reads them.
-fn basedirs(folder: &Path, homes: &[PathBuf]) -> OsString {
-    let mut dirs = folder.as_os_str().to_os_string();
-    for home in homes {
+/// the folder and the checkout of <roots>, then <homes>: the cargo home and
+/// the home folder, which hold the registry sources of the crates the
+/// checkout depends on, the rustup toolchain's compiler and builds' linker,
+/// all of which a compile's arguments name. A dependency's OUT_DIR remap
+/// names the checkout's target, so without the checkout each checkout hashes
+/// its own key for every crate whose build script writes there. The Macs'
+/// home folders have different names, so without them each Mac hashes its
+/// own key and the shared compile cache (shared_cache.rs) never hits across
+/// them. sccache strips the longest folder that a path starts with. The
+/// folders are joined with `:`, as sccache reads them.
+fn basedirs(roots: &roots::Roots, homes: &[PathBuf]) -> OsString {
+    let mut dirs = roots.folder().as_os_str().to_os_string();
+    for dir in roots
+        .checkout()
+        .into_iter()
+        .chain(homes.iter().map(PathBuf::as_path))
+    {
         dirs.push(":");
-        dirs.push(home);
+        dirs.push(dir);
     }
     dirs
 }
@@ -297,8 +306,9 @@ pub fn outputs(args: &[OsString]) -> Result<Vec<PathBuf>> {
 }
 
 /// Runs <program>, sccache, with <args> (the compiler, then its arguments),
-/// the remap of <folder>, the current folder, and <added> (`added_arg`), with
-/// <folder> and <homes> as its base folders, and waits for it. When it succeeds and <store>
+/// the remap of the folder of <roots>, the current folder, and <added>
+/// (`added_arg`), with <roots> and <homes> as its base folders, and waits
+/// for it. When it succeeds and <store>
 /// is some, shares its outputs through the store (`clone_store::share`), and
 /// when <recorded> is some, records the compile in the hit store with what it
 /// printed (`compile_hits`). Returns its exit code.
@@ -308,7 +318,7 @@ pub fn outputs(args: &[OsString]) -> Result<Vec<PathBuf>> {
 fn compile(
     program: &OsStr,
     args: &[OsString],
-    folder: &Path,
+    roots: &roots::Roots,
     added: Option<OsString>,
     homes: &[PathBuf],
     (store, jobserver): (Option<&Path>, Option<&Path>),
@@ -317,9 +327,9 @@ fn compile(
     let mut command = std::process::Command::new(program);
     command
         .args(args)
-        .arg(folder_arg(folder))
+        .arg(folder_arg(roots.folder()))
         .args(added)
-        .env(BASEDIRS, basedirs(folder, homes))
+        .env(BASEDIRS, basedirs(roots, homes))
         .env(VERBATIM, "CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH");
     if let Some(fifo) = jobserver {
         command.envs(crate::token_pool_job::jobserver_variables_of(fifo));
@@ -448,7 +458,7 @@ fn compile_locked(
     let code = compile(
         program,
         args,
-        folder,
+        &roots,
         added,
         &process.homes(),
         (
@@ -553,15 +563,22 @@ mod tests {
     use crate::testing::Scratch;
 
     #[test]
-    fn sccache_strips_the_checkout_and_the_home_folders() {
+    fn sccache_strips_the_folder_the_checkout_and_the_home_folders() {
+        let homes = [PathBuf::from("/Users/a/.cargo"), PathBuf::from("/Users/a")];
         assert_eq!(
             basedirs(
-                Path::new("/v/co"),
-                &[PathBuf::from("/Users/a/.cargo"), PathBuf::from("/Users/a")]
+                &roots::Roots::of(
+                    Path::new("/Users/a/.cargo/registry/src/x-1.0"),
+                    Some(Path::new("/v/co"))
+                ),
+                &homes
             ),
-            OsString::from("/v/co:/Users/a/.cargo:/Users/a")
+            OsString::from("/Users/a/.cargo/registry/src/x-1.0:/v/co:/Users/a/.cargo:/Users/a")
         );
-        assert_eq!(basedirs(Path::new("/v/co"), &[]), OsString::from("/v/co"));
+        assert_eq!(
+            basedirs(&roots::Roots::of(Path::new("/v/co"), None), &[]),
+            OsString::from("/v/co")
+        );
     }
 
     #[test]
@@ -705,7 +722,7 @@ mod tests {
             compile(
                 program.as_os_str(),
                 &rustc_args(out, exit),
-                &folder,
+                &roots::Roots::of(&folder, None),
                 None,
                 &[],
                 (Some(&store), None),

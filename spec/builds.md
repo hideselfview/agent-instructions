@@ -372,10 +372,13 @@ The spec uses these words:
 - A crate compiled through `builds cargo` writes the same bytes in every
   checkout: builds' compiler wrapper has rustc write the folder it compiles in
   as `.`, and a build script's output folder as `/OUT_DIR`. sccache strips that
-  folder, the cargo home and the home folder, before it hashes a compile, so a
-  crate one checkout compiled is a cache hit in every other checkout on the
-  host, and in the shared compile cache on the other Mac, whose home folder has
-  another name. A crate that compiles in its own folder's path as text
+  folder, the checkout that `builds cargo` builds, the cargo home and the home
+  folder before it hashes a compile, so a crate one checkout compiled is a cache
+  hit in every other checkout on the host, and in the shared compile cache on
+  the other Mac, whose home folder has another name. A dependency compiles in
+  its source folder in the cargo home, and its build script's output folder is
+  in the checkout's target, so the checkout is what sccache strips from that
+  folder's remap. A crate that compiles in its own folder's path as text
   (`env!("CARGO_MANIFEST_DIR")`) is the exception: it holds its checkout's path,
   so sccache hashes that path and the crate comes only from its own checkout's
   compiles.
