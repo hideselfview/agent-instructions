@@ -9,14 +9,27 @@ fn init(model: &str, tools: &[&str], mcp: usize, skills: &[&str]) -> Init {
     }
 }
 
+/// A rules checkout in <scratch> that holds the background hook.
+fn rules_root(scratch: &crate::testing::Scratch) -> std::path::PathBuf {
+    let root = scratch.dir.join("instructions");
+    let hook = root.join(BACKGROUND_HOOK);
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "").unwrap();
+    root
+}
+
 #[test]
-fn a_new_agent_gets_the_trimmed_flags_the_model_the_name_and_a_session_id() {
+fn a_new_agent_gets_the_trimmed_flags_the_model_the_name_the_hook_and_a_session_id() {
+    let scratch = crate::testing::Scratch::new("agent-launch-new");
+    let root = rules_root(&scratch);
     assert_eq!(
         arguments(
             "claude-sonnet-5-5",
             "demo 7 implementing",
-            Session::New("s1")
-        ),
+            Session::New("s1"),
+            &root,
+        )
+        .unwrap(),
         [
             "-p",
             "--strict-mcp-config",
@@ -31,6 +44,8 @@ fn a_new_agent_gets_the_trimmed_flags_the_model_the_name_and_a_session_id() {
             "claude-sonnet-5-5",
             "--name",
             "demo 7 implementing",
+            "--settings",
+            &settings(&root).unwrap(),
             "--session-id",
             "s1",
         ]
@@ -38,9 +53,44 @@ fn a_new_agent_gets_the_trimmed_flags_the_model_the_name_and_a_session_id() {
 }
 
 #[test]
+fn the_settings_run_the_background_hook_of_the_rules_checkout_before_each_bash_call() {
+    let scratch = crate::testing::Scratch::new("agent-launch-settings");
+    let root = rules_root(&scratch);
+    let settings: serde_json::Value = serde_json::from_str(&settings(&root).unwrap()).unwrap();
+    assert_eq!(
+        settings,
+        serde_json::json!({
+            "hooks": {
+                "PreToolUse": [{
+                    "matcher": "Bash",
+                    "hooks": [{
+                        "type": "command",
+                        "command": format!("python3 -I '{}'", root.join(BACKGROUND_HOOK).display()),
+                        "timeout": 10,
+                    }],
+                }],
+            },
+        })
+    );
+}
+
+#[test]
+fn builds_starts_no_agent_when_the_rules_checkout_lacks_the_background_hook() {
+    let scratch = crate::testing::Scratch::new("agent-launch-no-hook");
+    let root = scratch.dir.join("instructions");
+    let error = arguments("m", "n", Session::New("s1"), &root)
+        .unwrap_err()
+        .text();
+    assert!(error.contains(BACKGROUND_HOOK), "{error}");
+    assert!(error.contains("builds starts no agent"), "{error}");
+}
+
+#[test]
 fn a_resumed_agent_gets_the_same_flags_and_resume_in_place_of_a_session_id() {
-    let new = arguments("m", "n", Session::New("s1"));
-    let resumed = arguments("m", "n", Session::Resume("s1"));
+    let scratch = crate::testing::Scratch::new("agent-launch-resumed");
+    let root = rules_root(&scratch);
+    let new = arguments("m", "n", Session::New("s1"), &root).unwrap();
+    let resumed = arguments("m", "n", Session::Resume("s1"), &root).unwrap();
     assert_eq!(new[..new.len() - 2], resumed[..resumed.len() - 2]);
     assert_eq!(resumed[resumed.len() - 2..], ["--resume", "s1"]);
 }

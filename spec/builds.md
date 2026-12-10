@@ -255,6 +255,14 @@ The spec uses these words:
 - The agent runs the model of its item's tier: the strongest model for work that
   coordinates, plans or writes a spec, and the implementation model for the
   rest.
+- The agent keeps working through the commands it runs in the background: when
+  it ends a turn while one runs, Claude Code starts its next turn when the
+  command finishes. Claude Code stops a background command after the time limit
+  of its Bash call, 10 minutes when the call gives none, so builds gives every
+  such call of the agent Claude Code's longest limit, 2 hours unless
+  BASH_MAX_TIMEOUT_MS sets another, whatever limit the agent asked for. builds
+  refuses to start an agent when the rules checkout lacks the hook that sets the
+  limit.
 - `builds agent resume` refuses an item whose tier's model differs from the
   agent's model, and names the tier, both models and `builds agent run`, which
   starts an agent on the item with the tier's model.

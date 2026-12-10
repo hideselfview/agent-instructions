@@ -54,12 +54,52 @@ pub enum Session<'a> {
     Resume(&'a str),
 }
 
+/// The hook in the rules checkout that gives each command an agent runs in
+/// the background the session's longest time limit.
+pub const BACKGROUND_HOOK: &str = "scripts/hooks/background-commands-run-to-the-end.py";
+
+/// The settings builds adds to an agent's own: a PreToolUse hook on Bash that
+/// runs <rules_root>'s background hook. In print mode Claude Code stops a
+/// command that runs in the background once it has run for the call's
+/// `timeout`, 10 minutes when the call gives none, so without the hook a
+/// longer build stops before it reports and the agent loses its result.
+/// Fails when the rules checkout lacks the hook, since Claude Code runs the
+/// agent on when a hook it cannot run fails.
+pub fn settings(rules_root: &Path) -> Result<String> {
+    let hook = rules_root.join(BACKGROUND_HOOK);
+    if !hook.is_file() {
+        fail!(
+            "the rules checkout {} lacks {BACKGROUND_HOOK}, which keeps the agent's background commands running past 10 minutes, so builds starts no agent",
+            rules_root.display()
+        );
+    }
+    let command = format!(
+        "python3 -I {}",
+        crate::host::sh_quote(&hook.to_string_lossy())
+    );
+    Ok(serde_json::json!({
+        "hooks": {
+            "PreToolUse": [{
+                "matcher": "Bash",
+                "hooks": [{ "type": "command", "command": command, "timeout": 10 }],
+            }],
+        },
+    })
+    .to_string())
+}
+
 /// The argument list of `claude` for an agent that runs <model>, named <name>
-/// in Claude Code's resume list. A planner and an implementing agent take the
-/// same flags: no MCP server, no skill, the eight tools, no permission
-/// prompts, and the stream-json output builds reads. The prompt goes on
-/// standard input, so no `ps` line holds it.
-pub fn arguments(model: &str, name: &str, session: Session) -> Vec<String> {
+/// in Claude Code's resume list, with the background hook of <rules_root>
+/// (`settings`). A planner and an implementing agent take the same flags: no
+/// MCP server, no skill, the eight tools, no permission prompts, the
+/// background hook, and the stream-json output builds reads. The prompt goes
+/// on standard input, so no `ps` line holds it.
+pub fn arguments(
+    model: &str,
+    name: &str,
+    session: Session,
+    rules_root: &Path,
+) -> Result<Vec<String>> {
     let mut arguments: Vec<String> = [
         "-p",
         "--strict-mcp-config",
@@ -83,11 +123,12 @@ pub fn arguments(model: &str, name: &str, session: Session) -> Vec<String> {
     );
     arguments.push(model.to_string());
     arguments.extend(["--name".to_string(), name.to_string()]);
+    arguments.extend(["--settings".to_string(), settings(rules_root)?]);
     match session {
         Session::New(id) => arguments.extend(["--session-id".to_string(), id.to_string()]),
         Session::Resume(id) => arguments.extend(["--resume".to_string(), id.to_string()]),
     }
-    arguments
+    Ok(arguments)
 }
 
 /// The command that runs <system>'s Claude Code with <arguments> in

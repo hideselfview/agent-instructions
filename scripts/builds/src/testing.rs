@@ -260,12 +260,17 @@ exit 0"#
             );
         }
         // A rules checkout with no group: a review reads nothing in it, so
-        // a landing finds the branch needs no review.
+        // a landing finds the branch needs no review. It holds the hook that
+        // every agent builds starts runs.
         let rules_root = self.dir.join("instructions");
         for folder in ["rules", "projects"] {
             std::fs::create_dir_all(rules_root.join(folder))
                 .expect("the scratch folder is writable");
         }
+        let hook = rules_root.join(crate::agent_launch::BACKGROUND_HOOK);
+        std::fs::create_dir_all(hook.parent().expect("the hook is in a folder"))
+            .expect("the scratch folder is writable");
+        std::fs::write(&hook, "").expect("the scratch folder is writable");
         crate::review::Reviewer {
             program: crate::review::Program::new(program, self.dir.clone()),
             rules_root,

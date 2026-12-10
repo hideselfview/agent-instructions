@@ -311,9 +311,16 @@ fn run_judge(
     }
     let folder = tool.reviewer.rules_root.clone();
     let session = new_session_id()?;
-    let made = make_folder(tool, &session)?;
     let tier = Tier::Strongest;
     let model = tier.model(Provider::Claude);
+    let name = agent_name(&lists.project, AgentRole::Judge, &[]);
+    let arguments = agent_launch::arguments(
+        model,
+        &name,
+        Session::New(&session),
+        &tool.reviewer.rules_root,
+    )?;
+    let made = make_folder(tool, &session)?;
     let prompt = Opening {
         project: &lists.project,
         description: &file.description,
@@ -326,8 +333,6 @@ fn run_judge(
         scratch: &made.scratch.display().to_string(),
     }
     .text();
-    let name = agent_name(&lists.project, AgentRole::Judge, &[]);
-    let arguments = agent_launch::arguments(model, &name, Session::New(&session));
     let command = agent_launch::command(&tool.system, &arguments, &folder)?;
     let started = agent_launch::start(command, &prompt, Log::append(&made.log)?)?;
     let agent = Agent {
@@ -401,8 +406,16 @@ pub fn run(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Result<
         Work::Judge => unreachable!("run starts a judge before it plans items"),
     };
     let session = new_session_id()?;
-    let made = make_folder(tool, &session)?;
     let model = plan.tier.model(Provider::Claude);
+    let item_numbers: Vec<u32> = ids.iter().map(|id| id.0).collect();
+    let name = agent_name(&lists.project, role, &item_numbers);
+    let arguments = agent_launch::arguments(
+        model,
+        &name,
+        Session::New(&session),
+        &tool.reviewer.rules_root,
+    )?;
+    let made = make_folder(tool, &session)?;
     let prompt = Opening {
         project: &lists.project,
         description: &file.description,
@@ -421,9 +434,6 @@ pub fn run(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Result<
         scratch: &made.scratch.display().to_string(),
     }
     .text();
-    let item_numbers: Vec<u32> = ids.iter().map(|id| id.0).collect();
-    let name = agent_name(&lists.project, role, &item_numbers);
-    let arguments = agent_launch::arguments(model, &name, Session::New(&session));
     let command = agent_launch::command(&tool.system, &arguments, &folder)?;
     let started = agent_launch::start(command, &prompt, Log::append(&made.log)?)?;
     let agent = Agent {
@@ -1243,7 +1253,12 @@ pub fn resume(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Resu
         }
     }
     let name = agent_name(&lists.project, agent.work.role(), &agent.items);
-    let arguments = agent_launch::arguments(&agent.model, &name, Session::Resume(session));
+    let arguments = agent_launch::arguments(
+        &agent.model,
+        &name,
+        Session::Resume(session),
+        &tool.reviewer.rules_root,
+    )?;
     if let Some(other) = agents.iter().find(|other| {
         other.session != *session
             && running_session(&running, &other.session).is_some()

@@ -154,6 +154,11 @@ process ends.
       an agent when the project file or its Hard limits section is missing.
       The agent runs with the tools Bash, Edit, LSP, Monitor, Read, TaskStop,
       ToolSearch and Write, and no MCP server or skill.
+      Claude Code stops each command the agent runs in the background after
+      the time limit of the Bash call. builds gives every such call Claude
+      Code's longest limit, 2 hours unless BASH_MAX_TIMEOUT_MS sets another,
+      whatever `timeout` the agent passes, and refuses to start an agent
+      when the rules checkout lacks the hook that does it.
   {agent resume}
       Refuses while builds is paused (CORES).
       Gives the recorded agent SESSION a message: the words of
