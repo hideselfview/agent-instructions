@@ -23,7 +23,6 @@ use crate::bazel_events::Progress;
 use crate::nativelink_queue::Queued;
 use crate::nativelink_workers::{COUNTED, Worker};
 use crate::places::Places;
-use crate::reservations::Priority;
 
 /// What the daemon last read: each part, or why it could not be read.
 #[derive(Clone, Debug, PartialEq)]
@@ -70,7 +69,7 @@ pub struct WaitingRow {
     pub asks: String,
     /// Every property it asks for, `name=value`, in name order.
     pub properties: String,
-    /// The word of the priority its invocation passed (`Priority::word`),
+    /// The word of the priority its invocation passed (`bazel::priority_word`),
     /// or the number when it is none of builds'.
     pub priority: String,
     /// How many actions wait with the request.
@@ -199,13 +198,8 @@ fn waiting_row(action: &Queued, now_ms: u64) -> WaitingRow {
             .map(|(name, value)| format!("{name}={value}"))
             .collect::<Vec<_>>()
             .join(", "),
-        priority: Priority::ALL
-            .into_iter()
-            .find(|priority| i64::from(crate::bazel::priority_number(*priority)) == action.priority)
-            .map_or_else(
-                || action.priority.to_string(),
-                |priority| priority.word().to_string(),
-            ),
+        priority: crate::bazel::priority_word(action.priority)
+            .map_or_else(|| action.priority.to_string(), str::to_string),
         count: 1,
         waited_ms: now_ms.saturating_sub(action.queued_since_ms),
     }

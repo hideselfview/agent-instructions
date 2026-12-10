@@ -163,6 +163,23 @@ pub fn priority_number(priority: Priority, queue: Queue) -> u8 {
     }
 }
 
+/// The word for the priority number <number> that NativeLink gives an action:
+/// its Priority's word, or "commit" for a commit's checks.
+pub fn priority_word(number: i64) -> Option<&'static str> {
+    [Queue::InTurn, Queue::Commit]
+        .into_iter()
+        .flat_map(|queue| {
+            Priority::ALL
+                .into_iter()
+                .map(move |priority| (priority, queue))
+        })
+        .find(|(priority, queue)| i64::from(priority_number(*priority, *queue)) == number)
+        .map(|(priority, queue)| match (priority, queue) {
+            (Priority::Person, _) | (_, Queue::InTurn) => priority.word(),
+            (_, Queue::Commit) => "commit",
+        })
+}
+
 /// The program that runs Bazel, at the version the checkout's .bazelversion
 /// names, and its home (bazel-common.md of the migration's plan).
 fn bazelisk(places: &Places) -> (PathBuf, PathBuf) {
