@@ -29,9 +29,8 @@ fn a_command_that_does_not_read_the_flag_leaves_it_unread() {
 
 #[test]
 fn a_command_that_reads_the_flag_reads_it() {
-    for line in ["item show 3 --project two", "checks stats --project two"] {
-        assert_eq!(flag_of(line).unwrap(), read("two"), "{line}");
-    }
+    let line = "item show 3 --project two";
+    assert_eq!(flag_of(line).unwrap(), read("two"), "{line}");
 }
 
 #[test]

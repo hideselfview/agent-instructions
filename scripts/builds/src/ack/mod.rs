@@ -657,11 +657,10 @@ impl Args {
         use crate::command::*;
         Ok(match self.command() {
             Ack | RulesOnEdit => false,
-            Checks(checks::Run) => match crate::checks_run::run_worktree(self) {
-                Some(worktree) => !crate::checkout::Checkout::at(worktree)?
-                    .is_some_and(|checkout| checkout.is_main()),
-                None => true,
-            },
+            Checks(checks::Run) => {
+                !crate::checkout::Checkout::at(crate::checks_run::run_worktree(self))?
+                    .is_some_and(|checkout| checkout.is_main())
+            }
             Status
             | Help
             | Setup
@@ -674,7 +673,7 @@ impl Args {
             | Discard
             | Main(main_sync::Sync)
             | Bazel
-            | AppBuild(app_build::LandingCoverage | app_build::DropShots)
+            | AppBuild(app_build::DropShots)
             | Pause
             | Resume
             | Simulator
@@ -724,9 +723,7 @@ impl Args {
             | Units(units::GitCheckouts)
             | Dashboard(dashboard::Stage | dashboard::Serve)
             | TokenPool(pool::Serve | pool::Join | pool::Jobs | pool::Place | pool::Size)
-            | Checks(
-                checks::Whole | checks::Stats | checks::List | checks::Tests | checks::Changelog,
-            )
+            | Checks(checks::Changelog)
             | Review(
                 review::Run
                 | review::Copy

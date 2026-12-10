@@ -26,10 +26,10 @@ fn wait(kind: Kind, day: i64, ms: u64, load: Option<Load>) -> Wait {
 #[test]
 fn rows_count_each_kind_per_day_for_all_loads_then_per_band() {
     let waits = vec![
-        wait(Kind::Hook, 1, 10_000, load(14, 7.0)),
-        wait(Kind::Hook, 1, 30_000, load(14, 7.0)),
-        wait(Kind::Hook, 1, 200_000, load(14, 30.0)),
-        wait(Kind::Hook, 2, 5_000, None),
+        wait(Kind::AppBuildWait, 1, 10_000, load(14, 7.0)),
+        wait(Kind::AppBuildWait, 1, 30_000, load(14, 7.0)),
+        wait(Kind::AppBuildWait, 1, 200_000, load(14, 30.0)),
+        wait(Kind::AppBuildWait, 2, 5_000, None),
         wait(Kind::AppBuildStep, 1, 60_000, load(10, 5.0)),
     ];
     let day_of = |at: i64| format!("day {}", at / 100);
@@ -41,18 +41,32 @@ fn rows_count_each_kind_per_day_for_all_loads_then_per_band() {
     assert_eq!(
         seen,
         vec![
-            (Kind::Hook, day(1), None, 3, 30_000, 240_000),
-            (Kind::Hook, day(1), Some(Band::Under1), 2, 20_000, 40_000),
+            (Kind::AppBuildWait, day(1), None, 3, 30_000, 240_000),
             (
-                Kind::Hook,
+                Kind::AppBuildWait,
+                day(1),
+                Some(Band::Under1),
+                2,
+                20_000,
+                40_000
+            ),
+            (
+                Kind::AppBuildWait,
                 day(1),
                 Some(Band::From2To4),
                 1,
                 200_000,
                 200_000
             ),
-            (Kind::Hook, day(2), None, 1, 5_000, 5_000),
-            (Kind::Hook, day(2), Some(Band::NotRecorded), 1, 5_000, 5_000),
+            (Kind::AppBuildWait, day(2), None, 1, 5_000, 5_000),
+            (
+                Kind::AppBuildWait,
+                day(2),
+                Some(Band::NotRecorded),
+                1,
+                5_000,
+                5_000
+            ),
             (Kind::AppBuildStep, day(1), None, 1, 60_000, 60_000),
             (
                 Kind::AppBuildStep,
@@ -66,40 +80,13 @@ fn rows_count_each_kind_per_day_for_all_loads_then_per_band() {
     );
 }
 
-/// A store holds a hook run and an app build run with two steps.
+/// A store holds an app build run with two steps.
 #[test]
 fn a_store_gives_each_kind_its_own_rows() {
-    use crate::hook_stats::{CheckRecord, Outcome, Run};
     let scratch = Scratch::new("waits-read");
     let path = scratch.dir.join(crate::db::DATABASE);
+    crate::db::open(&path, crate::db::Make::Allowed).unwrap();
     let here = load(14, 28.0);
-    crate::hook_stats::record(
-        &path,
-        &Run {
-            at: 1_000,
-            repo: "bae".into(),
-            worktree: "/d/bae".into(),
-            branch: None,
-            base: None,
-            passed: false,
-            plan_ms: 100,
-            total_ms: 50_000,
-            files: Vec::new(),
-            checks: vec![CheckRecord {
-                name: "clippy".into(),
-                kind: crate::checks::Kind::Check,
-                outcome: Outcome::Ran {
-                    result: crate::step_failure::RunResult::Failed(Some(
-                        crate::step_failure::StepFailure::default(),
-                    )),
-                    handed: (1, 1),
-                    ms: None,
-                    started: here,
-                },
-            }],
-        },
-    )
-    .unwrap();
     let step = |name: &str, wall_ms: u64| crate::app_timing::StepRecord {
         at_merge_base: None,
         name: name.into(),
@@ -139,7 +126,6 @@ fn a_store_gives_each_kind_its_own_rows() {
     assert_eq!(
         seen,
         vec![
-            (Kind::Hook, 50_000, Band::From2To4),
             (Kind::AppBuildWait, 7_000, Band::From2To4),
             (Kind::AppBuildStep, 100_000, Band::From2To4),
             (Kind::AppBuildStep, 300_000, Band::From2To4),
@@ -163,15 +149,15 @@ fn the_report_prints_a_line_per_row_with_counts_medians_and_totals() {
     let day_of = |_: i64| "2026-11-16".to_string();
     let rows = rows(
         vec![
-            wait(Kind::Hook, 1, 90_000, load(14, 7.0)),
-            wait(Kind::Hook, 1, 4_000_000, load(14, 7.0)),
+            wait(Kind::AppBuildWait, 1, 90_000, load(14, 7.0)),
+            wait(Kind::AppBuildWait, 1, 4_000_000, load(14, 7.0)),
         ],
         &day_of,
     );
     let text = report("bae", Some("2026-11-16"), &rows);
     assert!(text.starts_with("project bae, since 2026-11-16:"), "{text}");
     assert!(
-        text.contains("commit hook  2026-11-16  all loads          2  34m 05s   1h 08m"),
+        text.contains("app build wait  2026-11-16  all loads          2  34m 05s   1h 08m"),
         "{text}"
     );
     assert!(text.contains("under 1"), "{text}");

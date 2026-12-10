@@ -4,11 +4,11 @@
 //!
 //! Nothing here is stored. A card's moments come from its item events, runs
 //! and spans (lists/), and its steps from the rows the other recorders keep
-//! for the worktrees and branch its runs used: the hook runs, app
-//! builds, review runs and landings, each with the host's samples over its
-//! span (host_sample.rs). `attribute` gives every second of the card's time
-//! to one kind, the highest of the kinds that cover it, so the kinds add up
-//! to the card's time.
+//! for the worktrees and branch its runs used: the app builds, review runs
+//! and landings, each with the host's samples over its span
+//! (host_sample.rs). `attribute` gives every second of the card's time to
+//! one kind, the highest of the kinds that cover it, so the kinds add up to
+//! the card's time.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -18,7 +18,6 @@ use rusqlite::{Connection, params};
 use crate::db::Sql;
 use crate::fail;
 use crate::fail::Result;
-use crate::hook_stats::seconds;
 use crate::host::LOCAL;
 use crate::lists::item_event::{self, Kind as EventKind};
 use crate::lists::{Closed, Id, Item, Lists, Record, SpanKind};
@@ -26,6 +25,7 @@ use crate::percentile::percentile;
 use crate::review::short;
 use crate::step_failure::RunResult;
 use crate::step_outcomes::{Attempt, Finding, StepKind};
+use crate::text::seconds;
 use crate::text::{counted, duration, local_second};
 
 /// How many days back the totals reach.
@@ -55,8 +55,6 @@ pub enum Kind {
     AppBuildWait,
     /// A step of an app build.
     AppBuildStep,
-    /// A commit hook run.
-    Hook,
     /// The dashboard's Needs review and Unreviewed changes: commits wait for
     /// the coordinator to run the review.
     WaitingForReview,
@@ -86,7 +84,6 @@ impl Kind {
             Kind::Fixing => "fixing review findings",
             Kind::AppBuildWait => "app build wait",
             Kind::AppBuildStep => "app build steps",
-            Kind::Hook => "commit hooks",
             Kind::WaitingForReview => "waiting for a review",
             Kind::WaitingToLand => "ready, waiting for builds land",
             Kind::Working => "agent working",
@@ -114,7 +111,7 @@ pub struct Step {
     /// as a group of a review run.
     pub attributed: bool,
     /// Does the table of the slowest steps count it? False for a step that
-    /// only holds others, such as a hook run, whose checks are counted.
+    /// only holds others, such as a review run, whose groups are counted.
     pub leaf: bool,
 }
 
@@ -139,7 +136,7 @@ pub struct Card {
     pub runs: Vec<(i64, i64)>,
     /// The item's state events that say whether it was ready or blocked.
     pub states: Vec<(i64, Kind)>,
-    /// Each run of a hook check or an app build step that passed
+    /// Each run of an app build step that passed
     /// or failed, in time order.
     pub attempts: Vec<Attempt>,
     /// Each finding of the card's review runs.
@@ -147,10 +144,6 @@ pub struct Card {
     /// Each stretch of dashboard state of the cards that listed the item
     /// (card_state.rs), cut to the card's time.
     pub dashboard: Vec<crate::card_state::Stretch>,
-    /// Each step that ran on a commit off its run's branch, with when it
-    /// started: on neither that branch nor origin/main since the branch left
-    /// it, as a bisect or an old checkout does.
-    pub off_branch: Vec<(i64, String)>,
 }
 
 fn find(lists: &Lists, id: Id) -> Result<(&Item, Option<&Closed>)> {
@@ -171,8 +164,8 @@ fn find(lists: &Lists, id: Id) -> Result<(&Item, Option<&Closed>)> {
 struct RunPlaces {
     since: i64,
     ended: Option<i64>,
-    /// A repo, a worktree and a branch for each place.
-    places: Vec<(String, String, String)>,
+    /// A repo and a branch for each place.
+    places: Vec<(String, String)>,
 }
 
 /// The runs of <item>, the ended ones first, then the one that goes on.
@@ -186,7 +179,7 @@ fn runs_of(item: &Item) -> Result<Vec<RunPlaces>> {
             places: run
                 .places
                 .iter()
-                .map(|p| (p.repo.clone(), p.worktree.clone(), p.branch.clone()))
+                .map(|p| (p.repo.clone(), p.branch.clone()))
                 .collect(),
         })
         .collect();
@@ -202,7 +195,7 @@ fn runs_of(item: &Item) -> Result<Vec<RunPlaces>> {
                     else {
                         fail!("{} is no side worktree", running.worktree);
                     };
-                    Ok((repo, running.worktree.clone(), running.branch.clone()))
+                    Ok((repo, running.branch.clone()))
                 })
                 .collect::<Result<_>>()?,
         });
@@ -235,7 +228,6 @@ pub fn gather(db: &Connection, lists: &Lists, id: Id, now: i64) -> Result<Card> 
         attempts: Vec::new(),
         findings: Vec::new(),
         dashboard: Vec::new(),
-        off_branch: Vec::new(),
     };
     card.moments.push(Moment {
         at: item.opened.at,
@@ -293,8 +285,7 @@ pub fn gather(db: &Connection, lists: &Lists, id: Id, now: i64) -> Result<Card> 
                 words: "the run ended".to_string(),
             });
         }
-        for (repo, worktree, branch) in places {
-            read_hooks(db, &worktree, &branch, since, end, &mut card)?;
+        for (repo, branch) in places {
             read_app_builds(db, &repo, &branch, since, end, &mut card)?;
             read_reviews(db, &repo, &branch, since, end, &mut card)?;
         }
@@ -348,150 +339,6 @@ fn first_line(excerpt: Option<&str>) -> Option<String> {
         .map(str::trim)
         .find(|line| !line.is_empty())
         .map(str::to_string)
-}
-
-/// The commit hook runs of <worktree>, whose run's branch is <run_branch>,
-/// that started in [<from>, <to>], with the time of each check that passed. A
-/// hook run on another branch or a detached HEAD ran off the run's branch.
-fn read_hooks(
-    db: &Connection,
-    worktree: &str,
-    run_branch: &str,
-    from: i64,
-    to: i64,
-    card: &mut Card,
-) -> Result<()> {
-    let mut runs = db
-        .prepare(
-            "SELECT id, started_at, plan_ms, total_ms, passed, branch, base FROM hook_runs \
-             WHERE worktree = ?1 AND started_at >= ?2 AND started_at <= ?3",
-        )
-        .sql()?;
-    let rows = runs
-        .query_map(params![worktree, from, to], |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, i64>(1)?,
-                row.get::<_, i64>(2)?,
-                row.get::<_, i64>(3)?,
-                row.get::<_, bool>(4)?,
-                row.get::<_, Option<String>>(5)?,
-                row.get::<_, Option<String>>(6)?,
-            ))
-        })
-        .sql()?;
-    for row in rows {
-        let (id, at, plan_ms, total_ms, passed, branch, base) = row.sql()?;
-        if branch.as_deref() != Some(run_branch) {
-            let on = match &branch {
-                Some(branch) => format!("branch {branch}"),
-                None => "a detached HEAD".to_string(),
-            };
-            let base = base
-                .as_deref()
-                .map_or("an unread commit".to_string(), |base| {
-                    short(base).to_string()
-                });
-            card.off_branch.push((
-                at,
-                format!("commit hook on {base} of {on}, off branch {run_branch}"),
-            ));
-        }
-        let local = Some(LOCAL.to_string());
-        let step = |kind, name: String, start, ms: i64, detail: String, attributed, leaf| Step {
-            kind,
-            name,
-            start,
-            end: start + (ms + 999) / 1000,
-            host: local.clone(),
-            detail,
-            attributed,
-            leaf,
-        };
-        card.steps.push(step(
-            Kind::Hook,
-            "commit hook".to_string(),
-            at,
-            total_ms,
-            if passed { "passed" } else { "failed" }.to_string(),
-            true,
-            false,
-        ));
-        card.steps.push(step(
-            Kind::Hook,
-            "hook plan".to_string(),
-            at,
-            plan_ms,
-            String::new(),
-            false,
-            true,
-        ));
-        // What the checks ran on: the commit and the staged files.
-        let staged: String = db
-            .query_row(
-                "SELECT ifnull(group_concat(path || ' ' || change || ' ' || ifnull(added, '') \
-                        || ' ' || ifnull(removed, ''), ','), '') \
-                 FROM (SELECT * FROM hook_run_files WHERE run_id = ?1 ORDER BY path)",
-                [id],
-                |row| row.get(0),
-            )
-            .sql()?;
-        let state = base.as_ref().map(|base| format!("{base} {staged}"));
-        let mut said = crate::hook_check_failure::read(db, id)?;
-        let mut outcomes = db
-            .prepare(
-                "SELECT position, name, outcome = 'passed' FROM hook_run_checks \
-                 WHERE run_id = ?1 AND kind = 'check' AND outcome <> 'skipped' ORDER BY position",
-            )
-            .sql()?;
-        let found = outcomes
-            .query_map([id], |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, bool>(2)?,
-                ))
-            })
-            .sql()?;
-        for check in found {
-            let (position, name, passed) = check.sql()?;
-            card.attempts.push(Attempt {
-                kind: StepKind::Hook,
-                name,
-                at,
-                result: if passed {
-                    RunResult::Passed
-                } else {
-                    RunResult::Failed(said.remove(&(position as u32)))
-                },
-                state: state.clone(),
-            });
-        }
-        let mut checks = db
-            .prepare(
-                "SELECT name, ms FROM hook_run_checks \
-                 WHERE run_id = ?1 AND outcome = 'passed' ORDER BY position",
-            )
-            .sql()?;
-        let rows = checks
-            .query_map([id], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-            })
-            .sql()?;
-        for check in rows {
-            let (name, ms) = check.sql()?;
-            card.steps.push(step(
-                Kind::Hook,
-                format!("hook check {name}"),
-                at + plan_ms / 1000,
-                ms,
-                String::new(),
-                false,
-                true,
-            ));
-        }
-    }
-    Ok(())
 }
 
 /// The app builds of <repo> that built <branch> and started in [<from>,
@@ -1039,15 +886,6 @@ pub fn card_text(db: &Connection, card: &Card) -> Result<String> {
                 }
                 RunResult::Passed => {}
             }
-        }
-    }
-    if !card.off_branch.is_empty() {
-        let _ = writeln!(
-            out,
-            "steps that ran off their run's branch (a bisect or an old checkout)"
-        );
-        for (at, words) in &card.off_branch {
-            let _ = writeln!(out, "  {}  {words}", local_second(*at));
         }
     }
     Ok(out)

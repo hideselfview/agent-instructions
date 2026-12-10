@@ -45,6 +45,7 @@ mod app_tree;
 mod args;
 mod awake;
 mod bazel;
+mod bazel_checks;
 mod bazel_outputs;
 mod branch_end;
 mod brief;
@@ -106,10 +107,6 @@ mod group_run;
 mod health;
 mod held_connection;
 mod help;
-mod hook_check_failure;
-mod hook_check_starts;
-mod hook_impact;
-mod hook_stats;
 mod host;
 mod host_alerts;
 mod host_chrome;
@@ -156,7 +153,6 @@ mod nativelink_service;
 mod nativelink_workers;
 mod orphans;
 mod output;
-mod output_excerpt;
 mod owned_tree;
 mod pause;
 mod percentile;
@@ -653,35 +649,10 @@ fn run(
             },
             args,
         ),
-        Checks(checks::Whole) => checks_run::cmd_whole(
-            crate::checks::Machine {
-                places: &Places::from_env()?,
-                system,
-            },
-            args,
-        ),
-        Checks(checks::Stats) => checks_run::stats(args),
-        Checks(checks::List) => checks_run::cmd_list(
-            crate::checks::Machine {
-                places: &Places::from_env()?,
-                system,
-            },
-            args,
-        ),
         Checks(checks::Changelog) => changelog_check::cmd(),
-        Checks(checks::Tests) => checks_run::cmd_tests(
-            crate::checks::Machine {
-                places: &Places::from_env()?,
-                system,
-            },
-            args,
-        ),
         Waits => waits::cmd_waits(args),
         InstallHook => install_hook::cmd_install_hook(args),
         Simulator => simulator_run::cmd_simulator(&Places::from_env()?, system, args),
-        AppBuild(app_build::LandingCoverage) => {
-            crate::app_landing::cmd_landing_coverage(&Places::from_env()?, args)
-        }
         AppBuild(app_build::DropShots) => {
             crate::app_shots_drop::cmd_drop_shots(&as_called(session)?, args)
         }

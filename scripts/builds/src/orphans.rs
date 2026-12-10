@@ -247,7 +247,7 @@ impl crate::command::Command {
             | Retire
             | Discard
             | Main(main_sync::Sync)
-            | AppBuild(app_build::LandingCoverage | app_build::DropShots)
+            | AppBuild(app_build::DropShots)
             | Simulator
             | Toolchain
             | Prune
@@ -296,9 +296,7 @@ impl crate::command::Command {
                 | host::AlertsEnd
                 | host::CanShowWindows,
             )
-            | Checks(
-                checks::Whole | checks::Stats | checks::List | checks::Tests | checks::Changelog,
-            )
+            | Checks(checks::Changelog)
             | Review(
                 review::Run
                 | review::Copy

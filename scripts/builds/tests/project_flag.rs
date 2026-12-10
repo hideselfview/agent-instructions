@@ -138,9 +138,7 @@ fn each_command_on_a_two_project_repo_takes_project_or_the_claims() {
     let commands: &[&[&str]] = &[
         &["shots", "findings", "demo", "HEAD", "mac", "mac.a."],
         &["shots", "check-program", "demo", "HEAD", "mac", "mac.a."],
-        &["app-build", "--landing-coverage", &other, "HEAD", "HEAD"],
         &["install-hook", &other],
-        &["checks", "list", &other],
         &["note", &own, "building"],
         &["retire", &own],
         &["release", &other],

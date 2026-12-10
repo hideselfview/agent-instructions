@@ -288,9 +288,9 @@ WHAT AN IMPLEMENTING AGENT DOES
      (rules/timing-and-tests/every-test-runs-as-fast-as-what-it-checks-allows.md).
      Nobody runs a full test suite or the full CI script locally: CI runs
      them, and a whole app test suite also opens the app on the person's
-     screen. `builds checks run --since origin/main` runs the hook's checks
-     over every file the branch changed and leaves HEAD, the index and the
-     files as they are. Never move HEAD to check a branch. To see a web page it
+     screen. `builds bazel test --config=check --affected` checks every
+     target the branch reaches and leaves HEAD, the index and the files as
+     they are. Never move HEAD to check a branch. To see a web page it
      changes, such as a site on its dev server, the agent runs `builds web
      picture <url>` and reads the picture at the path the command prints
      (`builds help`, WEB PICTURES). No agent starts headless Chrome, or
@@ -618,14 +618,16 @@ the worktree.
     it edits, in each lane that has them. A board edit with no shots of its
     own is still a change of the branch, and land treats it as it treats a
     branch with no shots to run.
-  - When land prints APP BUILDS DO NOT COVER the branch, it fetched and pushed
-    nothing. The branch needs a passing app build of its own in each lane it
-    changes, which covers every shots prefix that any app build of the branch
-    ran since its merge base, including prefixes of runs that failed, but none
-    of a build that `builds shots picture` ran. Record why the branch drops a
-    prefix with `builds app-build --drop-shots`, and land again. Land never
-    builds the result, so a landing that reached main after the branch's
-    build changes nothing: CI checks main as a whole.
+  - When land prints BOARD SHOTS NOT RUN on the branch, it fetched and pushed
+    nothing. The passing app build that ran the shots of the boards the
+    branch edits must also cover every shots prefix that any app build of the
+    branch ran since its merge base, including prefixes of runs that failed,
+    but none of a build that `builds shots picture` ran. Record why the
+    branch drops a prefix with `builds app-build --drop-shots`, and land
+    again.
+  - Land checks the result with Bazel: it builds every target that depends
+    on a file the landing changes, with its lints, and runs the tests tagged
+    `check`. It builds no app and runs no other test.
   - CI checks main as a whole (~/.claude/CLAUDE.md, Commits). In a project
     with a coordinator, a CI run on main that fails or stalls is the
     coordinator's to run down and fix.

@@ -6,7 +6,7 @@
 -- keep it.
 
 -- One row per step that failed or ran past its limit, with the lines of its
--- output that say why (output_excerpt.rs); NULL when it printed nothing.
+-- output that say why; NULL when it printed nothing.
 CREATE TABLE app_build_step_failure (
     run_id INTEGER NOT NULL,
     position INTEGER NOT NULL,

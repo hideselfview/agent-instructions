@@ -142,7 +142,7 @@ fn a_line_that_names_no_command_is_refused_with_the_commands_or_the_forms() {
 /// The commands that write a store after long work hold a use for their
 /// life. `review key` only prints a key, so it takes a use per connection.
 #[test]
-fn only_the_hook_run_and_the_reviews_that_ask_reviewers_hold_a_use_for_their_life() {
+fn only_the_reviews_that_ask_reviewers_hold_a_use_for_their_life() {
     let for_life: Vec<Command> = Command::ALL
         .iter()
         .copied()
@@ -151,7 +151,6 @@ fn only_the_hook_run_and_the_reviews_that_ask_reviewers_hold_a_use_for_their_lif
     assert_eq!(
         for_life,
         vec![
-            Command::Checks(checks::Run),
             Command::Review(review::Run),
             Command::Review(review::Copy),
             Command::Review(review::Replay),
@@ -205,7 +204,7 @@ fn the_commands_that_run_work_keep_this_mac_awake_and_the_rest_do_not() {
         "status",
         "item show 1",
         "next",
-        "checks list",
+        "checks changelog",
         "shots findings",
         "ack",
     ] {
@@ -215,7 +214,7 @@ fn the_commands_that_run_work_keep_this_mac_awake_and_the_rest_do_not() {
 
 #[test]
 fn the_commands_that_start_build_work_make_a_run_folder() {
-    for line in ["bazel", "app-build --landing-coverage", "shots run"] {
+    for line in ["bazel", "shots run"] {
         assert!(command(line).makes_run_folder(), "{line}");
     }
     for line in [
@@ -233,10 +232,8 @@ fn the_commands_that_start_build_work_make_a_run_folder() {
 fn a_command_reads_the_project_flag_by_its_words() {
     for (line, reads) in [
         ("item show 3", true),
-        ("app-build --landing-coverage /w b r", false),
         ("shots picture demo main s shot", false),
         ("shots run", false),
-        ("checks stats", true),
         ("checks run", false),
     ] {
         let words = words(line);
@@ -258,7 +255,7 @@ fn the_acknowledgement_check_covers_every_command_but_those_that_need_none() {
         ("status --json", true),
         ("status", true),
         ("item list", true),
-        ("checks run --since main", true),
+        ("checks changelog", true),
         ("du /x", true),
     ] {
         let words = words(line);
@@ -278,7 +275,7 @@ fn an_orphaned_command_only_prints_or_works() {
         ("dashboard", Orphaned::Works),
         ("bazel test //a:b", Orphaned::OnlyPrints),
         ("checks run", Orphaned::OnlyPrints),
-        ("checks whole", Orphaned::Works),
+        ("checks changelog", Orphaned::Works),
         ("land /w", Orphaned::Works),
     ] {
         assert_eq!(command(line).orphaned(), orphaned, "{line}");

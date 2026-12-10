@@ -1,0 +1,342 @@
+//! The commit hook and the landing check of a Bazel repo, a repo whose top
+//! holds MODULE.bazel (`is_bazel_repo`). The repo declares its checks in
+//! Bazel (`builds help`, COMMIT CHECKS): `bazel run //:format -- <file>...`
+//! formats files, and `--config=check` adds the lint aspects to a build and
+//! runs only the tests tagged `check`. builds picks the targets and runs
+//! Bazel through bazel.rs; it reads no list of checks.
+//!
+//! The hook (`hook`), over the staged files:
+//! 1. refuses a staged file that also has unstaged changes, since the
+//!    formatter would stage the unstaged part too;
+//! 2. formats the staged files that exist with `//:format` and stages again
+//!    each file whose bytes changed;
+//! 3. picks the tests tagged `check` that depend on a staged file, and the
+//!    rules that read one directly, whose lints the aspects run (`picks`);
+//! 4. refuses while a source file of the main repo that those targets read is
+//!    unstaged or untracked (`differing`): Bazel builds the working tree, not
+//!    the index, so this makes what it checks what the commit holds;
+//! 5. runs `bazel test --config=check --keep_going` over them, with Bazel's
+//!    output passed through and its result the hook's.
+//!
+//! Then the hook runs the checkout's own `scripts/hooks/pre-commit`, when it
+//! is executable, for a check that no Bazel target can be, such as one that
+//! compares the index with HEAD.
+//!
+//! The landing check (`landing`) runs `bazel test --config=check
+//! --keep_going` on the landing's result over every target that depends on a
+//! file the result changes against origin/main.
+
+use std::path::Path;
+use std::process::Stdio;
+
+use crate::bazel::{Download, Invocation, Verb};
+use crate::checkout::Checkout;
+use crate::fail;
+use crate::fail::{Context, Fail, Result};
+use crate::output::note;
+use crate::places::Places;
+use crate::reservations::Priority;
+use boards::{git, git_text};
+
+/// The file whose presence at a repo's top makes it a Bazel repo.
+pub const MODULE: &str = "MODULE.bazel";
+
+/// The target that formats the files named after `--`.
+const FORMAT: &str = "//:format";
+
+/// The checkout's own pre-commit hook, which runs after Bazel's checks.
+const OWN_HOOK: &str = "scripts/hooks/pre-commit";
+
+/// Bazel's exit code when a test command built every target and found no
+/// test to run: the targets have lints but no test tagged `check`.
+const NO_TESTS: i32 = 4;
+
+/// Whether the repo whose top is <top> declares its checks in Bazel.
+pub fn is_bazel_repo(top: &Path) -> bool {
+    top.join(MODULE).is_file()
+}
+
+/// The words after `test` that check <targets>: the lint aspects and the
+/// tests tagged `check`, every target even after one fails, and a target
+/// this Mac's platform cannot build skipped as `//...` skips it.
+pub fn check_words(targets: &[String]) -> Vec<String> {
+    let mut words = vec!["--config=check".to_string(), "--keep_going".to_string()];
+    words.extend(
+        crate::bazel::affected_words(Verb::Test, targets.to_vec()).expect("test takes targets"),
+    );
+    words
+}
+
+/// The query of the targets the hook checks for <labels>, the staged files'
+/// labels: the tests tagged `check` among the targets that depend on them,
+/// and the rules that read one directly, other than filegroups, which
+/// compile and lint nothing (a check that reads a filegroup is among the
+/// tests). Neither takes a target tagged `manual`.
+pub fn picks(labels: &[String]) -> String {
+    let reach = crate::affected::pattern_rdeps(labels, None);
+    let owners = crate::affected::pattern_rdeps(labels, Some(1));
+    format!(
+        r#"attr(tags, "[\[ ]check[,\]]", tests({reach})) + (kind(rule, {owners}) except kind(filegroup, {owners}))"#
+    )
+}
+
+/// The query of the source files that <targets> read.
+pub fn sources_of(targets: &[String]) -> String {
+    let quoted: Vec<String> = targets
+        .iter()
+        .map(|target| format!("\"{target}\""))
+        .collect();
+    format!(r#"kind("source file", deps(set({})))"#, quoted.join(" "))
+}
+
+/// The path, relative to the repo's top, of <label>, a source file of the
+/// main repo: `//<package>:<name>` is `<package>/<name>`. None for a label
+/// of another repo.
+pub fn path_of(label: &str) -> Option<String> {
+    let (package, name) = label.strip_prefix("//")?.split_once(':')?;
+    Some(if package.is_empty() {
+        name.to_string()
+    } else {
+        format!("{package}/{name}")
+    })
+}
+
+/// The paths that `git status --porcelain=v1 -z` printed in <status> as
+/// changed in the working tree since the index, or untracked.
+pub fn unstaged_or_untracked(status: &str) -> Vec<String> {
+    let mut paths = Vec::new();
+    let mut entries = status.split('\0').filter(|entry| !entry.is_empty());
+    while let Some(entry) = entries.next() {
+        let (Some(code), Some(path)) = (entry.get(..2), entry.get(3..)) else {
+            continue;
+        };
+        let mut letters = code.chars();
+        let (staged, unstaged) = (letters.next(), letters.next());
+        // A rename or copy in the index is followed by its old path.
+        if matches!(staged, Some('R' | 'C')) {
+            entries.next();
+        }
+        if code == "??" || unstaged.is_some_and(|letter| letter != ' ') {
+            paths.push(path.to_string());
+        }
+    }
+    paths
+}
+
+/// The paths of <sources> that <dirty> names, in <sources>' order.
+pub fn differing(sources: &[String], dirty: &[String]) -> Vec<String> {
+    sources
+        .iter()
+        .filter(|source| dirty.contains(source))
+        .cloned()
+        .collect()
+}
+
+/// The priority of an invocation in the checkout at <top>
+/// (reservations.rs `priority_of`).
+fn priority(top: &Path) -> Result<Priority> {
+    let checkout = Checkout::at_keeping_env(top)?;
+    crate::reservations::priority_of(&Places::from_env()?, checkout.as_ref())
+}
+
+/// Every staged path, deleted ones included.
+fn staged_paths(top: &Path) -> Result<Vec<String>> {
+    let text = git_text(
+        git(top).args(["diff", "--cached", "--name-only", "-z", "--no-renames"]),
+        "list the staged files",
+    )?;
+    Ok(text
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(str::to_string)
+        .collect())
+}
+
+/// The bytes of <file> under <top>, or None when there is no such file.
+fn contents(top: &Path, file: &str) -> Result<Option<Vec<u8>>> {
+    let path = top.join(file);
+    match std::fs::read(&path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if crate::fail::gone(&error) => Ok(None),
+        Err(error) => fail!("reading {}: {error}", path.display()),
+    }
+}
+
+/// The hook of the repo at <top>; see the module's comment.
+pub fn hook(top: &Path) -> Result<()> {
+    let staged = staged_paths(top)?;
+    if staged.is_empty() {
+        return Ok(());
+    }
+    let partly = crate::checks_run::unstaged_among(top, &staged)?;
+    if !partly.is_empty() {
+        fail!(
+            "refusing to run: {} staged and also changed in the working tree after staging: {}. The formatter would stage the rest too; stage the rest of each file or put it aside (git add -p, git restore -p), then commit again",
+            if partly.len() == 1 {
+                "this file is"
+            } else {
+                "these files are"
+            },
+            partly.join(", ")
+        );
+    }
+    let priority = priority(top)?;
+    format(top, &staged, priority)?;
+    let bazel = check_staged(top, &staged, priority);
+    let own = own_hook(top);
+    bazel?;
+    own
+}
+
+/// Formats the files of <staged> that exist with `//:format` and stages
+/// again each one whose bytes changed.
+fn format(top: &Path, staged: &[String], priority: Priority) -> Result<()> {
+    let mut before = Vec::new();
+    for file in staged {
+        if let Some(bytes) = contents(top, file)? {
+            before.push((file.clone(), bytes));
+        }
+    }
+    if before.is_empty() {
+        return Ok(());
+    }
+    let mut args = vec![FORMAT.to_string(), "--".to_string()];
+    args.extend(before.iter().map(|(file, _)| file.clone()));
+    let code = crate::bazel::run(&Invocation {
+        checkout: top.to_path_buf(),
+        verb: Verb::Run,
+        args,
+        priority,
+        download: Download::TopLevel,
+        project: None,
+    })?;
+    if code != 0 {
+        fail!("bazel run {FORMAT} failed (exit {code}), so nothing is committed");
+    }
+    let mut changed = Vec::new();
+    for (file, bytes) in &before {
+        if contents(top, file)?.as_ref() != Some(bytes) {
+            changed.push(file.as_str());
+        }
+    }
+    if !changed.is_empty() {
+        git_text(
+            git(top).args(["add", "--"]).args(&changed),
+            "stage the files the format changed",
+        )?;
+        note(format!(
+            "formatted and staged again: {}",
+            changed.join(", ")
+        ));
+    }
+    Ok(())
+}
+
+/// Steps 3 to 5 of the hook over <staged>.
+fn check_staged(top: &Path, staged: &[String], priority: Priority) -> Result<()> {
+    let labels = crate::affected::labels_of(top, staged)?;
+    let picked = crate::affected::query(top, &labels, &picks(&labels), None)?.targets;
+    if picked.is_empty() {
+        note("no check reads these files");
+        return Ok(());
+    }
+    let sources: Vec<String> = crate::affected::query(top, &picked, &sources_of(&picked), None)?
+        .targets
+        .iter()
+        .filter_map(|label| path_of(label))
+        .collect();
+    let status = git_text(
+        git(top).args(["status", "--porcelain=v1", "-z", "--untracked-files=all"]),
+        "list the files that differ from the index",
+    )?;
+    let differ = differing(&sources, &unstaged_or_untracked(&status));
+    if !differ.is_empty() {
+        fail!(
+            "these files that the checks read differ from what you staged: stage them or move them out of the way:\n  {}",
+            differ.join("\n  ")
+        );
+    }
+    let code = crate::bazel::run(&Invocation {
+        checkout: top.to_path_buf(),
+        verb: Verb::Test,
+        args: check_words(&picked),
+        priority,
+        download: Download::Reports,
+        project: None,
+    })?;
+    match code {
+        0 | NO_TESTS => Ok(()),
+        code => {
+            note("the checks failed, so nothing is committed");
+            Err(Fail::Exit(code))
+        }
+    }
+}
+
+/// Runs the checkout's own pre-commit hook in <top> when it is executable,
+/// with the hook's environment, so it reads the index the commit uses.
+fn own_hook(top: &Path) -> Result<()> {
+    let path = top.join(OWN_HOOK);
+    if !crate::worktree::is_executable(&path) {
+        return Ok(());
+    }
+    let status = std::process::Command::new(&path)
+        .current_dir(top)
+        .stdin(Stdio::null())
+        .stdout(crate::output::inherit())
+        .stderr(crate::output::inherit())
+        .status()
+        .context(|| format!("running {}", path.display()))?;
+    if !status.success() {
+        fail!("{OWN_HOOK} failed, so nothing is committed");
+    }
+    Ok(())
+}
+
+/// The check of a landing's result checked out at <top>: Ok(Err) with what
+/// land prints when Bazel's checks of the targets that the result's changes
+/// against origin/main reach fail. <out> gets what the check found.
+pub fn landing(
+    top: &Path,
+    out: &mut crate::output::Report,
+) -> Result<std::result::Result<(), String>> {
+    let changed = crate::git::text(
+        top,
+        &["diff", "--name-only", "--no-renames", "origin/main", "HEAD"],
+    )?;
+    let paths: Vec<String> = changed
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect();
+    let labels = crate::affected::labels_of(top, &paths)?;
+    let found = crate::affected::affected(top, &labels, None, None)?;
+    if found.targets.is_empty() {
+        out.say("the landing's changes reach no Bazel target, so no check runs");
+        return Ok(Ok(()));
+    }
+    out.say(format!(
+        "checking the {} targets that the landing's changes reach",
+        found.targets.len()
+    ));
+    let (code, kept) = crate::bazel::output(&Invocation {
+        checkout: top.to_path_buf(),
+        verb: Verb::Test,
+        args: check_words(&found.targets),
+        priority: priority(top)?,
+        download: Download::Reports,
+        project: None,
+    })?;
+    Ok(match code {
+        0 | NO_TESTS => Ok(()),
+        code => Err(format!(
+            "CHECK FAILED on the result, nothing pushed: bazel test --config=check (exit {code})\n{}{}",
+            kept.stdout,
+            kept.stderr.trim_end()
+        )),
+    })
+}
+
+#[cfg(test)]
+#[path = "bazel_checks_tests.rs"]
+mod tests;

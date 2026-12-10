@@ -523,15 +523,6 @@ impl PassedRun {
             .chain(self.commit.reused_shots.iter().map(shots::Prefix::as_str))
     }
 
-    /// Whether a test step of the run ran the class <class>: its name lists
-    /// the classes one run of a test line took (`test A B`).
-    pub fn ran_class(&self, class: &str) -> bool {
-        self.steps
-            .iter()
-            .filter_map(|step| PickKind::Class.argument_of_step(step))
-            .any(|classes| classes.split_whitespace().any(|ran| ran == class))
-    }
-
     /// Whether a shots step of the run covers <prefix>: a run of the prefix,
     /// or of a prefix it starts with (`mac.` runs every shot of the lane).
     pub fn ran_shots(&self, prefix: &str) -> bool {

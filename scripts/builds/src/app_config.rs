@@ -92,10 +92,6 @@ impl Pattern {
             None => path.starts_with(&self.0),
         }
     }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
 }
 
 /// A `needs-tests <pattern> <Class>...` line: a changed path matching the
@@ -120,25 +116,7 @@ impl Rule {
     }
 }
 
-impl Config {
-    /// The test classes the changed paths <changed> need: those of each
-    /// `needs-tests` line whose pattern matches one of them, in the order the
-    /// lines and classes are written, each once.
-    pub fn classes_needed(&self, changed: &[String]) -> Vec<String> {
-        let mut classes: Vec<String> = Vec::new();
-        for rule in &self.tests {
-            if !changed.iter().any(|path| rule.pattern.matches(path)) {
-                continue;
-            }
-            for class in &rule.classes {
-                if !classes.contains(class) {
-                    classes.push(class.clone());
-                }
-            }
-        }
-        classes
-    }
-}
+impl Config {}
 
 /// A `sources <lane>[:<program>] <folder>...` line's folder: where the lane's
 /// test classes are declared, and the program (a named `test` line) that runs

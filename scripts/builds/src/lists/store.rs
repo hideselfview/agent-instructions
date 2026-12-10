@@ -647,19 +647,6 @@ pub fn databases_holding(places: &Places, repo: &str) -> Result<Vec<std::path::P
         .collect())
 }
 
-/// The database of the project <checkout>'s work is in (`project_of`), where
-/// builds records the checkout's hook runs and cargo runs; None when no
-/// project holds the repo, so builds records nothing.
-pub fn database_of(
-    places: &Places,
-    checkout: &Checkout,
-    flag: Option<&str>,
-) -> Result<Option<std::path::PathBuf>> {
-    project_of(places, checkout, flag)?
-        .map(|project| Ok(Store::named(places, &project)?.database()))
-        .transpose()
-}
-
 /// The project <checkout>'s work is in, or None when its repo is in none:
 /// the project its worktree's claim names (`builds claim --project`), else
 /// <flag>, the project a command's `--project` names, else the one project

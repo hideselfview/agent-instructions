@@ -1144,6 +1144,7 @@ impl crate::command::Command {
         matches!(
             self,
             Bazel
+                | Checks(checks::Run)
                 | Pause
                 | Resume
                 | Setup
@@ -1175,13 +1176,9 @@ impl crate::command::Command {
             | TokenPool(pool::Serve | pool::Join | pool::Jobs | pool::Place | pool::Size)
             | Shots(shots::Checker)
             | Web(web::Picture) => Stores::Storeless,
-            // A hook run records its run once its checks end (hook_stats.rs).
             // A review records what the reviewers answered once they answer
             // (review/mod.rs).
-            Checks(checks::Run)
-            | Review(review::Run | review::Copy | review::Replay | review::Audit) => {
-                Stores::ForLife
-            }
+            Review(review::Run | review::Copy | review::Replay | review::Audit) => Stores::ForLife,
             Ack
             | RulesOnEdit
             | Setup
@@ -1194,7 +1191,8 @@ impl crate::command::Command {
             | Discard
             | Main(main_sync::Sync)
             | Bazel
-            | AppBuild(app_build::LandingCoverage | app_build::DropShots)
+            | Checks(checks::Run)
+            | AppBuild(app_build::DropShots)
             | Pause
             | Resume
             | Prune
@@ -1226,9 +1224,7 @@ impl crate::command::Command {
                 | host::AlertsEnd,
             )
             | Units(units::GitCheckouts)
-            | Checks(
-                checks::Whole | checks::Stats | checks::List | checks::Tests | checks::Changelog,
-            )
+            | Checks(checks::Changelog)
             | Review(
                 review::Settle
                 | review::Wait

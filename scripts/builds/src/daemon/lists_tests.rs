@@ -236,8 +236,7 @@ fn the_feeds_own_reads_change_no_database_and_a_write_does() {
 }
 
 #[test]
-fn a_hook_runs_write_reads_no_store_again_and_the_served_snapshot_is_the_same() {
-    use crate::hook_stats::{DATABASE, Run, record};
+fn a_landing_records_write_reads_no_store_again_and_the_served_snapshot_is_the_same() {
     let scratch = Scratch::new("daemon-reload");
     let places = scratch.places();
     let store = make_store(&places, &["bae", "coven"]);
@@ -245,26 +244,27 @@ fn a_hook_runs_write_reads_no_store_again_and_the_served_snapshot_is_the_same() 
     // Nothing moved: the same stores come back, and nothing differs.
     let (same, changed) = reload(&places, &database_paths(&places).unwrap(), &first);
     assert!(!changed && same == first);
-    record(
-        &store.dir.join(DATABASE),
-        &Run {
-            at: NOON,
+    crate::land_run::record(
+        &store.dir.join(crate::db::DATABASE),
+        &crate::land_run::LandRun {
+            project: "demo".into(),
+            started_at: NOON,
             repo: "demo".into(),
             worktree: "/d/demo".into(),
             branch: None,
-            base: None,
-            passed: true,
-            plan_ms: 1,
-            total_ms: 2,
-            files: vec![],
-            checks: vec![],
+            by: "agent".into(),
+            ms: 2,
+            landed: true,
+            items: vec![],
+            commits: vec![],
+            steps: vec![],
         },
     )
     .unwrap();
-    let (after_hook, changed) = reload(&places, &database_paths(&places).unwrap(), &first);
+    let (after_landing, changed) = reload(&places, &database_paths(&places).unwrap(), &first);
     assert!(
-        !changed && after_hook == first,
-        "a hook run moves no lists version"
+        !changed && after_landing == first,
+        "a landing's record moves no lists version"
     );
     // A lists write does.
     store.write(&stamp(NOON), "touch", |_| Ok(())).unwrap();

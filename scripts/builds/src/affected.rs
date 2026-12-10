@@ -159,7 +159,12 @@ pub fn of_branch(dir: &Path, project: Option<&str>) -> Result<Found> {
 
 /// Runs <expression>, a query over <labels>, in <top> with `--keep_going`,
 /// and reads its answer (`found`).
-fn query(top: &Path, labels: &[String], expression: &str, project: Option<&str>) -> Result<Found> {
+pub fn query(
+    top: &Path,
+    labels: &[String],
+    expression: &str,
+    project: Option<&str>,
+) -> Result<Found> {
     if labels.is_empty() {
         return Ok(Found::default());
     }

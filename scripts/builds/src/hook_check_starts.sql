@@ -1,10 +1,8 @@
 -- This table records this Mac's core count and one-minute load average when
 -- each check of a hook run started; it lives in `builds.sqlite` in a
--- project's store folder. hook_check_starts.rs owns this table and is the
--- only code that writes it, in the transaction that writes the run
--- (hook_stats.rs). For a check that ran `builds cargo`, `builds_cargo_runs`
--- (cargo_run.sql) also holds the host cargo ran on, with that host's load,
--- keyed by the hook run's worktree, its start time and the check's position.
+-- project's store folder.
+-- No code writes or reads these tables since the hook stopped recording its
+-- runs; the schema keeps them until builds drops the old stores and tables.
 
 -- One row per check that ran (passed or failed); a skipped check has none,
 -- and neither has a check of a run recorded before this table.

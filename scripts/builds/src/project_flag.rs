@@ -141,13 +141,11 @@ impl Args {
                 | review::CasePropose
                 | review::CaseAdd,
             )
-            | Checks(checks::Stats)
             | AppBuild(app_build::DropShots)
             | Shots(shots::WarningCall) => true,
             Help
             | Setup
             | Tool
-            | AppBuild(app_build::LandingCoverage)
             | Note
             | Release
             | Retire
@@ -186,9 +184,7 @@ impl Args {
             | Units(units::GitCheckouts)
             | Dashboard(dashboard::Stage | dashboard::Serve)
             | TokenPool(pool::Serve | pool::Join | pool::Jobs | pool::Place | pool::Size)
-            | Checks(
-                checks::Run | checks::Whole | checks::List | checks::Tests | checks::Changelog,
-            ) => false,
+            | Checks(checks::Run | checks::Changelog) => false,
         }
     }
 }

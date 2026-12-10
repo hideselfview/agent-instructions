@@ -1,11 +1,10 @@
 //! How a landing puts its commits on origin/main: it fetches origin/main,
-//! picks the commits onto it, runs the repo's whole-tree checks on the result
-//! and pushes it. A refused push starts again from a fresh fetch. A landing
-//! that changes the apps runs no app build of the result and takes no turn:
-//! the branch's own passing build, which `builds app-build --landing-coverage`
-//! checked before the landing fetched anything (app_landing.rs), is what it
-//! trusts. A failed check, or commits that conflict with origin/main, refuse
-//! the landing with the output.
+//! picks the commits onto it, checks the result and pushes it. In a Bazel
+//! repo the check is `bazel test --config=check` over every target that
+//! depends on a file the result changes (bazel_checks.rs); in another repo it
+//! is the repo's whole-tree checks and compile check. A refused push starts
+//! again from a fresh fetch. A failed check, or commits that conflict with
+//! origin/main, refuse the landing with the output.
 
 use super::*;
 
@@ -86,9 +85,14 @@ impl Landing<'_> {
         (on_main, shown.trim_end().to_string())
     }
 
-    /// Runs the repo's whole-tree checks and compile check on the result:
-    /// the text of what failed, when something did.
+    /// Checks the result: in a Bazel repo, Bazel's checks of every target
+    /// the result's changes reach (bazel_checks.rs `landing`); in another,
+    /// the repo's whole-tree checks and compile check. The text of what
+    /// failed, when something did.
     fn check_result(&self, out: &mut Report) -> Result<std::result::Result<(), String>> {
+        if crate::bazel_checks::is_bazel_repo(&self.workdir) {
+            return crate::bazel_checks::landing(&self.workdir, out);
+        }
         if self.workdir.join(".land-checks").exists() {
             return Ok(Err(
                 "CHECK FAILED on the result, nothing pushed: .land-checks\nthe repo has a .land-checks file, which builds land no longer reads; \

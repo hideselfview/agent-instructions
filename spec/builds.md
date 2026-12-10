@@ -828,19 +828,20 @@ The spec uses these words:
 
 ## Commit checks
 
-- A repo's `.checks` declares its pre-commit hook's checks. The hook runs only
-  formatters and static checks on the staged files, and refuses a staged file
-  that also has unstaged changes.
-- `builds checks run --since` checks a whole branch without moving HEAD.
-- While the hook's lines, or those of `builds checks run --since`, run, the run
-  holds tokens of its host's pool for the cores they keep busy, as the cleanup
-  does (Builds): it joins the pool as the job `builds checks in <worktree>` and
-  holds a token for each core that its lines' processes used over the last 5
-  seconds, apart from each process that joined the pool as a job of its own, and
-  the processes below that. Each line starts as it did and never waits for the
-  pool or a token.
-- `builds land` runs the checks that read the whole tree, and the compile check,
-  on every landing.
+- In a Bazel repo, the repo declares its checks in Bazel: `//:format` formats
+  files, `--config=check` adds the lint aspects and runs the tests tagged
+  `check`. builds reads no list of checks there.
+- The pre-commit hook refuses a staged file that also has unstaged changes,
+  formats the staged files with `bazel run //:format` and stages them again, and
+  runs through Bazel the check tests and lints of the targets the staged files
+  reach. It refuses while a file those checks read differs from what is staged,
+  since Bazel builds the working tree. Then it runs the checkout's own
+  `scripts/hooks/pre-commit`, for a check that no Bazel target can be.
+- `builds bazel test --config=check --affected` checks a whole branch without
+  moving HEAD.
+- A repo with no MODULE.bazel declares its pre-commit hook's checks in
+  `.checks`, and the hook runs only formatters and static checks on the staged
+  files.
 
 ## Review
 
@@ -897,18 +898,19 @@ The spec uses these words:
 - `builds land` is the only way an agent puts work on main. It lands from the
   claimed worktree whose branch has the commits.
 - Before it fetches anything, land refuses: uncommitted changes, an unclaimed
-  worktree, a branch with unreviewed changes, unsettled or open findings, an app
-  change no app build covers, and a board edit whose shots no passing app build
-  of the branch ran.
+  worktree, a branch with unreviewed changes, unsettled or open findings, and a
+  board edit whose shots no passing app build of the branch ran.
 - Before it fetches anything, land also refuses a landing that undoes lines that
   another landing put on main after the branch began, such as a rebase whose
   conflict took the branch's old side, unless a message of the landing's commits
   names the landed commit by its subject or its id. Land names each landed
   commit the landing undoes, with its files. When git keeps no record of where
   the branch began, land says that it cannot check this and lands.
-- Land runs the whole-tree checks and the compile check on the result, and
-  pushes nothing when one fails. When origin/main moves meanwhile, land fetches
-  and tries again.
+- In a Bazel repo, land builds and checks every target that depends on a file
+  the result changes against origin/main (`--config=check`), and builds no app;
+  in a repo with no MODULE.bazel, it runs the whole-tree checks and the compile
+  check. It pushes nothing when a check fails. When origin/main moves meanwhile,
+  land fetches and tries again.
 - After the push, land closes the items it names, releases the worktree when
   nothing is left to land, and fast-forwards the main checkout.
 
@@ -1241,8 +1243,8 @@ The spec uses these words:
   build of the earlier builds that ran then is left; builds starts no app build
   of its own. Every hook run, review, landing and other command starts and runs
   on the earlier builds meanwhile. Once no app build is left, the waiter waits
-  for the hook runs, reviews and landings that would write the lists with the
-  earlier version, and those that start meanwhile wait for the install. A later
+  for the reviews and landings that would write the lists with the earlier
+  version, and those that start meanwhile wait for the install. A later
   install that moves a store or the state replaces the earlier one, and its
   waiter runs once the earlier waiter ends. When the waiter fails, `builds land`
   says so until an install succeeds.

@@ -1,6 +1,7 @@
 //! `builds.sqlite`, the one database in each project's store folder: the
-//! lists (every table of `lists/*.sql`), the hook-run stats (`hook_stats.sql`
-//! and `hook_check_starts.sql`), the app-build timings (`app_timing.sql`), the
+//! lists (every table of `lists/*.sql`), the hook-run stats that nothing
+//! writes any longer (`hook_stats.sql`, `hook_check_starts.sql` and
+//! `hook_check_failure.sql`), the app-build timings (`app_timing.sql`), the
 //! review's tables, the `builds cargo` runs
 //! (`cargo_run.sql`), the spec checks (`lists/spec_check.sql`), the agents'
 //! acknowledgements (`ack/record.sql`), the judge (`review/judge.sql`), the

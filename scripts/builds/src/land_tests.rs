@@ -127,9 +127,7 @@ fn claim(dir: &Path) {
 /// What the stand-in `builds` answers: the project `lists project-of` prints
 /// (nothing when none), the lines `design places` prints, and the command
 /// ("<group> <command>") it refuses, saying `says` when that is set. `title`
-/// is what `design title` prints and `coverage` the shell words that answer
-/// `app-build --landing-coverage <worktree> <branch> <ref> <commit>...`,
-/// `{root}` in them standing for the scratch folder.
+/// is what `design title` prints.
 #[derive(Default)]
 struct Cues {
     project: &'static str,
@@ -137,7 +135,6 @@ struct Cues {
     places: &'static str,
     refuse: &'static str,
     says: &'static str,
-    coverage: &'static str,
     /// A file name: `design only` for one commit that changes exactly this
     /// file says the commit changes no design files, as it does for a
     /// commit of spec lines alone.
@@ -150,12 +147,10 @@ struct Cues {
 /// Writes the stand-in `builds` for <cues> and returns it with the file it
 /// logs each command to.
 fn stub(f: &Fixture, cues: &Cues) -> (PathBuf, PathBuf) {
-    let or_true = |words: &'static str| if words.is_empty() { "true" } else { words };
-    let root = f.scratch.dir.display().to_string();
     let stub = f.scratch.dir.join("stub-builds");
     let log = f.scratch.dir.join("calls.log");
     let script = format!(
-        "#!/bin/bash\necho \"$*\" >> '{log}'\n[ '{refuse}' = \"$1 $2\" ] && {{ echo '{says}'; exit 1; }}\nif [ \"$1 $2\" = 'design only' ] && [ \"$5\" = '--project' ] && [ -n '{no_design_file}' ] && [ \"$(git -C \"$3\" show --name-only --format= \"$4\")\" = '{no_design_file}' ]; then echo 'the commits change no design files'; exit 1; fi\ncase \"$1 $2\" in\n  'lists project-of') echo '{project}' ;;\n  'review key') k=$(git -C \"$3\" symbolic-ref -q --short HEAD) && echo \"branch:$k\" || echo \"detached:$(git -C \"$3\" rev-parse --short HEAD)\" ;;\n  'design places') printf '%s' '{places}' ;;\n  'design title') echo '{title}' ;;\n  'app-build --landing-coverage') {coverage} ;;\n  'item landed') {remove} ;;\nesac\nexit 0\n",
+        "#!/bin/bash\necho \"$*\" >> '{log}'\n[ '{refuse}' = \"$1 $2\" ] && {{ echo '{says}'; exit 1; }}\nif [ \"$1 $2\" = 'design only' ] && [ \"$5\" = '--project' ] && [ -n '{no_design_file}' ] && [ \"$(git -C \"$3\" show --name-only --format= \"$4\")\" = '{no_design_file}' ]; then echo 'the commits change no design files'; exit 1; fi\ncase \"$1 $2\" in\n  'lists project-of') echo '{project}' ;;\n  'review key') k=$(git -C \"$3\" symbolic-ref -q --short HEAD) && echo \"branch:$k\" || echo \"detached:$(git -C \"$3\" rev-parse --short HEAD)\" ;;\n  'design places') printf '%s' '{places}' ;;\n  'design title') echo '{title}' ;;\n  'item landed') {remove} ;;\nesac\nexit 0\n",
         log = log.display(),
         refuse = cues.refuse,
         says = if cues.says.is_empty() {
@@ -167,7 +162,6 @@ fn stub(f: &Fixture, cues: &Cues) -> (PathBuf, PathBuf) {
         title = cues.title,
         no_design_file = cues.no_design_file,
         places = cues.places,
-        coverage = or_true(cues.coverage).replace("{root}", &root),
         remove = cues.remove_worktree.as_ref().map_or_else(
             || "true".to_string(),
             |dir| format!("rm -rf '{}'", dir.display()),
@@ -1086,62 +1080,10 @@ fn commits_the_review_does_not_take_are_refused_before_anything_is_fetched() {
     );
 }
 
-/// When the branch has no passing app build that covers what it lands, land
-/// refuses before it fetches anything: origin/main as the worktree knows it
-/// stays where it was, nothing is pushed, and the branch stays checked out.
+/// A branch that changes the apps lands after another app landing moved
+/// main, and land asks nothing of app builds: Bazel checks the result.
 #[test]
-fn a_branch_with_no_covering_app_build_is_refused_before_land_fetches() {
-    let f = app_fixture("land-app-uncovered");
-    let (one, a) = app_branch(&f, 1, "a", "a.swift");
-    let known = git_out(&f.main, &["rev-parse", "origin/main"]);
-    // Main moves on origin, which a fetch would show.
-    let other = f.scratch.dir.join("other");
-    git_out(
-        &f.scratch.dir,
-        &[
-            "clone",
-            "-q",
-            f.origin.to_str().unwrap(),
-            other.to_str().unwrap(),
-        ],
-    );
-    identify(&other);
-    commit_file(&other, "elsewhere.txt", "x\n", "move main");
-    git_out(&other, &["push", "-q", "origin", "HEAD:main"]);
-    let moved = main_of(&f);
-    assert_ne!(moved, known);
-    let dir = one.display();
-    let (code, out, calls) = run_land(
-        &f,
-        &one,
-        &["--done", "7", &a],
-        Cues {
-            refuse: "app-build --landing-coverage",
-            says: "no passing mac app build built the branch",
-            ..project()
-        },
-    );
-    assert!(
-        code == 1
-            && out.contains("APP BUILDS DO NOT COVER the branch, nothing fetched or pushed:")
-            && out.contains("no passing mac app build built the branch"),
-        "{out}"
-    );
-    assert_eq!(main_of(&f), moved);
-    assert_eq!(git_out(&f.main, &["rev-parse", "origin/main"]), known);
-    assert_eq!(branch_of(&one).as_deref(), Some("a"));
-    assert_eq!(head_of(&one), a);
-    assert_eq!(
-        calls.last().unwrap(),
-        &format!("app-build --landing-coverage {dir} {a} a {a}")
-    );
-}
-
-/// A branch with a passing build of its own commit lands after another app
-/// landing moved main: land asks only for the branch's coverage and runs no
-/// app build of the result.
-#[test]
-fn a_branch_with_a_passing_build_lands_after_another_app_landing_moved_main() {
+fn an_app_landing_asks_nothing_of_app_builds() {
     let f = app_fixture("land-app-covered");
     let (one, a) = app_branch(&f, 1, "a", "a.swift");
     let (two, b) = app_branch(&f, 2, "b", "b.swift");
@@ -1151,66 +1093,10 @@ fn a_branch_with_a_passing_build_lands_after_another_app_landing_moved_main() {
     assert_eq!(code, 0, "{out}");
     assert_eq!(git_out(&f.origin, &["show", "main:app/a.swift"]), "app");
     assert_eq!(git_out(&f.origin, &["show", "main:app/b.swift"]), "app");
-    let builds: Vec<&String> = calls
-        .iter()
-        .filter(|call| call.starts_with("app-build"))
-        .collect();
-    assert_eq!(
-        builds,
-        [&format!(
-            "app-build --landing-coverage {} {b} b {b}",
-            two.display()
-        )]
-    );
-    let asked = calls
-        .iter()
-        .position(|c| c.starts_with("app-build --landing-coverage"))
-        .unwrap();
-    let recorded = calls
-        .iter()
-        .position(|c| c.starts_with("item landed"))
-        .unwrap();
-    assert!(asked < recorded, "{calls:?}");
-}
-
-/// A landing that names several commits asks for the coverage of the branch
-/// at the last one and gives all of them as its own.
-#[test]
-fn the_coverage_check_gets_the_branch_the_ref_and_every_commit_landed() {
-    let f = app_fixture("land-app-coverage-args");
-    let one = f.side(1, "a");
-    std::fs::create_dir_all(one.join("app")).unwrap();
-    let first = commit_file(&one, "app/a.swift", "app\n", "add a");
-    let last = commit_file(&one, "app/b.swift", "app\n", "add b");
-    let (code, out, calls) = run_land(&f, &one, &["--done", "7", &first, &last], project());
-    assert_eq!(code, 0, "{out}");
     assert!(
-        calls.contains(&format!(
-            "app-build --landing-coverage {} {last} a {first} {last}",
-            one.display()
-        )),
+        !calls.iter().any(|call| call.starts_with("app-build")),
         "{calls:?}"
     );
-}
-
-/// What the coverage check prints about dropped shots prefixes and pairs the
-/// base never rendered, land prints too.
-#[test]
-fn what_the_coverage_check_prints_about_shots_is_printed() {
-    let f = app_fixture("land-app-dropped");
-    let (one, a) = app_branch(&f, 1, "a", "a.swift");
-    let said = "shots dropped: the mac shots prefix mac.seek. needs no run before the landing; agent recorded why: the board moved";
-    let (code, out, _) = run_land(
-        &f,
-        &one,
-        &["--done", "7", &a],
-        Cues {
-            coverage: "echo 'shots dropped: the mac shots prefix mac.seek. needs no run before the landing; agent recorded why: the board moved'",
-            ..project()
-        },
-    );
-    assert_eq!(code, 0, "{out}");
-    assert!(out.contains(said), "{out}");
 }
 
 /// A repo in no project records no app builds, so land asks nothing of them.
@@ -1928,19 +1814,8 @@ read -t 60 mark <&4 || { echo "the landing in $other did not reach its check"; e
     assert_eq!(git_out(&f.origin, &["show", "main:app/a.swift"]), "app");
     assert_eq!(git_out(&f.origin, &["show", "main:app/b.swift"]), "app");
     let calls = std::fs::read_to_string(&log).unwrap();
-    assert_eq!(
-        calls
-            .lines()
-            .filter(|call| call.starts_with("app-build"))
-            .count(),
-        2,
-        "{calls}"
-    );
     assert!(
-        calls
-            .lines()
-            .filter(|call| call.starts_with("app-build"))
-            .all(|call| call.starts_with("app-build --landing-coverage")),
+        !calls.lines().any(|call| call.starts_with("app-build")),
         "{calls}"
     );
 }

@@ -241,24 +241,16 @@ fn rule_lines_name_the_steps_a_changed_path_needs() {
     );
 }
 
-/// A `needs-tests <pattern> <Class>...` line names the test classes a changed
-/// path matching the pattern needs, as an `on` line names steps.
+/// A `needs-tests <pattern> <Class>...` line names a pattern and test
+/// classes, and a line without both is refused.
 #[test]
-fn a_needs_tests_line_names_the_classes_a_changed_path_needs() {
+fn a_needs_tests_line_names_a_pattern_and_classes() {
     let config = parse_config(
         "needs-tests app/Grid/ MotionTests GridTests\nneeds-tests *.kt KotlinTests\nneeds-tests app/ GridTests\n",
     )
     .unwrap();
     assert_eq!(config.tests.len(), 3);
-    assert_eq!(
-        config.classes_needed(&words("app/Grid/Row.swift lib/x.rs")),
-        words("MotionTests GridTests")
-    );
-    assert_eq!(
-        config.classes_needed(&words("app/Grid/Row.swift a/b.kt")),
-        words("MotionTests GridTests KotlinTests")
-    );
-    assert!(config.classes_needed(&words("docs/a.md")).is_empty());
+    assert_eq!(config.tests[0].classes, words("MotionTests GridTests"));
     for bad in [
         "needs-tests app/\n",
         "needs-tests\n",

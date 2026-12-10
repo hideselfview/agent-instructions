@@ -49,23 +49,24 @@
 //! commits origin/main lacks. Land also refuses `--done N` while the branch
 //! holds a commit the landing does not put on origin/main; `--part N` lands
 //! the earlier commits. A board edit is a change of its branch like any other,
-//! and the landing's app build coverage needs the shots of each board the
-//! branch edits (app_landing.rs). A repo in no project takes none of these
+//! and lands only once a passing app build of the branch ran the shots of each
+//! board it edits (app_landing.rs). A repo in no project takes none of these
 //! flags and lands as before.
 //!
 //! A cherry-picked result is a tree no hook has seen, so before it is pushed
-//! the repo's whole-tree checks run: every `whole` line of the repo's `.checks`
-//! (the static checks that read the whole tree, which the pre-commit hook
-//! also runs when a path matches; checks.rs says how a line is written), each
-//! with its time. Every one runs even after another fails; land names the
-//! failing ones with their output, pushes nothing, and checks the branch out
-//! again (exit 1, no retry). A leftover `.land-checks` file fails the
-//! landing the same way. Then the repo's `.land-compile`, if present, runs (`bash
-//! .land-compile` from the repo root, reading what the commits changed from
-//! `git diff origin/main HEAD`): the compile check of the result, which the
-//! static checks can't do, since two commits that each compile can break each
-//! other. It fails the same way. A fast-forward runs both too: a branch rebased
-//! after its hook ran is a tree no hook has seen.
+//! land checks it. In a Bazel repo (a repo whose top holds MODULE.bazel) the
+//! check is `bazel test --config=check --keep_going` over every target that
+//! depends on a file the result changes against origin/main
+//! (bazel_checks.rs): it builds each of them with its lints and runs the tests
+//! tagged `check`, since two commits that each pass can break each other. In
+//! another repo the repo's whole-tree checks run: every `whole` line of the
+//! repo's `.checks` (checks.rs says how a line is written), each with its time,
+//! and then the repo's `.land-compile`, if present (`bash .land-compile` from
+//! the repo root, reading what the commits changed from `git diff origin/main
+//! HEAD`). A leftover `.land-checks` file fails such a landing too. On a
+//! failure land prints what failed, pushes nothing, and checks the branch out
+//! again (exit 1, no retry). A fast-forward runs the check too: a branch
+//! rebased after its hook ran is a tree no hook has seen.
 //!
 //! Before the checks of the lists, land refuses a landing that undoes work
 //! another landing put on origin/main after the landing's branch began, unless
@@ -92,15 +93,12 @@
 //! as landed and starts the audit of a sampled one, which never fails the
 //! landing.
 //!
-//! In a repo of a project, a landing that changes what a lane's apps compile
-//! needs a passing app build of the branch's own files in each lane it
-//! changes (app_landing.rs). Land asks `builds app-build --landing-coverage`
-//! after the lists' checks and before it fetches anything, and a branch with
-//! no covering build ends the landing at once with the refusal. Land runs no
-//! app build of the cherry-picked result and takes no turn among landings:
-//! landings that change the apps pick onto origin/main, check and push like
-//! any other, and a refused push fetches again. What two branches that each
-//! passed alone do together is for CI, which checks `main` as a whole.
+//! In a repo of a project, land checks the board-edit rule (app_landing.rs)
+//! after the lists' checks and before it fetches anything, and a board edit
+//! with no covering build ends the landing at once with the refusal. Land runs
+//! no app build and takes no turn among landings: landings that change the
+//! apps pick onto origin/main, check and push like any other, and a refused
+//! push fetches again. CI checks `main` as a whole.
 //!
 //! A landing holds a use of the stores (install_gate.rs) from before it takes
 //! the worktree's lock until it has written the record of its run
@@ -703,49 +701,42 @@ impl Landing<'_> {
         Ok(())
     }
 
-    /// In a repo of a project, asks `builds app-build --landing-coverage`
-    /// whether the branch has a passing app build of its own files in each
-    /// lane the landing's commits change (app_landing.rs), before anything is
-    /// fetched, and prints the lines it says of dropped shots prefixes and of
-    /// pairs the base never rendered. A lane with no covering build ends the
-    /// landing with the command's refusal.
-    fn check_app_builds(&self, out: &mut Report) -> Result<()> {
+    /// In a repo of a project, checks that a passing app build of the branch
+    /// ran the shots of each board the landing's commits edit (app_landing.rs),
+    /// before anything is fetched, and prints the lines it says of dropped
+    /// shots prefixes and of pairs the base never rendered. A board edit with
+    /// no covering build ends the landing with the refusal.
+    fn check_board_edits(&self, out: &mut Report) -> Result<()> {
         if self.recording.is_none() {
             return Ok(());
         }
         let branch = self.request.shas.last().expect("a landing names a commit");
-        let coverage =
-            crate::command::Command::AppBuild(crate::command::app_build::LandingCoverage).words()
-                [0];
-        let mut command = Command::new(self.program);
-        command
-            .args(coverage)
-            .arg(&self.workdir)
-            .args([branch, self.start.rev()])
-            .args(&self.request.shas)
-            .stdin(Stdio::null());
-        let uncovered = |said: String| {
-            format!("APP BUILDS DO NOT COVER the branch, nothing fetched or pushed:\n{said}")
-        };
-        let output = command.output().map_err(|error| {
-            refuse(
-                out,
-                uncovered(format!(
-                    "land could not run builds {}: {error}",
-                    coverage.join(" ")
-                )),
-            )
-        })?;
-        let said = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        if output.status.success() {
-            if !said.is_empty() {
-                out.pass_through(&said);
+        let checked = crate::app_landing::landing(
+            self.machine.places,
+            &self.workdir,
+            branch,
+            self.start.rev(),
+            &self.request.shas,
+        );
+        match checked {
+            Ok(Ok(lines)) => {
+                if !lines.is_empty() {
+                    out.pass_through(lines.join("\n"));
+                }
+                Ok(())
             }
-            return Ok(());
+            Ok(Err(said)) => Err(refuse(
+                out,
+                format!("BOARD SHOTS NOT RUN on the branch, nothing fetched or pushed:\n{said}"),
+            )),
+            Err(error) => Err(refuse(
+                out,
+                format!(
+                    "BOARD SHOTS NOT RUN on the branch, nothing fetched or pushed: land could not read the app builds: {}",
+                    error.text()
+                ),
+            )),
         }
-        let notes = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        let both = [notes, said].join("\n");
-        Err(refuse(out, uncovered(both.trim().to_string())))
     }
 
     /// `builds review <verb>` for the landing's worktree and commits, as
@@ -1182,7 +1173,7 @@ impl Landing<'_> {
             let _timing = self.timing(StepKind::ListsCheck);
             self.check_undone(out)?;
             self.check_lists(out)?;
-            self.check_app_builds(out)?;
+            self.check_board_edits(out)?;
         }
         let on_main = self.put_on_main(out)?;
         self.pushed.set(true);

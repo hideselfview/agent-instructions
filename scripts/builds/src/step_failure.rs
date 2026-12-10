@@ -1,16 +1,19 @@
-//! What a failed step said: an excerpt of its output (output_excerpt.rs) and
-//! the names it failed, such as the staged files a hook check failed on
-//! (hook_check_failure.rs) or the shots an app build's shots run failed
-//! (app_build_step_failure.rs). Each of those owns its tables and passes its
-//! own statements to `record` and `read`.
+//! What a failed step said: an excerpt of its output and the names it
+//! failed, such as the shots an app build's shots run failed
+//! (app_build_step_failure.rs), which owns its tables and passes its own
+//! statements to `read`, and in tests to `record`. No step writes them now.
 
 use std::collections::HashMap;
 
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::Connection;
+#[cfg(test)]
+use rusqlite::{Transaction, params};
 
 use crate::db::Sql;
 use crate::fail;
-use crate::fail::{Context, Result};
+#[cfg(test)]
+use crate::fail::Context;
+use crate::fail::Result;
 
 /// What a failed step said.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -22,6 +25,7 @@ pub struct StepFailure {
 }
 
 impl StepFailure {
+    #[cfg(test)]
     /// A failure that said <excerpt> and failed <names>, in any order.
     pub fn new(excerpt: Option<String>, names: impl IntoIterator<Item = String>) -> StepFailure {
         let mut failed: Vec<String> = names.into_iter().collect();
@@ -59,8 +63,10 @@ impl RunResult {
 /// its excerpt, and a row for each name it failed.
 pub struct Tables {
     /// Inserts `(run_id, position, excerpt)`, the excerpt maybe NULL.
+    #[cfg(test)]
     pub insert_failure: &'static str,
     /// Inserts `(run_id, position, <name>)`.
+    #[cfg(test)]
     pub insert_failed: &'static str,
     /// Selects `position, excerpt` of a run's failures, given its id.
     pub select_failures: &'static str,
@@ -70,6 +76,7 @@ pub struct Tables {
 
 /// Writes each failure of <failures>, by the step's position, as the steps of
 /// run <run_id>.
+#[cfg(test)]
 pub fn record<'a>(
     tx: &Transaction,
     tables: &Tables,

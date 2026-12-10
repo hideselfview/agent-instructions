@@ -1,27 +1,23 @@
-//! Where agents wait, by kind: each commit hook run, app build queue wait and
-//! app build step, with how long it took and the load of the
-//! machine it ran on. `builds waits` prints the time of each kind per local
-//! day and per band of load per core, with counts, medians and totals, and
-//! the dashboard shows the same for today and yesterday. Each owner reads its
-//! own rows (hook_stats.rs, app_timing.rs); this module groups
-//! them and stores nothing.
+//! Where agents wait, by kind: each app build queue wait and app build step,
+//! with how long it took and the load of the machine it ran on. `builds
+//! waits` prints the time of each kind per local day and per band of load
+//! per core, with counts, medians and totals, and the dashboard shows the
+//! same for today and yesterday. Each owner reads its own rows
+//! (app_timing.rs); this module groups them and stores nothing.
 //!
-//! Every wait counts, whatever its result: an agent waits as long for a hook
+//! Every wait counts, whatever its result: an agent waits as long for a step
 //! that fails as for one that passes.
 
 use std::path::Path;
 use std::time::Duration;
 
 use crate::fail::Result;
-use crate::hook_stats::median_of;
 use crate::host::Load;
+use crate::percentile::median_of;
 
 /// The kinds of work an agent waits on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
-    /// A pre-commit hook run (`builds checks run`), from its start to its
-    /// last check's end.
-    Hook,
     /// The time an app build run took before its first step: its
     /// placement, its tree and the commit gates.
     AppBuildWait,
@@ -32,7 +28,6 @@ pub enum Kind {
 impl Kind {
     pub fn word(self) -> &'static str {
         match self {
-            Kind::Hook => "commit hook",
             Kind::AppBuildWait => "app build wait",
             Kind::AppBuildStep => "app build step",
         }
@@ -92,9 +87,7 @@ pub fn read(path: &Path, since: i64) -> Result<Vec<Wait>> {
     let Some(conn) = crate::db::open_reader(path)? else {
         return Ok(Vec::new());
     };
-    let mut waits = crate::hook_stats::waits(&conn, since, path)?;
-    waits.extend(crate::app_timing::waits(&conn, since, path)?);
-    Ok(waits)
+    crate::app_timing::waits(&conn, since, path)
 }
 
 /// The figures of one kind on one day, for all loads (<band> None) or for

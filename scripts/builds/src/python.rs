@@ -191,16 +191,9 @@ impl crate::command::Command {
         use crate::command::*;
         match self {
             Land
-            | AppBuild(app_build::LandingCoverage | app_build::DropShots)
+            | AppBuild(app_build::DropShots)
             | New
-            | Checks(
-                checks::Run
-                | checks::Whole
-                | checks::Stats
-                | checks::List
-                | checks::Tests
-                | checks::Changelog,
-            ) => true,
+            | Checks(checks::Run | checks::Changelog) => true,
             Help
             | Ack
             | RulesOnEdit

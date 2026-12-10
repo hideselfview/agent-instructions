@@ -69,6 +69,11 @@ pub fn minutes_since(now: i64, then: i64) -> i64 {
     (now - then).max(0) / 60
 }
 
+/// <ms> milliseconds as seconds with one decimal, such as `12.3s`.
+pub fn seconds(ms: u64) -> String {
+    format!("{:.1}s", ms as f64 / 1000.0)
+}
+
 /// <seconds> as `6d2h`, `3h05m` or `12m`.
 pub fn duration(seconds: i64) -> String {
     let (days, hours, mins) = (seconds / 86_400, seconds / 3600 % 24, seconds / 60 % 60);

@@ -311,7 +311,7 @@ impl crate::command::Command {
             | Retire
             | Discard
             | Main(main_sync::Sync)
-            | AppBuild(app_build::LandingCoverage | app_build::DropShots)
+            | AppBuild(app_build::DropShots)
             | Du
             | Status
             | InstallHook
@@ -335,9 +335,7 @@ impl crate::command::Command {
             | Units(units::GitCheckouts)
             | Dashboard(dashboard::Stage | dashboard::Serve)
             | TokenPool(pool::Serve | pool::Join | pool::Jobs | pool::Place | pool::Size)
-            | Checks(
-                checks::Whole | checks::Stats | checks::List | checks::Tests | checks::Changelog,
-            )
+            | Checks(checks::Changelog)
             | Review(
                 review::Settle
                 | review::Wait

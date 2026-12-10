@@ -674,19 +674,6 @@ a commit on origin/main compares with nothing. After a change to the shots
 checker's comparison, the next read of a cached run checks it again with the
 installed program and says so.
 
-  {app-build --landing-coverage}
-      `builds land` runs this before it fetches anything: it checks that each
-      lane the landing changes has a passing app build of the branch's own
-      files, which ran every shots prefix the branch's app builds ran since
-      its merge base and every class `needs-tests` lines name. The shots a
-      build takes at the merge base, to compare with, are not among them,
-      unless the build never checked out its own commit, and nor are those of
-      a build that `shots picture` ran. A change only
-      in comments changes no lane. A rebase that drops only commits
-      origin/main took meanwhile keeps the build's coverage. When a lane has
-      none, it prints the newest passing run, the paths where it differs from
-      the branch and the prefixes it lacks, and exits 1: drop a prefix the
-      branch no longer reaches (below), and land again.
   {app-build --drop-shots}
       Records that the landing of <branch> needs no run of the shots prefix
       <prefix> in <lane>, which the branch's app builds ran, for the reason in
@@ -1389,7 +1376,37 @@ STATUS, FIXES AND THE DASHBOARD
 
 COMMIT CHECKS
 
-A repo's `.checks` at its root declares the checks its pre-commit hook runs,
+The pre-commit hook runs `builds checks run`. In a Bazel repo, whose top holds
+MODULE.bazel, the repo declares its checks in Bazel: `bazel run //:format --
+<file>...` formats files, `--config=check` adds the lint aspects (clippy) to a
+build and runs only the tests tagged `check`, and a test tagged `check` is a
+check. builds reads no list of checks there. The hook:
+
+  1. refuses, naming each file, a staged file that also has unstaged changes;
+  2. formats the staged files with `builds bazel run //:format -- <files>` and
+     stages again each one the format changed;
+  3. picks the tests tagged `check` that depend on a staged file, and the rules
+     that read a staged file directly, other than filegroups, whose lints the
+     aspects run. With neither, it says "no check reads these files" and
+     passes;
+  4. refuses while a source file that those targets read is unstaged or
+     untracked: "these files that the checks read differ from what you
+     staged: stage them or move them out of the way", naming each. Bazel
+     builds the working tree, not the index, so the refusal keeps the hook
+     checking what the commit holds;
+  5. runs `builds bazel test --config=check --keep_going` over them. Bazel's
+     output passes through, and the hook fails when a check fails.
+
+Then the hook runs the checkout's own scripts/hooks/pre-commit, when it is
+executable, for a check that no Bazel target can be, such as one that compares
+the index with HEAD. Its output passes through, and the hook fails when it
+fails.
+
+To check a whole branch, run `builds bazel test --config=check --affected`:
+it checks every target the branch's changes reach and leaves HEAD, the index
+and the files as they are (BAZEL).
+
+In a repo with no MODULE.bazel, a `.checks` at its root declares the checks,
 one per line: `<kind> <name> <paths> <program> [<args>...]`. The kinds:
 
   check   a static check
@@ -1411,40 +1428,14 @@ a matching file is staged. A glob written `every:<glob>` marks files that
 configure the check of every crate, such as a lint driver's sources: a staged
 file it matches hands {crates} every crate, for that line alone.
 
-  {checks run #1}
-      What the pre-commit hook runs: the fix lines the staged files match, one
-      at a time, then every matching check line at the same time. It prints
-      each line's name, time and result (with a failing line's output) and
-      the total time, runs every line even after one fails, and exits
-      non-zero if any did. It refuses, naming each file, when a staged file
-      also has unstaged changes. The figures say where each check ran and
-      under what load: `122.8s on local, load 21/14` means 122.8 seconds on
-      this Mac at a one-minute load of 21 on 14 cores. While the lines run,
-      the run holds a token of the host's pool for each core their processes
-      keep busy outside the jobs they join, as the cleanup does (DISK); no line waits for a token.
-  {checks run #2}
-      Runs the check and fix lines that the files the branch changed since it
-      left <rev> match, over those files as HEAD has them, and leaves HEAD,
-      the index and the files as they were, so an agent checks a whole branch
-      without moving HEAD. It refuses when the working tree differs from HEAD
-      in a file the branch changed. A fix line that would change a file
-      fails, naming it.
-  {checks whole}
-      Runs every `whole` line on the tree as it is, printing each one's time
-      and result.
-  {checks stats}
-      The recorded hook runs, per repo: the passing runs' median and slowest
-      totals; per check how often it passed and was skipped and its times;
-      the slowest runs; and each set of checks whose newest passing run took
-      over 45 seconds, the hook's limit, with where its slowest checks ran.
-      --since counts runs from that day on. --change <rev> splits the runs by
-      whether their base contains <rev>, and prints per check the times on
-      each side.
-  {checks list}
-      Prints what `run` would run, without running it.
-  {checks tests}
-      The test lines whose paths match the files changed in <rev>..HEAD; --run
-      runs them and fails if any fails.
+  {checks run}
+      What the pre-commit hook runs, in <worktree> or the current folder. In a
+      Bazel repo it runs the steps above. In another repo it runs the fix
+      lines the staged files match, one at a time, then every matching check
+      line at the same time; it prints each line's name, time and result
+      (with a failing line's output) and the total time, runs every line even
+      after one fails, and exits non-zero if any did. It refuses, naming each
+      file, when a staged file also has unstaged changes.
   {checks changelog}
       The hook's check that refuses a commit that changes the workflow help
       or the lists overview and adds no entry to help-changelog.txt. An entry
@@ -1456,9 +1447,8 @@ file it matches hands {crates} every crate, for that line alone.
 
 WAITS
 
-builds records how long agents wait on four kinds of work: the commit hook,
-test runs, the app build queue and app build steps. `builds waits` prints the
-time of each kind per day and
+builds records how long agents wait on two kinds of work: the app build queue
+and app build steps. `builds waits` prints the time of each kind per day and
 per band of load per core (under 1, 1 to 2, 2 to 4, and 4 and over), with each
 row's count, median and total, so a person sees which kind of work agents wait
 on longest and how load changes it.
@@ -1624,12 +1614,14 @@ can be reviewed again at once.
       commits names that work (below); an unclaimed worktree; a branch the
       review does not take yet, naming what is unreviewed, the groups with no
       answer, the unsettled and open findings and each closed finding that
-      goes back to its group; app changes with no covering app build ("APP
-      BUILDS DO NOT COVER", `app-build --landing-coverage`); --done N while
+      goes back to its group; --done N while
       the branch has a commit this landing leaves, or while item N has a
       change made after its take that no agent read (land prints the change;
       read it with `builds item changes N` and land again); and a branch that edits a
-      board whose shots no passing app build of the branch ran. The branch
+      board whose shots no passing app build of the branch ran ("BOARD SHOTS
+      NOT RUN"). That build must also have run each shots prefix the branch's
+      app builds ran since its merge base, other than one dropped with
+      `app-build --drop-shots`. The branch
       began at the oldest commit of its reflog; for a detached HEAD or an
       empty reflog, land says it cannot tell and checks nothing. The landing
       undoes a hunk of
@@ -1640,9 +1632,14 @@ can be reviewed again at once.
       whose conflict took the branch's old side makes such a landing. land
       names each such commit with its files, and takes the landing once one
       of its commit messages names each of them by its subject or by 7 or
-      more characters of its id. Then it runs the repo's `whole` checks
-      and its compile check on the result, and on a failure names every
-      failing check and pushes nothing. When origin/main moved, land fetches
+      more characters of its id. Then it checks the result: in a Bazel repo,
+      `builds bazel test --config=check --keep_going` over every target that
+      depends on a file the result changes against origin/main, which builds
+      each of them with its lints and runs the tests tagged `check`; in a repo
+      with no MODULE.bazel, the repo's `whole` checks and its .land-compile.
+      On a failure it prints "CHECK FAILED on the result, nothing pushed:"
+      with what failed, and pushes nothing. Land builds no app: CI checks
+      main as a whole. When origin/main moved, land fetches
       and tries again, up to five times; landings in different worktrees run
       together. After the push it records --done N (finishes item N), --part
       N (a landed part of it), releases the worktree when
@@ -1787,8 +1784,8 @@ INSTALLING
 
   {install}
       install.sh runs this from a fresh build, never from the installed
-      binary. It waits until no hook run, review or landing would write a
-      store with the schema it started with, puts builds on PATH, restarts
+      binary. It waits until no review or landing would write a store with
+      the schema it started with, puts builds on PATH, restarts
       each running dashboard, and installs the same builds on every host.
       An install that keeps every store's schema and the format of the
       stored state (the core ledger, the hosts file, and the app builds'

@@ -180,9 +180,6 @@ declare! {
             ];
         }
         AppBuild(app_build::AppBuild) {
-            LandingCoverage => [["app-build", "--landing-coverage"]], [
-                "builds app-build --landing-coverage <worktree> <branch> <ref> [<own commit>...]",
-            ];
             DropShots => [["app-build", "--drop-shots"]], [
                 "builds app-build --drop-shots <repo> <branch> <lane> <prefix> --why TEXT [--by WHO] \
                  [--project P]",
@@ -260,17 +257,7 @@ declare! {
             Serve => [["dashboard"]], ["builds dashboard [--port <port>] [--listen <address>]"];
         }
         Checks(checks::Checks) {
-            Run => [["checks", "run"]], [
-                "builds checks run [<worktree>]",
-                "builds checks run --since <rev> [<worktree>]",
-            ];
-            Whole => [["checks", "whole"]], ["builds checks whole [<worktree>]"];
-            Stats => [["checks", "stats"]], [
-                "builds checks stats [--project <project>] [--repo <repo>] [--since <YYYY-MM-DD>] \
-                 [--change <rev>]",
-            ];
-            List => [["checks", "list"]], ["builds checks list [<worktree>]"];
-            Tests => [["checks", "tests"]], ["builds checks tests --since <rev> [--run]"];
+            Run => [["checks", "run"]], ["builds checks run [<worktree>]"];
             Changelog => [["checks", "changelog"]], ["builds checks changelog"];
         }
         Review(review::Review) {

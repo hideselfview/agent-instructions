@@ -18,11 +18,10 @@ fn run(kind: StepKind, name: &str, passed: bool, state: &str) -> Attempt {
 #[test]
 fn a_failed_run_is_fixed_flaky_or_standing_by_the_next_pass_of_the_same_step() {
     let attempts = vec![
-        run(StepKind::Hook, "clippy", false, "a"),
-        run(StepKind::Hook, "clippy", true, "b"),
-        run(StepKind::Hook, "fmt", false, "b"),
-        run(StepKind::AppBuild, "fmt", true, "b"),
-        run(StepKind::Hook, "fmt", true, "b"),
+        run(StepKind::AppBuild, "mac tests", false, "a"),
+        run(StepKind::AppBuild, "mac tests", true, "b"),
+        run(StepKind::AppBuild, "mac shots", false, "b"),
+        run(StepKind::AppBuild, "mac shots", true, "b"),
         run(StepKind::AppBuild, "mac build", false, "b"),
     ];
     let found: Vec<(&str, Outcome)> = failure_outcomes(&attempts)
@@ -32,8 +31,8 @@ fn a_failed_run_is_fixed_flaky_or_standing_by_the_next_pass_of_the_same_step() {
     assert_eq!(
         found,
         vec![
-            ("clippy", Outcome::Fixed),
-            ("fmt", Outcome::Flaky),
+            ("mac tests", Outcome::Fixed),
+            ("mac shots", Outcome::Flaky),
             ("mac build", Outcome::Stood),
         ]
     );
@@ -43,14 +42,11 @@ fn a_failed_run_is_fixed_flaky_or_standing_by_the_next_pass_of_the_same_step() {
 fn the_text_counts_each_kind_the_names_that_failed_and_each_groups_findings() {
     let mut failing = run(StepKind::AppBuild, "mac shots", false, "a");
     failing.result = RunResult::Failed(Some(StepFailure::new(None, ["mac.a".to_string()])));
-    let mut check = run(StepKind::Hook, "rustfmt", false, "a");
-    check.result = RunResult::Failed(Some(StepFailure::new(None, ["src/a.rs".to_string()])));
     let mut unkept = run(StepKind::AppBuild, "mac build", false, "a");
     unkept.result = RunResult::Failed(None);
     let attempts = vec![
         failing,
         run(StepKind::AppBuild, "mac shots", true, "b"),
-        check,
         unkept,
     ];
     let findings = vec![
@@ -72,15 +68,8 @@ fn the_text_counts_each_kind_the_names_that_failed_and_each_groups_findings() {
         ),
         "{text}"
     );
-    assert!(text.contains("hook checks: 1 runs, 1 failed"), "{text}");
     assert!(
         text.contains("shots that app build steps failed most often (failed runs)\n      1  mac.a"),
-        "{text}"
-    );
-    assert!(
-        text.contains(
-            "staged files that hook checks failed on most often (failed runs)\n      1  src/a.rs"
-        ),
         "{text}"
     );
     assert!(

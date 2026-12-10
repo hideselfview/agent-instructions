@@ -40,31 +40,6 @@ fn landed_card(scratch: &Scratch) -> (crate::lists::store::Store, Id) {
         })
         .unwrap();
     let path = store.database();
-    crate::hook_stats::record(
-        &path,
-        &crate::hook_stats::Run {
-            at: T0 + 200,
-            repo: "bae".into(),
-            worktree: WORKTREE.into(),
-            branch: Some("work".into()),
-            base: None,
-            passed: true,
-            plan_ms: 2_000,
-            total_ms: 30_000,
-            files: Vec::new(),
-            checks: vec![crate::hook_stats::CheckRecord {
-                name: "clippy".into(),
-                kind: crate::checks::Kind::Check,
-                outcome: crate::hook_stats::Outcome::Ran {
-                    result: crate::step_failure::RunResult::Passed,
-                    handed: (1, 1),
-                    ms: Some(25_000),
-                    started: None,
-                },
-            }],
-        },
-    )
-    .unwrap();
     // Two review runs of the branch: the first found two things.
     store
         .write(&stamp(T0 + 330), "review", |db| {
@@ -282,7 +257,6 @@ fn a_landed_card_gives_every_second_to_one_kind() {
     let kinds = attribute(&card);
     assert_eq!(kinds.values().sum::<i64>(), 640, "{kinds:?}");
     assert_eq!(seconds_of(&kinds, Kind::Queued), 60, "{kinds:?}");
-    assert_eq!(seconds_of(&kinds, Kind::Hook), 30, "{kinds:?}");
     assert_eq!(
         seconds_of(&kinds, Kind::Review),
         59 + 1 + 20 + 1,
@@ -326,8 +300,6 @@ fn the_timeline_shows_each_step_and_the_time_by_kind() {
     let lists = store.load().unwrap();
     let db = store.open_existing().unwrap();
     let text = text(&db, &lists, &[id], T0 + 9_999).unwrap();
-    assert!(!text.contains("off their run's branch"), "{text}");
-    assert!(text.contains("hook check clippy took 25.0s"), "{text}");
     assert!(
         text.contains("review Errors took 59.0s (2 findings)"),
         "{text}"
@@ -363,10 +335,8 @@ fn the_totals_count_each_kind_and_step_over_the_cards_that_landed_lately() {
         totals.contains("1 card that landed in the last 14 days, 10m in all"),
         "{totals}"
     );
-    assert!(totals.contains("1 cards  commit hooks"), "{totals}");
     assert!(totals.contains("review Errors"), "{totals}");
     assert!(totals.contains("1 cards  open-findings"), "{totals}");
-    assert!(!totals.contains("hook check clippy  "), "{totals}");
     let none = text(&db, &lists, &[], T0 + 40 * 86400).unwrap();
     assert!(
         none.contains("no card landed in the last 14 days"),
@@ -389,67 +359,6 @@ fn an_item_that_never_ran_is_queued_from_its_first_event_and_a_closed_record_tha
     let card = gather(&db, &lists, id, T0 + 120).unwrap();
     assert_eq!(attribute(&card), BTreeMap::from([(Kind::Queued, 120)]));
     assert!(gather(&db, &lists, Id(999), T0).is_err());
-}
-
-#[test]
-fn a_failed_hook_check_names_its_files_and_why_in_the_cards_failures() {
-    let scratch = Scratch::new("card-profile-hook-failure");
-    let (store, id) = landed_card(&scratch);
-    crate::hook_stats::record(
-        &store.database(),
-        &crate::hook_stats::Run {
-            at: T0 + 250,
-            repo: "bae".into(),
-            worktree: WORKTREE.into(),
-            branch: Some("work".into()),
-            base: Some(sha('c')),
-            passed: false,
-            plan_ms: 1_000,
-            total_ms: 2_000,
-            files: Vec::new(),
-            checks: vec![
-                crate::hook_stats::CheckRecord {
-                    name: "rustfmt".into(),
-                    kind: crate::checks::Kind::Check,
-                    outcome: crate::hook_stats::Outcome::Ran {
-                        result: crate::step_failure::RunResult::Failed(Some(
-                            crate::step_failure::StepFailure {
-                                excerpt: Some("\nDiff in src/a.rs at line 3:".into()),
-                                failed: vec!["src/a.rs".into()],
-                            },
-                        )),
-                        handed: (1, 0),
-                        ms: None,
-                        started: None,
-                    },
-                },
-                crate::hook_stats::CheckRecord {
-                    name: "clippy".into(),
-                    kind: crate::checks::Kind::Check,
-                    outcome: crate::hook_stats::Outcome::Ran {
-                        result: crate::step_failure::RunResult::Failed(None),
-                        handed: (1, 0),
-                        ms: None,
-                        started: None,
-                    },
-                },
-            ],
-        },
-    )
-    .unwrap();
-    let lists = store.load().unwrap();
-    let db = store.open_existing().unwrap();
-    let text = text(&db, &lists, &[id], T0 + 9_999).unwrap();
-    assert!(
-        text.contains(
-            "hook checks rustfmt (src/a.rs): no later run passed\n      Diff in src/a.rs at line 3:"
-        ),
-        "{text}"
-    );
-    assert!(
-        text.contains("hook checks clippy: no later run passed\n      no output kept"),
-        "{text}"
-    );
 }
 
 #[test]
@@ -503,34 +412,5 @@ fn a_failed_shots_step_names_its_shots_in_the_cards_failures_and_totals() {
             "shots that app build steps failed most often (failed runs)\n      1  mac.a.one"
         ),
         "{totals}"
-    );
-}
-
-#[test]
-fn a_hook_run_on_another_branch_shows_as_off_the_runs_branch() {
-    let scratch = Scratch::new("card-profile-off-branch");
-    let (store, id) = landed_card(&scratch);
-    crate::hook_stats::record(
-        &store.database(),
-        &crate::hook_stats::Run {
-            at: T0 + 250,
-            repo: "bae".into(),
-            worktree: WORKTREE.into(),
-            branch: None,
-            base: Some(sha('c')),
-            passed: true,
-            plan_ms: 1_000,
-            total_ms: 2_000,
-            files: Vec::new(),
-            checks: Vec::new(),
-        },
-    )
-    .unwrap();
-    let lists = store.load().unwrap();
-    let db = store.open_existing().unwrap();
-    let text = text(&db, &lists, &[id], T0 + 9_999).unwrap();
-    assert!(
-        text.contains("commit hook on cccccccccc of a detached HEAD, off branch work"),
-        "{text}"
     );
 }

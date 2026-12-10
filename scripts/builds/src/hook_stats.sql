@@ -1,8 +1,7 @@
 -- The record of pre-commit hook runs, in `builds.sqlite` in a project's store
--- folder. hook_stats.rs owns these tables and is the only code that writes
--- them. Nothing here is derived: a run's pass or fail beyond its checks, its
--- timings and its staged files are facts a hook run observed; counts, medians
--- and extensions are queries over them.
+-- folder.
+-- No code writes or reads these tables since the hook stopped recording its
+-- runs; the schema keeps them until builds drops the old stores and tables.
 
 -- One row per `builds checks run`.
 CREATE TABLE IF NOT EXISTS hook_runs (

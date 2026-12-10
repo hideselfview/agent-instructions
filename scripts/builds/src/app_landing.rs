@@ -1,55 +1,45 @@
-//! `builds app-build --landing-coverage <worktree> <branch> <ref>
-//! [<own commit>...]`: the check that a landing's branch has the passing app
-//! builds it needs. `builds land` runs it after the lists' checks and before
-//! it fetches anything, with <branch>, the last commit it lands as the branch
-//! holds it, <ref>, the name the branch's app builds were asked to build, and
-//! the landing's <own commit>s (<branch> alone when none are named). Land runs
-//! no app build of the result and takes no turn: the branch's own passing
-//! build is what it trusts, and CI checks `main` as a whole.
+//! The board-edit rule of `builds land` (`landing`): a branch that edits a
+//! board lands only when a passing app build of the branch ran the shots of
+//! each board it edits, in each lane that has them. Land checks it after the
+//! lists' checks and before it fetches anything, with <branch>, the last
+//! commit it lands as the branch holds it, <ref>, the name the branch's app
+//! builds were asked to build, and the landing's own commits. Land builds and
+//! checks every target that depends on a changed file itself, through Bazel
+//! (bazel_checks.rs), so no app build covers code.
 //!
-//! Each lane's `on` lines in the branch's `.app-build` (app_config.rs) name
-//! the paths whose change the lane's apps compile. The landing changes a
-//! lane's apps when a path that one of its own commits changes in code
-//! matches one of the lane's `on` lines: a commit that changes a Swift,
-//! Kotlin, C# or Rust file only in its comments (comments.rs) compiles to
-//! the same apps. A passing run of the lane covers the branch when it
-//! passed every step the landing's change needs in the lane, covered every shots
-//! prefix the branch's own app builds ran since its merge base, ran every test
-//! class that the `needs-tests` lines of .app-build name for the paths the
-//! landing changes in code (`derive::path_picks`), and the commit
-//! it built has the branch commit's files at every path the lane's `on` lines
-//! match or holds the same own commits as the branch by patch id
-//! (`git::own_patch_ids`): a rebase onto a newer origin/main that keeps each
-//! commit's lines, and drops only commits origin/main took meanwhile, keeps
-//! the branch's build, while after a commit added, dropped or changed only
-//! the files rule can. A run can cover a prefix by passing narrower shots steps that
-//! together ran every shot the prefix selects at the branch commit. An agent
-//! drops a prefix from that set only by recording why
+//! A board edit puts its lane in the check, and a passing run of the lane
+//! covers the branch when it covered every shots prefix of the boards the
+//! branch edits and every prefix the branch's own app builds ran since its
+//! merge base, and the commit it built has the branch commit's files at every
+//! path the lane's `on` lines match or holds the same own commits as the
+//! branch by patch id (`git::own_patch_ids`): a rebase onto a newer
+//! origin/main that keeps each commit's lines keeps the branch's build. A run
+//! can cover a prefix by passing narrower shots steps that together ran every
+//! shot the prefix selects at the branch commit. An agent drops a prefix the
+//! branch's builds ran from that set only by recording why
 //! (app_shots_drop.rs), and land prints each drop it honors, except a prefix
 //! that the lane's covering build ran, since the branch then dropped nothing.
-//! Without that
-//! rule, an agent could run the shots of the screens a change touches, see
-//! one fail as worse than its base, run other shots only, and land on the
-//! second, passing run.
+//! A drop never removes a board's own shots. Without that rule, an agent could
+//! run the shots of the screens a change touches, see one fail as worse than
+//! its base, run other shots only, and land on the second, passing run.
 //!
-//! The command reads the passing runs of each lane that are the branch's
+//! The check reads the passing runs of each lane that are the branch's
 //! (`app_timing::passed_runs`): runs whose ref is <ref>, and runs of a commit
 //! the branch holds since its merge base with origin/main. It stops at the
 //! newest that covers. A run whose commit git does not have in the worktree's
-//! repository covers nothing, and the command says so.
+//! repository covers nothing, and the check says so.
 //!
-//! The command prints a line `shots dropped: ...` for each drop it honors and
+//! Land prints a line `shots dropped: ...` for each drop the check honors and
 //! a line `shots the base never rendered: ...` for each shots run of a
 //! covering build that has such pairs (they fail nothing, and the record shows
-//! them). A lane with no covering build makes it print the refusal and fail.
-//! A landing that changes no lane's apps, a branch with no `.app-build`, a
-//! repo in no project and a branch whose commits are all on origin/main need
-//! no build, and the command says so.
+//! them). A lane with no covering build refuses the landing. A branch that
+//! edits no board with shots, a branch with no `.app-build`, a repo in no
+//! project and a branch whose commits are all on origin/main need no build.
 
 use std::collections::HashSet;
 use std::path::Path;
 
-use crate::app_config::{CONFIG, Config, config_of, run_git};
+use crate::app_config::{Config, config_of, run_git};
 use crate::app_shots_drop::Drop;
 use crate::app_timing::{BuildRecords, PassedRun};
 use crate::derive::paths_between;
@@ -113,26 +103,14 @@ pub struct Newest {
     pub commit: String,
     pub paths: Vec<String>,
     pub missing_shots: Vec<String>,
-    pub missing_classes: Vec<String>,
 }
 
-/// What a run must have done to cover a landing in a lane: the steps its
-/// change needs, the shots prefixes the branch's builds ran and the test
-/// classes the changed paths need (`needs-tests` lines).
+/// What a run must have done to cover a branch in a lane: the steps its
+/// change needs and the shots prefixes it must cover.
 #[derive(Clone, Copy)]
 struct Asked<'a> {
     steps: &'a [String],
     shots: &'a [String],
-    classes: &'a [String],
-}
-
-/// The classes of <required> that <run> did not run.
-fn missing_classes(run: &PassedRun, required: &[String]) -> Vec<String> {
-    required
-        .iter()
-        .filter(|class| !run.ran_class(class))
-        .cloned()
-        .collect()
 }
 
 /// A lane whose apps the landing changes and that no passing run covers: the
@@ -204,8 +182,7 @@ fn missing_shots(
 }
 
 /// The newest of <runs> that covers <target> in <lane>: it passed every step
-/// <asked> names, covered every shots prefix and ran every test class it
-/// names, and its commit has
+/// <asked> names and covered every shots prefix it names, and its commit has
 /// <target>'s files at every path the lane's `on` lines match or holds the
 /// same own commits as <target> by patch id (<same>), as a rebase that keeps
 /// each commit's lines leaves them. <differ> gives the paths where a commit
@@ -231,7 +208,6 @@ fn search(
         if (paths.is_empty() || same(&run.commit.sha, target)?)
             && asked.steps.iter().all(|step| run.steps.contains(step))
             && missing_shots(run, asked.shots, (lane, target), declared).is_empty()
-            && missing_classes(run, asked.classes).is_empty()
         {
             return Ok(Search::Covers(run.clone()));
         }
@@ -243,7 +219,6 @@ fn search(
         commit: run.commit.sha.clone(),
         paths,
         missing_shots: missing_shots(run, asked.shots, (lane, target), declared),
-        missing_classes: missing_classes(run, asked.classes),
     });
     Ok(Search::Newest(newest))
 }
@@ -253,16 +228,14 @@ pub struct Coverage {
     pub unbuilt: Vec<Unbuilt>,
 }
 
-/// Finds the covering build or newest unbuilt candidate for each lane the
-/// landing's own commits change. <passed> gives the branch's passing runs in
-/// a lane, newest first, and <shots_required> gives the prefixes they must
-/// cover: those the branch's app builds ran, less the dropped ones.
-/// <classes_required> gives the test classes they must have run: those the
-/// `needs-tests` lines name for the changed paths, which can put a lane in
-/// the check that no changed path builds. <boards> gives the shots prefixes of
-/// the boards and components the landing edits, each with its lane: the lane
-/// is in the check, and a run covers it only when it passed those shots too.
-/// <differ> and <same> compare a run's commit with <branch> (`search`).
+/// Finds the covering build or newest unbuilt candidate for each lane that
+/// <changed> changes (its `on` lines match a path) or <boards> names.
+/// <passed> gives the branch's passing runs in a lane, newest first, and
+/// <shots_required> gives the prefixes they must cover. <boards> gives the
+/// shots prefixes of the boards and components a landing edits, each with its
+/// lane: the lane is in the check, and a run covers it only when it passed
+/// those shots too. <differ> and <same> compare a run's commit with <branch>
+/// (`search`).
 #[allow(clippy::too_many_arguments)]
 pub fn needs(
     config: &Config,
@@ -270,7 +243,6 @@ pub fn needs(
     branch: &str,
     passed: &mut dyn FnMut(Lane) -> Result<Vec<PassedRun>>,
     shots_required: &mut dyn FnMut(Lane) -> Result<Vec<String>>,
-    classes_required: &mut dyn FnMut(Lane) -> Result<Vec<String>>,
     differ: &mut Differ,
     same: &mut SamePatches,
     (declared, boards): (&mut DeclaredNames<'_>, &[(Lane, String)]),
@@ -278,16 +250,12 @@ pub fn needs(
     let mut covering = Vec::new();
     let mut unbuilt = Vec::new();
     for lane in config.lanes.iter().copied() {
-        let classes = classes_required(lane)?;
         let board_shots: Vec<&String> = boards
             .iter()
             .filter(|(own, _)| *own == lane)
             .map(|(_, prefix)| prefix)
             .collect();
-        if lane_paths(config, lane, changed).is_empty()
-            && classes.is_empty()
-            && board_shots.is_empty()
-        {
+        if lane_paths(config, lane, changed).is_empty() && board_shots.is_empty() {
             continue;
         }
         let needed: Vec<String> = crate::derive::plan(config, changed)
@@ -305,7 +273,6 @@ pub fn needs(
         let asked = Asked {
             steps: &needed,
             shots: &required,
-            classes: &classes,
         };
         match search(
             config,
@@ -324,11 +291,11 @@ pub fn needs(
 }
 
 /// What land prints when some lanes of the landing of <repo> have no passing
-/// build of <branch>.
+/// build of <branch> that ran the shots of the boards it edits.
 fn refusal(repo: &str, branch: &str, lanes: &[&Unbuilt]) -> String {
     let short = |commit: &str| commit[..commit.len().min(12)].to_string();
     let mut said = format!(
-        "the landing changes what the apps of {repo} compile, and no passing app build built the files of the branch's commit {} for these lanes:",
+        "the branch edits boards of {repo}, and no passing app build of the branch's commit {} ran their shots in these lanes:",
         short(branch)
     );
     for Unbuilt { lane, newest } in lanes {
@@ -337,7 +304,6 @@ fn refusal(repo: &str, branch: &str, lanes: &[&Unbuilt]) -> String {
             commit,
             paths,
             missing_shots,
-            missing_classes,
         }) = newest
         else {
             said.push_str(&format!(
@@ -345,12 +311,6 @@ fn refusal(repo: &str, branch: &str, lanes: &[&Unbuilt]) -> String {
             ));
             continue;
         };
-        if paths.is_empty() && missing_shots.is_empty() && missing_classes.is_empty() {
-            said.push_str(&format!(
-                "\n  {lane}: the newest passing {lane} app build, of {}, did not pass every step the change needs",
-                short(commit)
-            ));
-        }
         if !paths.is_empty() {
             let shown: Vec<&str> = paths.iter().take(10).map(String::as_str).collect();
             let more = if paths.len() > shown.len() {
@@ -366,28 +326,9 @@ fn refusal(repo: &str, branch: &str, lanes: &[&Unbuilt]) -> String {
         }
         if !missing_shots.is_empty() {
             said.push_str(&format!(
-                "\n  {lane}: the newest passing {lane} app build, of {}, did not cover the shots prefixes {} that the app builds of the branch ran since its merge base",
+                "\n  {lane}: the newest passing {lane} app build, of {}, did not cover the shots prefixes {}, of the boards the branch edits and of the app builds of the branch since its merge base",
                 short(commit),
                 missing_shots.join(", ")
-            ));
-        }
-    }
-    for Unbuilt { lane, newest } in lanes {
-        let Some(Newest {
-            commit,
-            missing_classes,
-            ..
-        }) = newest
-        else {
-            continue;
-        };
-        if !missing_classes.is_empty() {
-            said.push_str(&format!(
-                "\n  {}: the newest passing {} app build, of {}, did not run the test classes {}, which `needs-tests` lines of .app-build name for the files the landing changes",
-                lane.word(),
-                lane.word(),
-                short(commit),
-                missing_classes.join(", ")
             ));
         }
     }
@@ -398,14 +339,14 @@ fn refusal(repo: &str, branch: &str, lanes: &[&Unbuilt]) -> String {
             .is_some_and(|n| !n.missing_shots.is_empty())
     }) {
         said.push_str(&format!(
-            "\nA passing app build must cover every shots prefix the branch's builds ran. To drop a prefix, record why with `builds {drop} {repo} <branch> <lane> <prefix> --why TEXT`. Land prints the reason.",
+            "\nTo drop a prefix that the branch's builds ran, record why with `builds {drop} {repo} <branch> <lane> <prefix> --why TEXT`. Land prints the reason. A board's own shots cannot be dropped.",
             drop = crate::command::Command::AppBuild(crate::command::app_build::DropShots).words()
                 [0]
                 .join(" ")
         ));
     }
     said.push_str(
-        "\nNothing landed. builds runs no app build now, so no new run covers the branch until land checks app branches through Bazel. Land builds nothing itself.",
+        "\nNothing landed. builds runs no app build now, so no new run covers the board edits until builds runs shots through Bazel.",
     );
     said
 }
@@ -543,13 +484,14 @@ impl<'a> BranchBuilds<'a> {
         // drop never removes a board edit's shots: a board lands only with
         // its shots passing.
         let boards = self.board_shots(config, changed, records, declarations)?;
-        // A landing needs the classes the changed paths name.
-        let class_picks = crate::derive::path_picks(top, config, self.target, changed)?;
+        // Bazel checks a landing's code, so only its board edits put a lane
+        // in its check.
+        let lanes_changed: &[String] = &[];
         // The branch's own patches, read once for every run it is compared with.
         let mut target_patches: Option<Vec<String>> = None;
         let coverage = needs(
             config,
-            changed,
+            lanes_changed,
             self.target,
             &mut |lane| records.passed_runs(lane, Some(self.named), &self.commits),
             &mut |lane| {
@@ -561,13 +503,6 @@ impl<'a> BranchBuilds<'a> {
                 Ok(ran
                     .into_iter()
                     .filter(|prefix| !dropped.contains(prefix.as_str()))
-                    .collect())
-            },
-            &mut |lane| {
-                Ok(class_picks
-                    .iter()
-                    .filter(|(own, _)| *own == lane)
-                    .map(|(_, class)| class.clone())
                     .collect())
             },
             &mut |commit, target| {
@@ -642,63 +577,53 @@ impl<'a> BranchBuilds<'a> {
     }
 }
 
-/// `builds app-build --landing-coverage <worktree> <branch> <ref>
-/// [<own commit>...]`: prints a line for each dropped shots prefix it honors
-/// and for each covering run with pairs the base never rendered, or the
-/// refusal, failing, when some lane the landing changes has no covering build
-/// of the branch. A repo in no project records no runs, and a branch with no
+/// The board-edit rule for the landing from the checkout at <top> of
+/// <branch>, built as <named>, whose own commits are <own> (<branch> alone
+/// when empty): Ok with the lines land prints of each dropped shots prefix it
+/// honors and each covering run with pairs the base never rendered, or Err
+/// with the refusal when some lane of a board the branch edits has no
+/// covering build. A repo in no project records no runs, and a branch with no
 /// `.app-build` builds no apps, so neither needs a build.
-pub fn cmd_landing_coverage(places: &Places, args: &crate::args::Args) -> Result<()> {
-    let [worktree, branch, named, own @ ..] = args.positional() else {
-        fail!("{}", args.command().usage_text());
-    };
-    let own = if own.is_empty() {
-        std::slice::from_ref(branch)
+pub fn landing(
+    places: &Places,
+    top: &Path,
+    branch: &str,
+    named: &str,
+    own: &[String],
+) -> Result<std::result::Result<Vec<String>, String>> {
+    let own: Vec<String> = if own.is_empty() {
+        vec![branch.to_string()]
     } else {
-        own
+        own.to_vec()
     };
-    let top = Path::new(worktree);
     let Some(checkout) = crate::checkout::Checkout::at(top)? else {
-        fail!("git finds no checkout at {worktree}");
+        fail!("git finds no checkout at {}", top.display());
     };
     let Some(config) = config_of(top, branch)? else {
-        crate::output::note(format!(
-            "{branch} has no {CONFIG}, so it builds no apps and needs no app build"
-        ));
-        return Ok(());
+        return Ok(Ok(Vec::new()));
     };
     let repo = checkout.repo();
     let Some(records) = BuildRecords::open(places, &repo)? else {
-        crate::output::note(format!(
-            "repo {repo} is in no project, so no store records its app builds and its landings need none"
-        ));
-        return Ok(());
+        return Ok(Ok(Vec::new()));
     };
     let Some(branch_builds) = BranchBuilds::off_main(top, branch, named)? else {
-        crate::output::note(format!(
-            "every commit of {branch} is on origin/main, so it needs no app build"
-        ));
-        return Ok(());
+        return Ok(Ok(Vec::new()));
     };
-    let changed = code_paths_of_commits(top, own)?;
+    let changed = code_paths_of_commits(top, &own)?;
     let (Coverage { covering, unbuilt }, dropped) =
         branch_builds.coverage(&config, &changed, &records, &mut ShotDeclarations::new(top))?;
+    let mut lines = Vec::new();
     for (lane, drops) in dropped {
-        for line in dropped_lines(lane, &drops) {
-            crate::output::say(line);
-        }
+        lines.extend(dropped_lines(lane, &drops));
     }
     for (lane, run) in &covering {
-        for line in unrendered_lines(places, &repo, *lane, run)? {
-            crate::output::say(line);
-        }
+        lines.extend(unrendered_lines(places, &repo, *lane, run)?);
     }
     if !unbuilt.is_empty() {
         let unbuilt: Vec<&Unbuilt> = unbuilt.iter().collect();
-        crate::output::answer_line(refusal(&repo, branch, &unbuilt));
-        return Err(crate::fail::Fail::Exit(1));
+        return Ok(Err(refusal(&repo, branch, &unbuilt)));
     }
-    Ok(())
+    Ok(Ok(lines))
 }
 
 #[cfg(test)]

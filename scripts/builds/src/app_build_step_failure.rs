@@ -16,7 +16,9 @@ use crate::fail::Result;
 use crate::step_failure::{StepFailure, Tables};
 
 const TABLES: Tables = Tables {
+    #[cfg(test)]
     insert_failure: "INSERT INTO app_build_step_failure (run_id, position, excerpt) VALUES (?1, ?2, ?3)",
+    #[cfg(test)]
     insert_failed: "INSERT INTO app_build_step_failed_shot (run_id, position, shot) VALUES (?1, ?2, ?3)",
     select_failures: "SELECT position, excerpt FROM app_build_step_failure WHERE run_id = ?1",
     select_failed: "SELECT position, shot FROM app_build_step_failed_shot WHERE run_id = ?1",

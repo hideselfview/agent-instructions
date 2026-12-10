@@ -196,7 +196,7 @@ impl crate::command::Command {
         use crate::command::*;
         match self {
             Bazel
-            | AppBuild(app_build::LandingCoverage | app_build::DropShots)
+            | AppBuild(app_build::DropShots)
             | Simulator
             | Shots(shots::Checker)
             | Web(web::Picture) => true,
@@ -259,14 +259,7 @@ impl crate::command::Command {
             | Units(units::GitCheckouts)
             | Dashboard(dashboard::Stage | dashboard::Serve)
             | TokenPool(pool::Serve | pool::Join | pool::Jobs | pool::Place | pool::Size)
-            | Checks(
-                checks::Run
-                | checks::Whole
-                | checks::Stats
-                | checks::List
-                | checks::Tests
-                | checks::Changelog,
-            )
+            | Checks(checks::Run | checks::Changelog)
             | Review(
                 review::Run
                 | review::Copy

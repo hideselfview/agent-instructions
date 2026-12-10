@@ -69,7 +69,7 @@ fn usual_turnaround(db: &Connection, now: i64) -> Result<Option<i64>> {
     if times.is_empty() {
         return Ok(None);
     }
-    Ok(Some(crate::hook_stats::median_of(&mut times) as i64))
+    Ok(Some(crate::percentile::median_of(&mut times) as i64))
 }
 
 /// The stall of <judge>, the project's registered judge, at <now>; None while
