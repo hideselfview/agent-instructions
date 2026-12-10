@@ -1,19 +1,16 @@
 //! One reading of a host as a whole, for `builds fix` and the dashboard:
 //! its processes, the records of those builds detached there (process.rs),
-//! how much of its CPU sits idle, the commands that builds' jobs run there,
-//! and its sccache server. One script prints them, over the
-//! ssh builds already uses for hosts or with sh on this Mac, so a health
-//! check asks each host once. host_load.rs judges the
-//! idle share, worktree_movement.rs the jobs, orphans.rs the processes whose caller
-//! is gone and sccache_history.rs the server.
+//! how much of its CPU sits idle and the commands that builds' jobs run
+//! there. One script prints them, over the ssh builds already uses for hosts
+//! or with sh on this Mac, so a health check asks each host once.
+//! host_load.rs judges the idle share, worktree_movement.rs the jobs and
+//! orphans.rs the processes whose caller is gone.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde::Serialize;
 
-use crate::fail;
-use crate::fail::Result;
 use crate::host::{Host, Ssh, output_of, place};
 use crate::places::Places;
 use crate::process::Detached;
@@ -38,9 +35,6 @@ pub struct Scan {
     pub active: BTreeMap<i32, i64>,
     /// The commands builds' jobs run there now (remote.rs).
     pub jobs: Vec<JobRun>,
-    /// The sccache server that listens there, or None when none does; Err
-    /// when the script could not tell.
-    pub sccache: std::result::Result<Option<CacheServer>, String>,
     /// What the host's display reading says (host_display.rs): None on a
     /// host that is no Mac, and Err when the host's answer cannot be read.
     pub display: std::result::Result<Option<crate::host_display::Display>, String>,
@@ -57,13 +51,6 @@ pub struct Here {
     /// Whether its environment names an agent (shells.rs
     /// `agent_in_environment`).
     pub agent: bool,
-}
-
-/// A host's sccache server and what it says about its compiles.
-#[derive(Clone, Debug, PartialEq)]
-pub struct CacheServer {
-    pub pid: i32,
-    pub stats: crate::sccache::CacheStats,
 }
 
 /// A command that a job runs on a host now: the claim folder of a worktree
@@ -115,12 +102,10 @@ for claim in "$HOME"/dev/*-worktrees/*.job; do
   case "$1" in ''|*[!0-9]*) continue;; esac
   kill -0 "-$1" 2>/dev/null && echo "job=${{claim%.job}} $1 $2"
 done
-{listener}
 {records}
 {timed_ps}"#,
         records = crate::process::listing_script(host, volume),
         root = crate::remote::root_script(host),
-        listener = crate::sccache::listener_script(),
         timed_ps = timed_ps_script(),
         display = crate::host_display::SCRIPT,
         run_file = crate::remote::RUN_FILE,
@@ -311,19 +296,6 @@ fn read_scan(text: &str, readings: &[Reading]) -> std::result::Result<ScriptRead
     let uid = value("uid")
         .and_then(|uid| uid.parse().ok())
         .ok_or_else(|| format!("the host did not say its user id: {head:?}"))?;
-    let sccache = (|| -> Result<Option<CacheServer>> {
-        let Some(pid) = crate::sccache::parse_listener_lines(head)? else {
-            return Ok(None);
-        };
-        let Some(json) = value("sccache_stats") else {
-            fail!("the sccache server listens, but the host printed no stats");
-        };
-        Ok(Some(CacheServer {
-            pid: pid as i32,
-            stats: crate::sccache::parse_json_stats(json)?,
-        }))
-    })()
-    .map_err(|fault| fault.text());
     let mut detached = BTreeSet::new();
     let mut ended = Vec::new();
     for record in crate::process::listed(head)? {
@@ -349,7 +321,6 @@ fn read_scan(text: &str, readings: &[Reading]) -> std::result::Result<ScriptRead
             .collect(),
         rows: measure(rows, at, readings),
         jobs,
-        sccache,
         display: crate::host_display::parse(head),
         here: BTreeMap::new(),
     };

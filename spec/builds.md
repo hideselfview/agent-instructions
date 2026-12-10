@@ -1001,32 +1001,31 @@ The spec uses these words:
 - The dashboard, at http://127.0.0.1:7787/, shows one row for each host (this
   Mac as local, then each other host), its figures in columns that line up from
   one host to the next: its name and core count, its load, the share of all its
-  cores in use over one second as the host sampler's last round read it, the
-  share of the Rust compiles that reached its sccache server in the last hour
-  that sccache answered from a cache, its memory pressure level (normal, warn or
-  critical), the memory its compressor takes of its total, the pages it swapped
-  per second over the last minute and the free space of its build volume (a
-  Linux host shows no compressor or swapping), in one band with the title, side
-  by side while the band has room for them and one under the other when it has
-  not; a Needs attention box, closed until the person opens it, with the count
-  of its rows, that lists leftover work and each held or kept worktree; the
-  actions table; under a Worktrees heading, each repo's worktrees; and the
-  lists. The actions table has a group for each NativeLink worker, in name
-  order, whose header draws the worker's slots, one cell per slot, filled for
-  each action that runs there, and the cores, simulators and display its actions
-  hold; then a group of the actions that wait in the scheduler's queue, highest
-  priority first and then oldest, each with what it asks for, its priority and
-  how long it has waited; then a group of the Bazel invocations that builds
-  runs, each with its project, worktree and command. A row shows the project,
-  the agent (the worktree) and the action. NativeLink's admin answers do not say
-  which invocation an action is part of, so an action's project and agent read
-  unknown. The dashboard reads the scheduler every 5 seconds while a page is
-  open and every minute otherwise. The action's text wraps within its column, so
-  the table keeps the width of its panel at any text length. A waiting job's
-  record in the ledger carries, for each of its hosts, the reason its latest
-  look found (as for the reasons above); the job rewrites the record when one of
-  these changes, and leaves it as it is after a look that changes none. The
-  dashboard's buttons that change state work only from this Mac.
+  cores in use over one second as the host sampler's last round read it, its
+  memory pressure level (normal, warn or critical), the memory its compressor
+  takes of its total, the pages it swapped per second over the last minute and
+  the free space of its build volume (a Linux host shows no compressor or
+  swapping), in one band with the title, side by side while the band has room
+  for them and one under the other when it has not; a Needs attention box,
+  closed until the person opens it, with the count of its rows, that lists
+  leftover work and each held or kept worktree; the actions table; under a
+  Worktrees heading, each repo's worktrees; and the lists. The actions table has
+  a group for each NativeLink worker, in name order, whose header draws the
+  worker's slots, one cell per slot, filled for each action that runs there, and
+  the cores, simulators and display its actions hold; then a group of the
+  actions that wait in the scheduler's queue, highest priority first and then
+  oldest, each with what it asks for, its priority and how long it has waited;
+  then a group of the Bazel invocations that builds runs, each with its project,
+  worktree and command. A row shows the project, the agent (the worktree) and
+  the action. NativeLink's admin answers do not say which invocation an action
+  is part of, so an action's project and agent read unknown. The dashboard reads
+  the scheduler every 5 seconds while a page is open and every minute otherwise.
+  The action's text wraps within its column, so the table keeps the width of its
+  panel at any text length. A waiting job's record in the ledger carries, for
+  each of its hosts, the reason its latest look found (as for the reasons
+  above); the job rewrites the record when one of these changes, and leaves it
+  as it is after a look that changes none. The dashboard's buttons that change
+  state work only from this Mac.
 
 ## Shared compile cache
 

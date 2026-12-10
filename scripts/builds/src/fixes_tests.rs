@@ -295,12 +295,11 @@ mod stalled_claims {
     ) -> Vec<String> {
         let tool = &demo.tool;
         let mut health = crate::health::health(tool).unwrap();
-        let scanned = crate::health::Scanned::judge(
-            &tool.places,
-            vec![(crate::host::Host::local(), scan)],
-            &crate::job_claim::Holders::read().unwrap(),
-            tool.now,
-        );
+        let scanned = crate::health::Scanned {
+            scans: vec![(crate::host::Host::local(), scan)],
+            holders: crate::job_claim::Holders::read().unwrap(),
+            at: tool.now,
+        };
         let loaded = crate::lists::store::load_all(&tool.places);
         let progress = crate::worktree_movement::Progress::read(&tool.places, &loaded);
         crate::worktree_movement::append(&mut health, &progress, &scanned);

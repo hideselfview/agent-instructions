@@ -179,9 +179,7 @@ mod run_tmp;
 mod rust_stable;
 mod rust_toolchain;
 mod sccache;
-mod sccache_history;
 mod sccache_local;
-mod sccache_readings;
 mod schema_adds;
 mod scratch_board;
 mod service_manager;
@@ -739,7 +737,6 @@ fn run(
         }),
         Host(host::SetupHere) => crate::host::cmd_setup_here(&tool(session)?, args),
         Host(host::List) => with_ssh(session, &|tool, ssh| crate::host::cmd_list(tool, ssh)),
-        Host(host::Cache) => crate::host::cmd_cache(&tool(session)?),
         Host(host::Remove) => crate::host::cmd_remove(&tool(session)?, args),
         Host(host::Simulators) => crate::host::cmd_simulators(&tool(session)?, args),
         Host(host::ClearXcode) => crate::host::cmd_clear_xcode(&tool(session)?, args),

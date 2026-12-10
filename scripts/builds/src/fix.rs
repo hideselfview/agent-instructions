@@ -261,7 +261,11 @@ fn fix_pass(tool: &Tool, timing: &mut crate::fix_timing::Timing) -> Result<()> {
     })?;
     timing.done("dialogs over display actions");
     let orphans = crate::orphans::find(&scans, &holders);
-    let scanned = Scanned::judge(&tool.places, scans, &holders, tool.now);
+    let scanned = Scanned {
+        scans,
+        holders,
+        at: tool.now,
+    };
     let stops = crate::fixes::stop_orphans(orphans, &|host, script| {
         crate::host::output_at(
             &ssh,

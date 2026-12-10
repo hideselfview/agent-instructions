@@ -660,8 +660,7 @@ function figure(cls, title, ...kids) { return h("div", {class: "fig" + (cls ? " 
 // A host's row of the strip, each figure a small label above its value, in
 // columns that line up from one host to the next: the host's name with its
 // core count under it; the 1, 5 and 15-minute load averages with a line of the
-// last ten minutes against the core count (dashed); the share of Rust compiles
-// sccache answered from a cache over the last hour; the memory pressure
+// last ten minutes against the core count (dashed); the memory pressure
 // level; the memory the compressor takes of the Mac's total; the pages
 // swapped in and out per second over the last minute; and the free space of
 // the build volume. This Mac's load comes from the daemon's own samples
@@ -669,10 +668,9 @@ function figure(cls, title, ...kids) { return h("div", {class: "fig" + (cls ? " 
 // another host's come from its probe (a host of hosts.rs, <host>). A host
 // that git fails on says "refuses jobs" in red in place of its core count,
 // and one that did not answer says so in place of the averages, with what
-// went wrong as the title. <rates> is the host's row of the state's
-// compile_cache.
+// went wrong as the title.
 function gigabytes(bytes) { return (bytes / 1073741824).toFixed(1) + "G"; }
-function hostFigure(name, load, host, rates, memory, volume, simulator) {
+function hostFigure(name, load, host, memory, volume, simulator) {
   const cores = load ? load.cores : host ? host.cores : null;
   const item = (label, value, title, cls) =>
     h("div", {class: "it" + (cls ? " " + cls : ""), title}, h("span", {class: "lb"}, label), value);
@@ -707,14 +705,6 @@ function hostFigure(name, load, host, rates, memory, volume, simulator) {
   const cpuTitle = used === undefined
     ? "Share of " + name + "'s cores in use: no reading yet"
     : "Share of all " + name + "'s cores in use over one second, sampled every 30 seconds. Load counts threads that wait for a core too, so it can pass the cores while this stays under 100%.";
-  const rate = rates && rates.windows.find(([window]) => window === "hour")[1];
-  let cache = none, cacheTitle = "Share of " + name + "'s Rust compiles in the last hour that sccache answered from a cache: no history yet";
-  if (rate) {
-    const all = rate.hits + rate.misses;
-    const partial = rate.since > state.generated_at - 3600;
-    cache = h("span", {class: "vl"}, all === 0 ? "\u2014" : (partial ? "~" : "") + Math.round(rate.hits * 100 / all) + "%");
-    cacheTitle = "Share of " + name + "'s Rust compiles in the last hour that sccache answered from a cache, its own or the shared one on the M1 (" + rate.hits + " of " + all + (partial ? ", counted since " + new Date(rate.since * 1000).toLocaleString() : "") + "). It leaves out builds' stored step outputs and Xcode's and Gradle's caches.";
-  }
   let pressure = none, compressor = none, swapping = none;
   let pressureTitle = "Memory pressure level: no reading", compressorTitle = "Memory the compressor takes: no reading", swappingTitle = "Pages swapped: no reading";
   if (memory) {
@@ -739,9 +729,9 @@ function hostFigure(name, load, host, rates, memory, volume, simulator) {
     free = h("span", {class: "vl"}, wholeSize(host.free_kib));
     freeTitle = "Free space on the disk of " + name + ", as its last probe read it";
   }
-  return h("div", {class: "fig hostrow", title: "Load, CPU use, compile cache, memory and free space on " + name},
+  return h("div", {class: "fig hostrow", title: "Load, CPU use, memory and free space on " + name},
     nameItem, loadItem, item("cpu", cpu, cpuTitle),
-    item("cache", cache, cacheTitle), item("memory", pressure, pressureTitle),
+    item("memory", pressure, pressureTitle),
     item("compressor", compressor, compressorTitle), item("swap", swapping, swappingTitle),
     item("free", free, freeTitle),
     simulator ? item("ios sims", h("span", {class: "vl"}, String(simulator.booted), h("small", {class: "held"}, simulator.waiting + " wait")),
@@ -805,13 +795,11 @@ function render() {
   const errors = [state?.health?.paused, streamError, state?.health_error, state?.fix_error].filter(Boolean);
   document.getElementById("errors").replaceChildren(...errors.map(e => h("div", {class: "error"}, e)));
   if (!state) return;
-  const rateOf = name => state.compile_cache.find(r => r.host === name);
   const devicesOf = name => state.simulator.find(f => f.host === name);
-  const hostRows = [hostFigure("local", state.load, null, rateOf("local"), state.local_memory, state.volume, devicesOf("local")),
-    ...state.hosts.map(host => hostFigure(host.name, host.load && {now: host.load, cores: host.cores, history: host.history}, host, rateOf(host.name), host.memory, null, devicesOf(host.name)))];
+  const hostRows = [hostFigure("local", state.load, null, state.local_memory, state.volume, devicesOf("local")),
+    ...state.hosts.map(host => hostFigure(host.name, host.load && {now: host.load, cores: host.cores, history: host.history}, host, host.memory, null, devicesOf(host.name)))];
   document.getElementById("top").replaceChildren(...hostRows,
-    ...state.upkeep_errors.map(([host, why]) => figure("bad line", why, h("div", {class: "row"}, h("span", {class: "h"}, host), h("span", {class: "v"}, "cannot keep its simulator devices or stop idle Gradle daemons")))),
-    ...(state.compile_cache_error ? [figure("bad line", state.compile_cache_error, h("div", {class: "row"}, h("span", {class: "h"}, "cache"), h("span", {class: "v"}, "history not readable")))] : []));
+    ...state.upkeep_errors.map(([host, why]) => figure("bad line", why, h("div", {class: "row"}, h("span", {class: "h"}, host), h("span", {class: "v"}, "cannot keep its simulator devices or stop idle Gradle daemons")))));
   actionsView();
   findingsView();
   const root = document.getElementById("view");

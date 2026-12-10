@@ -1,8 +1,7 @@
 //! The machine's health: what its worktrees and processes are doing now, which the dashboard draws and `builds fix` reads
 //! to decide which claims to release. The dashboard's daemon judges it from
 //! its readings and `builds fix` asks the daemon, or reads it itself when no
-//! daemon answers. It reads; the one thing it keeps is its own record of
-//! sccache's finished compiles.
+//! daemon answers. It reads and keeps nothing.
 
 use std::path::PathBuf;
 
@@ -146,7 +145,7 @@ impl WorktreeHealth {
     }
 }
 
-/// What the processes and sccache say now: the part of health a daemon
+/// What the processes say now: the part of health a daemon
 /// samples while a page is open, and a command reads once.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Machine {
@@ -574,30 +573,6 @@ pub struct Scanned {
     pub holders: crate::job_claim::Holders,
     /// The coordinator's clock when it asked the hosts.
     pub at: i64,
-}
-
-impl Scanned {
-    /// Judges each host's <scans>, given this Mac's processes as <holders>
-    /// read them before the scans, at <now>: each host's compile cache, whose
-    /// reading joins the record under <places>' home.
-    pub fn judge(
-        places: &crate::places::Places,
-        scans: Vec<(Host, std::result::Result<crate::host_scan::Scan, String>)>,
-        holders: &crate::job_claim::Holders,
-        now: i64,
-    ) -> Scanned {
-        if let Err(fault) = crate::sccache_history::record_scans(&places.home, &scans, now) {
-            crate::output::note(format!(
-                "could not record the hosts' compile cache readings: {}",
-                fault.text()
-            ));
-        }
-        Scanned {
-            holders: holders.clone(),
-            scans,
-            at: now,
-        }
-    }
 }
 
 /// Gathers the machine's health now, reading everything itself.

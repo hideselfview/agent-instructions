@@ -220,7 +220,6 @@ declare! {
             ];
             SetupHere => [["host", "setup-here"]], ["builds host setup-here [--cache <address>] [--serve] [--worker <name>] [--simulators <count>] [--nativelink-server <address>] [--nativelink-serves] [<version>...]"];
             List => [["host", "list"]], ["builds host list"];
-            Cache => [["host", "cache"]], ["builds host cache"];
             Remove => [["host", "remove"]], ["builds host remove <name>"];
             Simulators => [["host", "simulators"]], ["builds host simulators <name> keep|none"];
             ClearXcode => [["host", "clear-xcode"]], ["builds host clear-xcode <name>"];

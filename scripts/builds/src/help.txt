@@ -1120,7 +1120,6 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
   {host setup}
   {host setup-here}
   {host list}
-  {host cache}
   {host remove}
   {host simulators}
   {host clear-xcode}
@@ -1140,9 +1139,7 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
       disk, whether it answers and whether it refuses jobs, and says how
       many jobs run there, what holds its things and which jobs wait for it
       (CORES), then prints one line for each Mac's NativeLink worker
-      (NATIVELINK). `cache` prints each
-      host's sccache hit rate over the last hour, day and week. `remove`
-      forgets the host. `simulators <name> none` records that the host keeps
+      (NATIVELINK). `remove` forgets the host. `simulators <name> none` records that the host keeps
       no simulator devices: the builds daemon shuts down each device on the
       host that no job holds; `keep` undoes it, and this Mac
       always keeps them. `clear-xcode` says that the host's Xcode starts again
@@ -1359,7 +1356,7 @@ STATUS, FIXES AND THE DASHBOARD
       every 5 minutes and shows why a run failed, adds a queue item when a new stable Rust release
       is newer than a project's pin, and keeps every checkout's state
       current. The page shows each host's name and
-      cores, load, the share of its cores in use, sccache hit rate over the last hour, memory pressure,
+      cores, load, the share of its cores in use, memory pressure,
       compressor size, swapping, free space and, for a host that keeps them,
       the iOS simulator devices booted and waited for, in one band with the
       title, side by side while they fit; a Needs attention box, closed until

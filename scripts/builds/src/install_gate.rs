@@ -1216,7 +1216,6 @@ impl crate::command::Command {
                 host::Add
                 | host::Setup
                 | host::List
-                | host::Cache
                 | host::Remove
                 | host::ClearXcode
                 | host::CacheServer

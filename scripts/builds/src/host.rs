@@ -1101,11 +1101,6 @@ pub fn cmd_remove(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     Ok(())
 }
 
-/// `builds host cache`.
-pub fn cmd_cache(tool: &Tool) -> Result<()> {
-    crate::sccache_history::cmd_cache(tool)
-}
-
 /// `builds host list`.
 pub fn cmd_list(tool: &Tool, ssh: &Ssh) -> Result<()> {
     if let Some(pause) = crate::pause::read(&tool.places)? {

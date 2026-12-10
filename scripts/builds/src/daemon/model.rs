@@ -277,9 +277,6 @@ struct PageRead {
     /// host sampler's last round (host_sample.rs); a host that measured none
     /// has no entry.
     host_cpu: BTreeMap<String, u32>,
-    /// Each host's Rust compile cache hit rates over the last hour, day and week.
-    compile_cache: Vec<crate::sccache_history::HostRates>,
-    compile_cache_error: Option<String>,
     /// The hosts whose simulator devices could not be kept to the person's
     /// count, or whose idle Gradle daemons could not be stopped, in the last
     /// round, each with what went wrong.
@@ -1004,26 +1001,9 @@ impl Model {
                     None
                 }
             };
-            // The findings' reading added this round's samples.
-            let (rates, rates_error) = match crate::sccache_history::read(&self.places.home) {
-                Ok(samples) => (
-                    crate::sccache_history::host_rates(&samples, now_seconds()),
-                    None,
-                ),
-                Err(error) => {
-                    let text = format!("reading the compile cache history: {}", error.text());
-                    crate::output::note(&text);
-                    (Vec::new(), Some(text))
-                }
-            };
             let mut state = self.state.lock().expect("no panic holding it");
             state.page.host_scan = scan;
             self.changes.advance();
-            if state.page.compile_cache != rates || state.page.compile_cache_error != rates_error {
-                state.page.compile_cache = rates;
-                state.page.compile_cache_error = rates_error;
-                self.changes.advance();
-            }
             drop(state);
             let pace = if self.viewers.load(Ordering::SeqCst) > 0 {
                 HOSTS_EVERY
@@ -1051,12 +1031,11 @@ impl Model {
                 crate::host_scan::read(ssh, host, &self.places)
             }))
             .collect();
-        Ok(crate::health::Scanned::judge(
-            &self.places,
+        Ok(crate::health::Scanned {
             scans,
-            &holders,
-            now_seconds(),
-        ))
+            holders,
+            at: now_seconds(),
+        })
     }
 
     /// Judges health now from the last reading of the processes, with each
@@ -1661,8 +1640,6 @@ impl Model {
             hosts: state.hosts,
             local_memory: state.local_memory,
             host_cpu: state.host_cpu,
-            compile_cache: state.compile_cache,
-            compile_cache_error: state.compile_cache_error,
             upkeep_errors: state.upkeep_errors,
             fix_error: state.fix_error,
             actions,
@@ -2125,11 +2102,6 @@ pub struct Page {
     pub health_error: Option<String>,
     /// Every recorded host besides this Mac, with its load.
     pub hosts: Vec<super::hosts::HostPage>,
-    /// Each host's hit rate of Rust compiles over the last hour, day and
-    /// week, this Mac's included.
-    pub compile_cache: Vec<crate::sccache_history::HostRates>,
-    /// Why the history behind `compile_cache` could not be read.
-    pub compile_cache_error: Option<String>,
     /// The hosts whose simulator devices could not be kept to the person's
     /// count, or whose idle Gradle daemons could not be stopped, each with
     /// what went wrong.

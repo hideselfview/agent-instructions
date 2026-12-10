@@ -295,7 +295,6 @@ impl crate::command::Command {
                 | host::Setup
                 | host::SetupHere
                 | host::List
-                | host::Cache
                 | host::Remove
                 | host::ClearXcode
                 | host::CacheServer

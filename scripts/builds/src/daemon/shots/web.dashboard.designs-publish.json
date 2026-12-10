@@ -1258,8 +1258,6 @@
    },
    "health_error": null,
    "hosts": [],
-   "compile_cache": [],
-   "compile_cache_error": null,
    "upkeep_errors": [],
    "fix_error": null,
    "repos": [],

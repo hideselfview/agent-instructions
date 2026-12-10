@@ -143,27 +143,6 @@ fn read_listener(status: Option<i32>, stdout: &str, stderr: &str) -> Result<Opti
     }
 }
 
-/// A shell script, for a host, that runs the lsof of `listener_args` and
-/// prints its exit status on the line `listener_status=`, each line of its
-/// stdout after `listener=`, and its stderr on the line `listener_said=`.
-/// `parse_listener_lines` reads these lines. When lsof found a listener, the
-/// script then prints the server's JSON stats on the line `sccache_stats=`,
-/// which `parse_stats_line` reads. With no listener, sccache would return
-/// default stats.
-pub fn listener_script() -> String {
-    format!(
-        r#"listener_err=$(mktemp "${{TMPDIR:-/tmp}}/builds-lsof.XXXXXX") || exit 1
-listener=$(lsof {args} 2>"$listener_err")
-listener_status=$?
-echo "listener_status=$listener_status"
-printf '%s\n' "$listener" | sed 's/^/listener=/'
-echo "listener_said=$(tr '\n' ' ' <"$listener_err")"
-rm -f "$listener_err"
-if [ "$listener_status" = 0 ]; then printf 'sccache_stats=%s\n' "$({STATS} 2>&1 | tr '\n' ' ')"; fi"#,
-        args = listener_args().join(" ")
-    )
-}
-
 /// The command that prints the listening server's stats as one line of JSON.
 const STATS: &str = "sccache --show-stats --stats-format json";
 
@@ -177,53 +156,6 @@ pub fn parse_max_cache_size(json: &str) -> Result<u64> {
             || fail!("{STATS} printed no max cache size: {}", json.trim()),
             Ok,
         )
-}
-
-/// What a server's JSON stats say, since it started.
-#[derive(Clone, Debug, PartialEq)]
-pub struct CacheStats {
-    /// The compile requests the server executed.
-    pub executed: u64,
-    /// The Rust compiles the cache answered, and those it had to run.
-    pub rust_hits: u64,
-    pub rust_misses: u64,
-    /// The bytes in the cache, and the most it keeps.
-    pub cache_size: u64,
-    pub max_cache_size: u64,
-}
-
-/// Reads the JSON stats <json> that `STATS` printed. Fails, with what the
-/// server printed, when a field is missing. A server that has run no Rust compile has no
-/// `Rust` count, which reads as 0.
-pub fn parse_json_stats(json: &str) -> Result<CacheStats> {
-    let value: serde_json::Value = match serde_json::from_str(json) {
-        Ok(value) => value,
-        Err(error) => fail!("sccache printed stats that are not JSON ({error}): {json}"),
-    };
-    if !value["stats"]["cache_hits"].is_object() || !value["stats"]["cache_misses"].is_object() {
-        fail!("sccache's stats have no counts of hits and misses: {json}");
-    }
-    let rust = |kind: &str| {
-        value["stats"][kind]["counts"]["Rust"]
-            .as_u64()
-            .unwrap_or_default()
-    };
-    let size = |key: &str| -> Result<u64> {
-        match value[key].as_u64() {
-            Some(size) => Ok(size),
-            None => fail!("sccache's stats have no {key}: {json}"),
-        }
-    };
-    let Some(executed) = value["stats"]["requests_executed"].as_u64() else {
-        fail!("sccache's stats have no count of executed requests: {json}");
-    };
-    Ok(CacheStats {
-        executed,
-        rust_hits: rust("cache_hits"),
-        rust_misses: rust("cache_misses"),
-        cache_size: size("cache_size")?,
-        max_cache_size: size("max_cache_size")?,
-    })
 }
 
 /// What `STATS` printed, from the server listening on sccache's port. Ask
@@ -250,23 +182,6 @@ fn running_stats_json() -> Result<String> {
 /// prints no max cache size.
 pub fn running_max_cache_size() -> Result<u64> {
     parse_max_cache_size(&running_stats_json()?)
-}
-
-/// Reads the lines `listener_script` printed among <text>'s.
-pub fn parse_listener_lines(text: &str) -> Result<Option<u32>> {
-    let value = |key: &str| crate::host::answer_value(text, key);
-    let stdout: Vec<&str> = text
-        .lines()
-        .filter_map(|line| line.strip_prefix("listener="))
-        .collect();
-    let (Some(status), false, Some(stderr)) = (
-        value("listener_status"),
-        stdout.is_empty(),
-        value("listener_said"),
-    ) else {
-        fail!("the answer has no lsof lines for sccache's port: {text:?}");
-    };
-    read_listener(status.trim().parse().ok(), &stdout.join("\n"), stderr)
 }
 
 /// The pid of the sccache server, the process that listens on sccache's
@@ -605,17 +520,6 @@ pub mod tests {
         assert!(failed(None, "", "").contains("no exit status"));
         assert!(failed(Some(0), "garbage", "").contains("garbage"));
         assert!(failed(Some(0), "p2914\n", "").contains("p2914"));
-        let printed = "x=1\nlistener_status=0\nlistener=p2914\nlistener=R1\nlistener=csccache\nlistener=f12\nlistener_said=\n";
-        assert_eq!(parse_listener_lines(printed).unwrap(), Some(2914));
-        assert_eq!(
-            parse_listener_lines("listener_status=1\nlistener=\nlistener_said=\n").unwrap(),
-            None
-        );
-        assert!(
-            parse_listener_lines("listener_status=1\nlistener=\nlistener_said=lsof: denied\n")
-                .is_err()
-        );
-        assert!(parse_listener_lines("listener=2914\n").is_err());
     }
 
     /// What lsof prints while the server (pid 44790) runs two compiles, which
@@ -662,24 +566,6 @@ pub mod tests {
         assert!(
             message.contains("pid 92600 (sccache), which pid 9100 started"),
             "{message}"
-        );
-    }
-
-    #[test]
-    fn reads_a_hosts_server_among_its_compiles() {
-        use std::os::unix::fs::PermissionsExt;
-        let scratch = crate::testing::Scratch::new("sccache-listeners");
-        let lsof = scratch.dir.join("lsof");
-        std::fs::write(&lsof, format!("#!/bin/sh\ncat <<'EOF'\n{COMPILING}EOF\n")).unwrap();
-        std::fs::set_permissions(&lsof, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let output = Command::new("sh")
-            .args(["-c", &listener_script()])
-            .env("PATH", format!("{}:/usr/bin:/bin", scratch.dir.display()))
-            .output()
-            .unwrap();
-        assert_eq!(
-            parse_listener_lines(&String::from_utf8_lossy(&output.stdout)).unwrap(),
-            Some(44790)
         );
     }
 

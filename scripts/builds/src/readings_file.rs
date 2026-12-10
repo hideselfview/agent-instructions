@@ -1,5 +1,5 @@
 //! What the files of readings that builds keeps between runs share
-//! (sccache_readings.rs, process_readings.rs): a list of readings in one JSON
+//! (process_readings.rs): a list of readings in one JSON
 //! file in builds' caches folder, which health and the dashboard both write,
 //! each through a staged file of its own that it renames onto the record, so
 //! a reader sees one writer's whole record. A write that loses to another's
