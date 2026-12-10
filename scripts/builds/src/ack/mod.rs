@@ -689,6 +689,7 @@ impl Args {
             | Install
             | Version
             | Token
+            | WorkerAction
             | Next
             | Agent(
                 agent::Start

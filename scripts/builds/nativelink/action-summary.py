@@ -2,7 +2,7 @@
 
 Usage: action-summary.py [--tools] [--top N] [LOG...]
 
-Reads the lines action-entry.sh appends to a Mac's logs/actions.log
+Reads the lines `builds worker-action` appends to a Mac's logs/actions.log
 (/Volumes/Builds/nativelink/logs/actions.log when no LOG is named) and prints
 one row for each kind of action: the tool and what it makes, with numbers and
 hashes taken out of the name. --tools sums by tool alone. Each row gives the

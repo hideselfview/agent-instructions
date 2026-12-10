@@ -51,7 +51,8 @@
         cas_fast_slow_store: "WORKER_CAS",
         upload_action_result: { ac_store: "SERVER_AC" },
         work_directory: "@ROOT@/worker/work",
-        // Gives each action its Xcode and its nice level; see action-entry.sh.
+        // Gives each action its Xcode, cores, nice level and, when it asks for
+        // one, a simulator device; see builds' worker_action.rs.
         entrypoint: "@PROGRAMS@/action-entry.sh",
 @PRECONDITION@        platform_properties: {
           OSFamily: { values: ["macos"] },
@@ -73,8 +74,13 @@
         additional_environment: {
           NL_WORKER: { value: "@HOST@" },
           NL_XCODES: "from_environment",
-          // What action-entry.sh needs to hold the action to the cores it
-          // asked for and to log what it used.
+          // What `builds worker-action` needs: its own path, the cores the
+          // action asked for and the log of what it used, and the build
+          // volume and the count of devices builds keeps booted here, which
+          // its simulator lease takes one of.
+          NL_BUILDS: { value: "@BUILDS@" },
+          NL_BUILD_ROOT: { value: "@BUILD_ROOT@" },
+          NL_SIMULATORS: { value: "@SIMULATORS@" },
           NL_CPU_COUNT: { property: "cpu_count" },
           NL_ACTION_DIR: "action_directory",
           NL_LOGS: { value: "@LOGS@" },

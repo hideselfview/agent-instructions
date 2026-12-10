@@ -49,6 +49,9 @@ fn the_worker_config_counts_cores_and_devices() {
     assert!(text.contains("NL_CPU_COUNT: { property: \"cpu_count\" }"));
     assert!(text.contains("NL_ACTION_DIR: \"action_directory\""));
     assert!(text.contains("NL_LOGS: { value: \"/Volumes/Builds/nativelink/logs\" }"));
+    assert!(text.contains("NL_BUILDS: { value: \"/h/.local/bin/builds\" }"));
+    assert!(text.contains("NL_BUILD_ROOT: { value: \"/Volumes/Builds\" }"));
+    assert!(text.contains("NL_SIMULATORS: { value: \"1\" }"));
 }
 
 /// The display worker's config gives it one slot, the cores the Mac's
@@ -180,8 +183,8 @@ fn the_action_summary_sums_by_kind() {
     );
 }
 
-/// A new device count rewrites only the `simulator` line of the worker's
-/// config.
+/// A new device count rewrites only the two lines of the worker's config
+/// that give it: its `simulator` count and the entrypoint's.
 #[test]
 fn a_device_count_changes_only_the_simulator_count() {
     let root = Path::new("/Volumes/Builds/nativelink");
@@ -200,10 +203,16 @@ fn a_device_count_changes_only_the_simulator_count() {
         .collect();
     assert_eq!(
         changed,
-        [(
-            "          simulator: { values: [\"0\"] },",
-            "          simulator: { values: [\"2\"] },"
-        )]
+        [
+            (
+                "          simulator: { values: [\"0\"] },",
+                "          simulator: { values: [\"2\"] },"
+            ),
+            (
+                "          NL_SIMULATORS: { value: \"0\" },",
+                "          NL_SIMULATORS: { value: \"2\" },"
+            )
+        ]
     );
 }
 
@@ -581,7 +590,6 @@ fn a_worker_script_change_restarts_only_the_worker() {
             "run.sh",
             "relay.py",
             "action-entry.sh",
-            "action-footprint.py",
             "can-show-windows.sh",
         ] {
             std::fs::write(dir.join(name), name).unwrap();

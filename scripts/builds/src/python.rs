@@ -219,6 +219,7 @@ impl crate::command::Command {
             | Install
             | Version
             | Token
+            | WorkerAction
             | Next
             | Pause
             | Resume

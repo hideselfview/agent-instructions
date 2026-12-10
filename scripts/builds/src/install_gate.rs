@@ -1167,6 +1167,7 @@ impl crate::command::Command {
             | Brief
             | Version
             | Token
+            | WorkerAction
             | Install
             | Simulator
             | Toolchain

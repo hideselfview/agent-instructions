@@ -58,7 +58,8 @@
 //! starts a worker, sends the worker SIGINT, on which NativeLink takes no
 //! new action and exits once its running ones end, waits for it to exit, and
 //! loads the new job before it lets the lock go. No worker starts without
-//! the entrypoint, action-entry.sh: its config names it, and a worker that
+//! the entrypoint, action-entry.sh, which runs each action as `builds
+//! worker-action` (worker_action.rs): its config names it, and a worker that
 //! ran an action without it would write wrong results into the shared action
 //! cache.
 //!
@@ -128,18 +129,13 @@ const ACTION_ENTRY: &str = include_str!("../nativelink/action-entry.sh");
 
 /// The scripts of the program folder: each one's name, text and whether it
 /// is executable.
-const SCRIPTS: [(&str, &str, bool); 6] = [
+const SCRIPTS: [(&str, &str, bool); 5] = [
     ("run.sh", RUN, true),
     ("action-entry.sh", ACTION_ENTRY, true),
     (
         "can-show-windows.sh",
         include_str!("../nativelink/can-show-windows.sh"),
         true,
-    ),
-    (
-        "action-footprint.py",
-        include_str!("../nativelink/action-footprint.py"),
-        false,
     ),
     (
         "action-summary.py",
@@ -262,17 +258,11 @@ impl Role {
         match self {
             Role::Server => &["nativelink", "run.sh"],
             Role::Relay => &["run.sh", "relay.py"],
-            Role::Worker => &[
-                "nativelink",
-                "run.sh",
-                "action-entry.sh",
-                "action-footprint.py",
-            ],
+            Role::Worker => &["nativelink", "run.sh", "action-entry.sh"],
             Role::DisplayWorker => &[
                 "nativelink",
                 "run.sh",
                 "action-entry.sh",
-                "action-footprint.py",
                 "can-show-windows.sh",
             ],
         }
@@ -501,8 +491,9 @@ pub const DISPLAY_POOL: &str = "display";
 
 /// The config of <here>'s worker of <role>, its folders in its folder in the
 /// service's folder <root> (`Role::folder`), its log of actions in <root>,
-/// and its entrypoint in the program folder <programs>. The display
-/// worker's precondition runs <builds> (`builds host can-show-windows`).
+/// and its entrypoint in the program folder <programs>. The entrypoint runs
+/// each action with <builds> (`builds worker-action`), and the display
+/// worker's precondition runs it too (`builds host can-show-windows`).
 pub fn worker_config(
     role: Role,
     root: &Path,
@@ -547,6 +538,15 @@ pub fn worker_config(
         .replace("@DISPLAY@", &display.to_string())
         .replace("@POOL@", pool)
         .replace("@SIGNING@", if here.signing { "1" } else { "0" })
+        .replace("@BUILDS@", &builds.display().to_string())
+        .replace(
+            "@BUILD_ROOT@",
+            &root
+                .parent()
+                .expect("the service's folder is in the build root")
+                .display()
+                .to_string(),
+        )
         .replace("@WORKER_CAS_MAX_BYTES@", &WORKER_CAS_MAX_BYTES.to_string())
         .replace(
             "@WORKER_CAS_EVICT_BYTES@",

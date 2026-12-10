@@ -684,7 +684,20 @@ The spec uses these words:
   reach the simulator and the window server, and gives each action the Xcode
   that the action names. No worker runs an action without that step: a worker's
   environment is not part of an action's cache key, so a result made with
-  another Xcode would enter the shared cache.
+  another Xcode would enter the shared cache. That step is
+  `builds worker-action`, which each worker's entrypoint calls with the action's
+  command.
+- A test action whose environment names a simulator device type
+  (`BUILDS_SIMULATOR_TYPE`) runs in one of the simulator devices builds keeps
+  booted on its Mac, of that type, which builds leases to that action alone and
+  names in `BUILDS_SIMULATOR`. The action asks the scheduler for one of its
+  worker's counted `simulator` devices, and the worker counts the devices kept,
+  so a lease waits only while a `builds simulator run` leases a device. When the
+  command ends, builds ends the apps that run in the device and uninstalls each
+  app that is not Apple's, and then lets the device go; when it cannot, the
+  action fails, naming the device. An action that the worker kills, as for its
+  time limit, cleans up nothing, and the next action that leases the device
+  uninstalls what it left once it ends.
 - The server listens on its Mac's loopback address alone, so it starts and runs
   whether or not the cable between the Macs is up. A relay on each Mac carries
   the other Macs' connections to it over the cable.

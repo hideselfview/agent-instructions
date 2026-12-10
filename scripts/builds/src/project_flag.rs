@@ -160,6 +160,7 @@ impl Args {
             | Install
             | Version
             | Token
+            | WorkerAction
             | Shots(
                 shots::Findings
                 | shots::Picture

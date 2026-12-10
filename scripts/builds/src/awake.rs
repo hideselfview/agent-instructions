@@ -319,6 +319,7 @@ impl crate::command::Command {
             | Brief
             | Version
             | Token
+            | WorkerAction
             | Host(host::CanShowWindows)
             | Next
             | Pause

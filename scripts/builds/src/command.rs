@@ -129,6 +129,7 @@ declare! {
             "builds bazel [--person] [--download] <verb> [--affected] [<args>...]",
         ];
         Token => [["token"]], ["builds token [--count N] -- <command> [<args>...]"];
+        WorkerAction => [["worker-action"]], ["builds worker-action -- <command> [<args>...]"];
         Simulator => [["simulator"]], [
             "builds simulator run -- <command> [<args>...]",
             "builds simulator devices [<count>]",

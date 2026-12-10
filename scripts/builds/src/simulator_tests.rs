@@ -443,7 +443,7 @@ fn device_folder(scratch: &crate::testing::Scratch, udid: &str) -> std::path::Pa
 
 /// Gives <scratch>'s host the device folder <udid> with its data in the
 /// builds root, linked from the device folder, as builds creates it.
-fn linked_device(scratch: &crate::testing::Scratch, udid: &str) {
+pub(crate) fn linked_device(scratch: &crate::testing::Scratch, udid: &str) {
     let data = scratch.places().root.join(DATA_FOLDER).join(udid);
     std::fs::create_dir_all(&data).unwrap();
     std::fs::create_dir_all(device_folder(scratch, udid)).unwrap();

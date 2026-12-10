@@ -242,6 +242,7 @@ mod web_picture;
 mod whole_file;
 mod window_lock;
 mod work_tokens;
+mod worker_action;
 mod worktree;
 mod worktree_movement;
 mod worktree_removal;
@@ -270,6 +271,13 @@ fn run_program() -> ExitCode {
         let code = token::run(rest);
         output::finish();
         std::process::exit(code);
+    }
+    // A NativeLink worker starts `builds worker-action` for each action, whose
+    // environment nothing of builds' start-up may add to (worker_action.rs).
+    if let [word, rest @ ..] = args.as_slice()
+        && word == worker_action::COMMAND
+    {
+        return ExitCode::from(worker_action::run(rest, system::System::from_env()));
     }
     // builds installs each Rust toolchain itself, under a lock, so rustup
     // installs none for this command or for anything it starts
@@ -625,6 +633,9 @@ fn run(
         // Bazel inherit; each asks git about its checkout without changing it.
         Bazel => bazel::cmd_bazel(args),
         Token => unreachable!("main runs `builds token` before any other start-up"),
+        WorkerAction => {
+            unreachable!("main runs `builds worker-action` before any other start-up")
+        }
         Version => {
             output::answer_line(version());
             Ok(())

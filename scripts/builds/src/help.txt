@@ -850,8 +850,8 @@ installed program and says so.
       run uses one simulator device, whose id the step gives in
       BUILDS_SIMULATOR.
   {simulator}
-      Leases one of this Mac's simulator devices, waiting while runs lease
-      every one, then runs the command with the device booted and its id in
+      Leases one of this Mac's simulator devices, waiting while runs and Bazel
+      test actions lease every one, then runs the command with the device booted and its id in
       BUILDS_SIMULATOR; run it as a background task. agent-instructions runs
       the tests of builds' iOS shots harness this way.
 
@@ -880,7 +880,9 @@ opens them). It gets all of them at once on one host, or
 waits holding none of them, and holds them until its last process exits. A job
 that uses none of them gets its place at once, unless builds is paused. Two
 jobs never share a simulator device, and two jobs share the windows only when
-both share them. A job takes a
+both share them. A Bazel test
+action leases a device of the same count with the same lock (NATIVELINK). A
+job takes a
 booted device that no job holds first, then another device builds knows, then
 a new one (`builds-1`, `builds-2` and on), among the first N, where N is the
 number of devices the live rule keeps booted (`devices-N`). It takes a device
@@ -982,8 +984,8 @@ service runs as a LaunchAgent in the logged-in desktop session of its Mac:
     `builds host nativelink-server` (HOSTS) says which Mac: this Mac
     unless a host is recorded.
   - Every Mac runs one worker (local.nativelink-worker), which runs each
-    action at nice 5 through action-entry.sh. The script gives the action
-    the Xcode its request names, and no worker starts without it. It waits
+    action at nice 5 through `builds worker-action` (below), which gives the
+    action the Xcode its request names; no worker starts without it. It waits
     to start the action while the Mac's memory pressure is above normal
     (`sysctl kern.memorystatus_vm_pressure_level`), and holds the action to
     the cores it asked for: a jobserver FIFO of the action's own, which
@@ -992,7 +994,7 @@ service runs as a LaunchAgent in the logged-in desktop session of its Mac:
     the same count.
   - Every Mac also runs a display worker (local.nativelink-display-worker),
     which runs the actions that ask for a display, one at a time, through
-    the same action-entry.sh. Before it takes an action, NativeLink runs
+    the same command. Before it takes an action, NativeLink runs
     its precondition, can-show-windows.sh, and the worker takes the action
     only when `builds host can-show-windows` (HOSTS) says the Mac can show
     windows now. Otherwise the scheduler queues the action again, and the
@@ -1056,7 +1058,28 @@ display folder there. Each process logs to logs/<role>.log there, and
 launchd writes what a process prints before its log opens to
 logs/<role>.launchd.log.
 
-action-entry.sh appends a line for each action to logs/actions.log: its tool
+  {worker-action}
+      Runs one action: every worker's entrypoint, action-entry.sh, calls it
+      with the action's command. For an action whose environment names a
+      simulator device type, `BUILDS_SIMULATOR_TYPE`, it leases one of the
+      devices builds keeps booted on its Mac (HOSTS), booted and of that
+      type, and gives the command its id in BUILDS_SIMULATOR. A test asks for
+      one with
+
+        env = {"BUILDS_SIMULATOR_TYPE":
+               "com.apple.CoreSimulator.SimDeviceType.iPhone-17"},
+        exec_properties = {"simulator": "1"},
+
+      and its test runner takes the device from BUILDS_SIMULATOR. When the
+      command ends, it ends the apps that still run in the device and
+      uninstalls each app that is not Apple's, and then lets the device go. A
+      failed cleanup fails the action, naming the device. The scheduler runs
+      no more simulator actions on a Mac than it keeps devices, so a lease
+      waits only while `builds simulator run` leases one. An action that the
+      worker kills, as for its time limit, cleans up nothing: the next action
+      that leases the device uninstalls what it left once it ends.
+
+`builds worker-action` appends a line for each action to logs/actions.log: its tool
 and what it makes, the cpu_count it asked for, the memory pressure at its
 start and the seconds it waited, its wall time, the CPU time of its
 processes, its peak memory footprint (for an action that ran a second or
