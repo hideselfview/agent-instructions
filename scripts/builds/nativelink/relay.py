@@ -18,16 +18,28 @@ closes. The NativeLink service runs one on each Mac (install.sh):
 """
 
 import asyncio
+import resource
 import socket
 import sys
 
 BUFFER_BYTES = 1 << 20
 # How often the relay checks that its listen address is still assigned.
 ADDRESS_CHECK_SECONDS = 5
+# The open files the relay asks for: each connection it carries takes two,
+# and launchd starts a job with a soft limit of 256, which the Bazel clients
+# and workers of one Mac pass.
+OPEN_FILES = 32768
 
 
 def log(message):
     print(f"relay.py: {message}", file=sys.stderr, flush=True)
+
+
+def raise_open_file_limit():
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    want = OPEN_FILES if hard == resource.RLIM_INFINITY else min(OPEN_FILES, hard)
+    if soft < want:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (want, hard))
 
 
 def address_assigned(address):
@@ -92,6 +104,7 @@ if __name__ == "__main__":
     if len(sys.argv) < 4:
         sys.exit(__doc__)
     listen_address, target_address = sys.argv[1], sys.argv[2]
+    raise_open_file_limit()
     try:
         asyncio.run(main(listen_address, target_address, [int(p) for p in sys.argv[3:]]))
     except OSError as error:
