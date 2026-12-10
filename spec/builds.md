@@ -383,9 +383,17 @@ The spec uses these words:
   and shows the error until a later round succeeds. When it cannot read the
   hosts or the app builds' records, it changes nothing, and the top bar shows
   that error for every host until a later round reads them.
+- builds logs every create, boot, shutdown and delete of its simulator devices
+  on each host, with what asked for it: builds, with the job and the reason, or
+  another process. Another process, such as xcodebuild, which shuts a device
+  down and boots it again when its test process dies, tells builds nothing, so
+  the builds daemon compares each host's devices with the states it saw last,
+  every round, and logs each change that builds did not make, with the state it
+  found and the run that leased the device then.
 - Each checkout builds into its own folders on the build volume
   (/Volumes/Builds), and every file a build writes goes there, never to the
   system's temporary folder.
+- No build sets CARGO_TARGET_DIR or another CARGO\_\* variable.
 - No Mac that builds uses sleeps while builds works on it or for it.
 - A host at an IPv4 address that accepts no connection on ssh's port within 1
   second counts as down at once, instead of after ssh's 10 seconds. builds
@@ -823,13 +831,39 @@ The spec uses these words:
     agent or a job holds.
 - The floor never deletes what something wrote or used in the last 30 minutes,
   what a build or a process uses, or a main checkout's builds, which the person
-  runs and tests. When everything left is one of these and the volume is still
-  under the floor, the floor warns and names the biggest folders.
+  runs and tests. A main checkout's builds include each DerivedData entry whose
+  `info.plist` names a workspace in that checkout. When everything left is one
+  of these and the volume is still under the floor, the floor warns and names
+  the biggest folders.
 - Each host's cleanup service runs a cleanup every 6 hours, at the same times of
   day (0:00, 6:00, 12:00 and 18:00), and whenever a builds command asks for one.
   An install that loads the service again moves none of those times. A Mac that
   slept through one runs the cleanup when it wakes, and a Mac that was shut down
   through one runs the next.
+- A checkout whose `.build-dirs` does not read, such as a worktree on a commit
+  from before the file's format changed, stops no cleanup: the cleanup says so,
+  leaves that checkout's build folders alone, and prunes every other folder and
+  store. It records the folders it left alone, and the cleanup service's state,
+  which `builds prune` and a build stopped under the hard floor print, names
+  them until a cleanup leaves none alone.
+- A worktree whose build root a process still uses stops no cleanup. The floor
+  retires the worktree, says the root is in use, and goes on; a later cleanup
+  deletes the root as the root of a gone worktree. `builds retire` by hand fails
+  instead, and says the same.
+- builds never replaces a shared cache with an empty folder. When the build
+  volume is under the floor, the floor deletes the shared caches' entries, the
+  least recently written first: a module version's downloaded files, a
+  transform's workspace, a build cache entry or a distribution of Gradle's; a
+  content file, an index bucket, an npx package or a log of npm's; a NuGet
+  package version; a SwiftPM repository mirror or downloaded artifact; a folder
+  of Xcode's compilation store; and a Swift packages folder. Each is an entry
+  that its tool fetches or makes again when it finds it missing, and the rest of
+  each cache, such as its settings, databases, journals and lock files, stays.
+  An entry that a process holds a file in, whose lock a writer holds, or that
+  something wrote in the last 30 minutes stays, and so does every entry while
+  any build runs on the host, since a build may read in a later step what an
+  earlier step fetched, and every entry of Gradle's cache while a Gradle or
+  Kotlin daemon that a job of builds started runs on the host.
 - The review texts and the web pictures each stay under their cap as they grow,
   with no cleanup: before a writer puts a unit in the store, it deletes the
   store's least recently used units until the store and the new unit fit, and
