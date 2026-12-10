@@ -42,7 +42,8 @@ fn a_worktree_lacks_what_landed_on_origin_since_it_branched() {
 #[test]
 fn a_branch_that_is_gone_is_named_as_gone() {
     let scratch = Scratch::new("restart-rebase-gone");
-    let (_tool, top) = demo_with_a_side(&scratch);
+    let top = scratch.dir.join("demo");
+    crate::testing::repo(&top, "target 1G\n");
     let worktree = top.display().to_string();
     let said = resumed_lines([(worktree.as_str(), "dropped")]).unwrap();
     assert_eq!(
