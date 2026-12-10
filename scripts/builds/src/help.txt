@@ -1675,7 +1675,8 @@ Then it writes /Volumes/Builds/nativelink/READY, which holds the .bazelrc
 lines of the `remote` config. `builds simulator devices <count>` gives each
 worker its new simulator count the same way. `builds host list` prints a line
 for each worker: whether it is connected to the scheduler, how many of its
-slots run actions, and its counted properties.
+slots run actions, and its counted properties. `builds fix` loads a server or
+worker job again when launchd has it loaded with no process.
 
 
 HOSTS

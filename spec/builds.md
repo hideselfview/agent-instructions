@@ -1621,8 +1621,10 @@ The spec uses these words:
   telling each judge of the findings that wait and starting a judge for a
   project that has none, asking a host under the free-disk floor for a cleanup,
   deleting the run folders of ended runs, stopping the processes whose caller is
-  gone and whose only work is what they print, and putting a your-step question
-  on the stack for each Mac that lacks a setting that UI tests need.
+  gone and whose only work is what they print, loading again each NativeLink
+  server or worker job that launchd has loaded with no process, and putting a
+  your-step question on the stack for each Mac that lacks a setting that UI
+  tests need.
 
 - `builds fix` reads every claim whole. When it cannot read one, it releases no
   claim that depends on the claims and says why in its log. The dashboard says

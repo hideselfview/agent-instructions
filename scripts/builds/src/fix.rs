@@ -4,8 +4,10 @@
 //! forward, closes review landings with nothing left to land, tells the judges
 //! of findings that wait, starts a prune on a host under the free-disk floor,
 //! deletes the run folders of ended runs, stops processes whose caller is
-//! gone, releases claims on worktrees that stood still, and puts the stack
-//! question for a missing UI test setting. Each fix writes one line to the log
+//! gone, releases claims on worktrees that stood still, loads again each
+//! NativeLink server or worker job that launchd has loaded with no process
+//! (nativelink_service.rs `revive`), and puts the stack question for a
+//! missing UI test setting. Each fix writes one line to the log
 //! (`fix_log`). A host that does not answer, a host whose git fails and a
 //! worktree with uncommitted work stay as they are, since they need a person.
 //! `builds fix --stop-junk` also stops the junk agent shells and the zombie
@@ -147,6 +149,11 @@ fn fix_pass(tool: &Tool, timing: &mut crate::fix_timing::Timing) -> Result<()> {
         ),
     );
     timing.done("fix hosts");
+    log(
+        tool,
+        &crate::nativelink_service::revive(&ssh, &hosts, &probes),
+    );
+    timing.done("revive NativeLink jobs");
     for (host, probe) in hosts.iter().zip(&probes) {
         if probe.is_err() {
             continue;

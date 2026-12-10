@@ -287,3 +287,42 @@ fn run_sh_waits_for_the_lock_and_runs_its_own_folders_binary() {
     assert!(lock < exec);
     assert!(RUN.contains("HERE=$(cd \"$(dirname \"$0\")\" && pwd -P)"));
 }
+
+/// The fix's script loads again a job that launchd has loaded with no
+/// process, and leaves a running job and a job with no file alone.
+#[test]
+fn the_fix_loads_a_job_with_no_process_again() {
+    let scratch = crate::testing::Scratch::new("nativelink-revive");
+    let home = scratch.dir.join("home");
+    let agents = home.join("Library/LaunchAgents");
+    std::fs::create_dir_all(&agents).unwrap();
+    for role in ["server", "worker"] {
+        std::fs::write(agents.join(format!("local.nativelink-{role}.plist")), "").unwrap();
+    }
+    let bin = scratch.dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let calls = scratch.dir.join("calls");
+    crate::whole_file::write_executable(
+        &bin.join("launchctl"),
+        format!(
+            "#!/bin/sh\necho \"$*\" >> '{calls}'\ncase \"$1 $2\" in\n'bootout '*) touch '{calls}.out' ;;\n*server) [ \"$1\" = print ] && printf '\\tstate = running\\n' ;;\n*worker) if [ \"$1\" = print ]; then [ -e '{calls}.out' ] && exit 113; printf '\\tstate = not running\\n\\t\\tstate = running\\n'; fi ;;\nesac\nexit 0\n",
+            calls = calls.display()
+        ),
+    )
+    .unwrap();
+    let output = System::StandIn(bin)
+        .sh(REVIVE_SCRIPT)
+        .env("HOME", &home)
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "loaded local.nativelink-worker again: launchd had it loaded with no process (state not running)\n"
+    );
+    let calls = std::fs::read_to_string(&calls).unwrap();
+    assert!(calls.contains("bootstrap gui/"), "{calls}");
+    assert!(
+        !calls.contains("bootout gui/501/local.nativelink-server"),
+        "{calls}"
+    );
+}

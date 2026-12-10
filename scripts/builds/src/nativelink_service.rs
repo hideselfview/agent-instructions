@@ -781,6 +781,58 @@ fn wait_for_port(port: u16) -> Result<()> {
     Ok(())
 }
 
+/// The script that `builds fix` runs on each Mac: for the server's and the
+/// worker's job, each that launchd has loaded from its file in
+/// ~/Library/LaunchAgents but that runs no process, as when launchd stopped
+/// starting it again, it unloads the job and loads it again, and prints one
+/// line. It prints nothing when every job runs.
+pub const REVIVE_SCRIPT: &str = r#"uid=$(id -u)
+for role in server worker; do
+  label=local.nativelink-$role
+  plist="$HOME/Library/LaunchAgents/$label.plist"
+  [ -f "$plist" ] || continue
+  state=$(launchctl print "gui/$uid/$label" 2>/dev/null | awk -F' = ' '/^	state = / { print $2; exit }')
+  [ -n "$state" ] && [ "$state" != running ] || continue
+  launchctl bootout "gui/$uid/$label" 2>/dev/null
+  n=0
+  while launchctl print "gui/$uid/$label" >/dev/null 2>&1 && [ $n -lt 100 ]; do
+    sleep 0.1
+    n=$((n + 1))
+  done
+  if launchctl bootstrap "gui/$uid" "$plist" 2>/dev/null; then
+    echo "loaded $label again: launchd had it loaded with no process (state $state)"
+  else
+    echo "$label is loaded with no process (state $state), and loading it again failed"
+  fi
+done
+"#;
+
+/// Runs `REVIVE_SCRIPT` on each Mac of <hosts> that answered (<probes>, in
+/// the order of <hosts>), and returns its lines, each behind the Mac's name.
+pub fn revive(
+    ssh: &crate::host::Ssh,
+    hosts: &[crate::host::Host],
+    probes: &[crate::fixes::Probed],
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (host, probe) in hosts.iter().zip(probes) {
+        let Ok(probe) = probe else { continue };
+        if probe.platform.os != Os::Mac {
+            continue;
+        }
+        let place = crate::host::place(&host.name);
+        match crate::host::output_at(ssh, host, REVIVE_SCRIPT, "the NativeLink jobs' check") {
+            Ok(said) => lines.extend(
+                said.lines()
+                    .filter(|line| !line.is_empty())
+                    .map(|line| format!("{place}: {line}")),
+            ),
+            Err(said) => lines.push(format!("{place}: {said}")),
+        }
+    }
+    lines
+}
+
 #[cfg(test)]
 #[path = "nativelink_service_tests.rs"]
 mod tests;
