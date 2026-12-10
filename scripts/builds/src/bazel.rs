@@ -132,6 +132,9 @@ pub struct Invocation {
     pub args: Vec<String>,
     pub priority: Priority,
     pub download: Download,
+    /// The project the command's --project names, which the invocation's
+    /// owner file names when the checkout's claim names none.
+    pub project: Option<String>,
 }
 
 /// The number NativeLink orders its queue by for <priority>: a higher one
@@ -310,11 +313,12 @@ pub struct Owner {
 }
 
 impl Owner {
-    /// The owner of an invocation in <dir>, run by this process for <agent>.
-    fn of(places: &Places, dir: &Path, agent: Option<String>) -> Result<Owner> {
+    /// The owner of an invocation in <dir>, run by this process for <agent>,
+    /// whose command named the project <flag>.
+    fn of(places: &Places, dir: &Path, agent: Option<String>, flag: Option<&str>) -> Result<Owner> {
         let checkout = Checkout::at_keeping_env(dir)?;
         let project = match &checkout {
-            Some(checkout) => match crate::lists::store::project_of(places, checkout, None) {
+            Some(checkout) => match crate::lists::store::project_of(places, checkout, flag) {
                 Ok(project) => project,
                 Err(why) => {
                     crate::output::note(format!(
@@ -438,6 +442,7 @@ fn start(invocation: &Invocation, keep: bool) -> Result<(i32, Kept)> {
         &places,
         &invocation.checkout,
         crate::ack::agent::from_env()?,
+        invocation.project.as_deref(),
     )?;
     let _owned = own(&places, &id, &owner)?;
     let (program, home) = bazelisk(&places);
@@ -480,13 +485,14 @@ pub fn cmd_bazel(args: &crate::args::Args) -> Result<()> {
     };
     let verb = Verb::of(verb)?;
     let dir = crate::args::current_dir()?;
+    let project = args.value("project")?;
     let mut rest = rest.to_vec();
     if let Some(at) = rest
         .iter()
         .take_while(|word| *word != "--")
         .position(|word| word == AFFECTED)
     {
-        let found = crate::affected::of_branch(&dir)?;
+        let found = crate::affected::of_branch(&dir, project)?;
         for label in &found.read_by_none {
             crate::output::note(format!("read by no target: {label}"));
         }
@@ -512,6 +518,7 @@ pub fn cmd_bazel(args: &crate::args::Args) -> Result<()> {
         } else {
             Download::Reports
         },
+        project: project.map(str::to_string),
     };
     match run(&invocation)? {
         0 => Ok(()),

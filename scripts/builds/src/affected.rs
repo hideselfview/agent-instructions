@@ -118,9 +118,15 @@ pub fn pattern_rdeps(labels: &[String], depth: Option<u32>) -> String {
 }
 
 /// The targets of `//...` that depend on <labels>, within <depth> steps when
-/// it is given, without <labels> themselves (`pattern_rdeps`).
-pub fn affected(top: &Path, labels: &[String], depth: Option<u32>) -> Result<Found> {
-    query(top, labels, &pattern_rdeps(labels, depth))
+/// it is given, without <labels> themselves (`pattern_rdeps`), for a command
+/// that named the project <project>.
+pub fn affected(
+    top: &Path,
+    labels: &[String],
+    depth: Option<u32>,
+    project: Option<&str>,
+) -> Result<Found> {
+    query(top, labels, &pattern_rdeps(labels, depth), project)
 }
 
 /// The paths, relative to <top>, that the branch checked out there changed
@@ -144,16 +150,16 @@ pub fn changed_paths(top: &Path) -> Result<Vec<String>> {
 
 /// The targets that `--affected` stands for in the checkout that holds
 /// <dir>: those of `//...` that the branch's changes reach (`changed_paths`,
-/// `affected`).
-pub fn of_branch(dir: &Path) -> Result<Found> {
+/// `affected`), for a command that named the project <project>.
+pub fn of_branch(dir: &Path, project: Option<&str>) -> Result<Found> {
     let top = PathBuf::from(crate::git::text(dir, &["rev-parse", "--show-toplevel"])?.trim());
     let labels = labels_of(&top, &changed_paths(&top)?)?;
-    affected(&top, &labels, None)
+    affected(&top, &labels, None, project)
 }
 
 /// Runs <expression>, a query over <labels>, in <top> with `--keep_going`,
 /// and reads its answer (`found`).
-fn query(top: &Path, labels: &[String], expression: &str) -> Result<Found> {
+fn query(top: &Path, labels: &[String], expression: &str, project: Option<&str>) -> Result<Found> {
     if labels.is_empty() {
         return Ok(Found::default());
     }
@@ -167,6 +173,7 @@ fn query(top: &Path, labels: &[String], expression: &str) -> Result<Found> {
         ],
         priority: Priority::Normal,
         download: Download::Reports,
+        project: project.map(str::to_string),
     };
     let (code, kept) = crate::bazel::output(&invocation)?;
     // 3: the query ran with --keep_going, and some labels named no target.

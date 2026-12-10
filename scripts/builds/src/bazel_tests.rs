@@ -7,6 +7,7 @@ fn invocation(verb: Verb, args: &[&str], priority: Priority, download: Download)
         args: args.iter().map(|arg| arg.to_string()).collect(),
         priority,
         download,
+        project: None,
     }
 }
 
