@@ -58,8 +58,8 @@ struct Dirty {
     /// Checkout tops whose own git dir, claim or manifest changed, or whose
     /// changes the daemon lost: git is asked everything about them again.
     git: HashSet<PathBuf>,
-    /// Checkout tops whose repo's refs changed (the common git dir's refs,
-    /// packed-refs or HEAD): git is asked the branch and the commits, never
+    /// Checkout tops whose repo's refs changed (the common git dir's refs
+    /// or its own files): git is asked the branch and the commits, never
     /// the uncommitted files.
     refs: HashSet<PathBuf>,
     /// Side checkout tops where only files of the working tree changed: git
@@ -89,9 +89,11 @@ impl Dirty {
     /// Marks what a change under <paths> can change in each live checkout of
     /// <roots>. A worktree's own git dir marks its git facts, and its files
     /// mark its tree. In the repo's common git dir, which every worktree
-    /// shares, only the refs, packed-refs and HEAD mark the repo's
-    /// checkouts, and only their branch and commits: FETCH_HEAD, ORIG_HEAD,
-    /// logs/, lock files and the rest change no fact the dashboard shows.
+    /// shares, only refs/ and the folder itself mark the repo's
+    /// checkouts, and only their branch and commits. The stream reports the
+    /// folder a file changed in, not the file, so a change to HEAD,
+    /// packed-refs, FETCH_HEAD, ORIG_HEAD or a lock file there arrives as the
+    /// folder, and logs/, objects/ and worktrees/ mark nothing.
     fn mark_changed(&mut self, roots: &[Root], paths: &[PathBuf]) {
         for path in paths {
             for root in roots {
@@ -99,15 +101,12 @@ impl Dirty {
                 let common = checkout.main.join(".git");
                 let in_tree = path.starts_with(&checkout.top) && !path.starts_with(&common);
                 let in_own_git = !checkout.is_main() && path.starts_with(&checkout.git_dir);
-                let in_refs = path.starts_with(common.join("refs"))
-                    || *path == common.join("packed-refs")
-                    || *path == common.join("HEAD");
-                let lock = path.extension().is_some_and(|e| e == "lock");
+                let in_refs = path.starts_with(common.join("refs")) || *path == common;
                 // Main's own working tree is the person's: only its branch
                 // shows, which moves in the common git dir.
                 if in_own_git {
                     self.git.insert(checkout.top.clone());
-                } else if in_refs && !lock {
+                } else if in_refs {
                     self.refs.insert(checkout.top.clone());
                 } else if in_tree && !checkout.is_main() {
                     self.tree.insert(checkout.top.clone());
@@ -681,7 +680,8 @@ impl Model {
                     checkout.branch(),
                     Some(SideGit::Side(crate::side_git::read_refs(
                         &checkout.top,
-                        read.clone(),
+                        read.uncommitted,
+                        read.last_write,
                     ))),
                 ),
                 _ => (

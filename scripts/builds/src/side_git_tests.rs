@@ -163,7 +163,7 @@ fn reading_the_refs_again_keeps_the_uncommitted_files() {
     std::fs::write(main.join("new"), "x").unwrap();
     commit(&main, "work", "one\n", "Work");
     std::fs::write(main.join("other"), "y").unwrap();
-    let after = read_refs(&main, before.clone()).unwrap();
+    let after = read_refs(&main, before.uncommitted, before.last_write).unwrap();
     assert_eq!(after.uncommitted, before.uncommitted);
     assert_eq!(after.last_write, before.last_write);
     assert_eq!(subjects(&after.ahead), ["Work"]);

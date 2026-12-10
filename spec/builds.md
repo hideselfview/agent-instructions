@@ -1509,11 +1509,15 @@ The spec uses these words:
   them, 300 ms after the last change, and never on a timer.
 
   - A change in a repo's common git dir marks only the branch and commits of
-    each of the repo's checkouts, and rereading them runs no `git status`. Only
-    the dir's refs, packed-refs and HEAD mark them. FETCH_HEAD, ORIG_HEAD, logs/
-    and lock files mark nothing.
-  - A worktree's `git status` runs only when a file of its own tree or a file of
-    its own git dir changed.
+    each of the repo's checkouts, and rereading them runs no `git status`. The
+    file stream reports the folder a file changed in, so a change to refs/ or to
+    a file directly in the common git dir (HEAD, packed-refs, FETCH_HEAD,
+    ORIG_HEAD, a lock file) marks them, and a change to logs/, objects/ or
+    worktrees/ marks nothing.
+  - A worktree's `git status` runs when a file of its own tree or a file of its
+    own git dir changed, when the stream lost events, when the dashboard first
+    reads the worktree, and when a read of its branch and commits has no earlier
+    successful read of the worktree to keep the files count from.
 
 - The dashboard, at http://127.0.0.1:7787/, shows one row for each host (this
   Mac as local, then each other host), its figures in columns that line up from

@@ -105,63 +105,75 @@ fn a_job_worktree_is_no_unclaimed_work() {
     assert_eq!(tops, [side.top]);
 }
 
-/// A change in the repo's common git dir marks only the branch and commits of
-/// each checkout: a ref update marks each checkout's refs and no checkout's
-/// files or git, and FETCH_HEAD, ORIG_HEAD, logs and lock files mark nothing.
-/// A file in one worktree marks that worktree's files alone.
-#[test]
-fn a_ref_change_marks_every_checkouts_refs_and_a_file_change_marks_one_tree() {
-    let scratch = crate::testing::Scratch::new("daemon-dirty-marks");
-    let (tool, side) = crate::testing::demo_with_a_side(&scratch);
-    let roots = tool.roots().unwrap();
-    let common = scratch.dir.join("demo/.git");
-    let side_top = crate::checkout::Checkout::find(&side.display().to_string())
-        .unwrap()
-        .top;
-    let marked = |paths: &[PathBuf]| {
-        let mut dirty = Dirty::default();
-        dirty.mark_changed(&roots, paths);
-        dirty
+/// A side checkout and the main checkout of a repo, as roots the daemon lists.
+fn roots_of_a_repo() -> Vec<Root> {
+    let main = PathBuf::from("/w/demo");
+    let side = PathBuf::from("/w/demo-worktrees/side-1");
+    let root = |top: &Path, git_dir: PathBuf| Root {
+        path: PathBuf::from("/b").join(top.file_name().unwrap()),
+        top: top.to_path_buf(),
+        live: Some(crate::checkout::Checkout {
+            top: top.to_path_buf(),
+            main: main.clone(),
+            git_dir,
+        }),
     };
-
-    let moved = marked(&[common.join("refs/remotes/origin/main")]);
-    let both: HashSet<PathBuf> = [side_top.clone()].into();
-    assert_eq!(moved.refs, both);
-    assert!(moved.git.is_empty() && moved.tree.is_empty());
-    assert_eq!(marked(&[common.join("packed-refs")]).refs, both);
-    assert_eq!(marked(&[common.join("HEAD")]).refs, both);
-
-    for quiet in [
-        "FETCH_HEAD",
-        "ORIG_HEAD",
-        "logs/refs/heads/main",
-        "logs/HEAD",
-        "refs/heads/main.lock",
-        "packed-refs.lock",
-        "index.lock",
-        "objects/ab/cdef",
-    ] {
-        assert!(
-            !marked(&[common.join(quiet)]).any(),
-            "{quiet} marks nothing"
-        );
-    }
-
-    let edited = marked(&[side_top.join("src/file.rs")]);
-    assert_eq!(edited.tree, HashSet::from([side_top.clone()]));
-    assert!(edited.git.is_empty() && edited.refs.is_empty());
-
-    let own = marked(&[side_top_git_dir(&roots, &side_top).join("index")]);
-    assert_eq!(own.git, HashSet::from([side_top]));
-    assert!(own.refs.is_empty() && own.tree.is_empty());
+    vec![
+        root(&main, main.join(".git")),
+        root(&side, main.join(".git/worktrees/side-1")),
+    ]
 }
 
-fn side_top_git_dir(roots: &[Root], top: &Path) -> PathBuf {
-    roots
-        .iter()
-        .filter_map(|root| root.live.as_ref())
-        .find(|checkout| checkout.top == top)
-        .unwrap()
-        .git_dir
-        .clone()
+fn marked(paths: &[&str]) -> Dirty {
+    let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+    let mut dirty = Dirty::default();
+    dirty.mark_changed(&roots_of_a_repo(), &paths);
+    dirty
+}
+
+fn tops(tops: &[&str]) -> HashSet<PathBuf> {
+    tops.iter().map(PathBuf::from).collect()
+}
+
+/// A change in a repo's refs marks the branch and commits of each of its
+/// checkouts and neither their files nor their git.
+#[test]
+fn a_ref_change_marks_the_refs_of_each_checkout_and_no_files() {
+    let dirty = marked(&["/w/demo/.git/refs/remotes/origin"]);
+    assert_eq!(dirty.refs, tops(&["/w/demo", "/w/demo-worktrees/side-1"]));
+    assert!(dirty.git.is_empty() && dirty.tree.is_empty());
+    let folder = marked(&["/w/demo/.git"]);
+    assert_eq!(folder.refs, dirty.refs);
+    assert!(folder.git.is_empty() && folder.tree.is_empty());
+}
+
+/// A change in the common git dir's logs, objects or other worktrees' git
+/// dirs changes no fact of a checkout.
+macro_rules! marks_nothing {
+    ($($name:ident: $path:expr,)*) => {$(
+        #[test]
+        fn $name() {
+            assert!(!marked(&[$path]).any());
+        }
+    )*};
+}
+
+marks_nothing! {
+    a_change_in_the_logs_of_a_ref_marks_nothing: "/w/demo/.git/logs/refs/heads",
+    a_change_in_the_logs_marks_nothing: "/w/demo/.git/logs",
+    a_change_in_the_objects_marks_nothing: "/w/demo/.git/objects/ab",
+    a_change_in_the_worktrees_folder_marks_nothing: "/w/demo/.git/worktrees",
+    a_change_in_another_worktrees_git_dir_marks_nothing: "/w/demo/.git/worktrees/side-2",
+}
+
+/// A change in a worktree's files marks that worktree's files alone, and a
+/// change in its own git dir marks its git.
+#[test]
+fn a_file_change_marks_one_worktrees_files_and_its_git_dir_marks_its_git() {
+    let edited = marked(&["/w/demo-worktrees/side-1/src"]);
+    assert_eq!(edited.tree, tops(&["/w/demo-worktrees/side-1"]));
+    assert!(edited.git.is_empty() && edited.refs.is_empty());
+    let own = marked(&["/w/demo/.git/worktrees/side-1"]);
+    assert_eq!(own.git, tops(&["/w/demo-worktrees/side-1"]));
+    assert!(own.refs.is_empty() && own.tree.is_empty());
 }

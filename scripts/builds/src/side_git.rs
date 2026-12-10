@@ -380,23 +380,19 @@ pub fn read_head(top: &Path) -> Result<Option<Commit>, String> {
 /// write in the side worktree at <top>, or what git said when it failed.
 pub fn read(top: &Path) -> Result<SideRead, String> {
     let (uncommitted, last_write) = uncommitted(top)?;
-    read_refs(
-        top,
-        SideRead {
-            head: None,
-            ahead: Vec::new(),
-            main: String::new(),
-            uncommitted,
-            last_write,
-        },
-    )
+    read_refs(top, uncommitted, last_write)
 }
 
-/// <before> with the facts that refs hold read again (HEAD, the commits
-/// waiting to land and origin/main), and its uncommitted count and their
-/// newest write kept: git runs no `status`. Only a change to the worktree's
-/// files changes those two.
-pub fn read_refs(top: &Path, before: SideRead) -> Result<SideRead, String> {
+/// The read of the side worktree at <top> with the facts that refs hold read
+/// again (HEAD, the commits waiting to land and origin/main) and the
+/// uncommitted count and their newest write from <uncommitted> and
+/// <last_write>, so that git runs no `status`. Only a change to the
+/// worktree's files changes those two.
+pub fn read_refs(
+    top: &Path,
+    uncommitted: usize,
+    last_write: Option<i64>,
+) -> Result<SideRead, String> {
     let head = commits(top, &["-1", "HEAD"])?.into_iter().next();
     // A move of origin/main after this read moves the repo's refs, so the
     // daemon reads the worktree again.
@@ -405,7 +401,8 @@ pub fn read_refs(top: &Path, before: SideRead) -> Result<SideRead, String> {
         head,
         ahead: waiting_to_land(top, "HEAD")?,
         main,
-        ..before
+        uncommitted,
+        last_write,
     })
 }
 
