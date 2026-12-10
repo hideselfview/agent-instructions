@@ -26,9 +26,8 @@
 //!
 //! The cache keeps every file until the host's volume is under its floor,
 //! when the floor deletes its files with the rest of the volume's build
-//! output, the least recently used first (`files`, floor.rs), and the
-//! cleanup keeps it under `CAP_KIB`, the least recently used first
-//! (`prune`). A file's access time says when a compile last read it.
+//! output, the least recently used first (`files`, floor.rs). A file's
+//! access time says when a compile last read it.
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
@@ -40,7 +39,6 @@ use crate::fail::{Context, Result};
 use crate::host_platform::Os;
 use crate::output::note;
 use crate::places::Places;
-use crate::prune::Run;
 use crate::service_manager::Manager;
 use crate::text::human;
 use crate::tool::Tool;
@@ -59,11 +57,6 @@ pub const DIR: &str = "sccache-shared";
 
 /// The name of the WebDAV server's launchd job.
 pub const LABEL: &str = "local.sccache-shared";
-
-/// The most the cache keeps, in KiB: 100 GiB, which the person chose. The
-/// cache server's build volume then still has room for its build folders, and
-/// its own sccache disk cache is capped at 30 GiB.
-pub const CAP_KIB: u64 = 100 * 1024 * 1024;
 
 /// How long the server may take to listen after builds starts it.
 const START_LIMIT: Duration = Duration::from_secs(10);
@@ -430,71 +423,6 @@ fn entries(dir: &Path, found: &mut Vec<Entry>) -> Result<()> {
     Ok(())
 }
 
-/// What `prune_dir` deleted.
-struct Pruned {
-    files: usize,
-    bytes: u64,
-    /// When a compile last read the most recently used file deleted, or when
-    /// it was written if that is later.
-    newest_used: Option<SystemTime>,
-}
-
-/// Deletes the files of <dir> that compiles read least recently, until the
-/// files that are left add up to at most <cap_bytes>. On a dry run it only
-/// counts them.
-fn prune_dir(dir: &Path, cap_bytes: u64, run: Run) -> Result<Pruned> {
-    let mut found = Vec::new();
-    entries(dir, &mut found)?;
-    let mut total: u64 = found.iter().map(|entry| entry.bytes).sum();
-    found.sort_by_key(|entry| entry.used);
-    let mut pruned = Pruned {
-        files: 0,
-        bytes: 0,
-        newest_used: None,
-    };
-    for entry in found {
-        if total <= cap_bytes {
-            break;
-        }
-        if !run.dry() {
-            crate::whole_file::remove_if_present(&entry.path)?;
-        }
-        total -= entry.bytes;
-        pruned.bytes += entry.bytes;
-        pruned.files += 1;
-        pruned.newest_used = Some(entry.used);
-    }
-    Ok(pruned)
-}
-
-/// <time> as seconds since 1970.
-fn epoch(time: SystemTime) -> i64 {
-    time.duration_since(SystemTime::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs() as i64)
-}
-
-/// Keeps the shared cache of this host, if it has one, under `CAP_KIB`, and
-/// says how many files it deleted and when a compile last used the newest of
-/// them, which shows whether the cap holds only recent work.
-pub fn prune(tool: &Tool, run: Run) -> Result<()> {
-    let dir = data_dir(&tool.places.caches());
-    if !dir.is_dir() {
-        return Ok(());
-    }
-    let pruned = prune_dir(&dir, CAP_KIB * 1024, run)?;
-    if let Some(newest) = pruned.newest_used {
-        note(format!(
-            "{} {} files ({}) of the shared compile cache, the ones used least recently, to keep the cache under {}; the newest of them was last used {}",
-            run.deleted(),
-            pruned.files,
-            human(pruned.bytes / 1024),
-            human(CAP_KIB),
-            crate::text::local_minute(epoch(newest))
-        ));
-    }
-    Ok(())
-}
-
 /// How a cache of files has been used, as `usage` counts it.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Usage {
@@ -537,9 +465,8 @@ pub fn usage_line(places: &Places, now: SystemTime) -> Result<Option<String>> {
     let usage = usage(&dir, now)?;
     let kib = |bytes: u64| human(bytes / 1024);
     Ok(Some(format!(
-        "shared compile cache  {} of {}, {} files; last used over 1 hour ago {}, over 6 hours {}, over 12 hours {}",
+        "shared compile cache  {}, {} files; last used over 1 hour ago {}, over 6 hours {}, over 12 hours {}",
         kib(usage.bytes),
-        human(CAP_KIB),
         usage.files,
         kib(usage.idle_bytes[0]),
         kib(usage.idle_bytes[1]),

@@ -1715,11 +1715,8 @@ The spec uses these words:
   seconds.
 - The cache keeps each file until the host's build volume is under its floor;
   then the floor deletes the cache's files with the rest of the volume's build
-  output, the least recently used first (Disk). `builds prune` and the cleanup
-  job on the host that serves the cache also delete the files that compiles read
-  least recently while the cache is over its cap of 100 GiB, and say how many
-  files they deleted and when a compile last used the newest of them. A file's
-  access time says when a compile last read it. `builds status` on that host and
+  output, the least recently used first (Disk). A file's access time says when a
+  compile last read it. `builds status` on that host and
   `builds host cache-server` show the cache's size, its number of files and the
   bytes last used over 1, 6 and 12 hours ago.
 - builds reaches a host at the target recorded with `builds host add`; for the
@@ -1820,10 +1817,10 @@ The spec uses these words:
     tools older than a day, the scratch entries of ended Claude Code sessions,
     the lock files that no run took for a day, and the shots runs and pictures,
     review texts and web pictures over their caps (above).
-- Two caches of build output keep a cap whatever the volume's free space:
-  sccache keeps its own cache under 30 GiB, and the cleanup keeps the shared
-  compile cache under the 100 GiB that the person chose (Shared compile cache).
-  The cleanup deletes no other build output for its age or its size.
+- One cache of build output keeps a cap whatever the volume's free space:
+  sccache keeps its own disk cache under 30 GiB. The shared compile cache keeps
+  each file until the floor deletes it. The cleanup deletes no other build
+  output for its age or its size.
 - Disk is never a question for the person: under the floor, the coordinator
   starts no new work until builds frees room.
 

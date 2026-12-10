@@ -1725,9 +1725,7 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
       loses the shared cache while it runs waits at most 1 second (sccache's
       read timeout) for each compile that misses the disk cache. The cache
       keeps each file until the floor deletes it with the rest of the
-      volume's build output (DISK), and `prune` deletes the least recently
-      used files while the cache is over 100 GiB and says how many it
-      deleted and when a compile last used the newest of them. With no words, `cache-server` says which host serves and
+      volume's build output (DISK). With no words, `cache-server` says which host serves and
       how the cache is used: its size, its files, and the bytes last used over
       1, 6 and 12 hours ago; `none` stops the sharing, and `--here` prints that
       use for this host only, which builds runs on the host.
@@ -1760,8 +1758,7 @@ writer also deletes the store's least recently used units, to make room for
 what it writes (below). Whatever the free space, the cleanup also deletes
 what nothing references, such as the build roots of gone worktrees, and what
 no later build reads, such as temporary folders and the shots runs over their
-cap, and keeps the shared compile cache under 100 GiB and sccache's cache
-under 30 GiB.
+cap. sccache keeps its own disk cache under 30 GiB.
 
 The cleanup walks folders on its own threads and deletes them with `rm`, and
 none of these takes a core token, so while it runs it joins the host's token
