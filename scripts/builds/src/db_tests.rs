@@ -347,9 +347,11 @@ fn a_store_of_another_schema_that_lacks_an_index_is_refused() {
     );
 }
 
-/// A store that an earlier program made after an install that only adds
-/// moved the others lacks only what this program's schema adds: this program
-/// moves it when it opens it.
+/// A store of a stamp the move knows that lacks only what this program's
+/// schema adds, which the installed program moves when it opens it. No store
+/// that a program made lacks only that, because each earlier store also has the
+/// table of reused shots that this schema dropped, so this one is built by
+/// hand: today's schema without the table of the takes.
 fn store_that_lacks_a_table(scratch: &Scratch) -> std::path::PathBuf {
     let path = scratch.dir.join(DATABASE);
     let conn = Connection::open(&path).unwrap();
