@@ -88,100 +88,104 @@ if [ -z "${SDKROOT:-}" ] && [ -n "${APPLE_SDK_PLATFORM:-}" ]; then
   export SDKROOT
 fi
 
-logs=${NL_LOGS:?the worker sets NL_LOGS}
-dir=${NL_ACTION_DIR:?the worker sets NL_ACTION_DIR}
-cores=${NL_CPU_COUNT:-1}
-[[ $cores =~ ^[1-9][0-9]*$ ]] || fail "cpu_count $cores is not a whole number of cores"
+# Every variable this script sets is named nl_*: the action's command runs
+# with this shell's environment, so a variable of the action's own (such as
+# rules_lint's `tool`) that this script assigned would reach the command with
+# this script's value.
+nl_logs=${NL_LOGS:?the worker sets NL_LOGS}
+nl_dir=${NL_ACTION_DIR:?the worker sets NL_ACTION_DIR}
+nl_cores=${NL_CPU_COUNT:-1}
+[[ $nl_cores =~ ^[1-9][0-9]*$ ]] || fail "cpu_count $nl_cores is not a whole number of cores"
 
 # The first argument names the tool; for a wrapper, the tool it runs. The
 # first argument after it that names a params file or an output says what
 # the action makes.
-tool=${1##*/}
-args=("${@:2}")
-if [ "$tool" = process_wrapper ]; then
-  for i in "${!args[@]}"; do
-    if [ "${args[$i]}" = -- ]; then
-      tool=${args[$((i + 1))]##*/}
-      args=("${args[@]:$((i + 2))}")
+nl_tool=${1##*/}
+nl_args=("${@:2}")
+if [ "$nl_tool" = process_wrapper ]; then
+  for nl_i in "${!nl_args[@]}"; do
+    if [ "${nl_args[$nl_i]}" = -- ]; then
+      nl_tool=${nl_args[$((nl_i + 1))]##*/}
+      nl_args=("${nl_args[@]:$((nl_i + 2))}")
       break
     fi
   done
 fi
-what=
-for arg in "${args[@]}"; do
-  case $arg in
-  @*) what=${arg#@} ;;
-  bazel-out/*) what=$arg ;;
+nl_what=
+for nl_arg in "${nl_args[@]}"; do
+  case $nl_arg in
+  @*) nl_what=${nl_arg#@} ;;
+  bazel-out/*) nl_what=$nl_arg ;;
   *) continue ;;
   esac
   break
 done
-[ -n "$what" ] || what=${args[0]:-}
-what=${what#bazel-out/*/bin/}
-what=${what//[[:space:]]/_}
-what=${what:0:200}
+[ -n "$nl_what" ] || nl_what=${nl_args[0]:-}
+nl_what=${nl_what#bazel-out/*/bin/}
+nl_what=${nl_what//[[:space:]]/_}
+nl_what=${nl_what:0:200}
 
 pressure() { /usr/sbin/sysctl -n kern.memorystatus_vm_pressure_level; }
-level=$(pressure)
-start_level=$level
-waited=0
-while [ "$level" -gt 1 ]; do
-  [ "$waited" -eq 0 ] &&
-    echo "$(date +%FT%T) waiting: memory pressure $level, tool=$tool what=$what" >>"$logs/pressure.log"
+nl_level=$(pressure)
+nl_start_level=$nl_level
+nl_waited=0
+while [ "$nl_level" -gt 1 ]; do
+  [ "$nl_waited" -eq 0 ] &&
+    echo "$(date +%FT%T) waiting: memory pressure $nl_level, tool=$nl_tool what=$nl_what" >>"$nl_logs/pressure.log"
   sleep 1
-  waited=$((waited + 1))
-  level=$(pressure)
+  nl_waited=$((nl_waited + 1))
+  nl_level=$(pressure)
 done
-[ "$waited" -eq 0 ] ||
-  echo "$(date +%FT%T) waited ${waited}s: tool=$tool what=$what" >>"$logs/pressure.log"
+[ "$nl_waited" -eq 0 ] ||
+  echo "$(date +%FT%T) waited ${nl_waited}s: tool=$nl_tool what=$nl_what" >>"$nl_logs/pressure.log"
 
-jobserver=$dir/jobserver
-mkfifo -m 600 "$jobserver" || fail "could not make $jobserver"
+nl_jobserver=$nl_dir/jobserver
+mkfifo -m 600 "$nl_jobserver" || fail "could not make $nl_jobserver"
 # Read and write, so the open does not wait for a reader; this process holds
 # the FIFO open, and with it the tokens, until the command ends.
-exec 3<>"$jobserver"
-[ "$cores" -gt 1 ] && printf '%*s' $((cores - 1)) '' | tr ' ' '+' >&3
-export MAKEFLAGS="-j$cores --jobserver-auth=fifo:$jobserver"
-export CARGO_MAKEFLAGS=$MAKEFLAGS RUST_TEST_THREADS=$cores
+exec 3<>"$nl_jobserver"
+[ "$nl_cores" -gt 1 ] && printf '%*s' $((nl_cores - 1)) '' | tr ' ' '+' >&3
+export MAKEFLAGS="-j$nl_cores --jobserver-auth=fifo:$nl_jobserver"
+export CARGO_MAKEFLAGS=$MAKEFLAGS RUST_TEST_THREADS=$nl_cores
 
 unset NL_XCODES NL_CPU_COUNT NL_ACTION_DIR NL_LOGS
 
-peak=$dir/footprint
-here=$(dirname "$0")
+nl_peak=$nl_dir/footprint
+nl_here=$(dirname "$0")
 (
   sleep 1
-  exec /usr/bin/python3 -I "$here/action-footprint.py" "$(ps -o pgid= -p $$)" "$peak"
+  exec /usr/bin/python3 -I "$nl_here/action-footprint.py" "$(ps -o pgid= -p $$)" "$nl_peak"
 ) 3>&- &
-sampler=$!
+nl_sampler=$!
 
 # What this script's own waits and checks cost, which the action's CPU time
 # leaves out.
-times >"$dir/times.before"
-start=$(date +%s%N)
+times >"$nl_dir/times.before"
+nl_start=$(date +%s%N)
 # The worker's kill on a timeout reaches the command too: it signals the
 # action's whole process group.
 /usr/bin/nice -n 5 "$@" 3>&-
-status=$?
-end=$(date +%s%N)
-kill "$sampler" 2>/dev/null
-wait "$sampler" 2>/dev/null
+nl_status=$?
+nl_end=$(date +%s%N)
+kill "$nl_sampler" 2>/dev/null
+wait "$nl_sampler" 2>/dev/null
 exec 3>&-
-rm -f "$jobserver"
+rm -f "$nl_jobserver"
 
-peak_kb=-
-[ -s "$peak" ] && peak_kb=$(<"$peak")
+nl_peak_kb=-
+[ -s "$nl_peak" ] && nl_peak_kb=$(<"$nl_peak")
 # The second line of `times` is the user and system time of the processes
 # this script waited for, the command's among them. It runs in this shell,
 # not in a pipe's subshell, which has waited for none.
-times >"$dir/times.after"
-awk -v end="$(date +%FT%T)" -v tool="$tool" -v what="$what" \
-  -v cores="$cores" -v level="$start_level" -v waited="$waited" \
-  -v wall_ns=$((end - start)) -v peak="$peak_kb" -v status="$status" '
+times >"$nl_dir/times.after"
+awk -v end="$(date +%FT%T)" -v tool="$nl_tool" -v what="$nl_what" \
+  -v cores="$nl_cores" -v level="$nl_start_level" -v waited="$nl_waited" \
+  -v wall_ns=$((nl_end - nl_start)) -v peak="$nl_peak_kb" -v status="$nl_status" '
   function seconds(t, m) { m = t; sub(/m.*/, "", m); sub(/^[0-9]+m/, "", t); sub(/s$/, "", t); return m * 60 + t }
   FNR == 2 && FILENAME ~ /before$/ { before = seconds($1) + seconds($2) }
   FNR == 2 && FILENAME ~ /after$/ {
     printf "end=%s tool=%s what=%s cpu_count=%s pressure=%s waited_s=%s wall_s=%.3f cpu_s=%.3f peak_mb=%s status=%s\n",
       end, tool, what, cores, level, waited, wall_ns / 1e9, seconds($1) + seconds($2) - before,
       (peak == "-" ? "-" : int(peak / 1024)), status
-  }' "$dir/times.before" "$dir/times.after" >>"$logs/actions.log"
-exit "$status"
+  }' "$nl_dir/times.before" "$nl_dir/times.after" >>"$nl_logs/actions.log"
+exit "$nl_status"
