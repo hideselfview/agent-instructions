@@ -15,11 +15,11 @@ const FIXTURE: &str = r##"{
     "state": {
       "version": 1, "generated_at": 1700000000, "root": "/v",
       "volume": { "free_kib": 10, "floor_kib": 5, "hard_floor_kib": 2, "size_kib": 3 },
-      "load": null, "health": null, "health_error": null, "hosts": [],
-      "compile_cache": [], "compile_cache_error": null, "upkeep_errors": [], "core_jobs": [], "repos": []
+      "load": null, "health": null, "health_error": null, "hosts": [], "host_cpu": {},
+      "compile_cache": [], "compile_cache_error": null, "upkeep_errors": [], "fix_error": null,
+      "jobs": { "pools": [], "projects": [], "errors": [] }, "simulator": [], "repos": []
     },
-    "lists": { "projects": [] },
-    "hooks": { "projects": [] }
+    "lists": { "projects": [] }
   }
 }"##;
 
@@ -60,7 +60,16 @@ fn the_stage_prints_its_address_serves_the_page_and_ends_with_its_stdin() {
     let address = url
         .strip_prefix("http://")
         .and_then(|rest| rest.strip_suffix('/'))
-        .unwrap_or_else(|| panic!("the first line is no page address: {url:?}"));
+        .unwrap_or_else(|| {
+            let mut said = String::new();
+            child
+                .stderr
+                .take()
+                .unwrap()
+                .read_to_string(&mut said)
+                .unwrap();
+            panic!("the first line is no page address: {url:?}; stderr: {said}")
+        });
     let mut stream = TcpStream::connect(address).unwrap();
     write!(stream, "GET / HTTP/1.1\r\nHost: {address}\r\n\r\n").unwrap();
     let mut reply = String::new();
