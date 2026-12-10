@@ -1,6 +1,7 @@
 //! A host's memory, which the probe script (host.rs) reads: the kernel's
 //! memory pressure level, the free share and swap in use, and its size, which
-//! health and the host samples report.
+//! health and the host samples report, and this Mac's own pressure level
+//! (`here`), by which a worker's action waits (worker_action.rs).
 
 use crate::fail;
 use crate::fail::Result;
@@ -145,6 +146,30 @@ impl Memory {
             vm: None,
         }
     }
+}
+
+/// This Mac's memory pressure level now, as the kernel reports it.
+pub fn here() -> Result<Pressure> {
+    let mut level: libc::c_int = 0;
+    let mut size = std::mem::size_of::<libc::c_int>();
+    // SAFETY: <level> is an int the size of <size>, which sysctlbyname
+    // writes into.
+    let read = unsafe {
+        libc::sysctlbyname(
+            c"kern.memorystatus_vm_pressure_level".as_ptr(),
+            (&mut level as *mut libc::c_int).cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if read != 0 {
+        fail!(
+            "reading this Mac's memory pressure level: {}",
+            std::io::Error::last_os_error()
+        );
+    }
+    Pressure::parse(&level.to_string())
 }
 
 #[cfg(test)]
