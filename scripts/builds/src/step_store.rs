@@ -75,9 +75,10 @@ const LOCKED: &str = "--locked";
 /// that it never counts toward the bookings of the step's runs.
 pub const REUSED: &str = "put in place the outputs builds kept for its inputs";
 
-/// The size the store holds on each host, in KiB: an Android bridge's
-/// outputs take about 1 GB, so it keeps about 16 of them.
-pub const CAP_KIB: u64 = 16 * 1024 * 1024;
+/// The size the store holds on each host, in KiB: a macOS bridge's outputs
+/// take 2 to 4 GB, so it keeps about 20 keys, enough that a build finds the
+/// key of another recent build among about 15 branches' bridges.
+pub const CAP_KIB: u64 = 64 * 1024 * 1024;
 
 /// The folder of a key that holds its outputs, under their checkout paths.
 const FILES: &str = "files";

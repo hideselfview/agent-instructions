@@ -200,6 +200,45 @@ fn keeping_a_key_past_the_cap_deletes_the_least_recently_used_key_first() {
 }
 
 #[test]
+fn the_store_cap_is_above_16_gib_and_keeps_a_key_under_it() {
+    const { assert!(CAP_KIB > 16 * 1024 * 1024) };
+    let scratch = Scratch::new("step-store-new-cap");
+    let root = scratch.dir.join("store");
+    let top = scratch.dir.join("one");
+    let (stored, command) = checkout(&top);
+    let first = key(&top, "bridge", &stored, &command).unwrap();
+    run_capped(
+        &root,
+        CAP_KIB,
+        &top,
+        "bridge",
+        &stored,
+        &command,
+        Lock::Take,
+    )
+    .unwrap();
+    std::fs::write(top.join("src/a.rs"), "two").unwrap();
+    git(&top, &["commit", "-q", "-am", "Two"]);
+    run_capped(
+        &root,
+        CAP_KIB,
+        &top,
+        "bridge",
+        &stored,
+        &command,
+        Lock::Take,
+    )
+    .unwrap();
+    let Key::Of(first) = first else {
+        panic!("the inputs match HEAD");
+    };
+    assert!(
+        root.join("bridge").join(first).exists(),
+        "the older key went although the store is far under its cap"
+    );
+}
+
+#[test]
 fn an_output_that_is_a_link_keeps_and_fills_the_folder_it_points_at() {
     let scratch = Scratch::new("step-store-link");
     let root = scratch.dir.join("store");

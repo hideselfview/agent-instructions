@@ -1076,7 +1076,7 @@ The spec uses these words:
   and builds keeps nothing, since its key would not describe what it read. A
   step that read a file of the checkout that git does not ignore and that no
   input covers, as its declared dependency files say, fails, so a key never
-  leaves out a file the outputs depend on. The store holds at most 16 GiB on
+  leaves out a file the outputs depend on. The store holds at most 64 GiB on
   each host: a run that keeps a key first deletes the least recently used keys
   of every step until the store and the new key fit (below). A key is used when
   a run keeps it or puts its outputs in place, and a key whose outputs a run

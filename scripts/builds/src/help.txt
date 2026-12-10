@@ -1069,7 +1069,7 @@ A repo's `.app-build` at its root says what its app builds run, one line each:
                     format, as cargo writes) names in the checkout, that git
                     does not ignore and that no input covers, fails the step.
                     The store is caches/steps on the build volume, which
-                    holds 16 GiB: keeping a key deletes the least recently
+                    holds 64 GiB: keeping a key deletes the least recently
                     used keys until it fits
   test-time <app>[:<program>] <time> [<step time>]
   test-time <app>[:<program>] <part of a test's name> <time>
