@@ -619,9 +619,10 @@ fn naming_texts(tops: &[&Path], files: &[String]) -> std::result::Result<Vec<Str
 /// the build roots of checkouts that are gone, which nothing builds in, and
 /// what is no build output (`prune_shared`, `prune_agents`, the tools), then
 /// keeps the floor (floor.rs `keep_floor`), the one step that deletes build
-/// output, only while the volume is under the floor. Then it removes the
-/// worktrees on the hosts that no checkout here has and asks each host's own
-/// prune (`prune_hosts`).
+/// output, only while the volume is under the floor. Then it asks each
+/// host's own prune (`prune_hosts`). A host's job worktrees stay, though the
+/// checkout here that they belong to is gone, so a new checkout of the same
+/// name starts warm there; the host's own floor deletes their build output.
 pub fn clean(tool: &Tool, run: Run) -> Result<Cleaned> {
     let before = tool.deleted.folders();
     let roots = tool.roots()?;
@@ -645,11 +646,7 @@ pub fn clean(tool: &Tool, run: Run) -> Result<Cleaned> {
     prune_agents(tool, run)?;
     // Read again: the roots of the checkouts that are gone were deleted above.
     prune_tools_and_floor(tool, &tool.roots()?, &unreadable, run)?;
-    // After the floor: the jobs of a worktree the floor retired no longer use
-    // that worktree's copies on the hosts.
-    let ssh = tool.ssh();
-    crate::remote_worktrees::prune(&tool.places, &ssh, run)?;
-    prune_hosts(&tool.places, &ssh, run)?;
+    prune_hosts(&tool.places, &tool.ssh(), run)?;
     crate::sizes::forget_unrooted(&tool.places)?;
     Ok(Cleaned {
         folders: tool.deleted.folders() - before,
@@ -667,8 +664,7 @@ pub struct Cleaned {
 }
 
 /// Runs each recorded host's own `builds prune`, with `--dry-run` for a dry
-/// <run>, after this prune removed the worktrees there that no checkout here
-/// has: the host deletes the build roots of the checkouts gone there and
+/// <run>: the host deletes the build roots of the checkouts gone there and
 /// keeps its own floor. What the host's prune says comes out here behind the
 /// host's name. When a host does not answer or its prune fails, prune notes
 /// it and moves on to the next host.

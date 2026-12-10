@@ -198,7 +198,6 @@ mod prune;
 mod python;
 mod readings_file;
 mod remote;
-mod remote_worktrees;
 mod repo_lanes;
 mod reservations;
 mod restart_rebase;

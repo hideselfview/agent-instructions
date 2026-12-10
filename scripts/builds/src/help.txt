@@ -358,7 +358,9 @@ Each repo has a main checkout, the person's, and side worktrees for agents at
 <parent>/<repo>-worktrees/side-N. side-1 is long-lived; `builds new` and
 `builds item take --repo` hand out the others. A free worktree keeps its build
 folders and its job worktrees on the hosts, and `builds new` hands out the
-free one that built most recently. Besides `builds retire`, only the cleanup
+free one that built most recently. A job worktree stays on its host after
+its worktree here is retired, so a new worktree of the same name starts warm
+there; only the host's floor deletes its build output. Besides `builds retire`, only the cleanup
 retires free worktrees, the least recently built first, when the volume is
 under the floor (DISK). A new worktree starts from a clone of a warm
 checkout's cargo folders and Gradle project folders that no build uses, so its

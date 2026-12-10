@@ -227,7 +227,7 @@ impl Checkout {
     }
 
     /// The folder a job claims a job worktree with, <top>.job, while it runs
-    /// there (remote_worktrees.rs).
+    /// there (job_claim.rs).
     pub fn job_claim_folder(&self) -> PathBuf {
         let mut folder = self.top.clone().into_os_string();
         folder.push(".job");

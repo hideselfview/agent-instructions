@@ -5,9 +5,7 @@
 //! the job ends. A process that is killed, or a Mac that stops, leaves the
 //! claim behind, and nothing else would release it, so the claim of a gone
 //! process holds nothing: the next job that wants the worktree removes it and
-//! claims the worktree (`remote::claim_script`), and `builds prune` removes a
-//! worktree that no checkout uses when its claim is such a one
-//! (remote_worktrees.rs).
+//! claims the worktree (`remote::claim_script`).
 //!
 //! Only this Mac can tell whether the process runs, and the scripts that claim
 //! a worktree run on the host. So builds reads this Mac's processes once

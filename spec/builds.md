@@ -156,13 +156,15 @@ The spec uses these words:
   names shows on the dashboard as leftover work.
 - `builds new` hands out the free side worktree that built most recently, and
   adds one when none is free. A free worktree keeps its build folders, and its
-  job worktrees on the hosts keep theirs, so the next agent there starts warm.
-  Besides `builds retire`, only the cleanup's floor removes free worktrees
-  (Disk): under the floor, it retires them, the least recently built first. A
-  worktree is not free while an agent that builds started still runs in it, even
-  after the agent landed and builds released the worktree's claim, so two agents
-  never work in one folder at once. The worktree becomes free when that agent's
-  process ends.
+  job worktrees on the hosts keep theirs, so the next agent there starts warm. A
+  job worktree stays on its host after the floor retires its worktree here, so a
+  new worktree of the same name starts warm there, and only the host's floor
+  deletes its build output. Besides `builds retire`, only the cleanup's floor
+  removes free worktrees (Disk): under the floor, it retires them, the least
+  recently built first. A worktree is not free while an agent that builds
+  started still runs in it, even after the agent landed and builds released the
+  worktree's claim, so two agents never work in one folder at once. The worktree
+  becomes free when that agent's process ends.
 - `builds item stop` and `builds item drop` end each agent that builds started
   and that works in a worktree the item runs in, before they release the
   worktree, unless another open item also runs or is kept there. A drop, which
@@ -1807,9 +1809,9 @@ The spec uses these words:
   step, so a run is safe to delete only while no step holds that lock, which a
   step that adds a run never sees.
 - Besides those, the cleanup deletes the build roots of worktrees that are gone,
-  the job worktrees on the hosts of checkouts that are gone, what the floor
-  needs, what a writer left half made, and the clone store's files that no other
-  file is a clone of. It deletes no build output for its age or its size.
+  what the floor needs, what a writer left half made, and the clone store's
+  files that no other file is a clone of. It deletes no build output for its age
+  or its size.
 - Disk is never a question for the person: under the floor, the coordinator
   starts no new work until builds frees room.
 

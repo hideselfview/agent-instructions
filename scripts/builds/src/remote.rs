@@ -8,9 +8,9 @@
 //! `remote-<name>.<n>` while another job from that checkout holds it),
 //! checks the commit out there and runs the command. builds keeps the
 //! worktree between jobs, so its files and build output stay as that
-//! checkout's last job left them, until the checkout is gone and `builds
-//! prune` removes it (remote_worktrees.rs), or the host's floor deletes its
-//! build output (floor.rs). When the job ends, however it
+//! checkout's last job left them, until the host's floor deletes its build
+//! output (floor.rs). The worktree stays when the checkout is gone, so a new
+//! checkout of the same name starts warm there. When the job ends, however it
 //! ends, builds deletes the ref and the claim; when the `builds` process
 //! itself is killed first, the next job takes the claim over (job_claim.rs).
 //! A stopped `builds remote run` (SIGTERM, SIGINT, SIGHUP) stops the command
