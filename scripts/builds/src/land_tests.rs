@@ -131,6 +131,9 @@ fn claim(dir: &Path) {
 #[derive(Default)]
 struct Cues {
     project: &'static str,
+    /// Two projects hold the repo and the claim names neither, so `lists
+    /// project-of` answers only with the `--project` it was given.
+    two_projects: bool,
     title: &'static str,
     places: &'static str,
     refuse: &'static str,
@@ -150,7 +153,7 @@ fn stub(f: &Fixture, cues: &Cues) -> (PathBuf, PathBuf) {
     let stub = f.scratch.dir.join("stub-builds");
     let log = f.scratch.dir.join("calls.log");
     let script = format!(
-        "#!/bin/bash\necho \"$*\" >> '{log}'\n[ '{refuse}' = \"$1 $2\" ] && {{ echo '{says}'; exit 1; }}\nif [ \"$1 $2\" = 'design only' ] && [ \"$5\" = '--project' ] && [ -n '{no_design_file}' ] && [ \"$(git -C \"$3\" show --name-only --format= \"$4\")\" = '{no_design_file}' ]; then echo 'the commits change no design files'; exit 1; fi\ncase \"$1 $2\" in\n  'lists project-of') echo '{project}' ;;\n  'review key') k=$(git -C \"$3\" symbolic-ref -q --short HEAD) && echo \"branch:$k\" || echo \"detached:$(git -C \"$3\" rev-parse --short HEAD)\" ;;\n  'design places') printf '%s' '{places}' ;;\n  'design title') echo '{title}' ;;\n  'item landed') {remove} ;;\nesac\nexit 0\n",
+        "#!/bin/bash\necho \"$*\" >> '{log}'\n[ '{refuse}' = \"$1 $2\" ] && {{ echo '{says}'; exit 1; }}\nif [ \"$1 $2\" = 'design only' ] && [ \"$5\" = '--project' ] && [ -n '{no_design_file}' ] && [ \"$(git -C \"$3\" show --name-only --format= \"$4\")\" = '{no_design_file}' ]; then echo 'the commits change no design files'; exit 1; fi\ncase \"$1 $2\" in\n  'lists project-of') if [ '{two_projects}' != true ]; then echo '{project}'; elif [ \"$4\" = '--project' ]; then echo \"$5\"; else echo 'repo is in two projects (bae, builds)'; exit 1; fi ;;\n  'review key') k=$(git -C \"$3\" symbolic-ref -q --short HEAD) && echo \"branch:$k\" || echo \"detached:$(git -C \"$3\" rev-parse --short HEAD)\" ;;\n  'design places') printf '%s' '{places}' ;;\n  'design title') echo '{title}' ;;\n  'item landed') {remove} ;;\nesac\nexit 0\n",
         log = log.display(),
         refuse = cues.refuse,
         says = if cues.says.is_empty() {
@@ -159,6 +162,7 @@ fn stub(f: &Fixture, cues: &Cues) -> (PathBuf, PathBuf) {
             cues.says.replace('\'', "'\\''")
         },
         project = cues.project,
+        two_projects = cues.two_projects,
         title = cues.title,
         no_design_file = cues.no_design_file,
         places = cues.places,
@@ -877,7 +881,13 @@ fn an_option_after_the_commits_is_read_as_one_before_them() {
         code == 1 && out.contains("--project builds does not match"),
         "{out}"
     );
-    assert_eq!(calls, [format!("lists project-of {}", one.display())]);
+    assert_eq!(
+        calls,
+        [format!(
+            "lists project-of {} --project builds",
+            one.display()
+        )]
+    );
     assert_eq!(main_of(&f), before);
 }
 
@@ -946,10 +956,16 @@ fn project_is_a_check_against_the_worktrees_project() {
         code == 1
             && out.contains("--project other does not match")
             && out.contains("is in project bae")
-            && out.contains("reads the project from the worktree"),
+            && out.contains("decides its project over --project"),
         "{out}"
     );
-    assert_eq!(calls, [format!("lists project-of {}", one.display())]);
+    assert_eq!(
+        calls,
+        [format!(
+            "lists project-of {} --project other",
+            one.display()
+        )]
+    );
     let one_word = one.display().to_string();
     let refused = refusal(&[&one_word, "--project"]);
     assert!(refused.starts_with("--project needs a value"), "{refused}");
@@ -966,6 +982,30 @@ fn project_is_a_check_against_the_worktrees_project() {
         calls.iter().any(|c| c.starts_with("item landed")),
         "{calls:?}"
     );
+}
+
+#[test]
+fn in_a_repo_of_two_projects_land_gives_its_project_to_every_call() {
+    let f = fixture("land-two-projects", "true\n", None);
+    let (one, a, _two, _b) = two_branches(&f);
+    let two_projects = || Cues {
+        two_projects: true,
+        ..Cues::default()
+    };
+    let (code, out, _) = run_land(&f, &one, &["--done", "7", &a], two_projects());
+    assert!(code == 1 && out.contains("two projects"), "{out}");
+    let (code, out, calls) = run_land(
+        &f,
+        &one,
+        &["--project", "builds", "--done", "7", &a],
+        two_projects(),
+    );
+    assert!(code == 0 && main_of(&f) == a, "{out}");
+    let unnamed: Vec<_> = calls
+        .iter()
+        .filter(|call| !call.starts_with("release ") && !call.contains(" --project builds"))
+        .collect();
+    assert!(unnamed.is_empty(), "{unnamed:?}");
 }
 
 #[test]

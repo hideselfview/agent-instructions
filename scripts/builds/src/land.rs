@@ -363,7 +363,8 @@ struct Request {
     /// `--done N` and `--part N`, as given.
     items: Vec<String>,
     /// `--project P`: the project the caller says the worktree is in. Land
-    /// reads the project from the worktree's claim and refuses a P that
+    /// reads the project from the worktree's claim and repo, uses P when two
+    /// projects hold the repo and the claim names none, and refuses a P that
     /// differs.
     project: Option<String>,
     shas: Vec<String>,
@@ -958,7 +959,7 @@ fn forward_main_checkout(places: &crate::places::Places, pushed: &Pushed, out: &
         None => (None, "land".to_string()),
     };
     let stamp = crate::lists::Stamp { at: pushed.at, by };
-    for line in crate::main_checkout::settle(places, project, &pushed.main, &stamp) {
+    for line in crate::main_checkout::settle(places, project, &pushed.main, Ok(&stamp)).lines {
         out.say(line);
     }
     report_failed_install(places, &pushed.main, out);
@@ -1129,8 +1130,12 @@ impl Landing<'_> {
     /// (land_undo.rs), the lists and the branch's app builds, puts the commits
     /// on origin/main and finishes.
     fn proceed(&mut self, out: &mut Report) -> Result<()> {
-        let (ok, project) =
-            self.builds(&["lists", "project-of", &self.workdir.display().to_string()]);
+        let dir = self.workdir.display().to_string();
+        let mut project_of = vec!["lists", "project-of", &dir];
+        if let Some(named) = &self.request.project {
+            project_of.extend(["--project", named]);
+        }
+        let (ok, project) = self.builds(&project_of);
         if !ok {
             return Err(refuse(
                 out,
@@ -1148,7 +1153,7 @@ impl Landing<'_> {
             return Err(refuse(
                 out,
                 format!(
-                    "refusing: --project {named} does not match the worktree: {says}. land reads the project from the worktree, so --project is only a check"
+                    "refusing: --project {named} does not match the worktree: {says}. The claim on a worktree decides its project over --project"
                 ),
             ));
         }

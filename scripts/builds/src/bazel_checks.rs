@@ -314,9 +314,11 @@ fn own_hook(top: &Path) -> Result<()> {
 
 /// The check of a landing's result checked out at <top>: Ok(Err) with what
 /// land prints when Bazel's checks of the targets that the result's changes
-/// against origin/main reach fail. <out> gets what the check found.
+/// against origin/main reach fail. <project> is the landing's, which the
+/// invocation's owner file names. <out> gets what the check found.
 pub fn landing(
     top: &Path,
+    project: Option<&str>,
     out: &mut crate::output::Report,
 ) -> Result<std::result::Result<(), String>> {
     let changed = crate::git::text(
@@ -345,7 +347,7 @@ pub fn landing(
         priority: priority(top)?,
         queue: Queue::InTurn,
         download: Download::Reports,
-        project: None,
+        project: project.map(str::to_string),
     })?;
     Ok(match code {
         0 | NO_TESTS => Ok(()),

@@ -17,7 +17,8 @@ how an agent uses each command, and nothing of how builds works inside.
 The spec uses these words:
 
 - **project**: a set of repos that share one set of lists, such as bae (the
-  repos bae and coven) or builds (agent-instructions).
+  repos bae and coven) or builds (agent-instructions). A repo can be in more
+  than one project: agent-instructions is in bae and in builds.
 - **agent**: a Claude Code or Codex session that works through builds. The
   coordinator, the design session and the judge are agents with roles of their
   own.
@@ -34,6 +35,10 @@ The spec uses these words:
   checkout as it is and puts a your-step question on the project's stack. No
   agent sends the person a git command, and nothing stashes or resets their
   edits.
+- `builds main sync` fast-forwards in the same way the main checkout of each
+  repo of the project `--project` names, or of every project. It needs a name,
+  from `--by` or the claim of the worktree it runs in, only to put such a
+  question on the stack.
 - In agent-instructions the main checkout is the live copy of the rules and of
   builds itself: a landing there installs what landed.
 
@@ -902,6 +907,10 @@ The spec uses these words:
 
 - `builds land` is the only way an agent puts work on main. It lands from the
   claimed worktree whose branch has the commits.
+- Land takes the project the worktree's claim names, else the one `--project`
+  names, else the one project that has the repo. When two projects have the
+  repo, land refuses unless the claim or `--project` names one. Land also
+  refuses a `--project` that differs from the claim's project.
 - Before it fetches anything, land refuses: uncommitted changes, an unclaimed
   worktree, a branch with unreviewed changes, unsettled or open findings, and a
   board edit whose shots no passing app build of the branch ran.

@@ -155,6 +155,18 @@ fn project_of_answers_from_the_repo_of_the_directory() {
         refusal(run(&tool, &format!("project-of {}", in_project.display())))
             .contains("two projects")
     );
+    run(
+        &tool,
+        &format!("project-of {} --project again", in_project.display()),
+    )
+    .unwrap();
+    assert!(
+        refusal(run(
+            &tool,
+            &format!("project-of {} --project other", in_project.display())
+        ))
+        .contains("does not hold repo bae")
+    );
 }
 
 #[test]

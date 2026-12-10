@@ -91,7 +91,8 @@ impl Landing<'_> {
     /// failed, when something did.
     fn check_result(&self, out: &mut Report) -> Result<std::result::Result<(), String>> {
         if crate::bazel_checks::is_bazel_repo(&self.workdir) {
-            return crate::bazel_checks::landing(&self.workdir, out);
+            let project = self.recording.as_ref().map(|r| r.project.as_str());
+            return crate::bazel_checks::landing(&self.workdir, project, out);
         }
         if self.workdir.join(".land-checks").exists() {
             return Ok(Err(

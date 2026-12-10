@@ -787,6 +787,6 @@ PROJECTS
       commits waiting to land of its claim.
 
   {lists project-of}
-      Prints the project DIR's repo belongs to, or nothing. Refused when the
-      repo is in two projects and the worktree names neither (`builds claim
-      --project`).
+      Prints the project DIR's repo belongs to, or nothing: the one the claim
+      on its worktree names (`builds claim --project`), else the one --project
+      names. Refused when the repo is in two projects and neither names one.

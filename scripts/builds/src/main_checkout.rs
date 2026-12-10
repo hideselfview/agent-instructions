@@ -147,20 +147,32 @@ fn step_title(main: &Path) -> String {
 
 /// Puts a your-step question on the stack of <project>, for the person's own
 /// work in the main checkout at <main> that stops the fast-forward, unless
-/// that question is already open. Returns its id when it asked.
+/// that question is already open. Returns its id when it asked. <writer> is
+/// the stamp of the question, or why there is none, which fails the call only
+/// when there is a question to write.
 pub fn stack_person_step(
     places: &crate::places::Places,
     project: &str,
     main: &Path,
     cause: &str,
-    stamp: &crate::lists::Stamp,
+    writer: Result<&crate::lists::Stamp, &str>,
 ) -> crate::fail::Result<Option<crate::lists::Id>> {
     use crate::lists::question::{Effect, NewQuestion, QuestionKind};
     let title = step_title(main);
     let store = crate::lists::store::Store::named(places, project)?;
+    let open = |lists: &crate::lists::Lists| {
+        lists
+            .questions
+            .iter()
+            .any(|question| question.title == title)
+    };
+    if open(&store.load()?) {
+        return Ok(None);
+    }
+    let stamp = writer.map_err(|why| crate::fail::Fail::Message(why.to_string()))?;
     store.write(stamp, "ask the person to clear the main checkout", |db| {
         let lists = crate::lists::store::read(db)?;
-        if lists.questions.iter().any(|question| question.title == title) {
+        if open(&lists) {
             return Ok(None);
         }
         let details = format!(
@@ -168,7 +180,7 @@ pub fn stack_person_step(
             main.display()
         );
         let new = NewQuestion {
-            title,
+            title: title.clone(),
             details,
             kind: QuestionKind::YourStep,
             effect: Effect::SlowsAgents,
@@ -184,17 +196,28 @@ pub fn stack_person_step(
     })
 }
 
-/// Brings the main checkout at <main> forward (`bring_forward`) and returns
-/// the lines that say what happened: a checkout with the person's work gets a
-/// your-step question on <project>'s stack, once, when <project> is known.
-/// Says nothing for a checkout that is current.
+/// What `settle` and `settle_all` did.
+#[derive(Debug, Default)]
+pub struct Settled {
+    /// The lines that say what happened to each checkout.
+    pub lines: Vec<String>,
+    /// Why builds could not put a question it had on the stack, when it could
+    /// not.
+    pub unasked: Option<String>,
+}
+
+/// Brings the main checkout at <main> forward (`bring_forward`) and says what
+/// happened: a checkout with the person's work gets a your-step question on
+/// <project>'s stack, once, when <project> is known, stamped as <writer> says
+/// (`stack_person_step`). Says nothing for a checkout that is current.
 pub fn settle(
     places: &crate::places::Places,
     project: Option<&str>,
     main: &Path,
-    stamp: &crate::lists::Stamp,
-) -> Vec<String> {
-    match bring_forward(main) {
+    writer: Result<&crate::lists::Stamp, &str>,
+) -> Settled {
+    let mut unasked = None;
+    let lines = match bring_forward(main) {
         Ok(Forward::Current) => Vec::new(),
         Ok(Forward::Moved(said)) => {
             let mut lines = vec![format!(
@@ -208,37 +231,41 @@ pub fn settle(
         }
         Ok(Forward::Person(cause)) => {
             let line = format!("the main checkout {} {cause}", main.display());
-            let Some(project) = project else {
-                return vec![format!(
+            match project.map(|project| stack_person_step(places, project, main, &cause, writer)) {
+                None => vec![format!(
                     "{line}; its repo is in no project, so builds has no stack to ask the person on"
-                )];
-            };
-            match stack_person_step(places, project, main, &cause, stamp) {
-                Ok(Some(id)) => vec![format!("{line}; asked the person on the stack ({id})")],
-                Ok(None) => vec![format!(
+                )],
+                Some(Ok(Some(id))) => {
+                    vec![format!("{line}; asked the person on the stack ({id})")]
+                }
+                Some(Ok(None)) => vec![format!(
                     "{line}; the question to the person is already on the stack"
                 )],
-                Err(error) => vec![format!(
-                    "{line}; builds could not ask the person on the stack: {}",
-                    error.text()
-                )],
+                Some(Err(error)) => {
+                    let why = error.text();
+                    let line =
+                        format!("{line}; builds could not ask the person on the stack: {why}");
+                    unasked = Some(why);
+                    vec![line]
+                }
             }
         }
         Err(error) => vec![format!(
             "builds could not bring the main checkout {} forward: {error}",
             main.display()
         )],
-    }
+    };
+    Settled { lines, unasked }
 }
 
 /// Brings forward the main checkout of each repo of <only>, or of every
-/// project when it is None, once each (`settle`), and returns the lines.
+/// project when it is None, once each (`settle`), and says what it did.
 /// A repo that two projects hold is asked about on the first one.
 pub fn settle_all(
     places: &crate::places::Places,
     only: Option<&str>,
-    stamp: &crate::lists::Stamp,
-) -> crate::fail::Result<Vec<String>> {
+    writer: Result<&crate::lists::Stamp, &str>,
+) -> crate::fail::Result<Settled> {
     let mut by_repo: std::collections::BTreeMap<String, String> = Default::default();
     for store in crate::lists::store::stores(places)? {
         if only.is_some_and(|only| only != store.project) {
@@ -248,19 +275,21 @@ pub fn settle_all(
             by_repo.entry(repo).or_insert_with(|| store.project.clone());
         }
     }
-    let mut lines = Vec::new();
+    let mut all = Settled::default();
     for (repo, project) in by_repo {
         let main = main_checkout_path(&places.home, &repo);
         if main.is_dir() {
-            lines.extend(settle(places, Some(&project), &main, stamp));
+            let one = settle(places, Some(&project), &main, writer);
+            all.lines.extend(one.lines);
+            all.unasked = all.unasked.or(one.unasked);
         } else {
-            lines.push(format!(
+            all.lines.push(format!(
                 "repo {repo} of project {project} has no main checkout at {}",
                 main.display()
             ));
         }
     }
-    Ok(lines)
+    Ok(all)
 }
 
 /// An install that failed, as install.sh records it.
@@ -331,20 +360,26 @@ pub fn install_command(main: &Path) -> String {
 
 /// `builds main sync [--project P] [--by WHO]`: brings the main checkout of
 /// each repo of the project, or of every project, to origin/main
-/// (`settle_all`), and says what it did.
+/// (`settle_all`), and says what it did. It needs a name to write as, from
+/// `--by` or the claim at <cwd>, only to put a question on the stack, and
+/// fails after the other checkouts when it has a question and no name.
 pub fn cmd_sync(
     tool: &crate::tool::Tool,
     args: &crate::args::Args,
     cwd: &Path,
 ) -> crate::fail::Result<()> {
     args.exactly(0)?;
-    let stamp = crate::lists::Stamp::resolve(tool.now, args, cwd)?;
-    let lines = settle_all(&tool.places, args.value("project")?, &stamp)?;
+    let writer = crate::lists::Stamp::resolve(tool.now, args, cwd).map_err(crate::fail::Fail::text);
+    let writer = writer.as_ref().map_err(String::as_str);
+    let Settled { lines, unasked } = settle_all(&tool.places, args.value("project")?, writer)?;
     if lines.is_empty() {
         crate::output::say("every main checkout that exists is current");
     }
     for line in lines {
         crate::output::say(line);
+    }
+    if let Some(why) = unasked {
+        crate::fail!("{why}");
     }
     Ok(())
 }

@@ -420,6 +420,9 @@ origin/main has no commit with the same change.
       with no --project) to origin/main, as `land` does after a landing. A
       checkout with the person's own commits or edits in the way stays as it
       is, and builds puts a your-step question on the stack that names it.
+      Only that question needs a name, from --by or the claim of the worktree
+      the command runs in; without one, the command moves the other checkouts
+      and then fails.
       An agent that finds a main checkout behind origin/main runs this
       command, never a git command of its own and never a request to the
       person.
@@ -1639,7 +1642,9 @@ can be reviewed again at once.
       Puts the commits on origin/main from the worktree whose branch has them:
       a fast-forward when origin/main is their base, else a cherry-pick. With
       no sha, it takes every commit of the branch origin/main lacks, oldest
-      first; with shas, only those. Before it fetches anything, land refuses:
+      first; with shas, only those. When two projects have the repo and the
+      worktree's claim names neither, pass --project P, which land gives to
+      each command it runs. Before it fetches anything, land refuses:
       uncommitted changes in the worktree; a landing that undoes work that
       landed on origin/main after the branch began, unless a message of its
       commits names that work (below); an unclaimed worktree; a branch the

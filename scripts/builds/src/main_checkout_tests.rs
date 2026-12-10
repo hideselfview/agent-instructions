@@ -169,12 +169,12 @@ fn settle_asks_the_person_once_and_moves_what_it_can() {
         at: 1,
         by: "fix".to_string(),
     };
-    let lines = settle(&b.tool.places, Some("demo"), &b.main, &stamp);
+    let lines = settle(&b.tool.places, Some("demo"), &b.main, Ok(&stamp)).lines;
     assert!(
         lines.len() == 1 && lines[0].contains("asked the person on the stack"),
         "{lines:?}"
     );
-    let again = settle(&b.tool.places, Some("demo"), &b.main, &stamp);
+    let again = settle(&b.tool.places, Some("demo"), &b.main, Ok(&stamp)).lines;
     assert!(again[0].contains("already on the stack"), "{again:?}");
     let asked = open_questions(&b.tool);
     assert_eq!(asked.len(), 1, "{asked:?}");
@@ -186,7 +186,7 @@ fn settle_asks_the_person_once_and_moves_what_it_can() {
     assert!(asked[0].details.contains("has 1 commit on main"));
 
     let clean = behind("settle-clean");
-    let lines = settle(&clean.tool.places, Some("demo"), &clean.main, &stamp);
+    let lines = settle(&clean.tool.places, Some("demo"), &clean.main, Ok(&stamp)).lines;
     assert!(
         lines[0].contains("fast-forwarded the main checkout"),
         "{lines:?}"
@@ -215,4 +215,45 @@ fn main_sync_and_the_fixes_pass_fast_forward_a_clean_main_checkout() {
         "{lines:?}"
     );
     assert!(h.main.join("landed.txt").is_file());
+}
+
+/// In a repo two projects hold, `builds main sync --project P` runs from a
+/// folder that no claim names a writer for, and refuses only when it has a
+/// question to write.
+#[test]
+fn main_sync_needs_a_writer_only_to_ask_the_person() {
+    let sync = |b: &Behind, given: &str| {
+        let args = crate::args::Args::of(
+            crate::command::Command::Main(crate::command::main_sync::Sync),
+            &words(given),
+        )
+        .unwrap();
+        cmd_sync(&b.tool, &args, &b.scratch.dir)
+    };
+    let two_projects = |name: &str| {
+        let b = behind(name);
+        crate::lists::lists_words(&b.tool, &words("init second --repos demo --by tester")).unwrap();
+        b
+    };
+
+    let clean = two_projects("main-sync-two-projects");
+    sync(&clean, "--project second").unwrap();
+    assert!(clean.main.join("landed.txt").is_file());
+
+    let held = two_projects("main-sync-two-projects-person");
+    commit_file(&held.main, "local.txt", "the person's commit");
+    let asked = || {
+        crate::lists::store::Store::named(&held.tool.places, "second")
+            .unwrap()
+            .load()
+            .unwrap()
+            .questions
+    };
+    let refused = sync(&held, "--project second").unwrap_err().text();
+    assert!(refused.contains("--by"), "{refused}");
+    assert!(asked().is_empty());
+    sync(&held, "--project second --by tester").unwrap();
+    assert_eq!(asked().len(), 1);
+    // The question is on the stack, so a later run has nothing to write.
+    sync(&held, "--project second").unwrap();
 }

@@ -164,7 +164,7 @@ fn project_of_command(tool: &Tool, args: &Args) -> Result<()> {
         unreachable!("exactly one")
     };
     let checkout = Checkout::find(dir)?;
-    if let Some(project) = project_of(&tool.places, &checkout, None)? {
+    if let Some(project) = project_of(&tool.places, &checkout, args.value("project")?)? {
         crate::output::answer_line(project);
     }
     Ok(())
