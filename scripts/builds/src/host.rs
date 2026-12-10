@@ -1354,11 +1354,13 @@ pub fn cmd_setup(tool: &Tool, ssh: &Ssh, args: &crate::args::Args) -> Result<()>
 }
 
 /// `builds host setup-here`, which `host setup` runs on the host with the
-/// versions of the programs it keeps and the host's role in the shared
-/// compile cache (shared_cache.rs).
+/// versions of the programs it keeps, the host's role in the shared
+/// compile cache (shared_cache.rs) and, on a Mac, what its NativeLink worker
+/// needs (host_setup.rs `setup_here_words`).
 pub fn cmd_setup_here(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     let kept = args.positional();
     let role = crate::shared_cache::Role::of_args(args)?;
+    let nativelink = nativelink_of_args(args)?;
     crate::install::move_host_state(&tool.places, &mut |line| crate::output::note(line))?;
     tool.places.mark_host()?;
     crate::programs::remove_others(&tool.places.home, kept)?;
@@ -1366,7 +1368,36 @@ pub fn cmd_setup_here(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     crate::gradle_tokens::install(&tool.places.home)?;
     crate::install::run_sccache_server(&tool.places, &tool.system, role.as_ref())?;
     crate::cleanup_service::install(&tool.places, &tool.system)?;
+    if let Some(here) = nativelink {
+        crate::nativelink_service::install(&tool.places, &tool.system, &here)?;
+    }
     crate::token_pool_service::install(&tool.places, &tool.system, None)
+}
+
+/// The NativeLink worker that `builds host setup-here --worker <name>
+/// --simulators <count>` gives this host; None without `--worker`. Its relay
+/// reaches the scheduler at the address this Mac reached the host from,
+/// which ssh gives the command in SSH_CONNECTION: this Mac's end of the
+/// cable that the host's recorded target names.
+fn nativelink_of_args(args: &crate::args::Args) -> Result<Option<crate::nativelink_service::Here>> {
+    let given = [args.value("worker")?, args.value("simulators")?];
+    let [Some(name), Some(simulators)] = given else {
+        if given.iter().any(Option::is_some) {
+            fail!("--worker and --simulators go together");
+        }
+        return Ok(None);
+    };
+    let connection = std::env::var("SSH_CONNECTION").unwrap_or_default();
+    Ok(Some(crate::nativelink_service::Here {
+        host: name.to_string(),
+        slots: crate::nativelink_service::cores(),
+        simulators: simulators
+            .parse()
+            .context(|| format!("--simulators needs a count, not {simulators}"))?,
+        place: crate::nativelink_service::Place::Host {
+            scheduler: crate::nativelink_service::ssh_client(&connection)?,
+        },
+    }))
 }
 
 /// `builds host clear-xcode`.

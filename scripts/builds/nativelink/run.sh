@@ -1,20 +1,28 @@
 #!/bin/bash
 # Runs one process of the NativeLink service. launchd starts it from the
-# LaunchAgent local.nativelink-ROLE, which install.sh writes, and starts it
-# again whenever it exits.
+# LaunchAgent local.nativelink-ROLE, which builds writes
+# (scripts/builds/src/nativelink_service.rs), and starts it again whenever it
+# exits.
 #
-# Usage: run.sh server this-mac        the CAS, action cache and scheduler
-#        run.sh relay HOST             relay.py between the cable and 127.0.0.1
-#        run.sh worker HOST            the worker
-#        run.sh worker HOST --inputs   print what the worker reads at start
+# Usage: run.sh ROOT server                  the CAS, action cache and scheduler
+#        run.sh ROOT relay LISTEN TARGET     relay.py from LISTEN to TARGET
+#        run.sh ROOT worker                  the worker
+#        run.sh ROOT worker --inputs         print what the worker reads at start
 #
-# The worker reads at start the simulator count in ROOT/simulators-HOST and
-# the installed Xcodes. It writes what it read to ROOT/run/worker.started, and
-# install.sh restarts the worker when --inputs prints something else.
+# ROOT is the service's folder on the build volume (configs, logs, stores).
+# launchd runs this script through the `current` link of builds' NativeLink
+# programs, and the script runs the nativelink binary and relay.py of the
+# folder the link names when the process starts, so a new folder takes effect
+# at each job's next start.
+#
+# The worker reads the installed Xcodes at start and writes them to
+# ROOT/run/worker.started; builds restarts the worker when --inputs prints
+# something else. Before it starts, the worker waits for ROOT/run/worker.hold,
+# which builds locks while it reloads the worker, so no worker takes an action
+# between the drain of the old one and the load of the new job.
 set -euo pipefail
-ROOT=/Volumes/Builds/nativelink
-CABLE_THIS_MAC=10.77.0.1
-ROLE=$1 HOST=$2
+HERE=$(cd "$(dirname "$0")" && pwd -P)
+ROOT=$1 ROLE=$2
 
 die() {
   echo "run.sh: $*" >&2
@@ -29,14 +37,10 @@ xcode_line() { # APP_DIR: "BUILD VERSION DEVELOPER_DIR"
 }
 
 worker_inputs() {
-  local sims selected app
-  sims=$(tr -d '[:space:]' <"$ROOT/simulators-$HOST") ||
-    die "cannot read $ROOT/simulators-$HOST"
-  [[ $sims =~ ^[0-9]+$ ]] || die "$ROOT/simulators-$HOST holds '$sims', not a count"
+  local selected app
   selected=$(/usr/bin/xcode-select -p)
   [[ $selected == */Contents/Developer ]] ||
     die "xcode-select names $selected, not an Xcode"
-  echo "simulators $sims"
   echo "xcode $(xcode_line "${selected%/Contents/Developer}")"
   for app in /Applications/Xcode*.app; do
     [ "$app/Contents/Developer" = "$selected" ] && continue
@@ -56,33 +60,29 @@ if [ -f "$log" ] && [ "$(stat -f %z "$log")" -gt 100000000 ]; then
   mv -f "$log" "$log.1"
 fi
 exec >>"$log" 2>&1
-echo "$(date '+%F %T') run.sh: starting the $ROLE of $HOST"
+echo "$(date '+%F %T') run.sh: starting the $ROLE from $HERE"
 export NO_COLOR=1 RUST_LOG=warn
 
 case $ROLE in
 server)
-  exec "$ROOT/bin/nativelink" "$ROOT/conf/server.json5"
+  exec "$HERE/nativelink" "$ROOT/conf/server.json5"
   ;;
 relay)
-  case $HOST in
-  this-mac) listen=$CABLE_THIS_MAC target=127.0.0.1 ;;
-  *) listen=127.0.0.1 target=$CABLE_THIS_MAC ;;
-  esac
-  # Not exec: in a LaunchAgent on m1, macOS's local network privacy let
+  # Not exec: in a LaunchAgent on a host, macOS's local network privacy let
   # Python reach the cable as a child of this script, and refused it when the
   # script exec'd Python. When launchd stops the job, it stops Python with
   # the rest of the job's process group.
-  /usr/bin/python3 -I "$ROOT/bin/relay.py" "$listen" "$target" 50051 50061
+  /usr/bin/python3 -I "$HERE/relay.py" "$3" "$4" 50051 50061
   exit
   ;;
 worker)
+  /usr/bin/lockf -k "$ROOT/run/worker.hold" /usr/bin/true
   inputs=$(worker_inputs)
   echo "$inputs" >"$ROOT/run/worker.started"
-  NL_SIMULATORS=$(awk '$1 == "simulators" { print $2 }' <<<"$inputs")
   NL_XCODES=$(awk '$1 == "xcode" { sub(/^xcode /, ""); print }' <<<"$inputs")
   NL_XCODE_BUILD=$(awk 'NR == 1 { print $1 }' <<<"$NL_XCODES")
-  export NL_SIMULATORS NL_XCODES NL_XCODE_BUILD
-  exec "$ROOT/bin/nativelink" "$ROOT/conf/worker.json5"
+  export NL_XCODES NL_XCODE_BUILD
+  exec "$HERE/nativelink" "$ROOT/conf/worker.json5"
   ;;
 *) die "unknown role $ROLE" ;;
 esac

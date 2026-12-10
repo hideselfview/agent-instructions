@@ -74,10 +74,13 @@ pub enum Program {
     /// The share of a Mac's CPU that sat idle (host.rs `PROBE_SCRIPT`): the
     /// kernel's counters, which a test's sandbox may refuse to read.
     Top,
+    /// The network services' settings of a Mac, such as the cable's
+    /// address (nativelink_service.rs `facing`).
+    Networksetup,
 }
 
 impl Program {
-    pub const ALL: [Program; 20] = [
+    pub const ALL: [Program; 21] = [
         Program::Ssh,
         Program::Claude,
         Program::Codex,
@@ -98,6 +101,7 @@ impl Program {
         Program::Sudo,
         Program::Rustup,
         Program::Top,
+        Program::Networksetup,
     ];
 
     /// The name the OS gives it, which a stand-in folder's file has too.
@@ -123,6 +127,7 @@ impl Program {
             Program::Sudo => "sudo",
             Program::Rustup => "rustup",
             Program::Top => "top",
+            Program::Networksetup => "networksetup",
         }
     }
 }

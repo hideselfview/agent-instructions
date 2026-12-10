@@ -1,5 +1,6 @@
 //! The program each builds service runs under the service manager: the token
-//! pool (token_pool_service.rs) and the cleanup (cleanup_service.rs).
+//! pool (token_pool_service.rs), the cleanup (cleanup_service.rs) and
+//! NativeLink (nativelink_service.rs).
 //!
 //! launchd keeps a code requirement for each job's program, which goes stale
 //! when the file at the program's path is replaced: the job then fails to
@@ -13,6 +14,9 @@
 //! writes over it, so the requirement launchd keeps always matches the file.
 //! The job's file names the copy's path, so the file's text changes exactly
 //! when the key does, and install loads the job again exactly then.
+//!
+//! NativeLink's folder holds a program that is not builds, with the scripts
+//! that run it (`Held::put_folder`), and its key names all of them.
 //!
 //! Each install of a service holds the service's lock from the copy to the
 //! removal of every other key's folder (`Held`), so two installs at once
@@ -34,7 +38,17 @@ fn service_dir(home: &Path, service: &str) -> PathBuf {
 
 /// The program of <service> for <key> in <home>.
 pub fn path(home: &Path, service: &str, key: &str) -> PathBuf {
-    service_dir(home, service).join(key).join("builds")
+    folder(home, service, key).join("builds")
+}
+
+/// The folder of <service>'s programs for <key> in <home>.
+pub fn folder(home: &Path, service: &str, key: &str) -> PathBuf {
+    service_dir(home, service).join(key)
+}
+
+/// The folder of <service>'s programs' folders in <home>.
+pub fn programs_dir(home: &Path, service: &str) -> PathBuf {
+    service_dir(home, service)
 }
 
 /// The lock of one service's programs, which an install holds while it puts
@@ -88,15 +102,41 @@ impl Held {
         Ok(into)
     }
 
+    /// The folder for <key>: when nothing is there, has <fill> write the
+    /// folder's files into a staged folder and renames it into place; leaves
+    /// a folder that is there as it is.
+    pub fn put_folder(&self, key: &str, fill: impl FnOnce(&Path) -> Result<()>) -> Result<PathBuf> {
+        let into = folder(&self.home, &self.service, key);
+        if into.is_dir() {
+            return Ok(into);
+        }
+        let dir = service_dir(&self.home, &self.service);
+        let staged = dir.join(format!(".{key}.{}", crate::text::staged_suffix()));
+        std::fs::create_dir_all(&staged).context(|| format!("creating {}", staged.display()))?;
+        if let Err(error) = fill(&staged) {
+            let removed = std::fs::remove_dir_all(&staged)
+                .context(|| format!("removing {}", staged.display()));
+            return crate::fail::with_cleanup(Err(error), removed);
+        }
+        std::fs::rename(&staged, &into)
+            .context(|| format!("moving {} to {}", staged.display(), into.display()))?;
+        Ok(into)
+    }
+
     /// Removes the folder of each key but <key>, which no job file names once
-    /// the job of <key> is loaded.
+    /// the job of <key> is loaded. A link among the folders, such as
+    /// NativeLink's `current`, stays.
     pub fn remove_others(&self, key: &str) -> Result<()> {
         let dir = service_dir(&self.home, &self.service);
         let entries = std::fs::read_dir(&dir).context(|| format!("listing {}", dir.display()))?;
         for entry in entries {
             let entry = entry.context(|| format!("listing {}", dir.display()))?;
             let name = entry.file_name();
-            if name == key || name.to_string_lossy().starts_with('.') || !entry.path().is_dir() {
+            let is_folder = entry
+                .file_type()
+                .context(|| format!("reading {}", entry.path().display()))?
+                .is_dir();
+            if name == key || name.to_string_lossy().starts_with('.') || !is_folder {
                 continue;
             }
             let old = entry.path();

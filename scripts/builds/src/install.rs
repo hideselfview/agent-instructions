@@ -745,7 +745,8 @@ fn finish(
 }
 
 /// What `builds install` does once its program is on PATH: the caches, the
-/// cargo programs, the sccache server, the cleanup service, the token pool,
+/// cargo programs, the sccache server, the cleanup service, the NativeLink
+/// service's server and worker (nativelink_service.rs), the token pool,
 /// Xcode's DerivedData, and the same builds on every host.
 fn install_the_rest(
     tool: &Tool,
@@ -775,6 +776,11 @@ fn install_the_rest(
         this_mac_role(&tool.places)?.as_ref(),
     )?;
     crate::cleanup_service::install(&tool.places, &tool.system)?;
+    crate::nativelink_service::install(
+        &tool.places,
+        &tool.system,
+        &crate::nativelink_service::Here::this_mac(&tool.places, &tool.system)?,
+    )?;
     crate::token_pool_service::install(&tool.places, &tool.system, replacing)?;
     crate::programs::remove_others(home, &[])?;
     // xcodebuild runs without -derivedDataPath, and the Xcode app, write
@@ -1471,7 +1477,7 @@ mod tests {
         );
         assert_eq!(
             std::fs::read_to_string(home.join("ran.txt")).unwrap(),
-            "host setup-here\n"
+            "host setup-here --worker m1 --simulators 1\n"
         );
     }
 }

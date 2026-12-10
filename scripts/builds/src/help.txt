@@ -1626,6 +1626,56 @@ While this Mac's screen is locked or a dialog covers the apps, or Chrome
 cannot start, the command waits and says why.
 
 
+NATIVELINK
+
+Bazel sends every action of a build with `--config=remote` to the NativeLink
+service, which runs it on whichever Mac has room for it. Each part of the
+service runs as a LaunchAgent in the logged-in desktop session of its Mac:
+
+  - This Mac runs the server (local.nativelink-server): the CAS and action
+    cache, which every Bazel build on either Mac reads and writes, and the
+    scheduler, on 127.0.0.1, port 50051 for clients and 50061 for workers.
+  - Every Mac runs one worker (local.nativelink-worker), which runs each
+    action at nice 5 through action-entry.sh: the script gives the action
+    the Xcode its request names, and no worker starts without it.
+  - Each Mac runs a relay (local.nativelink-relay) that carries a host's
+    connections over the cable: on this Mac from the cable's address to
+    127.0.0.1, on a host from 127.0.0.1 to this Mac.
+
+The scheduler runs an action only on a worker whose properties satisfy the
+action's. OSFamily (macos), cpu_arch (arm64) and xcode_build (the build of
+the Xcode that xcode-select names on the worker) must match. Three properties
+are counted: an action that asks for N takes N of the worker's count while it
+runs, and waits in the scheduler's queue while no worker has N left.
+
+  - cpu_count: one slot for each core of the worker's Mac; the worker runs
+    that many actions at once.
+  - simulator: the simulator devices builds keeps booted on the Mac (`builds
+    simulator devices`), or 0 on a Mac that keeps none (`builds host
+    simulators`).
+  - display: 0 on every Mac for now, so no action that needs a window runs.
+
+A BUILD file asks for a counted property with `exec_properties`, such as
+`exec_properties = {"simulator": "1"}`. Every property is part of the
+action's cache key.
+
+The stores evict the least recently used first: the server's CAS keeps at
+most 30 GiB, its action cache 1 GiB, and each worker's copy of the actions'
+inputs 10 GiB. The stores, the workers' folders, the configs and the logs are
+in /Volumes/Builds/nativelink on each Mac. Each process logs to
+logs/<role>.log there, and launchd writes what a process prints before its
+log opens to logs/<role>.launchd.log.
+
+`builds install` installs the server, this Mac's relay and its worker, and
+`builds host setup` a host's relay and worker; each reloads only a job whose
+program, config or job file changed. An install never stops a worker that
+runs an action: it tells the worker to take no new action, says that it waits
+for the worker's running actions, and loads the new worker once they end.
+Then it writes /Volumes/Builds/nativelink/READY, which holds the .bazelrc
+lines of the `remote` config. `builds simulator devices <count>` gives each
+worker its new simulator count the same way.
+
+
 HOSTS
 
 builds runs jobs on other machines, its hosts: other Macs, and Linux machines
@@ -1687,7 +1737,8 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
       Manage the hosts. `add` records a host, asking it over ssh for its
       cores. `setup` installs on the host what builds needs (on Linux the
       packages, through sudo, and the `linux-package` lines' packages), puts
-      this Mac's builds there, and on a Mac
+      this Mac's builds there, and on a Mac installs its NativeLink relay and
+      worker (NATIVELINK),
       turns on the UI test settings, turns off Spotlight on the build volume
       and leaves one iOS simulator runtime (above); `setup local` does the
       last three on this Mac. builds runs `setup-here` on a host itself,

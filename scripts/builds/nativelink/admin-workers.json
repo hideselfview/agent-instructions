@@ -1,0 +1,52 @@
+[
+  {
+    "id": "m1-1f1f4bd9-1256-65e8-9064-1ab3111e5356",
+    "running_actions": 0,
+    "max_inflight_tasks": 9,
+    "is_paused": false,
+    "is_draining": false,
+    "last_update_timestamp": 1796923297,
+    "platform_properties": {
+      "cpu_count": "9",
+      "cpu_arch": "arm64",
+      "simulator": "0",
+      "xcode_build": "27B52",
+      "OSFamily": "macos",
+      "display": "0"
+    },
+    "available_platform_properties": {
+      "OSFamily": "macos",
+      "cpu_arch": "arm64",
+      "display": "0",
+      "xcode_build": "27B52",
+      "cpu_count": "9",
+      "simulator": "0"
+    },
+    "free_memory_kb": null
+  },
+  {
+    "id": "this-mac-1f1f4bd9-0d8d-6656-9063-1ab3111e5356",
+    "running_actions": 0,
+    "max_inflight_tasks": 12,
+    "is_paused": false,
+    "is_draining": false,
+    "last_update_timestamp": 1796923299,
+    "platform_properties": {
+      "xcode_build": "27B52",
+      "OSFamily": "macos",
+      "simulator": "1",
+      "cpu_count": "12",
+      "cpu_arch": "arm64",
+      "display": "1"
+    },
+    "available_platform_properties": {
+      "cpu_count": "12",
+      "xcode_build": "27B52",
+      "OSFamily": "macos",
+      "simulator": "1",
+      "cpu_arch": "arm64",
+      "display": "1"
+    },
+    "free_memory_kb": null
+  }
+]

@@ -1,0 +1,289 @@
+use super::*;
+
+fn here(place: Place) -> Here {
+    Here {
+        host: "m1".to_string(),
+        slots: 10,
+        simulators: 0,
+        place,
+    }
+}
+
+/// The worker's config gives the Mac's cores as its slots and its
+/// `cpu_count`, the devices builds keeps booted as its `simulator` count, no
+/// display, the entrypoint of its program folder, and its stores under the
+/// service's folder, with no placeholder left.
+#[test]
+fn the_worker_config_counts_cores_and_devices() {
+    let mut mac = here(Place::Server { relay: None });
+    mac.host = "local".to_string();
+    mac.slots = 14;
+    mac.simulators = 1;
+    let text = worker_config(
+        Path::new("/Volumes/Builds/nativelink"),
+        Path::new("/h/.local/lib/builds-services/nativelink/1.9.4-abc"),
+        &mac,
+    );
+    assert!(!text.contains('@'), "{text}");
+    assert!(text.contains("name: \"local-\""));
+    assert!(text.contains("max_inflight_tasks: 14,"));
+    assert!(text.contains("cpu_count: { values: [\"14\"] }"));
+    assert!(text.contains("simulator: { values: [\"1\"] }"));
+    assert!(text.contains("display: { values: [\"0\"] }"));
+    assert!(text.contains(
+        "entrypoint: \"/h/.local/lib/builds-services/nativelink/1.9.4-abc/action-entry.sh\""
+    ));
+    assert!(text.contains("content_path: \"/Volumes/Builds/nativelink/worker/cas\""));
+    assert!(text.contains(&format!("max_bytes: {}", 10 * GIB)));
+    assert!(text.contains("NL_WORKER: { value: \"local\" }"));
+}
+
+/// A new device count rewrites only the `simulator` line of the worker's
+/// config.
+#[test]
+fn a_device_count_changes_only_the_simulator_count() {
+    let root = Path::new("/Volumes/Builds/nativelink");
+    let programs = Path::new("/p");
+    let mut mac = here(Place::Server { relay: None });
+    let before = worker_config(root, programs, &mac);
+    mac.simulators = 2;
+    let after = worker_config(root, programs, &mac);
+    let changed: Vec<(&str, &str)> = before
+        .lines()
+        .zip(after.lines())
+        .filter(|(old, new)| old != new)
+        .collect();
+    assert_eq!(
+        changed,
+        [(
+            "          simulator: { values: [\"0\"] },",
+            "          simulator: { values: [\"2\"] },"
+        )]
+    );
+}
+
+/// The server's config keeps its stores under the service's folder with the
+/// caps, listens on 127.0.0.1 alone, and serves the admin endpoint that
+/// lists the workers.
+#[test]
+fn the_server_config_caps_its_stores_and_listens_on_loopback() {
+    let text = server_config(Path::new("/Volumes/Builds/nativelink"));
+    assert!(!text.contains('@'), "{text}");
+    assert!(text.contains(&format!(
+        "eviction_policy: {{ max_bytes: {}, evict_bytes: {} }}",
+        30 * GIB,
+        3 * GIB
+    )));
+    assert!(text.contains(&format!("eviction_policy: {{ max_bytes: {GIB} }}")));
+    assert!(text.contains("socket_address: \"127.0.0.1:50051\""));
+    assert!(text.contains("socket_address: \"127.0.0.1:50061\""));
+    assert!(!text.contains("10.77"));
+    assert!(text.contains("name: \"MAIN\""));
+    assert!(crate::nativelink_workers::PATH.contains("/MAIN/"));
+    assert!(text.contains("admin: {}"));
+}
+
+/// Each job runs Apple's bash on run.sh through the `current` link, so the
+/// job's file never names a program folder, and a host's relay carries its
+/// connections to this Mac's cable address.
+#[test]
+fn the_job_runs_bash_on_the_current_link() {
+    let link = Path::new("/h/.local/lib/builds-services/nativelink/current");
+    let root = Path::new("/Volumes/Builds/nativelink");
+    let host = here(Place::Host {
+        scheduler: Ipv4Addr::new(10, 77, 0, 1),
+    });
+    let jobs = host.jobs();
+    assert_eq!(
+        jobs.iter().map(|(role, _)| *role).collect::<Vec<_>>(),
+        [Role::Relay, Role::Worker]
+    );
+    let text = job_text(Role::Relay, &jobs[0].1, link, root);
+    assert!(text.contains("<string>local.nativelink-relay</string>"));
+    assert!(text.contains(
+        "    <string>/bin/bash</string>\n    <string>/h/.local/lib/builds-services/nativelink/current/run.sh</string>\n    <string>/Volumes/Builds/nativelink</string>\n    <string>relay</string>\n    <string>127.0.0.1</string>\n    <string>10.77.0.1</string>\n  </array>"
+    ));
+    assert!(text.contains("<string>/Volumes/Builds/nativelink/logs/relay.launchd.log</string>"));
+    assert!(text.contains("<string>Aqua</string>"));
+    assert!(!text.contains('@'), "{text}");
+    let worker = job_text(Role::Worker, &[], link, root);
+    assert!(!worker.contains("1.9.4"));
+    assert!(worker.contains("<string>worker</string>\n  </array>"));
+}
+
+/// This Mac runs the server and its worker, and a relay from its cable
+/// address only when it has hosts.
+#[test]
+fn this_mac_runs_a_relay_only_with_hosts() {
+    let alone = here(Place::Server { relay: None });
+    assert_eq!(
+        alone
+            .jobs()
+            .iter()
+            .map(|(role, _)| *role)
+            .collect::<Vec<_>>(),
+        [Role::Server, Role::Worker]
+    );
+    let joined = here(Place::Server {
+        relay: Some(Ipv4Addr::new(10, 77, 0, 1)),
+    });
+    let jobs = joined.jobs();
+    assert_eq!(
+        jobs.iter().map(|(role, _)| *role).collect::<Vec<_>>(),
+        [Role::Server, Role::Relay, Role::Worker]
+    );
+    assert_eq!(jobs[1].1, ["10.77.0.1", "127.0.0.1"]);
+}
+
+/// The program folder's key names the release and changes with the
+/// scripts it holds.
+#[test]
+fn the_program_key_names_the_release_and_the_scripts() {
+    let key = program_key();
+    assert!(key.starts_with("1.9.4-"), "{key}");
+    assert_eq!(key.len(), "1.9.4-".len() + 12);
+    assert_eq!(key, program_key());
+}
+
+/// The link names the folder of a key, and a second point at the same key
+/// changes nothing; once the jobs run that folder, the other folders go and
+/// the link stays.
+#[test]
+fn the_link_names_the_new_folder_and_outlives_the_old_ones() {
+    let scratch = crate::testing::Scratch::new("nativelink-link");
+    let home = scratch.dir.join("home");
+    let held = crate::service_program::hold(&home, SERVICE).unwrap();
+    let fill_with =
+        |text: &'static str| move |dir: &Path| crate::whole_file::write(&dir.join("run.sh"), text);
+    let old = held.put_folder("1.9.3-old", fill_with("old")).unwrap();
+    let new = held.put_folder("1.9.4-new", fill_with("new")).unwrap();
+    assert_eq!(
+        held.put_folder("1.9.4-new", fill_with("other")).unwrap(),
+        new
+    );
+    assert_eq!(std::fs::read_to_string(new.join("run.sh")).unwrap(), "new");
+    let link = crate::service_program::programs_dir(&home, SERVICE).join(CURRENT);
+    assert!(point(&link, "1.9.3-old").unwrap());
+    assert!(point(&link, "1.9.4-new").unwrap());
+    assert!(!point(&link, "1.9.4-new").unwrap());
+    assert_eq!(std::fs::read_to_string(link.join("run.sh")).unwrap(), "new");
+    held.remove_others("1.9.4-new").unwrap();
+    assert!(!old.exists());
+    assert!(new.is_dir());
+    assert_eq!(std::fs::read_link(&link).unwrap(), Path::new("1.9.4-new"));
+}
+
+/// A folder whose fill fails is not put in place, so a later install fills
+/// it again.
+#[test]
+fn a_failed_fill_leaves_no_folder() {
+    let scratch = crate::testing::Scratch::new("nativelink-fill");
+    let home = scratch.dir.join("home");
+    let held = crate::service_program::hold(&home, SERVICE).unwrap();
+    let error = held
+        .put_folder("1.9.4-x", |dir| {
+            crate::whole_file::write(&dir.join("nativelink"), "part")?;
+            fail!("the download failed")
+        })
+        .unwrap_err()
+        .text();
+    assert!(error.contains("the download failed"), "{error}");
+    let dir = crate::service_program::programs_dir(&home, SERVICE);
+    let left: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .filter(|name| name != ".lock")
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+/// READY holds the remote config's lines with the workers' Xcode build,
+/// which is the first Xcode run.sh lists.
+#[test]
+fn ready_holds_the_remote_config() {
+    let inputs = "xcode 27B52 27.2 /Applications/Xcode.app/Contents/Developer\nxcode 26E1 26.4 /Applications/Xcode-26.app/Contents/Developer\n";
+    let text = ready_text(xcode_build(inputs).unwrap());
+    assert!(text.contains("build:remote --remote_executor=grpc://127.0.0.1:50051\n"));
+    assert!(text.contains("build:remote --remote_default_exec_properties=xcode_build=27B52\n"));
+    assert!(text.contains("build:remote --remote_local_fallback=false\n"));
+    assert!(
+        text.lines()
+            .all(|line| line.starts_with("build:remote --") || line.starts_with('#'))
+    );
+    assert!(xcode_build("").is_err());
+}
+
+/// What `networksetup -getinfo` prints for a cable with a manual address,
+/// and for a service with no address.
+#[test]
+fn reads_a_network_services_address() {
+    let cable = "Manual Configuration\nIP address: 10.77.0.1\nSubnet mask: 255.255.255.0\nRouter: (null)\nIPv6: Automatic\nIPv6 IP address: none\nIPv6 Router: none\n";
+    let (own, mask) = parse_service_info(cable).unwrap();
+    assert_eq!(own, Ipv4Addr::new(10, 77, 0, 1));
+    assert!(same_subnet(own, mask, Ipv4Addr::new(10, 77, 0, 2)));
+    assert!(!same_subnet(own, mask, Ipv4Addr::new(10, 78, 0, 2)));
+    assert_eq!(
+        parse_service_info("DHCP Configuration\nIP address: none\nSubnet mask: none\n"),
+        None
+    );
+}
+
+/// The address the stand-in networksetup gives for the service on the
+/// host's network is the one this Mac faces the host at.
+#[test]
+fn finds_the_address_that_faces_a_host() {
+    let scratch = crate::testing::Scratch::new("nativelink-facing");
+    let bin = scratch.dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    crate::whole_file::write_executable(
+        &bin.join("networksetup"),
+        "#!/bin/sh\ncase \"$1 $2\" in\n'-listallnetworkservices ') printf 'An asterisk (*) denotes that a network service is disabled.\\nWi-Fi\\n*Thunderbolt Bridge\\n' ;;\n'-getinfo Wi-Fi') printf 'DHCP Configuration\\nIP address: 192.168.1.5\\nSubnet mask: 255.255.255.0\\n' ;;\n'-getinfo Thunderbolt Bridge') printf 'Manual Configuration\\nIP address: 10.77.0.1\\nSubnet mask: 255.255.255.0\\n' ;;\n*) exit 4 ;;\nesac\n",
+    )
+    .unwrap();
+    let system = System::StandIn(bin);
+    assert_eq!(
+        facing(&system, Ipv4Addr::new(10, 77, 0, 2)).unwrap(),
+        Ipv4Addr::new(10, 77, 0, 1)
+    );
+    let error = facing(&system, Ipv4Addr::new(172, 16, 0, 2))
+        .unwrap_err()
+        .text();
+    assert!(error.contains("172.16.0.2"), "{error}");
+}
+
+/// A host's relay reaches the server at the address this Mac ran builds
+/// there from.
+#[test]
+fn a_host_reaches_the_server_where_ssh_came_from() {
+    assert_eq!(
+        ssh_client("10.77.0.1 52110 10.77.0.2 22").unwrap(),
+        Ipv4Addr::new(10, 77, 0, 1)
+    );
+    assert!(ssh_client("").is_err());
+}
+
+/// This Mac's relay faces each host at its IPv4 address.
+#[test]
+fn a_host_needs_an_ipv4_target() {
+    let host = |target: &str| crate::host::Host {
+        name: "m1".to_string(),
+        target: Some(target.to_string()),
+        cores: 10,
+    };
+    assert_eq!(
+        host_address(&host("dmitry@10.77.0.2")).unwrap(),
+        Ipv4Addr::new(10, 77, 0, 2)
+    );
+    assert!(host_address(&host("dmitry@m1.local")).is_err());
+}
+
+/// The worker waits for the install's lock before it starts, and runs the
+/// binary of the folder run.sh is in.
+#[test]
+fn run_sh_waits_for_the_lock_and_runs_its_own_folders_binary() {
+    let worker = RUN.split("worker)\n").nth(1).unwrap();
+    let lock = worker.find("lockf -k \"$ROOT/run/worker.hold\"").unwrap();
+    let exec = worker.find("exec \"$HERE/nativelink\"").unwrap();
+    assert!(lock < exec);
+    assert!(RUN.contains("HERE=$(cd \"$(dirname \"$0\")\" && pwd -P)"));
+}

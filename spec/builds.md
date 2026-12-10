@@ -1188,6 +1188,31 @@ The spec uses these words:
 - No Mac that builds uses sleeps while builds works on it or for it.
 - After every nextest run builds prints the test times, and each repo's nextest
   config fails a test that runs past its limit.
+- Bazel builds run their actions through one NativeLink scheduler on this Mac,
+  which runs each action on a worker on this Mac or on a Mac host.
+- One content-addressed store, which the scheduler serves to every host, keeps
+  each action's inputs and outputs by their hashes. An action that any host ran
+  before is a cache hit in any folder on any host, so every folder starts warm.
+  The store keeps at most 30 GiB of files and 1 GiB of action results, and each
+  worker's copy of the actions' inputs at most 10 GiB, each evicting the least
+  recently used first, until the build volume's space is measured again once the
+  old build machinery is gone.
+- Each worker offers one slot for each core of its Mac. A worker also offers
+  counted resources: the simulator devices its Mac keeps booted, and a display,
+  which no worker offers yet. Each action names what it needs, and the scheduler
+  runs it only on a worker where that is free, the oldest action first. The
+  other actions wait in the scheduler's queue.
+- Each worker runs every action 5 nice values below its own process, so the
+  agents' sessions, the dashboard and ssh keep their share of the CPU when a
+  host is busy.
+- Each worker runs in the logged-in desktop session of its Mac, so its actions
+  reach the simulator and the window server, and gives each action the Xcode
+  that the action names. No worker runs an action without that step: a worker's
+  environment is not part of an action's cache key, so a result made with
+  another Xcode would enter the shared cache.
+- The server listens on this Mac's loopback address alone, so it starts and runs
+  whether or not the cable to a host is up. A relay on each Mac carries a host's
+  connections to it over the cable.
 
 ## App builds and shots
 
@@ -1842,6 +1867,25 @@ The spec uses these words:
   changes, or when the manager has not loaded it (and the token pool also when
   no pool of its code answers), and removes the copies of the service's other
   folders once the job runs the new one.
+- `builds install` installs the NativeLink server, this Mac's relay and its
+  worker, and `builds host setup` a host's relay and worker. The NativeLink
+  release and its scripts go in one folder,
+  `~/.local/lib/builds-services/nativelink/<release>-<the scripts' hash>/`,
+  which an install writes once and never writes over. Each job runs Apple's bash
+  on the scripts through a link beside the folders, which names the folder of
+  the installed builds, so a job's file never changes with the folder. An
+  install restarts a job only when its job file, its config, the folder the link
+  names or, for a worker, the Mac's installed Xcodes changed, and an install
+  that changes none of them reloads nothing. It removes the other folders once
+  every job runs the new one.
+- An install never stops a worker that runs an action. It tells the worker to
+  take no new action, says that it waits for the worker's running actions, and
+  loads the new worker once they end; no other worker starts on that Mac
+  meanwhile. Once this Mac's jobs run and the server answers, the install writes
+  the client settings, the `.bazelrc` lines of the `remote` config, to
+  /Volumes/Builds/nativelink/READY.
+- `builds simulator devices <count>` gives each Mac's worker its new simulator
+  count in the same way.
 - An install that keeps every store's schema and the format of the stored state
   moves nothing and waits for no builds command, unless it replaces the token
   pool because the pool's code or protocol changed and a pool runs: it is then

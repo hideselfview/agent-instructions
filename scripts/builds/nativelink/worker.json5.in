@@ -1,12 +1,12 @@
-// NativeLink worker of one Mac. install.sh writes it to @ROOT@/conf/worker.json5,
-// and run.sh starts it with these variables, which it reads at start:
-//   NL_SIMULATORS  the number in @ROOT@/simulators-@HOST@
+// NativeLink worker of one Mac. builds writes it to @ROOT@/conf/worker.json5
+// (nativelink_service.rs), and run.sh starts it with these variables, which it
+// reads at start:
 //   NL_XCODE_BUILD the build of the Xcode that xcode-select names
 //   NL_XCODES      one line per installed Xcode: build, version, Developer dir
 {
   stores: [
     {
-      // On m1, 127.0.0.1 is relay.py, which carries the connection over the cable.
+      // On a host, 127.0.0.1 is relay.py, which carries the connection over the cable.
       name: "SERVER_CAS",
       grpc: {
         instance_name: "main",
@@ -50,13 +50,13 @@
         upload_action_result: { ac_store: "SERVER_AC" },
         work_directory: "@ROOT@/worker/work",
         // Gives each action its Xcode and its nice level; see action-entry.sh.
-        entrypoint: "@ROOT@/bin/action-entry.sh",
+        entrypoint: "@PROGRAMS@/action-entry.sh",
         platform_properties: {
           OSFamily: { values: ["macos"] },
           cpu_arch: { values: ["arm64"] },
           xcode_build: { values: ["${NL_XCODE_BUILD}"] },
           cpu_count: { values: ["@SLOTS@"] },
-          simulator: { values: ["${NL_SIMULATORS}"] },
+          simulator: { values: ["@SIMULATORS@"] },
           display: { values: ["@DISPLAY@"] },
         },
         additional_environment: {

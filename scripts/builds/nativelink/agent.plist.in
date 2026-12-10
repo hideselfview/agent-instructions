@@ -1,16 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Written by scripts/builds/nativelink/install.sh. -->
+<!-- Written by builds install (nativelink_service.rs). -->
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>local.nativelink-@ROLE@</string>
+  <string>@LABEL@</string>
+  <!-- Apple's bash, whose file no install replaces, so launchd's code
+       requirement for the job's program never goes stale. -->
   <key>ProgramArguments</key>
   <array>
-    <string>@ROOT@/bin/run.sh</string>
-    <string>@ROLE@</string>
-    <string>@HOST@</string>
-  </array>
+@ARGUMENTS@  </array>
   <!-- The logged-in desktop session, where the worker's actions can reach
        the window server and the simulators. -->
   <key>LimitLoadToSessionType</key>
@@ -23,10 +22,10 @@
   <true/>
   <key>ThrottleInterval</key>
   <integer>10</integer>
-  <!-- For output before the launcher opens its own log. -->
+  <!-- For output before run.sh opens its own log. -->
   <key>StandardOutPath</key>
-  <string>@ROOT@/logs/@ROLE@.launchd.log</string>
+  <string>@LOG@</string>
   <key>StandardErrorPath</key>
-  <string>@ROOT@/logs/@ROLE@.launchd.log</string>
+  <string>@LOG@</string>
 </dict>
 </plist>

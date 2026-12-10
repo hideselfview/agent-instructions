@@ -87,9 +87,10 @@ pub fn ask_builds_there(
 /// (`host_linux::install_builds`). Then it has that builds run `builds host
 /// setup-here` there with the versions whose programs this Mac keeps, which
 /// removes the host's folder of each other version that no step holds
-/// (programs.rs), writes the sccache config with builds' cap and
+/// (programs.rs), writes the sccache config with builds' cap,
 /// runs the host's sccache server under its service manager, as `builds
-/// install` does on this Mac. Returns the host's builds root and what
+/// install` does on this Mac, and on a Mac installs its NativeLink relay and
+/// worker (`setup_here_words`). Returns the host's builds root and what
 /// setup-here said. `builds install` runs this for every host, so a change of
 /// builds' sccache cap reaches each host when it lands.
 pub fn install_on_host(
@@ -103,20 +104,41 @@ pub fn install_on_host(
         Os::Mac => install_program(ssh, host, builds)?,
         Os::Linux => crate::host_linux::install_builds(ssh, host)?,
     };
-    // The host keeps the folder of each version of the programs that this
-    // Mac keeps, which a build here holds or install just installed
-    // (programs.rs), since a lane of that build may run a step there next.
+    let said = run_builds_there(
+        places,
+        ssh,
+        host,
+        &setup_here_words(places, host, os)?,
+        "setting up",
+    )?;
+    Ok((root, said))
+}
+
+/// The words of `builds host setup-here` for <host>, which runs <os>: its
+/// role in the shared compile cache; on a Mac, what its NativeLink worker
+/// needs (nativelink_service.rs): its name and the simulator devices builds
+/// keeps booted there; and the versions of the programs this Mac keeps. The host keeps the folder of each version of the programs that
+/// this Mac keeps, which a build here holds or install just installed
+/// (programs.rs), since a lane of that build may run a step there next.
+pub fn setup_here_words(places: &Places, host: &Host, os: Os) -> Result<String> {
     let mut setup = "host setup-here".to_string();
     let record = crate::shared_cache::read(places)?;
     if let Some(role) = crate::shared_cache::Role::of(record.as_ref(), &host.name, os) {
         setup.push_str(&role.words());
     }
+    if os == Os::Mac {
+        let rule = crate::reservations::Rule::live(places)?;
+        let simulators = crate::simulator_devices::kept_on(places, &host.name, &rule)?;
+        setup.push_str(&format!(
+            " --worker {} --simulators {simulators}",
+            host::sh_quote(&host.name)
+        ));
+    }
     for version in crate::programs::versions(&places.home)? {
         setup.push(' ');
         setup.push_str(&version);
     }
-    let said = run_builds_there(places, ssh, host, &setup, "setting up")?;
-    Ok((root, said))
+    Ok(setup)
 }
 
 /// Copies <builds>, this Mac's, to `~/.local/bin` on <host>, and creates the

@@ -139,9 +139,46 @@ fn booted_now(
         .count())
 }
 
+/// Gives the NativeLink worker of <host> the count of devices builds keeps
+/// booted there, as its `simulator` count: installs the service here again
+/// for this Mac, and runs `builds host setup-here` on a host, each of which
+/// rewrites the worker's config and reloads the worker once its running
+/// actions end (nativelink_service.rs). A Linux host runs no worker.
+fn set_worker_count(
+    places: &Places,
+    system: &crate::system::System,
+    ssh: &crate::host::Ssh,
+    host: &crate::host::Host,
+) -> Result<()> {
+    let Some(target) = &host.target else {
+        return crate::nativelink_service::install(
+            places,
+            system,
+            &crate::nativelink_service::Here::this_mac(places, system)?,
+        );
+    };
+    let os = crate::host::read_probe(ssh, Some(target))
+        .map_err(crate::fail::Fail::Message)?
+        .platform
+        .os;
+    if os != crate::host_platform::Os::Mac {
+        return Ok(());
+    }
+    let words = crate::host_setup::setup_here_words(places, host, os)?;
+    crate::host_setup::run_builds_there(
+        places,
+        ssh,
+        host,
+        &words,
+        "setting the NativeLink worker's simulator count",
+    )
+    .map(drop)
+}
+
 /// `builds simulator devices [<count>]`: sets the number of devices builds
-/// keeps booted, and keeps each host that keeps devices to it at once; with
-/// no count, prints the number and how many are booted on each host.
+/// keeps booted, keeps each host that keeps devices to it at once, and gives
+/// each Mac's NativeLink worker that count as its `simulator` count; with no
+/// count, prints the number and how many are booted on each host.
 pub fn cmd_devices(
     places: &Places,
     system: &crate::system::System,
@@ -173,6 +210,13 @@ pub fn cmd_devices(
             let kept = kept_on(places, &host.name, &rule)?;
             if let Err(error) = crate::simulator_lock::keep_devices(places, &host, kept, &mut run) {
                 failures.push(format!("{}: {}", host.name, error.text()));
+            }
+            if let Err(error) = set_worker_count(places, system, &ssh, &host) {
+                failures.push(format!(
+                    "{}'s NativeLink worker: {}",
+                    host.name,
+                    error.text()
+                ));
             }
         }
         if !failures.is_empty() {
