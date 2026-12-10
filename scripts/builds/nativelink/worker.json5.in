@@ -58,10 +58,19 @@
           cpu_count: { values: ["@SLOTS@"] },
           simulator: { values: ["@SIMULATORS@"] },
           display: { values: ["@DISPLAY@"] },
+          // 1 on the Mac whose keychain holds the person's signing identity.
+          // The scheduler does not declare it, so a worker without the key
+          // would take a signing action; every worker states it, 0 or 1.
+          signing: { values: ["@SIGNING@"] },
         },
         additional_environment: {
           NL_WORKER: { value: "@HOST@" },
           NL_XCODES: "from_environment",
+          // What action-entry.sh needs to hold the action to the cores it
+          // asked for and to log what it used.
+          NL_CPU_COUNT: { property: "cpu_count" },
+          NL_ACTION_DIR: "action_directory",
+          NL_LOGS: { value: "@ROOT@/logs" },
         },
       },
     },

@@ -93,7 +93,24 @@ const CURRENT: &str = "current";
 
 const RUN: &str = include_str!("../nativelink/run.sh");
 const ACTION_ENTRY: &str = include_str!("../nativelink/action-entry.sh");
-const RELAY: &str = include_str!("../nativelink/relay.py");
+
+/// The scripts of the program folder: each one's name, text and whether it
+/// is executable.
+const SCRIPTS: [(&str, &str, bool); 5] = [
+    ("run.sh", RUN, true),
+    ("action-entry.sh", ACTION_ENTRY, true),
+    (
+        "action-footprint.py",
+        include_str!("../nativelink/action-footprint.py"),
+        false,
+    ),
+    (
+        "action-summary.py",
+        include_str!("../nativelink/action-summary.py"),
+        false,
+    ),
+    ("relay.py", include_str!("../nativelink/relay.py"), false),
+];
 const JOB: &str = include_str!("../nativelink/agent.plist.in");
 const SERVER: &str = include_str!("../nativelink/server.json5.in");
 const WORKER: &str = include_str!("../nativelink/worker.json5.in");
@@ -181,10 +198,13 @@ pub struct Here {
     /// builds' name of this Mac: `local`, or the host's name in `builds host
     /// list`. The worker's id starts with it.
     pub host: String,
-    /// The worker's slots: the Mac's cores.
+    /// The worker's slots: the cores it offers ([`slots`]).
     pub slots: usize,
     /// The simulator devices the worker's actions may use at once.
     pub simulators: usize,
+    /// Whether the Mac's keychain holds the person's signing identity, so
+    /// actions that sign with it run here: this Mac's, and no host's.
+    pub signing: bool,
     pub place: Place,
 }
 
@@ -207,8 +227,9 @@ impl Here {
         let rule = crate::reservations::Rule::live(places)?;
         Ok(Here {
             host: crate::host::LOCAL.to_string(),
-            slots: cores(),
+            slots: slots(cores()),
             simulators: crate::simulator_devices::kept_on(places, crate::host::LOCAL, &rule)?,
+            signing: true,
             place: Place::Server {
                 relay: facing_hosts(places, system)?,
             },
@@ -244,12 +265,23 @@ pub fn cores() -> usize {
     std::thread::available_parallelism().map_or(1, |n| n.get())
 }
 
+/// The share of a Mac's cores, in percent, that its worker offers; the rest
+/// run the agents' sessions, Bazel's servers and the person's apps. It starts
+/// low, and the action log shows when to raise it.
+const SHARE_PERCENT: usize = 70;
+
+/// The cores the worker of a Mac with <cores> cores offers, rounded to the
+/// nearest: 10 of 14, 7 of 10.
+pub fn slots(cores: usize) -> usize {
+    ((cores * SHARE_PERCENT + 50) / 100).max(1)
+}
+
 /// The key of the program folder: the release and a hash of the scripts it
 /// holds, so the folder's name changes exactly when what it holds does.
 pub fn program_key() -> String {
     use sha2::Digest;
     let mut hash = sha2::Sha256::new();
-    for script in [RUN, ACTION_ENTRY, RELAY] {
+    for (_, script, _) in SCRIPTS {
         hash.update(script.len().to_le_bytes());
         hash.update(script.as_bytes());
     }
@@ -307,6 +339,7 @@ pub fn worker_config(root: &Path, programs: &Path, here: &Here) -> String {
         .replace("@SLOTS@", &here.slots.to_string())
         .replace("@SIMULATORS@", &here.simulators.to_string())
         .replace("@DISPLAY@", &DISPLAY.to_string())
+        .replace("@SIGNING@", if here.signing { "1" } else { "0" })
         .replace("@WORKER_CAS_MAX_BYTES@", &WORKER_CAS_MAX_BYTES.to_string())
         .replace(
             "@WORKER_CAS_EVICT_BYTES@",
@@ -325,6 +358,7 @@ pub fn ready_text(xcode_build: &str) -> String {
          build:remote --remote_default_exec_properties=OSFamily=macos\n\
          build:remote --remote_default_exec_properties=cpu_arch=arm64\n\
          build:remote --remote_default_exec_properties=xcode_build={xcode_build}\n\
+         build:remote --remote_default_exec_properties=cpu_count=1\n\
          build:remote --remote_timeout=3600\n\
          build:remote --jobs=64\n\
          build:remote --remote_local_fallback=false\n\
@@ -583,9 +617,15 @@ fn fill(dir: &Path) -> Result<()> {
         fail!("the nativelink in {URL} has the sha256 {sha}, not {BINARY_SHA256}");
     }
     crate::whole_file::write_executable(&binary, &bytes)?;
-    crate::whole_file::write_executable(&dir.join("run.sh"), RUN)?;
-    crate::whole_file::write_executable(&dir.join("action-entry.sh"), ACTION_ENTRY)?;
-    crate::whole_file::write(&dir.join("relay.py"), RELAY)
+    for (name, text, executable) in SCRIPTS {
+        let path = dir.join(name);
+        if executable {
+            crate::whole_file::write_executable(&path, text)?;
+        } else {
+            crate::whole_file::write(&path, text)?;
+        }
+    }
+    Ok(())
 }
 
 /// Points the link <link> at the folder <key> beside it; returns whether it

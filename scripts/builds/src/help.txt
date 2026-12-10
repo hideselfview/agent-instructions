@@ -1636,28 +1636,40 @@ service runs as a LaunchAgent in the logged-in desktop session of its Mac:
     cache, which every Bazel build on either Mac reads and writes, and the
     scheduler, on 127.0.0.1, port 50051 for clients and 50061 for workers.
   - Every Mac runs one worker (local.nativelink-worker), which runs each
-    action at nice 5 through action-entry.sh: the script gives the action
-    the Xcode its request names, and no worker starts without it.
+    action at nice 5 through action-entry.sh. The script gives the action
+    the Xcode its request names, and no worker starts without it. It waits
+    to start the action while the Mac's memory pressure is above normal
+    (`sysctl kern.memorystatus_vm_pressure_level`), and holds the action to
+    the cores it asked for: a jobserver FIFO of the action's own, which
+    MAKEFLAGS and CARGO_MAKEFLAGS name, gives rustc, cargo build scripts and
+    make one token for each core beyond the first, and RUST_TEST_THREADS is
+    the same count.
   - Each Mac runs a relay (local.nativelink-relay) that carries a host's
     connections over the cable: on this Mac from the cable's address to
     127.0.0.1, on a host from 127.0.0.1 to this Mac.
 
 The scheduler runs an action only on a worker whose properties satisfy the
-action's. OSFamily (macos), cpu_arch (arm64) and xcode_build (the build of
-the Xcode that xcode-select names on the worker) must match. Three properties
+action's. OSFamily (macos), cpu_arch (arm64), xcode_build (the build of the
+Xcode that xcode-select names on the worker) and signing (1 on this Mac,
+whose keychain holds the person's signing identity, and 0 on every host)
+must match, so an action that asks for `signing` 1 runs only on this Mac. Three properties
 are counted: an action that asks for N takes N of the worker's count while it
 runs, and waits in the scheduler's queue while no worker has N left.
 
-  - cpu_count: one slot for each core of the worker's Mac; the worker runs
-    that many actions at once.
+  - cpu_count: 70% of the cores of the worker's Mac, rounded (10 of 14, 7
+    of 10), so the agents' sessions and the person's apps keep the rest.
+    The worker runs at most that many actions at once. An action that names
+    no cpu_count is held to one core.
   - simulator: the simulator devices builds keeps booted on the Mac (`builds
     simulator devices`), or 0 on a Mac that keeps none (`builds host
     simulators`).
   - display: 0 on every Mac for now, so no action that needs a window runs.
 
 A BUILD file asks for a counted property with `exec_properties`, such as
-`exec_properties = {"simulator": "1"}`. Every property is part of the
-action's cache key.
+`exec_properties = {"simulator": "1"}`. READY's lines make every action ask
+for one core (`--remote_default_exec_properties=cpu_count=1`), and a target's
+exec_properties replace that default for its actions. Every property is part
+of the action's cache key.
 
 The stores evict the least recently used first: the server's CAS keeps at
 most 30 GiB, its action cache 1 GiB, and each worker's copy of the actions'
@@ -1665,6 +1677,18 @@ inputs 10 GiB. The stores, the workers' folders, the configs and the logs are
 in /Volumes/Builds/nativelink on each Mac. Each process logs to
 logs/<role>.log there, and launchd writes what a process prints before its
 log opens to logs/<role>.launchd.log.
+
+action-entry.sh appends a line for each action to logs/actions.log: its tool
+and what it makes, the cpu_count it asked for, the memory pressure at its
+start and the seconds it waited, its wall time, the CPU time of its
+processes, its peak memory footprint (for an action that ran a second or
+more) and its exit status, and logs each wait for memory pressure to
+logs/pressure.log. To sum the log by kind of action, with the cores each
+kind used and its largest footprint, run
+
+  python3 ~/.local/lib/builds-services/nativelink/current/action-summary.py
+
+(--tools sums by tool alone; --top N prints N rows).
 
 `builds install` installs the server, this Mac's relay and its worker, and
 `builds host setup` a host's relay and worker; each reloads a job only when

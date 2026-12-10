@@ -5,13 +5,15 @@ fn here(place: Place) -> Here {
         host: "m1".to_string(),
         slots: 10,
         simulators: 0,
+        signing: false,
         place,
     }
 }
 
-/// The worker's config gives the Mac's cores as its slots and its
+/// The worker's config gives its slots as its action limit and its
 /// `cpu_count`, the devices builds keeps booted as its `simulator` count, no
-/// display, the entrypoint of its program folder, and its stores under the
+/// display, the entrypoint of its program folder, what the entrypoint needs
+/// to hold an action to its cores and log it, and its stores under the
 /// service's folder, with no placeholder left.
 #[test]
 fn the_worker_config_counts_cores_and_devices() {
@@ -19,6 +21,7 @@ fn the_worker_config_counts_cores_and_devices() {
     mac.host = "local".to_string();
     mac.slots = 14;
     mac.simulators = 1;
+    mac.signing = true;
     let text = worker_config(
         Path::new("/Volumes/Builds/nativelink"),
         Path::new("/h/.local/lib/builds-services/nativelink/1.9.4-abc"),
@@ -30,12 +33,81 @@ fn the_worker_config_counts_cores_and_devices() {
     assert!(text.contains("cpu_count: { values: [\"14\"] }"));
     assert!(text.contains("simulator: { values: [\"1\"] }"));
     assert!(text.contains("display: { values: [\"0\"] }"));
+    assert!(text.contains("signing: { values: [\"1\"] }"));
     assert!(text.contains(
         "entrypoint: \"/h/.local/lib/builds-services/nativelink/1.9.4-abc/action-entry.sh\""
     ));
     assert!(text.contains("content_path: \"/Volumes/Builds/nativelink/worker/cas\""));
     assert!(text.contains(&format!("max_bytes: {}", 10 * GIB)));
     assert!(text.contains("NL_WORKER: { value: \"local\" }"));
+    assert!(text.contains("NL_CPU_COUNT: { property: \"cpu_count\" }"));
+    assert!(text.contains("NL_ACTION_DIR: \"action_directory\""));
+    assert!(text.contains("NL_LOGS: { value: \"/Volumes/Builds/nativelink/logs\" }"));
+}
+
+/// A worker offers 70% of its Mac's cores, rounded, and at least one.
+#[test]
+fn a_worker_offers_most_of_its_cores() {
+    assert_eq!(slots(14), 10);
+    assert_eq!(slots(10), 7);
+    assert_eq!(slots(1), 1);
+}
+
+/// The summary of an action log gives one row for each kind of action, with
+/// the numbers and hashes taken out of its name.
+#[test]
+fn the_action_summary_sums_by_kind() {
+    let scratch = crate::testing::Scratch::new("nativelink-summary");
+    let log = scratch.dir.join("actions.log");
+    let summary = scratch.dir.join("action-summary.py");
+    let line = |what: &str, wall: &str, cpu: &str, peak: &str| {
+        format!(
+            "end=2026-12-10T13:14:54 tool=rustc what={what} cpu_count=1 pressure=1 \
+             waited_s=2 wall_s={wall} cpu_s={cpu} peak_mb={peak} status=0\n"
+        )
+    };
+    let text = [
+        line(
+            "crates/store/unit_tests-0.params",
+            "10.000",
+            "30.000",
+            "4700",
+        ),
+        line("crates/store/unit_tests-3.params", "2.000", "2.000", "-"),
+        line(
+            "crates/sync/libsync-158129784.rlib-0.params",
+            "4.000",
+            "4.000",
+            "900",
+        ),
+    ]
+    .concat();
+    std::fs::write(&log, text).unwrap();
+    let (_, script, _) = SCRIPTS
+        .iter()
+        .find(|(name, _, _)| *name == "action-summary.py")
+        .unwrap();
+    std::fs::write(&summary, script).unwrap();
+    let out = std::process::Command::new("/usr/bin/python3")
+        .arg("-I")
+        .arg(&summary)
+        .arg(&log)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let rows: Vec<String> = String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .skip(1)
+        .map(|row| row.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            "2 1 2.7 3.0 10.0 4700 4 rustc crates/store/unit_tests",
+            "1 1 1.0 1.0 4.0 900 2 rustc crates/sync/libsync.rlib",
+        ]
+    );
 }
 
 /// A new device count rewrites only the `simulator` line of the worker's
@@ -46,6 +118,8 @@ fn a_device_count_changes_only_the_simulator_count() {
     let programs = Path::new("/p");
     let mut mac = here(Place::Server { relay: None });
     let before = worker_config(root, programs, &mac);
+    // A host's worker states that it cannot sign.
+    assert!(before.contains("signing: { values: [\"0\"] }"));
     mac.simulators = 2;
     let after = worker_config(root, programs, &mac);
     let changed: Vec<(&str, &str)> = before
@@ -206,6 +280,8 @@ fn ready_holds_the_remote_config() {
     assert!(text.contains("build:remote --remote_executor=grpc://127.0.0.1:50051\n"));
     assert!(text.contains("build:remote --remote_default_exec_properties=xcode_build=27B52\n"));
     assert!(text.contains("build:remote --remote_local_fallback=false\n"));
+    // Every action asks for one core unless its target asks for more.
+    assert!(text.contains("build:remote --remote_default_exec_properties=cpu_count=1\n"));
     assert!(
         text.lines()
             .all(|line| line.starts_with("build:remote --") || line.starts_with('#'))

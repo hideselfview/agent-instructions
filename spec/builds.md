@@ -1199,11 +1199,24 @@ The spec uses these words:
   worker's copy of the actions' inputs at most 10 GiB, each evicting the least
   recently used first, until the build volume's space is measured again once the
   old build machinery is gone.
-- Each worker offers one slot for each core of its Mac. A worker also offers
-  counted resources: the simulator devices its Mac keeps booted, and a display,
-  which no worker offers yet. Each action names what it needs, and the scheduler
-  runs it only on a worker where that is free, the oldest action first. The
-  other actions wait in the scheduler's queue.
+- Each worker offers 70% of its Mac's cores, rounded, so the agents' sessions
+  and the person's apps keep the rest. Each action takes from its worker the
+  cores it asks for, and the worker holds it to them, or to one core when it
+  names none: rustc, cargo build scripts, make and Rust's test harness use no
+  more cores at once than the action asked for. A worker also offers counted
+  resources: the simulator devices its Mac keeps booted, and a display, which no
+  worker offers yet. Each action names what it needs, and the scheduler runs it
+  only on a worker where that is free, the oldest action first. The other
+  actions wait in the scheduler's queue.
+- Only this Mac's keychain holds the person's signing identity, so an action
+  that signs with it asks for signing, and only this Mac's worker offers it.
+- A worker starts no action while its Mac's memory pressure is above normal, so
+  a Mac short of memory finishes its running actions instead of compressing and
+  swapping for more.
+- Each worker logs every action's tool, the cores it asked for and used, its
+  wall time, its peak memory and its wait for memory, and a script beside the
+  worker sums the log by kind of action, from which the person raises the cores
+  and requests.
 - Each worker runs every action 5 nice values below its own process, so the
   agents' sessions, the dashboard and ssh keep their share of the CPU when a
   host is busy.

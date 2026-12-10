@@ -11,13 +11,33 @@
 #    xcode-select names; SDKROOT is that Xcode's SDK for the platform and
 #    version. When the action names an Xcode or SDK that is not installed, the
 #    action fails here instead of running against another one.
-# 2. Runs the command at nice 5, so the sessions on the Mac keep their
+# 2. Waits while the Mac's memory pressure is above normal, checking every
+#    second, so a Mac that is short of memory finishes the actions it runs
+#    instead of compressing and swapping for more of them.
+# 3. Holds the action to the cores it asked for (its cpu_count, 1 when it
+#    names none): a jobserver FIFO of the action's own holds one token for
+#    each core but the first, and MAKEFLAGS and CARGO_MAKEFLAGS name it, so
+#    rustc's code generation threads, cargo build scripts and make take a
+#    token for each thread beyond their first. RUST_TEST_THREADS is the same
+#    count. The FIFO is in the action's folder, which the worker deletes with
+#    the action, so a killed action takes its tokens with it. swift-frontend,
+#    clang and ld read no jobserver.
+# 4. Runs the command at nice 5, so the sessions on the Mac keep their
 #    cores. The person's builds go first only in the scheduler's queue
 #    (Bazel's --remote_execution_priority); a platform property for them
 #    would be part of every action's cache key and split the cache.
+# 5. Appends a line for the action to NL_LOGS/actions.log: its tool and
+#    output, the cpu_count it asked for, the memory pressure at its start and
+#    how long it waited, its wall time, the CPU time of its processes, its
+#    peak memory footprint (from action-footprint.py, for an action that ran
+#    a second or more) and its exit status. action-summary.py sums the log.
 #
-# NL_XCODES comes from run.sh: one line per installed Xcode, "BUILD
-# VERSION DEVELOPER_DIR", the xcode-select one first.
+# Nothing here changes an action's outputs, and the environment is no part
+# of an action's cache key.
+#
+# From the worker (worker.json5.in): NL_XCODES, one line per installed Xcode,
+# "BUILD VERSION DEVELOPER_DIR", the xcode-select one first; NL_CPU_COUNT,
+# the action's cpu_count; NL_ACTION_DIR, the action's folder; NL_LOGS.
 fail() {
   echo "action-entry.sh on ${NL_WORKER:-?}: $*" >&2
   exit 1
@@ -68,7 +88,100 @@ if [ -z "${SDKROOT:-}" ] && [ -n "${APPLE_SDK_PLATFORM:-}" ]; then
   export SDKROOT
 fi
 
-unset NL_XCODES
-# exec keeps the command in this process, so the worker's kill on a timeout
-# reaches it.
-exec /usr/bin/nice -n 5 "$@"
+logs=${NL_LOGS:?the worker sets NL_LOGS}
+dir=${NL_ACTION_DIR:?the worker sets NL_ACTION_DIR}
+cores=${NL_CPU_COUNT:-1}
+[[ $cores =~ ^[1-9][0-9]*$ ]] || fail "cpu_count $cores is not a whole number of cores"
+
+# The first argument names the tool; for a wrapper, the tool it runs. The
+# first argument after it that names a params file or an output says what
+# the action makes.
+tool=${1##*/}
+args=("${@:2}")
+if [ "$tool" = process_wrapper ]; then
+  for i in "${!args[@]}"; do
+    if [ "${args[$i]}" = -- ]; then
+      tool=${args[$((i + 1))]##*/}
+      args=("${args[@]:$((i + 2))}")
+      break
+    fi
+  done
+fi
+what=
+for arg in "${args[@]}"; do
+  case $arg in
+  @*) what=${arg#@} ;;
+  bazel-out/*) what=$arg ;;
+  *) continue ;;
+  esac
+  break
+done
+[ -n "$what" ] || what=${args[0]:-}
+what=${what#bazel-out/*/bin/}
+what=${what//[[:space:]]/_}
+what=${what:0:200}
+
+pressure() { /usr/sbin/sysctl -n kern.memorystatus_vm_pressure_level; }
+level=$(pressure)
+start_level=$level
+waited=0
+while [ "$level" -gt 1 ]; do
+  [ "$waited" -eq 0 ] &&
+    echo "$(date +%FT%T) waiting: memory pressure $level, tool=$tool what=$what" >>"$logs/pressure.log"
+  sleep 1
+  waited=$((waited + 1))
+  level=$(pressure)
+done
+[ "$waited" -eq 0 ] ||
+  echo "$(date +%FT%T) waited ${waited}s: tool=$tool what=$what" >>"$logs/pressure.log"
+
+jobserver=$dir/jobserver
+mkfifo -m 600 "$jobserver" || fail "could not make $jobserver"
+# Read and write, so the open does not wait for a reader; this process holds
+# the FIFO open, and with it the tokens, until the command ends.
+exec 3<>"$jobserver"
+[ "$cores" -gt 1 ] && printf '%*s' $((cores - 1)) '' | tr ' ' '+' >&3
+export MAKEFLAGS="-j$cores --jobserver-auth=fifo:$jobserver"
+export CARGO_MAKEFLAGS=$MAKEFLAGS RUST_TEST_THREADS=$cores
+
+unset NL_XCODES NL_CPU_COUNT NL_ACTION_DIR NL_LOGS
+
+peak=$dir/footprint
+here=$(dirname "$0")
+(
+  sleep 1
+  exec /usr/bin/python3 -I "$here/action-footprint.py" "$(ps -o pgid= -p $$)" "$peak"
+) 3>&- &
+sampler=$!
+
+# What this script's own waits and checks cost, which the action's CPU time
+# leaves out.
+times >"$dir/times.before"
+start=$(date +%s%N)
+# The worker's kill on a timeout reaches the command too: it signals the
+# action's whole process group.
+/usr/bin/nice -n 5 "$@" 3>&-
+status=$?
+end=$(date +%s%N)
+kill "$sampler" 2>/dev/null
+wait "$sampler" 2>/dev/null
+exec 3>&-
+rm -f "$jobserver"
+
+peak_kb=-
+[ -s "$peak" ] && peak_kb=$(<"$peak")
+# The second line of `times` is the user and system time of the processes
+# this script waited for, the command's among them. It runs in this shell,
+# not in a pipe's subshell, which has waited for none.
+times >"$dir/times.after"
+awk -v end="$(date +%FT%T)" -v tool="$tool" -v what="$what" \
+  -v cores="$cores" -v level="$start_level" -v waited="$waited" \
+  -v wall_ns=$((end - start)) -v peak="$peak_kb" -v status="$status" '
+  function seconds(t, m) { m = t; sub(/m.*/, "", m); sub(/^[0-9]+m/, "", t); sub(/s$/, "", t); return m * 60 + t }
+  FNR == 2 && FILENAME ~ /before$/ { before = seconds($1) + seconds($2) }
+  FNR == 2 && FILENAME ~ /after$/ {
+    printf "end=%s tool=%s what=%s cpu_count=%s pressure=%s waited_s=%s wall_s=%.3f cpu_s=%.3f peak_mb=%s status=%s\n",
+      end, tool, what, cores, level, waited, wall_ns / 1e9, seconds($1) + seconds($2) - before,
+      (peak == "-" ? "-" : int(peak / 1024)), status
+  }' "$dir/times.before" "$dir/times.after" >>"$logs/actions.log"
+exit "$status"

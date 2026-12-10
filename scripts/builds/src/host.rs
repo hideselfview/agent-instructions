@@ -1390,10 +1390,11 @@ fn nativelink_of_args(args: &crate::args::Args) -> Result<Option<crate::nativeli
     let connection = std::env::var("SSH_CONNECTION").unwrap_or_default();
     Ok(Some(crate::nativelink_service::Here {
         host: name.to_string(),
-        slots: crate::nativelink_service::cores(),
+        slots: crate::nativelink_service::slots(crate::nativelink_service::cores()),
         simulators: simulators
             .parse()
             .context(|| format!("--simulators needs a count, not {simulators}"))?,
+        signing: false,
         place: crate::nativelink_service::Place::Host {
             scheduler: crate::nativelink_service::ssh_client(&connection)?,
         },
