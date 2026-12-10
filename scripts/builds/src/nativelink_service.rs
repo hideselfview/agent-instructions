@@ -87,13 +87,17 @@ pub const WORKER_PORT: u16 = 50061;
 
 const GIB: u64 = 1 << 30;
 /// The stores' caps, each evicting the least recently used first: the
-/// server's CAS and action cache, and each worker's copy of the inputs. At
-/// 30 GiB the CAS evicted blobs that running builds still needed, so on
-/// 2026-12-10 it went to 50 GiB, evicting down to 45, while this Mac had
-/// 59 GiB free; the cleanup layer of the Bazel plan sizes it again. Action
-/// results are about a kilobyte each.
-const CAS_MAX_BYTES: u64 = 50 * GIB;
-const CAS_EVICT_BYTES: u64 = 5 * GIB;
+/// server's CAS and action cache, and each worker's copy of the inputs. The
+/// CAS is sized for m1, which runs the server: of its build volume's
+/// 460 GiB, 255 GiB were free with a CAS of 30 GiB, so at 180 GiB the volume
+/// keeps about 100 GiB free, above the floor's 30 GiB and its 50 GiB target,
+/// with room for m1's workers' copies of the inputs. The server keeps an
+/// entry for each stored file in memory: on m1 it used 83 MB with the CAS's
+/// 153,000 files (about 200 KiB each), so a full CAS of about 900,000 files
+/// needs about 0.5 GB of m1's 16 GB, and NativeLink has no other memory cap.
+/// Action results are about 4 KiB each.
+const CAS_MAX_BYTES: u64 = 180 * GIB;
+const CAS_EVICT_BYTES: u64 = 10 * GIB;
 const AC_MAX_BYTES: u64 = 2 * GIB;
 const WORKER_CAS_MAX_BYTES: u64 = 10 * GIB;
 const WORKER_CAS_EVICT_BYTES: u64 = GIB;

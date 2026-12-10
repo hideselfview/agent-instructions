@@ -216,8 +216,8 @@ fn the_server_config_caps_its_stores_and_listens_on_loopback() {
     assert!(!text.contains('@'), "{text}");
     assert!(text.contains(&format!(
         "eviction_policy: {{ max_bytes: {}, evict_bytes: {} }}",
-        50 * GIB,
-        5 * GIB
+        180 * GIB,
+        10 * GIB
     )));
     assert!(text.contains(&format!("eviction_policy: {{ max_bytes: {} }}", 2 * GIB)));
     assert!(text.contains("socket_address: \"127.0.0.1:50051\""));
