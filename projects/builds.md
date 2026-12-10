@@ -7,15 +7,14 @@ worktrees, builds, reviews, landings and the work lists for several projects.
 
 - Never edit, build or commit in `~/dev/agent-instructions`, whose main checkout
   is the live copy (builds help, its opening).
-- Run every cargo command through `builds cargo` (builds help workflow, BUILDS).
+- Build and test builds with cargo in your worktree, with `RUSTC_WRAPPER` unset,
+  and run its tests with `cargo nextest run --bin builds`.
 - Try a change with the worktree's own `scripts/builds/target/debug/builds`,
   never the installed builds (builds help, its opening).
 
 ## Dashboard shots
 
-A change to the dashboard (scripts/builds/src/daemon) takes its shots in its app
-build, with
-`builds app-build agent-instructions <branch> --shots web.dashboard.` or a
-longer prefix of the screens the change touches. Each shot stages the fixture of
-its name in scripts/builds/src/daemon/shots and compares the page with its board
-in design/mocks.
+A change to the dashboard (scripts/builds/src/daemon) compares its page with its
+board in design/mocks. Stage the fixture of each screen it touches with
+`builds dashboard stage` (the fixtures are in scripts/builds/src/daemon/shots),
+take a picture of the staged page with `builds web picture`, and read it.
