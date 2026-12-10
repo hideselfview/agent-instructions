@@ -11,6 +11,7 @@ use crate::worktree::{cmd_new, cmd_retire};
 fn candidate(name: &str, same_lock: bool, finished: i64) -> Candidate {
     Candidate {
         root: PathBuf::from(name),
+        folder: "target".to_string(),
         top: PathBuf::from(name),
         units: 0,
         same_lock,
@@ -56,8 +57,13 @@ fn warm_main(scratch: &Scratch, tool: &Tool) -> (PathBuf, PathBuf) {
 
 /// `warm_main` with <cap> as the `target` folder's cap.
 fn warm_main_capped(scratch: &Scratch, tool: &Tool, cap: &str) -> (PathBuf, PathBuf) {
+    warm_main_dirs(scratch, tool, &format!("target {cap}\n"))
+}
+
+/// `warm_main` with <dirs> as the checkout's `.build-dirs`.
+fn warm_main_dirs(scratch: &Scratch, tool: &Tool, dirs: &str) -> (PathBuf, PathBuf) {
     let main = scratch.dir.join("demo");
-    repo(&main, &format!("target {cap}\n"));
+    repo(&main, dirs);
     let origin = scratch.dir.join("origin.git");
     git(
         &scratch.dir,
@@ -335,6 +341,7 @@ fn a_source_a_hand_run_cargo_holds_is_passed_over() {
 fn candidate_at(root: &Path) -> Candidate {
     Candidate {
         root: root.to_path_buf(),
+        folder: "target".to_string(),
         top: root.to_path_buf(),
         units: 0,
         same_lock: true,
@@ -582,4 +589,84 @@ fn a_clone_keeps_the_modification_times_of_its_folders() {
             "the clone's {folder:?} has a new time"
         );
     }
+}
+
+/// Hands a worktree out of <main>, as `builds new` does, and returns its
+/// folder.
+fn new_worktree(scratch: &Scratch, tool: &Tool, main: &Path) -> PathBuf {
+    cmd_new(
+        tool,
+        &crate::testing::no_ssh(),
+        &crate::args::Args::of(crate::command::Command::New, &[main.display().to_string()])
+            .unwrap(),
+    )
+    .unwrap();
+    scratch.dir.join("demo-worktrees/side-1")
+}
+
+#[test]
+fn a_target_the_cleanup_emptied_after_the_hand_out_is_filled_when_a_build_starts() {
+    let scratch = Scratch::new("warm-emptied");
+    let tool = scratch.tool(0);
+    let (main, _) = warm_main(&scratch, &tool);
+    let side = new_worktree(&scratch, &tool, &main);
+    let target = tool.places.root.join("demo/side-1/target");
+    std::fs::remove_dir_all(&target).unwrap();
+    std::fs::create_dir(&target).unwrap();
+
+    // What a run of `builds cargo` and a `builds setup` both call.
+    fill(&tool, &Checkout::find(&side.display().to_string()).unwrap()).unwrap();
+    assert!(target.join("debug/deps/libdep-1.rlib").is_file());
+    assert!(
+        target
+            .join("debug/.fingerprint/dep-1/fingerprint")
+            .is_file()
+    );
+}
+
+#[test]
+fn setup_fills_an_empty_target_and_leaves_a_built_one() {
+    let scratch = Scratch::new("warm-setup");
+    let tool = scratch.tool(0);
+    let (main, _) = warm_main(&scratch, &tool);
+    let side = new_worktree(&scratch, &tool, &main);
+    let target = tool.places.root.join("demo/side-1/target");
+    let checkout = Checkout::find(&side.display().to_string()).unwrap();
+    fill_file(&target.join("debug/own"), 4);
+    std::fs::remove_dir_all(target.join("debug/deps")).unwrap();
+    setup(&tool, &crate::testing::no_ssh(), &checkout).unwrap();
+    assert!(target.join("debug/own").is_file());
+    assert!(!target.join("debug/deps").exists());
+
+    std::fs::remove_dir_all(&target).unwrap();
+    std::fs::create_dir(&target).unwrap();
+    setup(&tool, &crate::testing::no_ssh(), &checkout).unwrap();
+    assert!(target.join("debug/deps/libdep-1.rlib").is_file());
+}
+
+#[test]
+fn an_empty_lane_folder_is_cloned_from_a_siblings_and_other_folders_are_not() {
+    let scratch = Scratch::new("warm-lane");
+    let tool = scratch.tool(0);
+    let (main, _) = warm_main_dirs(
+        &scratch,
+        &tool,
+        "target 1G\ntarget-ios 1G  lane ios\nplain 1G\n",
+    );
+    let root = tool.places.root.join("demo/main");
+    fill_file(
+        &root.join("target-ios/aarch64-apple-ios/debug/.fingerprint/dep-2/fingerprint"),
+        8,
+    );
+    fill_file(&root.join("plain/file"), 8);
+    let side = new_worktree(&scratch, &tool, &main);
+    let side_root = tool.places.root.join("demo/side-1");
+    assert!(
+        side_root
+            .join("target-ios/aarch64-apple-ios/debug/.fingerprint/dep-2/fingerprint")
+            .is_file()
+    );
+    assert!(side_root.join("target/debug/deps/libdep-1.rlib").is_file());
+    assert!(!side_root.join("plain/file").exists());
+    drop(side);
 }

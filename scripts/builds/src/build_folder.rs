@@ -31,6 +31,14 @@ pub fn before<T>(
     book()
 }
 
+/// Takes the lock on the build folder at <root> if no run has it, for a
+/// caller that changes the folder outside a run and waits for none
+/// (`warm::fill_unlocked_run`).
+pub fn try_hold(root: &Path) -> Result<Option<File>> {
+    std::fs::create_dir_all(root).context(|| format!("making {}", root.display()))?;
+    crate::flock::try_lock_creating(&root.join(LOCK), libc::LOCK_EX)
+}
+
 fn take(root: &Path, say: &dyn Fn(String)) -> Result<File> {
     std::fs::create_dir_all(root).context(|| format!("making {}", root.display()))?;
     crate::flock::wait_for(

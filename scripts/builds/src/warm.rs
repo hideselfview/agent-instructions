@@ -1,18 +1,24 @@
-//! A new side worktree's host `target`, filled from a warm checkout's.
+//! A checkout's empty cargo build folders, filled from a warm checkout's.
 //!
-//! A side worktree whose `target` is empty spends its first clippy or test
+//! A worktree whose `target` is empty spends its first clippy or test
 //! build on the third-party build scripts and proc-macros sccache never
 //! caches (aws-lc-sys, libsqlite3-sys with bindgen, async-trait: 57-105 s of
 //! hook clippy against 12.9 s warm). The build volume is APFS, so
-//! `clonefile(2)` copies another checkout's `target` in one call, sharing
-//! blocks until either side writes. `builds new` does that for the host
-//! `target` of the worktree it hands out.
+//! `clonefile(2)` copies another checkout's folder in one call, sharing
+//! blocks until either side writes. Every build that starts in an empty
+//! folder does that: `builds new` for the worktree it hands out, `builds
+//! setup` (which a host's job worktree runs when an app build claims it), and
+//! `builds cargo` for a folder the cleanup emptied after the hand-out. A
+//! folder is one of the manifest's build folders that a sibling's same folder
+//! holds a cargo profile in (`target`, and the lane folders `target-ios`,
+//! `target-macos`, `target-android`); the others are never cloned.
 //!
-//! Source choice: among the repo's other checkouts (main's `target` is only
-//! read) whose `target` holds a built debug profile and fits the new
-//! worktree's cap, the one whose committed Cargo.lock is origin/main's (same
-//! dependencies the new worktree will build), then the one with the most units
-//! built (units with a fingerprint folder in `debug`, as prune lists them),
+//! Source choice, for each empty folder: among the repo's other checkouts
+//! (main's folder is only read) whose same folder holds a built profile and
+//! fits the folder's cap, the one whose committed Cargo.lock is origin/main's
+//! (same dependencies the worktree will build), then the one with the most
+//! units built (units with a fingerprint folder in a profile, as prune lists
+//! them),
 //! then the one whose last `builds cargo` build finished most recently
 //! (`.after-build.log`, written as each build exits). A copy is taken while
 //! holding the source's guard (`units::GUARD`, what `builds cargo` holds
@@ -58,19 +64,21 @@ use crate::checkout::{Checkout, Root};
 use crate::evict::cargo_locks;
 use crate::fail;
 use crate::fail::{Context, Result};
-use crate::git::resolve_revision;
-use crate::manifest::build_dirs;
+use crate::manifest::{BuildDir, build_dirs};
 use crate::output::note;
 use crate::tool::Tool;
 use crate::units::other_checkouts::OtherCheckouts;
 use crate::units::unit::built_count;
-use crate::units::{Guard, is_profile_dir, lock_guard_creating};
+use crate::units::{Guard, lock_guard_creating, profile_dirs};
 
 /// A checkout whose host `target` could be cloned.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Candidate {
     /// Its build root.
     pub root: PathBuf,
+    /// The build folder cloned, relative to the root: `target`,
+    /// `target-ios`.
+    pub folder: String,
     /// Its working tree: the sources its `target` was built from.
     pub top: PathBuf,
     /// Does its committed Cargo.lock equal origin/main's?
@@ -116,10 +124,6 @@ pub struct Hold {
     _locks: Vec<File>,
 }
 
-fn target_of(root: &Path) -> PathBuf {
-    root.join("target")
-}
-
 /// The source's guard and cargo locks taken without waiting; None when a
 /// build holds either.
 fn try_hold(candidate: &Candidate) -> Result<Option<Held>> {
@@ -128,7 +132,7 @@ fn try_hold(candidate: &Candidate) -> Result<Option<Held>> {
         guard => guard,
     };
     Ok(
-        hold_folders(guard, &[target_of(&candidate.root)])?.map(|hold| Held {
+        hold_folders(guard, &[candidate.root.join(&candidate.folder)])?.map(|hold| Held {
             candidate: candidate.clone(),
             _hold: hold,
         }),
@@ -257,33 +261,40 @@ pub(crate) fn is_empty_dir(dir: &Path) -> Result<bool> {
         .is_none())
 }
 
-/// Every other checkout of <checkout>'s repo whose `target` could be cloned
-/// into a folder capped at <cap_kib>, unranked.
-fn candidates(tool: &Tool, checkout: &Checkout, cap_kib: u64) -> Result<Vec<Candidate>> {
+/// Every other checkout of <checkout>'s repo whose build folder <entry> holds
+/// a built cargo profile and fits <entry>'s cap, unranked. <roots> are the
+/// build roots of the volume.
+fn candidates(
+    tool: &Tool,
+    checkout: &Checkout,
+    entry: &BuildDir,
+    roots: &[Root],
+) -> Result<Vec<Candidate>> {
     let dest_root = checkout.build_root(&tool.places);
-    let wanted = resolve_revision(&checkout.top, "origin/main:Cargo.lock")?;
-    let mut found: Vec<(Root, Checkout)> = Vec::new();
-    for root in tool.roots()? {
-        let Some(live) = root.live.clone() else {
+    let wanted = revision_in(&checkout.top, "origin/main:Cargo.lock")?;
+    let mut found: Vec<(&Root, &Checkout, Vec<PathBuf>)> = Vec::new();
+    for root in roots {
+        let Some(live) = root.live.as_ref() else {
             continue;
         };
         if live.main != checkout.main || root.path == dest_root {
             continue;
         }
-        if !is_profile_dir(&target_of(&root.path).join("debug"))? {
+        let profiles = profile_dirs(&root.path.join(&entry.path))?;
+        if profiles.is_empty() {
             continue;
         }
-        found.push((root, live));
+        found.push((root, live, profiles));
     }
     let folders: Vec<PathBuf> = found
         .iter()
-        .map(|(root, _)| target_of(&root.path))
+        .map(|(root, _, _)| root.path.join(&entry.path))
         .collect();
     let sizes = tool.measure_all(&folders)?;
     let mut candidates = Vec::new();
-    for ((root, live), size) in found.into_iter().zip(sizes) {
+    for ((root, live, profiles), size) in found.into_iter().zip(sizes) {
         // A clone over the cap would be deleted whole by the next prune.
-        if size.kib > cap_kib {
+        if size.kib > entry.cap_kib() {
             continue;
         }
         let finished = std::fs::metadata(root.path.join(".after-build.log"))
@@ -291,25 +302,42 @@ fn candidates(tool: &Tool, checkout: &Checkout, cap_kib: u64) -> Result<Vec<Cand
             .ok()
             .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
             .map_or(0, |since| since.as_secs() as i64);
-        let units = built_count(&target_of(&root.path).join("debug"))?;
+        let mut units = 0;
+        for profile in &profiles {
+            units += built_count(profile)?;
+        }
         candidates.push(Candidate {
             top: live.top.clone(),
+            folder: entry.path.clone(),
             units,
-            same_lock: resolve_revision(&live.top, "HEAD:Cargo.lock")? == wanted,
-            root: root.path,
+            same_lock: revision_in(&live.top, "HEAD:Cargo.lock")? == wanted,
+            root: root.path.clone(),
             finished,
         });
     }
     Ok(candidates)
 }
 
+/// The object ID <rev> names in the repository of <dir>; None when it names
+/// none.
+fn revision_in(dir: &Path, rev: &str) -> Result<Option<String>> {
+    crate::git::resolve_revision_with(git_in(dir)?, dir, rev)
+}
+
+/// A git command in <dir> that answers for the repository of <dir>, whatever
+/// repository the caller's environment names: a pre-commit hook's check runs
+/// `builds cargo` with git's variables for the commit being made.
+fn git_in(dir: &Path) -> Result<Command> {
+    let mut command = boards::git(dir);
+    crate::checkout::without_git_variables(&mut command)?;
+    Ok(command)
+}
+
 /// Gives each tracked file of <dest_top> that is byte for byte the same file of
 /// <source_top> that file's mtime. A file the source lacks, a link, or a file
 /// whose content differs keeps its own.
 pub(crate) fn match_times(source_top: &Path, dest_top: &Path) -> Result<()> {
-    let listed = Command::new("git")
-        .arg("-C")
-        .arg(dest_top)
+    let listed = git_in(dest_top)?
         .args(["ls-files", "-z"])
         .stdin(Stdio::null())
         .output()
@@ -354,43 +382,100 @@ pub(crate) fn match_times(source_top: &Path, dest_top: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Fills <checkout>'s host `target` from a warm checkout's when it is empty
-/// (a new worktree, or a free one whose folder prune, a cap or the floor
-/// deleted). Nothing to clone from is not a failure: the first build is cold,
-/// as it always was.
-pub fn fill(tool: &Tool, checkout: &Checkout) -> Result<()> {
-    let Some(entry) = build_dirs(&checkout.top)?
-        .into_iter()
-        .find(|entry| entry.path == "target" && entry.lanes.is_none())
-    else {
-        return Ok(());
-    };
+/// `fill` for a caller that holds no lock of the build folder (`builds
+/// setup`): it fills only when a folder is empty, and only while it takes the
+/// lock a `builds cargo` run takes, without waiting. A run that holds the lock
+/// is building in the folder, so the folder is no longer empty.
+pub fn fill_unlocked_run(tool: &Tool, checkout: &Checkout) -> Result<()> {
     let root = checkout.build_root(&tool.places);
-    let dest = target_of(&root);
-    if !dest.is_dir() || !is_empty_dir(&dest)? {
+    let mut any_empty = false;
+    for entry in build_dirs(&checkout.top)? {
+        let dest = root.join(&entry.path);
+        any_empty |= dest.is_dir() && is_empty_dir(&dest)?;
+    }
+    if !any_empty {
         return Ok(());
     }
-    let mut ranked = candidates(tool, checkout, entry.cap_kib())?;
-    rank(&mut ranked);
-    let Some(held) = acquire(&ranked)? else {
-        note(format!(
-            "no free warm host build of {} to clone; its first build is cold",
-            checkout.repo()
-        ));
+    match crate::build_folder::try_hold(&root)? {
+        Some(_lock) => fill(tool, checkout),
+        None => Ok(()),
+    }
+}
+
+/// Fills each empty cargo build folder of <checkout> from a warm checkout's
+/// (a new worktree's, a free one whose folder prune, a cap or the floor
+/// deleted, or one the cleanup emptied while an agent held it). Nothing to
+/// clone from is not a failure: the first build is cold, as it always was.
+///
+/// Every folder of one call comes from one checkout, the best for the first
+/// folder: `match_times` gives the worktree's files the mtimes of one source,
+/// which are what that source's fingerprints were made from. A call that finds
+/// another folder already built leaves the file times alone. The caller holds the
+/// checkout's build folder lock (`build_folder`), so no build writes a folder
+/// between the check that it is empty and the clone. Only macOS has
+/// `clonefile`, and only a Mac hands out worktrees that need a seed.
+pub fn fill(tool: &Tool, checkout: &Checkout) -> Result<()> {
+    if !cfg!(target_os = "macos") {
         return Ok(());
-    };
-    let source = target_of(&held.candidate.root);
-    tool.changed.add(root.clone());
-    clone_into_place(&source, &dest, &OtherCheckouts::of(&tool.places, checkout))?;
-    // The source's files are read while its guard is held: no build there
-    // writes them, so their mtimes are what its fingerprints were made from.
-    match_times(&held.candidate.top, &checkout.top)?;
-    drop(held);
-    note(format!(
-        "cloned {} into {}",
-        source.display(),
-        dest.display()
-    ));
+    }
+    let root = checkout.build_root(&tool.places);
+    let mut roots: Option<Vec<Root>> = None;
+    let mut from: Option<PathBuf> = None;
+    let entries = build_dirs(&checkout.top)?;
+    // A folder some build already wrote has fingerprints made from the
+    // worktree's own file times: setting the times to a source's would make
+    // them newer than that folder's outputs, and cargo would rebuild there.
+    let mut built = false;
+    for entry in &entries {
+        let dest = root.join(&entry.path);
+        built |= dest.is_dir() && !is_empty_dir(&dest)?;
+    }
+    for entry in entries {
+        let dest = root.join(&entry.path);
+        if !dest.is_dir() || !is_empty_dir(&dest)? {
+            continue;
+        }
+        let roots = match &mut roots {
+            Some(roots) => roots,
+            none => none.insert(tool.roots_keeping_env()?),
+        };
+        let mut ranked = candidates(tool, checkout, &entry, roots)?;
+        ranked.retain(|candidate| from.as_ref().is_none_or(|top| *top == candidate.top));
+        if ranked.is_empty() {
+            note(format!(
+                "no warm {} of {} to clone; its first build is cold",
+                entry.path,
+                checkout.repo()
+            ));
+            continue;
+        }
+        rank(&mut ranked);
+        let Some(held) = acquire(&ranked)? else {
+            note(format!(
+                "no free warm {} of {} to clone; its first build is cold",
+                entry.path,
+                checkout.repo()
+            ));
+            continue;
+        };
+        let source = held.candidate.root.join(&entry.path);
+        tool.changed.add(root.clone());
+        clone_into_place(&source, &dest, &OtherCheckouts::of(&tool.places, checkout))?;
+        // The source's files are read while its guard is held: no build there
+        // writes them, so their mtimes are what its fingerprints were made from.
+        if from.is_none() {
+            if !built {
+                match_times(&held.candidate.top, &checkout.top)?;
+            }
+            from = Some(held.candidate.top.clone());
+        }
+        drop(held);
+        note(format!(
+            "cloned {} into {}",
+            source.display(),
+            dest.display()
+        ));
+    }
     Ok(())
 }
 

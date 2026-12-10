@@ -32,7 +32,6 @@ use crate::fail::{Context, Fail, Result};
 use crate::host::Load;
 use crate::host::{LOCAL, Ssh};
 use crate::places::{Places, Rules};
-use crate::roots::Changed;
 use crate::units::record::record;
 
 /// The variable `builds checks run` sets for each check of a recorded hook
@@ -271,12 +270,8 @@ pub fn locked_flag(args: &[String]) -> Option<&'static str> {
 /// The arguments take the patches that a run which started this one gave
 /// its checkout (cargo_patches.rs). An update builds nothing and runs as cargo_update.rs says, and a read as
 /// cargo_read.rs says. A build adds its checkout's build root to <changed>.
-pub fn cmd_cargo(
-    system: &crate::system::System,
-    args: &[String],
-    person: bool,
-    changed: &Changed,
-) -> Result<()> {
+pub fn cmd_cargo(builds: &crate::tool::Tool, args: &[String], person: bool) -> Result<()> {
+    let (system, changed) = (&builds.system, &builds.changed);
     let dir = std::env::current_dir().context(|| "reading the working directory".to_string())?;
     let checkout = Checkout::at_keeping_env(&dir)?;
     let patched = with_inherited_patches(args, checkout.as_ref(), &|name: &str| {
@@ -447,7 +442,15 @@ pub fn cmd_cargo(
     // waits for another's compile holds no token meanwhile.
     let (choice, mut reservation, leaving) = match (&inherited, &checkout) {
         (None, Some(checkout)) if tool != cargo_place::CargoTool::Mutants => {
-            crate::build_folder::before(&places, checkout, &say, &watch, pick)?
+            crate::build_folder::before(&places, checkout, &say, &watch, || {
+                let picked = pick()?;
+                // A run that stays here starts any empty build folder of its
+                // checkout from a warm sibling's, holding the folder's lock.
+                if matches!(picked.0, Choice::Here(_)) {
+                    crate::warm::fill(builds, checkout)?;
+                }
+                Ok(picked)
+            })?
         }
         _ => pick()?,
     };

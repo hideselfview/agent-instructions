@@ -276,6 +276,10 @@ pub fn setup_with(tool: &Tool, ssh: &Ssh, checkout: &Checkout, prepare: Prepare)
     let root = crate::roots::make(tool, checkout)?;
     exclude_links(checkout)?;
     link_build_dirs(tool, &root, checkout)?;
+    // A folder that is empty (new, or emptied by the cleanup) starts from a
+    // warm sibling's, as the next build there would otherwise compile every
+    // crate sccache cannot serve.
+    crate::warm::fill_unlocked_run(tool, checkout)?;
     // Setup deletes nothing: the cleanup service does (cleanup.rs).
     crate::cleanup::require_room(tool)?;
     if prepare == Prepare::No {
@@ -320,9 +324,7 @@ pub fn prepare(places: &Places, top: &Path, run: &[(&str, String)]) -> Result<()
         let mut command = std::process::Command::new(&path);
         // A `builds cargo` that a hook check runs has git's variables for the
         // commit's index, which would point the program's git commands there.
-        for name in crate::checkout::git_local_env_vars()? {
-            command.env_remove(name);
-        }
+        crate::checkout::without_git_variables(&mut command)?;
         preparing.pass_to(&mut command);
         crate::cargo_place::of_run(&mut command, run);
         let status = command

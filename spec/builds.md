@@ -92,9 +92,20 @@ The spec uses these words:
 
 - builds hands an agent a side worktree with a fresh branch from origin/main,
   and claims it for the agent so no other session takes it. Two agents never get
-  the same worktree. A new worktree starts from a clone of a warm checkout's
-  build that no build uses, or cold when every one is building; it waits for no
-  build.
+  the same worktree. A build that starts in an empty cargo build folder
+  (`target` and the apps' `target-*` folders) starts from a clone of the same
+  folder of a warm checkout of the repo that no build uses, or cold when every
+  one is building; it waits for no build. This covers a new worktree, a host's
+  job worktree that an app build claims, and a folder the cleanup emptied after
+  the agent got the worktree: `builds new`, `builds setup` and each
+  `builds cargo` run that takes its own place and stays on its Mac (not a
+  mutants run, and not a run inside an app build's step) clone the empty
+  folders, on macOS only, since only macOS has `clonefile`. All the folders one
+  clone fills come from the same checkout, and the worktree's unchanged files
+  take that checkout's file times, so cargo reads the cloned builds as fresh;
+  `builds setup` clones only while no `builds cargo` run holds the checkout's
+  build folder; when any folder of the worktree already holds a build, the file
+  times stay as they are. A folder that holds any file is never cloned into.
 - In a claimed side worktree, builds refuses an agent's app build, cargo,
   review, land, checks and item commands on any branch but the branch of the
   item that runs there.

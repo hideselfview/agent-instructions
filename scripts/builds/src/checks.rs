@@ -20,7 +20,6 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::checkout::git_local_env_vars;
 use crate::fail;
 use crate::fail::{Context, Result};
 use crate::glob::{Question, segment_matches, segments_match};
@@ -289,9 +288,7 @@ fn workspace_crates(top: &Path) -> Result<Vec<Crate>> {
             "1",
         ])
         .current_dir(top);
-    for name in git_local_env_vars()? {
-        command.env_remove(name);
-    }
+    crate::checkout::without_git_variables(&mut command)?;
     let output = command
         .output()
         .context(|| "running cargo metadata".to_string())?;

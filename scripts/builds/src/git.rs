@@ -56,7 +56,17 @@ pub fn file_text(repo: &Path, rev: &str, path: &str) -> Result<Option<String>> {
 /// verification exits 1 both for a missing revision and for a broken ref,
 /// but emits a diagnostic for the broken ref.
 pub fn resolve_revision(dir: &Path, rev: &str) -> Result<Option<String>> {
-    let output = boards::git(dir)
+    resolve_revision_with(boards::git(dir), dir, rev)
+}
+
+/// `resolve_revision` with <command>, a git command in <dir>, for a caller
+/// that sets up the command's environment.
+pub fn resolve_revision_with(
+    mut command: std::process::Command,
+    dir: &Path,
+    rev: &str,
+) -> Result<Option<String>> {
+    let output = command
         .args(["rev-parse", "--verify", "--quiet", "--end-of-options", rev])
         .stdin(Stdio::null())
         .output()

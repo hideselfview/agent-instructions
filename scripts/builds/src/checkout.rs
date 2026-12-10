@@ -66,11 +66,29 @@ pub fn drop_git_local_env() -> Result<()> {
     Ok(())
 }
 
+/// Removes from <command>'s environment the variables a git hook exports for
+/// its own repository (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, ...), so
+/// that a git it runs, or a program that runs git, answers for the folder it
+/// runs in.
+pub fn without_git_variables(command: &mut Command) -> Result<()> {
+    for name in git_local_env_vars()? {
+        command.env_remove(name);
+    }
+    Ok(())
+}
+
+/// The names of git's local variables. The list is fixed, so a process asks
+/// git once; a failed ask is not kept.
 pub fn git_local_env_vars() -> Result<Vec<String>> {
+    static NAMES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    if let Some(names) = NAMES.get() {
+        return Ok(names.clone());
+    }
     let mut command = Command::new("git");
     command.args(["rev-parse", "--local-env-vars"]);
     let listed = git_text(&mut command, "list its local variables")?;
-    Ok(listed.split_whitespace().map(str::to_string).collect())
+    let names: Vec<String> = listed.split_whitespace().map(str::to_string).collect();
+    Ok(NAMES.get_or_init(|| names).clone())
 }
 
 /// A git checkout: the main checkout or one of its worktrees.
@@ -98,7 +116,7 @@ impl Checkout {
         Checkout::asking_git(path, &git_local_env_vars()?)
     }
 
-    fn asking_git(path: &Path, unset: &[String]) -> Result<Option<Checkout>> {
+    pub(crate) fn asking_git(path: &Path, unset: &[String]) -> Result<Option<Checkout>> {
         let mut command = git(path);
         for name in unset {
             command.env_remove(name);
@@ -349,11 +367,17 @@ impl Root {
 
     /// The root at <path>, or None when it has no marker.
     pub fn read(places: &Places, path: &Path) -> Result<Option<Root>> {
+        Root::read_unsetting(places, path, &[])
+    }
+
+    /// `read`, asking git without the variables <unset> names
+    /// (`Checkout::at_keeping_env`).
+    pub fn read_unsetting(places: &Places, path: &Path, unset: &[String]) -> Result<Option<Root>> {
         let Some(top) = Root::named_top(path)? else {
             return Ok(None);
         };
         let live = if top.is_dir() {
-            Checkout::at(&top)?
+            Checkout::asking_git(&top, unset)?
                 .filter(|checkout| checkout.top == top && checkout.build_root(places) == path)
         } else {
             None
@@ -394,8 +418,14 @@ pub fn all_root_paths(places: &Places) -> Result<Vec<PathBuf>> {
 
 /// Every build root, each read (git runs for each, so several at a time).
 pub fn all_roots(places: &Places) -> Result<Vec<Root>> {
+    all_roots_unsetting(places, &[])
+}
+
+/// `all_roots`, asking git without the variables <unset> names, for a command
+/// that keeps its caller's environment (`Checkout::at_keeping_env`).
+pub fn all_roots_unsetting(places: &Places, unset: &[String]) -> Result<Vec<Root>> {
     let paths = all_root_paths(places)?;
-    let read = parallel_map(&paths, |path| Root::read(places, path));
+    let read = parallel_map(&paths, |path| Root::read_unsetting(places, path, unset));
     let mut roots = Vec::new();
     for root in read {
         if let Some(root) = root? {

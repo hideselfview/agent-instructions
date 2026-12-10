@@ -335,7 +335,6 @@ fn reuse(free: &Checkout, start: &Start) -> Result<()> {
 fn prepare(tool: &Tool, ssh: &crate::host::Ssh, checkout: &Checkout) -> Result<()> {
     let dir = &checkout.top;
     setup(tool, ssh, checkout)?;
-    crate::warm::fill(tool, checkout)?;
     if dir.join(crate::checks::CONFIG).is_file() {
         crate::install_hook::install(dir)?;
     }

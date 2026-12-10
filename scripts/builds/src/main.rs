@@ -695,7 +695,11 @@ fn run(
     match command {
         // These run in the caller's environment as it is, which cargo
         // inherits; `cargo` asks git about its checkout without changing it.
-        Cargo => cargo_run::cmd_cargo(system, args.positional(), args.switch("person"), changed),
+        Cargo => cargo_run::cmd_cargo(
+            &as_called(session)?,
+            args.positional(),
+            args.switch("person"),
+        ),
         Run => with_ssh(session, &|tool, ssh| adhoc_run::cmd_run(tool, ssh, args)),
         Lake => lake_run::cmd_lake(system, args.positional(), changed),
         Token => unreachable!("main runs `builds token` before any other start-up"),

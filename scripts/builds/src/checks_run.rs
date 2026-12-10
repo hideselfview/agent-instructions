@@ -34,7 +34,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use crate::args::Args;
-use crate::checkout::{Checkout, git_local_env_vars};
+use crate::checkout::Checkout;
 use crate::checks::{CONFIG, Kind, Line, Machine, Planned, parse, plan};
 use crate::clock::Moment;
 use crate::fail;
@@ -250,9 +250,7 @@ fn execute(top: &Path, planned: &Planned, stream: bool, hook_check: Option<&str>
     };
     let mut command = Command::new(path);
     command.args(args).current_dir(top).stdin(Stdio::null());
-    for name in git_local_env_vars()? {
-        command.env_remove(name);
-    }
+    crate::checkout::without_git_variables(&mut command)?;
     if let Some(check) = hook_check {
         command.env(crate::cargo_run::HOOK_CHECK_VARIABLE, check);
     }

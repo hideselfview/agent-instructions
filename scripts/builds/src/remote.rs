@@ -210,10 +210,10 @@ pub fn parse(args: &crate::args::Args) -> Result<Request> {
 /// repository (`GIT_DIR`, `GIT_INDEX_FILE`, ...): `builds cargo` runs inside
 /// the pre-commit hook, and those variables would point git at the hook's
 /// index instead of the checkout's files.
-fn source_git(dir: &Path) -> Command {
+fn source_git(dir: &Path) -> Result<Command> {
     let mut command = git(dir);
-    without_git_variables(&mut command);
-    command
+    crate::checkout::without_git_variables(&mut command)?;
+    Ok(command)
 }
 
 /// How long a copy may go with no byte moving before `pipe` fails it.
@@ -469,16 +469,6 @@ pub fn unpack_with(
     copy(sender, tar, what)
 }
 
-/// Removes from <command>'s environment the variables a git hook exports for
-/// its own repository (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, ...).
-fn without_git_variables(command: &mut Command) {
-    static LOCAL: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-    let names = LOCAL.get_or_init(|| crate::checkout::git_local_env_vars().unwrap_or_default());
-    for name in names {
-        command.env_remove(name);
-    }
-}
-
 /// The checkout the job's commit comes from: the one the command runs in when
 /// it is a checkout of <repo>, else `~/dev/<repo>`.
 fn source_of(places: &Places, repo: &str, what: &What) -> Result<PathBuf> {
@@ -508,7 +498,7 @@ fn commit_of(source: &Path, what: &What) -> Result<String> {
     let text = match what {
         What::Working => {
             let git_dir = git_text(
-                source_git(source).args(["rev-parse", "--absolute-git-dir"]),
+                source_git(source)?.args(["rev-parse", "--absolute-git-dir"]),
                 "find the checkout's git folder",
             )?;
             let index =
@@ -518,12 +508,12 @@ fn commit_of(source: &Path, what: &What) -> Result<String> {
             commit_tree(source, &tree?, "builds job: the working tree")?
         }
         What::Ref(rev) => git_text(
-            source_git(source).args(["rev-parse", "--verify", &format!("{rev}^{{commit}}")]),
+            source_git(source)?.args(["rev-parse", "--verify", &format!("{rev}^{{commit}}")]),
             &format!("resolve {rev}"),
         )?,
         What::Staged => {
             let tree = git_text(
-                source_git(source).arg("write-tree"),
+                source_git(source)?.arg("write-tree"),
                 "write the staged files' tree",
             )?;
             commit_tree(source, tree.trim(), "builds job: the staged files")?
@@ -535,7 +525,7 @@ fn commit_of(source: &Path, what: &What) -> Result<String> {
 /// A commit of <tree> on top of HEAD that no ref names.
 fn commit_tree(source: &Path, tree: &str, message: &str) -> Result<String> {
     Ok(git_text(
-        source_git(source).args([
+        source_git(source)?.args([
             "-c",
             "user.name=builds",
             "-c",
@@ -558,11 +548,10 @@ fn commit_tree(source: &Path, tree: &str, message: &str) -> Result<String> {
 /// tree, where it would count as an untracked file), so the real index, which
 /// holds what the person staged, is not touched.
 fn working_tree(source: &Path, index: &Path) -> Result<String> {
-    let in_index = |args: &[&str], what: &str| {
-        git_text(
-            source_git(source).env("GIT_INDEX_FILE", index).args(args),
-            what,
-        )
+    let in_index = |args: &[&str], what: &str| -> Result<String> {
+        let mut command = source_git(source)?;
+        command.env("GIT_INDEX_FILE", index).args(args);
+        Ok(git_text(&mut command, what)?)
     };
     in_index(&["read-tree", "HEAD"], "read HEAD into a scratch index")?;
     in_index(&["add", "--all", "--", "."], "add the working tree's files")?;
@@ -587,7 +576,7 @@ impl Transport<'_> {
             // The claim script's git commands name their own worktrees; a
             // GIT_DIR from the hook this runs in would send them to the
             // hook's repository instead.
-            without_git_variables(&mut command);
+            crate::checkout::without_git_variables(&mut command)?;
         }
         Ok(command)
     }
@@ -658,7 +647,7 @@ impl Transport<'_> {
             &folder.join(format!(".send-{}.lock", self.host.name)),
             libc::LOCK_EX,
         )?;
-        let output = source_git(source)
+        let output = source_git(source)?
             .args(["push", "-q", &format!("{target}:{}", clone_path(repo))])
             .arg(format!("{sha}:{JOBS_REF}/{id}"))
             .env("GIT_SSH_COMMAND", self.ssh.git_command()?)
