@@ -325,6 +325,26 @@ fn run_program() -> ExitCode {
     // set_var writes it.
     unsafe { std::env::set_var(rust_toolchain::AUTO_INSTALL_VARIABLE, "0") };
     let system = system::System::from_env();
+    // NativeLink runs `builds host can-show-windows` before every action a
+    // display worker is offered, with no environment, so it reads the
+    // screen and nothing else (host_display.rs).
+    let can_show_windows = command::Command::Host(command::host::CanShowWindows).words()[0];
+    if args.len() == can_show_windows.len()
+        && args
+            .iter()
+            .zip(can_show_windows)
+            .all(|(arg, word)| *arg == *word)
+    {
+        let code = match &system {
+            Ok(system) => host_display::cmd_can_show_windows(system),
+            Err(error) => {
+                output::note(error.to_string());
+                2
+            }
+        };
+        output::finish();
+        return ExitCode::from(code);
+    }
     if let [word, pid, what] = args.as_slice()
         && word == awake::HOLD_COMMAND
     {
@@ -856,6 +876,9 @@ fn run(
         Host(host::CacheServer) => crate::shared_cache::cmd_cache_server(&tool(session)?, args),
         Host(host::AlertsEnd) => {
             with_ssh(session, &|tool, ssh| host_alerts::cmd_end(tool, ssh, args))
+        }
+        Host(host::CanShowWindows) => {
+            unreachable!("main runs `builds host can-show-windows` before any other start-up")
         }
         Remote(remote::Run) => with_ssh(session, &|tool, ssh| {
             crate::remote::cmd_run(tool, ssh, args)

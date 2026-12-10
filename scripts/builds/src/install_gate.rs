@@ -1238,8 +1238,9 @@ impl crate::command::Command {
         use crate::command::Command::*;
         use crate::command::*;
         // `host setup-here` is how a host moves to the format: it stamps the
-        // format before it reads any state.
-        if matches!(self, Host(host::SetupHere)) {
+        // format before it reads any state. `host can-show-windows` reads
+        // only the screen.
+        if matches!(self, Host(host::SetupHere | host::CanShowWindows)) {
             return false;
         }
         matches!(
@@ -1276,7 +1277,7 @@ impl crate::command::Command {
             | Simulator
             | Toolchain
             | Agent(agent::Start)
-            | Host(host::SetupHere)
+            | Host(host::SetupHere | host::CanShowWindows)
             | Dashboard(dashboard::Serve | dashboard::Stage)
             | TokenPool(pool::Serve | pool::Join | pool::Jobs | pool::Place | pool::Size)
             | Shots(shots::Checker)

@@ -548,11 +548,68 @@ pub struct Reading {
 /// display reading, as a host that is no Mac does.
 pub fn read(ssh: &Ssh, host: &Host) -> std::result::Result<Reading, String> {
     let what = format!("reading the display of {}", place(&host.name));
-    let printed = output_at(ssh, host, SCRIPT, &what)?;
+    reading_of(output_at(ssh, host, SCRIPT, &what)?, &what)
+}
+
+/// The reading that `SCRIPT` printed in <printed>, read for <what>.
+fn reading_of(printed: String, what: &str) -> std::result::Result<Reading, String> {
     let display = parse(&printed)
         .map_err(|why| format!("{what}: {why}"))?
         .ok_or_else(|| format!("{what}: it printed no display reading: {printed:?}"))?;
     Ok(Reading { display, printed })
+}
+
+/// What the display worker of a Mac needs of its screen
+/// (nativelink_service.rs): a display to draw its windows on, and
+/// Automation Mode without a password for the tests that drive the UI.
+pub const DISPLAY_WORKER: Windows = Windows {
+    draws: true,
+    drives_ui: true,
+};
+
+/// The answer of `builds host can-show-windows`, which the display worker of
+/// a Mac runs as NativeLink's precondition before it takes each action: the
+/// exit status, 0 when the Mac can show windows now, 1 when its reading
+/// gives a reason it cannot and 2 when it could not be read, and the line
+/// it prints on stderr, which says why.
+pub fn can_show_windows(reading: std::result::Result<&Display, &str>) -> (u8, Option<String>) {
+    match reading {
+        Ok(display) => {
+            let reasons = display.reasons(DISPLAY_WORKER);
+            if reasons.is_empty() {
+                (0, None)
+            } else {
+                (
+                    1,
+                    Some(format!(
+                        "this Mac cannot show windows: {}",
+                        WaitReason::join_words(&reasons)
+                    )),
+                )
+            }
+        }
+        Err(why) => (2, Some(format!("this Mac's screen cannot be read: {why}"))),
+    }
+}
+
+/// `builds host can-show-windows`: reads this Mac's display with <system>'s
+/// programs and answers as `can_show_windows` says. main.rs runs it before
+/// the rest of builds' start-up: NativeLink runs it before every action the
+/// display worker is offered, with no environment.
+pub fn cmd_can_show_windows(system: &crate::system::System) -> u8 {
+    let what = "reading this Mac's display";
+    let reading = crate::host::output_of(system.sh(SCRIPT), what)
+        .and_then(|printed| reading_of(printed, what));
+    let (status, said) = can_show_windows(
+        reading
+            .as_ref()
+            .map(|reading| &reading.display)
+            .map_err(String::as_str),
+    );
+    if let Some(said) = said {
+        crate::output::note(said);
+    }
+    status
 }
 
 /// The exit status of a waiter that a signal ended: 128 and SIGTERM.

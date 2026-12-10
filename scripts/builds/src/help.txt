@@ -1810,6 +1810,13 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
       how the cache is used: its size, its files, and the bytes last used over
       1, 6 and 12 hours ago; `none` stops the sharing, and `--here` prints that
       use for this host only, which builds runs on the host.
+  {host can-show-windows}
+      Exits 0 when this Mac can show windows now: its screen is not locked,
+      no system alert or loginwindow dialog covers it, Automation Mode asks
+      for no password, and its lid is open or it has another display.
+      Otherwise it names why on stderr and exits 1, or 2 when it cannot read
+      the screen. Each Mac's NativeLink display worker runs it before it
+      takes an action (NATIVELINK).
   {remote run}
       Runs the command on a host, in a worktree there with the commit <ref>
       names checked out, passes its output back as it arrives, and exits with

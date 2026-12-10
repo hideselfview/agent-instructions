@@ -289,7 +289,8 @@ impl crate::command::Command {
                 | host::ClearXcode
                 | host::CacheServer
                 | host::Simulators
-                | host::AlertsEnd,
+                | host::AlertsEnd
+                | host::CanShowWindows,
             )
             | Units(units::GitCheckouts)
             | Dashboard(dashboard::Stage | dashboard::Serve)

@@ -259,6 +259,8 @@ declare! {
                 "builds host cache-server --here",
             ];
             AlertsEnd => [["host", "alerts", "end"]], ["builds host alerts end <name>"];
+            /// The display worker's precondition (host_display.rs).
+            CanShowWindows => [["host", "can-show-windows"]], ["builds host can-show-windows"];
         }
         TokenPool(pool::TokenPool) {
             Serve => [["token-pool", "serve"]], ["builds token-pool serve"];

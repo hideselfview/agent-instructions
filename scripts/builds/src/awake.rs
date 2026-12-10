@@ -362,6 +362,7 @@ impl crate::command::Command {
             | Brief
             | Version
             | Token
+            | Host(host::CanShowWindows)
             | Next
             | Pause
             | Resume

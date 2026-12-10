@@ -300,7 +300,8 @@ impl crate::command::Command {
                 | host::ClearXcode
                 | host::CacheServer
                 | host::Simulators
-                | host::AlertsEnd,
+                | host::AlertsEnd
+                | host::CanShowWindows,
             )
             | Checks(
                 checks::Whole | checks::Stats | checks::List | checks::Tests | checks::Changelog,
