@@ -865,12 +865,17 @@ fn agent_run_keeps_this_mac_awake_until_its_agent_ends() {
     let side = path(&demo.side(1)).to_string();
     demo.run(&["claim", &side, "agent A"]);
     demo.take_an_item(&side, "work");
-    let projects = demo.dir.join("home/.codex/agent-instructions/projects");
+    let rules_root = demo.dir.join("home/.codex/agent-instructions");
     std::fs::write(
-        projects.join("demo.md"),
+        rules_root.join("projects/demo.md"),
         "# demo\n\nDemo is a tool.\n\n## Hard limits\n\n- Never edit the main checkout.\n",
     )
     .unwrap();
+    // builds starts an agent only with the hook that sets its background
+    // commands' time limit.
+    let hooks = rules_root.join("scripts/hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    std::fs::write(hooks.join("background-commands-run-to-the-end.py"), "").unwrap();
     // A claude that keeps what the record says while it runs, then answers as
     // Claude Code does.
     let during = demo.dir.join("during");
