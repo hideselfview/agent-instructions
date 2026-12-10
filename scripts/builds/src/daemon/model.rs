@@ -55,9 +55,13 @@ struct Dirty {
     layout: bool,
     /// Build roots whose sizes changed.
     sizes: HashSet<PathBuf>,
-    /// Checkout tops whose refs, claim or manifest changed: git is asked
-    /// everything about them again.
+    /// Checkout tops whose own git dir, claim or manifest changed, or whose
+    /// changes the daemon lost: git is asked everything about them again.
     git: HashSet<PathBuf>,
+    /// Checkout tops whose repo's refs changed (the common git dir's refs,
+    /// packed-refs or HEAD): git is asked the branch and the commits, never
+    /// the uncommitted files.
+    refs: HashSet<PathBuf>,
     /// Side checkout tops where only files of the working tree changed: git
     /// is asked for the uncommitted files alone.
     tree: HashSet<PathBuf>,
@@ -65,7 +69,57 @@ struct Dirty {
 
 impl Dirty {
     fn any(&self) -> bool {
-        self.layout || !self.sizes.is_empty() || !self.git.is_empty() || !self.tree.is_empty()
+        self.layout
+            || !self.sizes.is_empty()
+            || !self.git.is_empty()
+            || !self.refs.is_empty()
+            || !self.tree.is_empty()
+    }
+}
+
+/// The part of a side worktree's facts that a change makes git read again.
+enum Part {
+    /// The uncommitted files.
+    Files,
+    /// The branch and the commits, read from refs.
+    Refs,
+}
+
+impl Dirty {
+    /// Marks what a change under <paths> can change in each live checkout of
+    /// <roots>. A worktree's own git dir marks its git facts, and its files
+    /// mark its tree. In the repo's common git dir, which every worktree
+    /// shares, only the refs, packed-refs and HEAD mark the repo's
+    /// checkouts, and only their branch and commits: FETCH_HEAD, ORIG_HEAD,
+    /// logs/, lock files and the rest change no fact the dashboard shows.
+    fn mark_changed(&mut self, roots: &[Root], paths: &[PathBuf]) {
+        for path in paths {
+            for root in roots {
+                let Some(checkout) = &root.live else { continue };
+                let common = checkout.main.join(".git");
+                let in_tree = path.starts_with(&checkout.top) && !path.starts_with(&common);
+                let in_own_git = !checkout.is_main() && path.starts_with(&checkout.git_dir);
+                let in_refs = path.starts_with(common.join("refs"))
+                    || *path == common.join("packed-refs")
+                    || *path == common.join("HEAD");
+                let lock = path.extension().is_some_and(|e| e == "lock");
+                // Main's own working tree is the person's: only its branch
+                // shows, which moves in the common git dir.
+                if in_own_git {
+                    self.git.insert(checkout.top.clone());
+                } else if in_refs && !lock {
+                    self.refs.insert(checkout.top.clone());
+                } else if in_tree && !checkout.is_main() {
+                    self.tree.insert(checkout.top.clone());
+                }
+                if in_tree && path.parent().is_some_and(|p| p == checkout.top)
+                    || *path == checkout.top
+                {
+                    // A manifest change shows here too.
+                    self.sizes.insert(root.path.clone());
+                }
+            }
+        }
     }
 }
 
@@ -438,33 +492,7 @@ impl Model {
             .page
             .roots
             .clone();
-        self.mark(|dirty| {
-            for path in paths {
-                for root in &roots {
-                    let Some(checkout) = &root.live else { continue };
-                    let in_tree = path.starts_with(&checkout.top)
-                        && !path.starts_with(checkout.main.join(".git"));
-                    let in_own_git = !checkout.is_main() && path.starts_with(&checkout.git_dir);
-                    let common = checkout.main.join(".git");
-                    let in_common = path.starts_with(&common)
-                        && !path.starts_with(common.join("objects"))
-                        && !path.starts_with(common.join("worktrees"));
-                    // Main's own working tree is the person's: only its
-                    // branch shows, which moves in the common git dir.
-                    if in_own_git || in_common {
-                        dirty.git.insert(checkout.top.clone());
-                    } else if in_tree && !checkout.is_main() {
-                        dirty.tree.insert(checkout.top.clone());
-                    }
-                    if in_tree && path.parent().is_some_and(|p| p == checkout.top)
-                        || *path == checkout.top
-                    {
-                        // A manifest change shows here too.
-                        dirty.sizes.insert(root.path.clone());
-                    }
-                }
-            }
-        });
+        self.mark(|dirty| dirty.mark_changed(&roots, paths));
     }
 
     /// Follows the rules files the rules review reads: after each change
@@ -600,16 +628,33 @@ impl Model {
         let tops: Vec<&Root> = roots
             .iter()
             .filter(|r| {
-                r.live
-                    .as_ref()
-                    .is_some_and(|c| dirty.git.contains(&c.top) || dirty.tree.contains(&c.top))
+                r.live.as_ref().is_some_and(|c| {
+                    dirty.git.contains(&c.top)
+                        || dirty.refs.contains(&c.top)
+                        || dirty.tree.contains(&c.top)
+                })
             })
             .collect();
-        // What the daemon read of a worktree whose files alone changed.
+        // A checkout whose files alone changed, or whose repo's refs alone
+        // changed, needs only part of its facts read again. A main checkout
+        // has no uncommitted files to skip, and a side worktree whose files
+        // and refs both changed needs everything.
+        let part_of = |c: &crate::checkout::Checkout| {
+            let refs = dirty.refs.contains(&c.top);
+            let tree = dirty.tree.contains(&c.top);
+            if dirty.git.contains(&c.top) || c.is_main() || (refs && tree) {
+                None
+            } else if refs {
+                Some(Part::Refs)
+            } else {
+                Some(Part::Files)
+            }
+        };
+        // What the daemon read of a worktree that needs only a part again.
         let before: HashMap<PathBuf, (Option<String>, Option<SideGit>)> = {
             let state = self.state.lock().expect("no panic holding it");
             tops.iter()
-                .filter(|r| r.live.as_ref().is_some_and(|c| !dirty.git.contains(&c.top)))
+                .filter(|r| r.live.as_ref().is_some_and(|c| part_of(c).is_some()))
                 .filter_map(|r| {
                     let facts = state.page.facts.get(&r.path)?;
                     Some((r.path.clone(), (facts.branch.clone(), facts.git.clone())))
@@ -624,10 +669,17 @@ impl Model {
             } else {
                 Claim::read(&checkout.claim_file())
             };
-            let (branch, git) = match before.get(&root.path) {
-                Some((branch, Some(SideGit::Side(Ok(read))))) => (
+            let (branch, git) = match (part_of(checkout), before.get(&root.path)) {
+                (Some(Part::Files), Some((branch, Some(SideGit::Side(Ok(read)))))) => (
                     Ok(branch.clone()),
                     Some(SideGit::Side(crate::side_git::read_files(
+                        &checkout.top,
+                        read.clone(),
+                    ))),
+                ),
+                (Some(Part::Refs), Some((_, Some(SideGit::Side(Ok(read)))))) => (
+                    checkout.branch(),
+                    Some(SideGit::Side(crate::side_git::read_refs(
                         &checkout.top,
                         read.clone(),
                     ))),
@@ -668,10 +720,10 @@ impl Model {
         let mains: Vec<PathBuf> = live
             .into_iter()
             .filter(|main| {
-                roots
-                    .iter()
-                    .filter_map(|r| r.live.as_ref())
-                    .any(|other| other.main == *main && dirty.git.contains(&other.top))
+                roots.iter().filter_map(|r| r.live.as_ref()).any(|other| {
+                    other.main == *main
+                        && (dirty.git.contains(&other.top) || dirty.refs.contains(&other.top))
+                })
             })
             .collect();
         for main in mains {

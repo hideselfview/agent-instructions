@@ -1458,6 +1458,7 @@ The spec uses these words:
 - When an agent ends, the coordinator keeps work moving: it starts ready work,
   unblocks stopped items and answers agents. builds produces no report of what
   is stuck; the dashboard shows the state of the work.
+
 - builds runs `builds fix` every 5 minutes, and a dashboard that restarts runs
   it 5 minutes after the last run. It makes each fix that needs no judgment call
   and writes one line for each to `fixes.log` in builds' caches folder; it
@@ -1472,13 +1473,16 @@ The spec uses these words:
   deleting the run folders of ended runs, stopping the processes whose caller is
   gone and whose only work is what they print, and putting a your-step question
   on the stack for each Mac that lacks a setting that UI tests need.
+
 - `builds fix` reads every claim whole. When it cannot read one, it releases no
   claim that depends on the claims and says why in its log. The dashboard says
   the same while its daemon has not read a claimed worktree yet.
+
 - `builds fix --stop-junk` reads the process list when it runs and stops each
   junk shell it finds, a shell that waits or polls for another process instead
   of doing work, and no other. It prints a line for each. Idle shells are never
   stopped.
+
 - A session becomes a project's coordinator with `builds coordinator listen`, in
   place of any earlier one. builds sends each coordinator whose session runs a
   message for each implementing agent of the project that ends with items that
@@ -1486,17 +1490,31 @@ The spec uses these words:
   top until a later run succeeds. While a project has open work for the
   coordinator outside the backlog and no coordinator session runs, the
   dashboard's Waiting on you says the project has no coordinator.
+
 - The coordinator proposes an improvement only when the records show the same
   waste more than once, how much time it cost, and its cause, confirmed in the
   code or the logs. With any of those missing, it proposes nothing, and it never
   proposes a workaround for a cause it has not found.
+
 - An improvement must not break what works: it keeps its area's tests passing.
+
 - When the cause lies in how a whole area works, such as admission, disk or
   build placement, or several findings share an area, the coordinator writes a
   plan in plans/ with its layers, not one-off items. A plan whose change the
   area's measurements prove better than today's rule goes ahead with no
   approval. A plan that rests on a choice no measurement settles goes to the
   person first, on the stack.
+
+- The dashboard rereads a checkout's facts only when a change can have changed
+  them, 300 ms after the last change, and never on a timer.
+
+  - A change in a repo's common git dir marks only the branch and commits of
+    each of the repo's checkouts, and rereading them runs no `git status`. Only
+    the dir's refs, packed-refs and HEAD mark them. FETCH_HEAD, ORIG_HEAD, logs/
+    and lock files mark nothing.
+  - A worktree's `git status` runs only when a file of its own tree or a file of
+    its own git dir changed.
+
 - The dashboard, at http://127.0.0.1:7787/, shows one row for each host (this
   Mac as local, then each other host), its figures in columns that line up from
   one host to the next: its name and core count, its load, the share of all its

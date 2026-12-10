@@ -149,3 +149,23 @@ fn a_malformed_side_read_fails_to_read_back() {
     let bad = serde_json::json!({ "head": null, "ahead": "none" });
     assert!(serde_json::from_value::<SideGit>(bad).is_err());
 }
+
+/// A move of a ref changes the head, the commits waiting to land and origin/main
+/// in a side read and keeps the uncommitted files it had, which only a change
+/// to the worktree's files changes.
+#[test]
+fn reading_the_refs_again_keeps_the_uncommitted_files() {
+    let scratch = Scratch::new("side-git-refs");
+    let main = scratch.dir.join("demo");
+    repo(&main, "target 1G\n");
+    git(&main, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let before = read(&main).unwrap();
+    std::fs::write(main.join("new"), "x").unwrap();
+    commit(&main, "work", "one\n", "Work");
+    std::fs::write(main.join("other"), "y").unwrap();
+    let after = read_refs(&main, before.clone()).unwrap();
+    assert_eq!(after.uncommitted, before.uncommitted);
+    assert_eq!(after.last_write, before.last_write);
+    assert_eq!(subjects(&after.ahead), ["Work"]);
+    assert_eq!(after.head, read(&main).unwrap().head);
+}

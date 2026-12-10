@@ -104,3 +104,64 @@ fn a_job_worktree_is_no_unclaimed_work() {
         .collect();
     assert_eq!(tops, [side.top]);
 }
+
+/// A change in the repo's common git dir marks only the branch and commits of
+/// each checkout: a ref update marks each checkout's refs and no checkout's
+/// files or git, and FETCH_HEAD, ORIG_HEAD, logs and lock files mark nothing.
+/// A file in one worktree marks that worktree's files alone.
+#[test]
+fn a_ref_change_marks_every_checkouts_refs_and_a_file_change_marks_one_tree() {
+    let scratch = crate::testing::Scratch::new("daemon-dirty-marks");
+    let (tool, side) = crate::testing::demo_with_a_side(&scratch);
+    let roots = tool.roots().unwrap();
+    let common = scratch.dir.join("demo/.git");
+    let side_top = crate::checkout::Checkout::find(&side.display().to_string())
+        .unwrap()
+        .top;
+    let marked = |paths: &[PathBuf]| {
+        let mut dirty = Dirty::default();
+        dirty.mark_changed(&roots, paths);
+        dirty
+    };
+
+    let moved = marked(&[common.join("refs/remotes/origin/main")]);
+    let both: HashSet<PathBuf> = [side_top.clone()].into();
+    assert_eq!(moved.refs, both);
+    assert!(moved.git.is_empty() && moved.tree.is_empty());
+    assert_eq!(marked(&[common.join("packed-refs")]).refs, both);
+    assert_eq!(marked(&[common.join("HEAD")]).refs, both);
+
+    for quiet in [
+        "FETCH_HEAD",
+        "ORIG_HEAD",
+        "logs/refs/heads/main",
+        "logs/HEAD",
+        "refs/heads/main.lock",
+        "packed-refs.lock",
+        "index.lock",
+        "objects/ab/cdef",
+    ] {
+        assert!(
+            !marked(&[common.join(quiet)]).any(),
+            "{quiet} marks nothing"
+        );
+    }
+
+    let edited = marked(&[side_top.join("src/file.rs")]);
+    assert_eq!(edited.tree, HashSet::from([side_top.clone()]));
+    assert!(edited.git.is_empty() && edited.refs.is_empty());
+
+    let own = marked(&[side_top_git_dir(&roots, &side_top).join("index")]);
+    assert_eq!(own.git, HashSet::from([side_top]));
+    assert!(own.refs.is_empty() && own.tree.is_empty());
+}
+
+fn side_top_git_dir(roots: &[Root], top: &Path) -> PathBuf {
+    roots
+        .iter()
+        .filter_map(|root| root.live.as_ref())
+        .find(|checkout| checkout.top == top)
+        .unwrap()
+        .git_dir
+        .clone()
+}
