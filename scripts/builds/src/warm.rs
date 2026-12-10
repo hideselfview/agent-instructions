@@ -37,7 +37,8 @@
 //! every tracked file of the new worktree that is byte for byte the source
 //! checkout's gets the source's mtime, which makes the new tree look as the
 //! source's did when it was built; a file that differs keeps its new mtime and
-//! is rebuilt, as it must be.
+//! is rebuilt, as it must be. git's index then records the new times, so a
+//! later forced checkout leaves the unchanged files as they are.
 //!
 //! A build script that reads a path from its environment (ffmpeg-sys-next's
 //! FFMPEG_DIR) prints it in a `cargo:` line, and cargo's record of the run
@@ -339,6 +340,12 @@ fn git_in(dir: &Path) -> Result<Command> {
 /// Gives each tracked file of <dest_top> that is byte for byte the same file of
 /// <source_top> that file's mtime. A file the source lacks, a link, or a file
 /// whose content differs keeps its own.
+///
+/// Then refreshes <dest_top>'s git index, so it records the new times: a
+/// forced checkout (a job worktree's next claim, an app build's switch)
+/// rewrites every file whose times differ from the index's, even when its
+/// content is the same, and each rewritten file would read as changed to
+/// cargo.
 pub(crate) fn match_times(source_top: &Path, dest_top: &Path) -> Result<()> {
     let listed = git_in(dest_top)?
         .args(["ls-files", "-z"])
@@ -381,6 +388,27 @@ pub(crate) fn match_times(source_top: &Path, dest_top: &Path) -> Result<()> {
         File::open(&to)
             .and_then(|file| file.set_modified(when))
             .context(|| format!("setting the mtime of {}", to.display()))?;
+    }
+    refresh_index(dest_top)
+}
+
+/// Records in <top>'s git index the times of its files whose content the
+/// index already has. A file whose content changed is left for git to show as
+/// changed; a failure to write the index, such as another git command holding
+/// its lock, fails.
+fn refresh_index(top: &Path) -> Result<()> {
+    let refreshed = git_in(top)?
+        .args(["update-index", "-q", "--refresh"])
+        .stdin(Stdio::null())
+        .output()
+        .context(|| format!("refreshing the git index of {}", top.display()))?;
+    if !refreshed.status.success() {
+        fail!(
+            "git update-index --refresh in {}: {} {}",
+            top.display(),
+            refreshed.status,
+            String::from_utf8_lossy(&refreshed.stderr).trim()
+        );
     }
     Ok(())
 }

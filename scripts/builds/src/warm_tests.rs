@@ -384,6 +384,41 @@ fn a_new_tree_takes_the_sources_mtimes_for_the_files_that_match() {
     assert_ne!(mtime("only-here-or-there.rs"), built);
 }
 
+/// A job worktree's next claim and an app build's switch check a commit out
+/// with --force, which rewrites each file whose times git's index does not
+/// record. After the times are matched, git's index records them, so a forced
+/// checkout of another commit keeps every file it does not change.
+#[test]
+fn a_forced_checkout_after_the_times_are_matched_keeps_the_unchanged_files() {
+    let scratch = Scratch::new("warm-match-index");
+    let (source, dest) = (scratch.dir.join("source"), scratch.dir.join("dest"));
+    for top in [&source, &dest] {
+        repo(top, "target 1G\n");
+        std::fs::write(top.join("same.rs"), "fn main() {}\n").unwrap();
+        std::fs::write(top.join("moved.rs"), "// one\n").unwrap();
+        git(top, &["add", "same.rs", "moved.rs"]);
+        git(top, &["commit", "-q", "-m", "Files"]);
+    }
+    std::fs::write(dest.join("moved.rs"), "// two\n").unwrap();
+    git(&dest, &["commit", "-q", "-a", "-m", "Move"]);
+    git(&dest, &["checkout", "-q", "--detach", "HEAD~"]);
+    let built = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+    File::open(source.join("same.rs"))
+        .unwrap()
+        .set_modified(built)
+        .unwrap();
+    match_times(&source, &dest).unwrap();
+    git(&dest, &["checkout", "-q", "--force", "--detach", "main"]);
+    assert_eq!(
+        std::fs::metadata(dest.join("same.rs"))
+            .unwrap()
+            .modified()
+            .unwrap(),
+        built,
+        "the forced checkout rewrote a file it does not change"
+    );
+}
+
 /// Writes the run of a build script that printed <printed>, in the shared
 /// folders layout (build/<package>-<hash>/) when <shared> is set, else in the
 /// unit folders layout (build/<package>/<hash>/).
