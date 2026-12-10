@@ -1,5 +1,5 @@
 -- The shots comparisons an app build reused for its commit.
--- app_build_reused_shots.rs writes them with the run and its steps.
+-- Nothing adds to them.
 
 CREATE TABLE app_build_reused_shots (
     run_id INTEGER NOT NULL REFERENCES app_build_run_commit (run_id) ON DELETE CASCADE,

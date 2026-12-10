@@ -42,23 +42,10 @@ fn run(at: i64, lane: Lane, wait_ms: u64, outcome: RunEnd, steps: Vec<StepRecord
 
 fn record_checkout(run: &mut RunRecord, commit: String) {
     run.requested_commit = Some(commit.clone());
-    run.built_commit = Some(commit.into());
+    run.built_commit = Some(commit);
 }
 
 const NOW: i64 = 1_000_000;
-
-#[test]
-fn cached_comparisons_do_not_change_when_a_build_without_steps_ended() {
-    let scratch = Scratch::new("timing-reused-comparison");
-    let path = store(&scratch);
-    let mut built = run(NOW, Lane::MAC, 3_000, RunEnd::Failed, Vec::new());
-    built.built_commit = Some(BuiltCommit {
-        sha: "0123456789abcdef0123456789abcdef01234567".into(),
-        reused_shots: vec![shots::Prefix::parse("mac.a.").unwrap()],
-    });
-    record(&path, &built).unwrap();
-    assert_eq!(crate::app_timing::read_named_run(&path).unwrap(), built);
-}
 
 #[test]
 fn a_run_keeps_the_load_of_its_checkouts_host() {

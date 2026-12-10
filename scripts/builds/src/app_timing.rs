@@ -166,7 +166,7 @@ pub struct RunRecord {
     pub requested_commit: Option<String>,
     /// The commit the run checked out for <built_ref>; None when the run
     /// ended before it checked one out.
-    pub built_commit: Option<BuiltCommit>,
+    pub built_commit: Option<String>,
     pub who: Option<String>,
     /// The time from its start to its first step.
     pub wait_ms: u64,
@@ -175,34 +175,6 @@ pub struct RunRecord {
     /// tree; None when the host did not answer.
     pub load: Option<crate::host::Load>,
     pub steps: Vec<StepRecord>,
-}
-
-/// The checked-out commit and the comparisons the run reused for it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg(test)]
-pub struct BuiltCommit {
-    pub sha: String,
-    pub reused_shots: Vec<shots::Prefix>,
-}
-
-#[cfg(test)]
-impl BuiltCommit {
-    fn read(conn: &Connection, run: i64, sha: String) -> Result<Self> {
-        Ok(Self {
-            sha,
-            reused_shots: crate::app_build_reused_shots::read(conn, run)?,
-        })
-    }
-}
-
-#[cfg(test)]
-impl From<String> for BuiltCommit {
-    fn from(sha: String) -> Self {
-        Self {
-            sha,
-            reused_shots: Vec::new(),
-        }
-    }
 }
 
 pub fn now() -> i64 {
@@ -263,8 +235,7 @@ pub fn record(path: &Path, run: &RunRecord) -> Result<()> {
         crate::app_build_requested_commit::record(&tx, id, commit).context(what)?;
     }
     if let Some(commit) = &run.built_commit {
-        crate::app_build_commit::record(&tx, id, &commit.sha).context(what)?;
-        crate::app_build_reused_shots::record(&tx, id, &commit.reused_shots)?;
+        crate::app_build_commit::record(&tx, id, commit).context(what)?;
     }
     tx.commit().context(what)
 }
@@ -339,9 +310,7 @@ pub fn read_named_run(path: &Path) -> Result<RunRecord> {
         checkout,
         built_ref,
         requested_commit,
-        built_commit: built_commit
-            .map(|sha| BuiltCommit::read(&conn, id, sha))
-            .transpose()?,
+        built_commit,
         who,
         wait_ms: wait_ms as u64,
         outcome: match RunEnd::from_word(&outcome) {

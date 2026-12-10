@@ -28,7 +28,6 @@ mod app_build_commit;
 mod app_build_purpose;
 #[cfg(test)]
 mod app_build_requested_commit;
-mod app_build_reused_shots;
 mod app_build_step_cpu;
 mod app_build_step_failure;
 mod app_build_step_shots;

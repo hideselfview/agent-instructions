@@ -52,11 +52,26 @@ fn a_take_of_a_prefix_that_selects_no_declared_shot_is_refused() {
     assert!(selected("take-unselecting", &asked).is_err());
 }
 
+/// Why `wanted` refuses <asked> before it reads the repo, which the folder
+/// it is given does not have.
+fn refused_unread(tag: &str, asked: &Asked) -> String {
+    let scratch = Scratch::new(tag);
+    let dir = scratch.dir.join("bae");
+    wanted(
+        &scratch.tool(0),
+        "bae",
+        &[Lane::MAC],
+        (&dir, "c", None),
+        asked,
+        &mut ShotDeclarations::new(&dir),
+    )
+    .unwrap_err()
+    .text()
+}
+
 #[test]
 fn a_take_that_names_nothing_is_refused() {
-    let error = selected("take-nothing", &Asked::default())
-        .unwrap_err()
-        .text();
+    let error = refused_unread("take-nothing", &Asked::default());
     assert!(error.contains("no shots to take"), "{error}");
 }
 
@@ -66,6 +81,6 @@ fn the_design_shots_of_a_commit_on_main_are_refused() {
         design: true,
         ..Asked::default()
     };
-    let error = selected("take-design-on-main", &asked).unwrap_err().text();
+    let error = refused_unread("take-design-on-main", &asked);
     assert!(error.contains("changes no board"), "{error}");
 }

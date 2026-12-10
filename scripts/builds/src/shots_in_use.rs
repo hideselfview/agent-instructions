@@ -59,9 +59,11 @@ pub fn named_in(places: &Places, repo: &str, source: &Path, conn: &Connection) -
     // Of each taken commit: its merge base with origin/main, and the apps of
     // its own `.shots`, which the take chose its prefix's app from.
     let mut taken: HashMap<String, (Option<String>, Vec<Lane>)> = HashMap::new();
-    for take in crate::shots_records::takes_since(conn, repo, *since)? {
+    for crate::shots_records::Ran { take, at } in
+        crate::shots_records::takes_since(conn, repo, *since)?
+    {
         match waiting.get(&take.branch) {
-            Some(first) if take.at >= *first => {}
+            Some(first) if at >= *first => {}
             _ => continue,
         }
         // Land counts no take of a commit git does not have.

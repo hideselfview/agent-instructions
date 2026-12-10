@@ -375,7 +375,7 @@ fn a_failed_shots_step_names_its_shots_in_the_cards_failures_and_totals() {
             checkout: "side-1".into(),
             built_ref: "work".into(),
             requested_commit: None,
-            built_commit: Some(sha('c').into()),
+            built_commit: Some(sha('c')),
             who: None,
             wait_ms: 0,
             outcome: crate::run_end::RunEnd::Failed,
