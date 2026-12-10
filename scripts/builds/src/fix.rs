@@ -134,7 +134,7 @@ fn fix_pass(tool: &Tool, timing: &mut crate::fix_timing::Timing) -> Result<()> {
         &crate::fixes::fix_hosts(
             &hosts,
             &probes,
-            tool.rules.floor_kib,
+            tool.rules.passed_over_kib(),
             &crate::fixes::Fixes {
                 prune: &|| match crate::cleanup::ask(tool, crate::cleanup::Request::default()) {
                     Ok(crate::cleanup::Asked::Started) => Ok(()),

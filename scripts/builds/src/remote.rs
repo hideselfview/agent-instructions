@@ -1630,7 +1630,7 @@ pub fn cmd_run(tool: &Tool, ssh: &Ssh, args: &crate::args::Args) -> Result<()> {
     let picked = pick_host(
         &tool.places,
         ssh,
-        tool.rules.floor_kib,
+        tool.rules.passed_over_kib(),
         request.host.as_deref(),
         standing,
         (&what, source.to_str()),

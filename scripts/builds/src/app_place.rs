@@ -8,7 +8,7 @@
 //! this Mac on its own (app_build.rs `DeviceCopy`).
 //!
 //! A Mac that runs no macOS (a Linux host), does not answer, has less free
-//! disk than the floor's target, or is recorded as refusing the app's builds
+//! disk than the floor, or is recorded as refusing the app's builds
 //! (host.rs `refusing_builds_of`) takes none. A build whose steps open
 //! windows goes to a Mac that can show them when one can (host_display.rs
 //! `WaitReason`), and a build held for a Mac's display leaves it for another
@@ -89,7 +89,7 @@ pub struct Takes {
     pub windows: crate::host_display::Windows,
     pub need: crate::reservations::Things,
     /// The free disk under which a host takes no app build
-    /// (`Rules::floor_target_kib`).
+    /// (`Rules::passed_over_kib`).
     pub floor_kib: u64,
 }
 
@@ -152,7 +152,7 @@ struct Room {
 impl Rooms<'_> {
     /// <host>'s room for the build's first step (`Room`), or why it takes no
     /// app build: it does not answer, runs no macOS, or has less free disk
-    /// than the floor's target. This Mac always takes them.
+    /// than the floor. This Mac always takes them.
     fn of(&mut self, host: &str) -> std::result::Result<Room, String> {
         let (places, takes) = (self.places, self.takes);
         self.ask(host, |ssh, known| {

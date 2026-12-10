@@ -3659,7 +3659,7 @@ fn build_lane(
         rule: crate::reservations::Rule::live(places)?,
         windows,
         need: ask_of(first).things,
-        floor_kib: tool.rules.floor_target_kib(),
+        floor_kib: tool.rules.passed_over_kib(),
     };
     let dir = std::env::current_dir().context(|| "reading the working directory".to_string())?;
     let caller = Checkout::at(&dir)?;

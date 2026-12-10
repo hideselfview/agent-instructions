@@ -156,7 +156,7 @@ fn run_there(
     let picked = crate::remote::pick_host(
         &tool.places,
         ssh,
-        tool.rules.floor_kib,
+        tool.rules.passed_over_kib(),
         Some(host),
         standing,
         (what, checkout.top.to_str()),

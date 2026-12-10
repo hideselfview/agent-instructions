@@ -329,7 +329,7 @@ fn build_app(tool: &Tool, args: &crate::args::Args) -> Result<()> {
         rule: crate::reservations::Rule::live(places)?,
         windows: crate::host_display::Windows::default(),
         need: crate::app_build::ask_of(platform.step(&first_config)?).things,
-        floor_kib: tool.rules.floor_target_kib(),
+        floor_kib: tool.rules.passed_over_kib(),
     };
     let joined_at = crate::app_timing::now();
     let mut hosts = crate::app_place::Hosts::new(places, &ssh, lane, &takes);

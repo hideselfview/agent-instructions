@@ -1,5 +1,6 @@
 use super::*;
 use crate::host::LOCAL;
+use crate::places::Rules;
 use std::cell::{Cell, RefCell};
 
 const GIB: u64 = 1024 * 1024;
@@ -59,6 +60,40 @@ fn a_host_under_the_floor_gets_a_prune_started_and_is_not_probed_again() {
         probes[0].as_ref().unwrap().free_kib,
         (29.7 * GIB as f64) as u64
     );
+}
+
+/// Placement and the fix pass a Mac over for its disk under one figure: a Mac
+/// with free disk between the floor and the floor's target is placed on and
+/// asked for no cleanup, and a Mac under the floor is passed over and asked.
+#[test]
+fn placement_and_the_fix_share_the_disk_threshold() {
+    let rules = Rules {
+        floor_kib: 30 * GIB,
+        floor_margin_kib: 20 * GIB,
+        hard_floor_kib: 10 * GIB,
+        unused_days: 3,
+        idle_claim_hours: 2,
+    };
+    let hosts = [host("m1"), host("m2")];
+    let probes = [probe(40.0, None), probe(29.0, None)];
+    let starts = Cell::new(0);
+    let lines = fix_hosts(
+        &hosts,
+        &probes,
+        rules.passed_over_kib(),
+        &Fixes {
+            prune: &|| {
+                starts.set(starts.get() + 1);
+                Ok(())
+            },
+        },
+    );
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("host m2"), "{lines:?}");
+    for (host, probe) in hosts.iter().zip(&probes) {
+        let placed = crate::host::passed_over(host, probe, rules.passed_over_kib()).is_none();
+        assert_eq!(placed, host.name == "m1");
+    }
 }
 
 /// Two hosts under the floor start one prune, and each host's line says what

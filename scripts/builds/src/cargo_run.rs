@@ -406,7 +406,7 @@ pub fn cmd_cargo(
                     let chosen = cargo_place::choose(
                         &places,
                         &ssh,
-                        Rules::from_env()?.floor_kib,
+                        Rules::from_env()?.passed_over_kib(),
                         &cargo_place::Placing {
                             repo: &checkout.repo(),
                             wanted,

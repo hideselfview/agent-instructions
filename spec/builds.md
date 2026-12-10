@@ -493,12 +493,11 @@ The spec uses these words:
   as a request of the job (below), or compiles the crate on another Mac. The
   token it took is rustc's own, and the wrapper gives rustc a pipe of its own as
   its jobserver, a part of the job (below), from which rustc's extra code
-  generation threads read tokens. sccache's server runs rustc with the
-  wrapper's `MAKEFLAGS`, so a rustc that the server runs takes its threads'
-  tokens from the wrapper's pipe too. In a step of an app build, the step's hold
-  takes a token for each core that the step's processes keep busy beyond the
-  tokens they hold (below). `.app-build` lists no `cores` line, and builds
-  refuses one.
+  generation threads read tokens. sccache's server runs rustc with the wrapper's
+  `MAKEFLAGS`, so a rustc that the server runs takes its threads' tokens from
+  the wrapper's pipe too. In a step of an app build, the step's hold takes a
+  token for each core that the step's processes keep busy beyond the tokens they
+  hold (below). `.app-build` lists no `cores` line, and builds refuses one.
   - Some of a step's processes take no token of their own: the app under test
     and its test runner, the processes of the simulator device the step runs in,
     Xcode's build service and Swift driver, and the threads that a tool runs
@@ -645,28 +644,27 @@ The spec uses these words:
     programs the command needs there.
 - `builds token [--count N | --test-threads] -- <command>...` runs a command
   while it holds N core tokens (1 without `--count`) of the job whose pipe is in
-  `BUILDS_TOKENS`.
-  It asks the job's pool for its N tokens over the pool's socket, as one request
-  of the job, as a compile's wrapper does (below), and waits until the pool
-  grants them, all at once. It then runs the command with the same standard
-  streams and environment, and holds the request's connection open until the
-  command ends. The kernel closes that connection when `builds token` ends,
-  however it ends, SIGKILL included, so the pool counts its tokens as free again
-  at once: no token that `builds token` took stays out after it ended, so the
-  job's next tool never waits for one. While the command runs, `builds token`
-  only waits for it, so it lends its tokens to the requests that the command's
-  processes make: the command gets the request's name in `BUILDS_TOKEN_LENDER`,
-  and each request of a process with that variable names it as its lender
-  (below). A `builds token` that a command of another one starts, such as the
-  one a `builds run` inside a job runs, thus runs on the outer one's token. It
-  exits with the command's code, or 128 plus the signal that ended the command.
-  A SIGINT, SIGTERM or SIGHUP that reaches it goes to the command first; one
-  that arrives while it waits gives back the tokens it got, runs nothing and
-  exits with 128 plus the signal. With `BUILDS_TOKENS` unset or empty it takes
-  no token and runs the command in its own place, and with no pool socket beside
-  the job's pipe it says so and runs the command with no token. It is the one
-  way wrappers, scripts and helper programs take tokens, and it starts before
-  anything else of builds does.
+  `BUILDS_TOKENS`. It asks the job's pool for its N tokens over the pool's
+  socket, as one request of the job, as a compile's wrapper does (below), and
+  waits until the pool grants them, all at once. It then runs the command with
+  the same standard streams and environment, and holds the request's connection
+  open until the command ends. The kernel closes that connection when
+  `builds token` ends, however it ends, SIGKILL included, so the pool counts its
+  tokens as free again at once: no token that `builds token` took stays out
+  after it ended, so the job's next tool never waits for one. While the command
+  runs, `builds token` only waits for it, so it lends its tokens to the requests
+  that the command's processes make: the command gets the request's name in
+  `BUILDS_TOKEN_LENDER`, and each request of a process with that variable names
+  it as its lender (below). A `builds token` that a command of another one
+  starts, such as the one a `builds run` inside a job runs, thus runs on the
+  outer one's token. It exits with the command's code, or 128 plus the signal
+  that ended the command. A SIGINT, SIGTERM or SIGHUP that reaches it goes to
+  the command first; one that arrives while it waits gives back the tokens it
+  got, runs nothing and exits with 128 plus the signal. With `BUILDS_TOKENS`
+  unset or empty it takes no token and runs the command in its own place, and
+  with no pool socket beside the job's pipe it says so and runs the command with
+  no token. It is the one way wrappers, scripts and helper programs take tokens,
+  and it starts before anything else of builds does.
   - On a Mac, `builds cargo bench` and `run` and `builds cargo nextest run` and
     `list` pass cargo the `--config` argument
     `target.'cfg(all())'.runner=["<builds>", "token", "--"]`, so each test
@@ -858,8 +856,8 @@ The spec uses these words:
       only at its next look: it grants a job's tries after the job's waiting
       requests and before it hands the job's pipe any token, while tokens are
       free for the job, and answers every other try `busy` at that look. A
-      granted try holds its token as a request does. `builds token
-      --test-threads` takes a test program's extra tokens so.
+      granted try holds its token as a request does.
+      `builds token --test-threads` takes a test program's extra tokens so.
     - A request asks for a count of tokens, which the pool grants all at once,
       never part of them, so two requests that each need most of the pool never
       wait on each other. A request that needs more tokens than are free stops
@@ -1112,9 +1110,9 @@ The spec uses these words:
   run on this Mac, in a copy of the build's worktree into which builds first
   copies the folders of the app's `built` lines, so that the iOS tests and shots
   here read the bridge and the app built there. Such a build goes to a Mac that
-  can show its windows and has the floor plus 20 GiB free, and, when the first
-  of its steps that run in its worktree starts now on any (the things it uses
-  are free there and no job ahead waits there for one of them), to one of those.
+  can show its windows and has at least the floor free, and, when the first of
+  its steps that run in its worktree starts now on any (the things it uses are
+  free there and no job ahead waits there for one of them), to one of those.
   Among them it waits for a core in each Mac's token pool at once, as that step,
   oldest job first across the Macs, and goes to the Mac where that step would
   finish first (the token pool section above). Its placements then end, which
@@ -1562,6 +1560,8 @@ The spec uses these words:
   idle build folders and caches, never the main checkout's builds. Under the
   hard floor of 10 GiB, builds refuses to start a build rather than let it run
   out of space halfway.
+- App build placement passes another Mac over for its disk only under that
+  floor, the same figure under which `builds fix` asks that Mac for a cleanup.
 - Each build folder of a worktree stays within the cap its `.build-dirs` line
   gives across the app builds that run in it. Once an app build has the worktree
   on the commit it builds, before its first step, builds takes each folder's cap

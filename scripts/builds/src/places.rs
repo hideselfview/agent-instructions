@@ -500,6 +500,13 @@ pub struct Rules {
 }
 
 impl Rules {
+    /// The free disk under which builds passes a Mac over for a job and asks
+    /// it for a cleanup: the floor. `builds fix` and app build placement both
+    /// read it here, so no Mac stays passed over at a level nothing cleans.
+    pub fn passed_over_kib(&self) -> u64 {
+        self.floor_kib
+    }
+
     /// The free space the floor's deletions bring the volume up to: the
     /// floor and its margin.
     pub fn floor_target_kib(&self) -> u64 {
