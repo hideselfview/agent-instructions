@@ -692,12 +692,11 @@ The spec uses these words:
   booted on its Mac, of that type, which builds leases to that action alone and
   names in `BUILDS_SIMULATOR`. The action asks the scheduler for one of its
   worker's counted `simulator` devices, and the worker counts the devices kept,
-  so a lease waits only while a `builds simulator run` leases a device. When the
-  command ends, builds ends the apps that run in the device and uninstalls each
-  app that is not Apple's, and then lets the device go; when it cannot, the
-  action fails, naming the device. An action that the worker kills, as for its
-  time limit, cleans up nothing, and the next action that leases the device
-  uninstalls what it left once it ends.
+  so a lease waits only while a `builds simulator run` leases a device. Before
+  the command runs and when it ends, builds ends the apps that run in the device
+  and uninstalls each app that is not Apple's, so an action never finds the apps
+  of one that the worker killed, as for its time limit; when builds cannot, the
+  action fails, naming the device.
 - The server listens on its Mac's loopback address alone, so it starts and runs
   whether or not the cable between the Macs is up. A relay on each Mac carries
   the other Macs' connections to it over the cable.

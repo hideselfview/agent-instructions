@@ -1070,14 +1070,13 @@ logs/<role>.launchd.log.
                "com.apple.CoreSimulator.SimDeviceType.iPhone-17"},
         exec_properties = {"simulator": "1"},
 
-      and its test runner takes the device from BUILDS_SIMULATOR. When the
-      command ends, it ends the apps that still run in the device and
-      uninstalls each app that is not Apple's, and then lets the device go. A
-      failed cleanup fails the action, naming the device. The scheduler runs
-      no more simulator actions on a Mac than it keeps devices, so a lease
-      waits only while `builds simulator run` leases one. An action that the
-      worker kills, as for its time limit, cleans up nothing: the next action
-      that leases the device uninstalls what it left once it ends.
+      and its test runner takes the device from BUILDS_SIMULATOR. Before the
+      command runs and when it ends, builds ends the apps that run in the
+      device and uninstalls each app that is not Apple's, so a command never
+      finds the apps of an action that the worker killed, as for its time
+      limit. A failed cleanup fails the action, naming the device. The
+      scheduler runs no more simulator actions on a Mac than it keeps devices,
+      so a lease waits only while `builds simulator run` leases one.
 
 `builds worker-action` appends a line for each action to logs/actions.log: its tool
 and what it makes, the cpu_count it asked for, the memory pressure at its

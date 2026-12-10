@@ -27,10 +27,11 @@
 //! 4. For an action whose environment names a simulator device type
 //!    (`SIMULATOR_TYPE`), leases one of the devices builds keeps booted on
 //!    this Mac (simulator_lock.rs), booted and of that type (simulator.rs
-//!    `ready`), and gives the command its id as `BUILDS_SIMULATOR`. When the
-//!    command ends, ends the device's apps and uninstalls those that are not
-//!    Apple's (`end_apps`), and then lets the lease go. A failed cleanup
-//!    fails the action, naming the device.
+//!    `ready`), and gives the command its id as `BUILDS_SIMULATOR`. Before
+//!    the command runs and when it ends, it ends the device's apps and
+//!    uninstalls those that are not Apple's (`end_apps`), so no action sees
+//!    the apps of one the worker killed, and then lets the lease go. A failed
+//!    cleanup fails the action, naming the device.
 //! 5. Runs the command at nice 5, so the sessions on the Mac keep their
 //!    cores. The person's builds go first only in the scheduler's queue
 //!    (Bazel's --remote_execution_priority); a platform property for them
@@ -101,16 +102,19 @@ struct Worker {
 }
 
 /// The value of <name> in <environment>, when it is set to something.
-fn value<'a>(environment: &'a Environment, name: &str) -> Option<&'a str> {
-    environment
-        .get(OsStr::new(name))
-        .and_then(|value| value.to_str())
-        .filter(|value| !value.is_empty())
+fn value<'a>(environment: &'a Environment, name: &str) -> Result<Option<&'a str>> {
+    match environment.get(OsStr::new(name)) {
+        Some(value) if !value.is_empty() => match value.to_str() {
+            Some(value) => Ok(Some(value)),
+            None => fail!("{name} is not UTF-8: {value:?}"),
+        },
+        _ => Ok(None),
+    }
 }
 
 /// The value of <name>, which the worker's config sets for every action.
 fn required<'a>(environment: &'a Environment, name: &str) -> Result<&'a str> {
-    match value(environment, name) {
+    match value(environment, name)? {
         Some(value) => Ok(value),
         None => fail!("{name} is not set: the worker's config sets it"),
     }
@@ -127,7 +131,7 @@ fn whole(text: &str, name: &str, what: &str) -> Result<usize> {
 impl Worker {
     fn of(environment: &Environment) -> Result<Worker> {
         // An action that names no cpu_count has an empty or no NL_CPU_COUNT.
-        let cores = match value(environment, "NL_CPU_COUNT") {
+        let cores = match value(environment, "NL_CPU_COUNT")? {
             Some(count) => match whole(count, "cpu_count", "cores")? {
                 0 => fail!("cpu_count 0 is not a whole number of cores"),
                 cores => cores,
@@ -166,7 +170,7 @@ fn developer_dir(xcodes: &str, wanted: Option<&str>) -> Result<String> {
         xcodes.lines().filter_map(|line| {
             let (build, rest) = line.split_once(' ')?;
             let (version, dir) = rest.split_once(' ')?;
-            Some((build, version, dir))
+            (!dir.is_empty()).then_some((build, version, dir))
         })
     };
     let found = match wanted {
@@ -191,17 +195,21 @@ fn developer_dir(xcodes: &str, wanted: Option<&str>) -> Result<String> {
 }
 
 /// Sets DEVELOPER_DIR and SDKROOT in <environment> where the action names
-/// none.
-fn add_xcode(environment: &mut Environment, xcodes: &str) -> Result<()> {
-    if value(environment, "DEVELOPER_DIR").is_none() {
-        let dir = developer_dir(xcodes, value(environment, "XCODE_VERSION_OVERRIDE"))?;
-        environment.insert("DEVELOPER_DIR".into(), dir.into());
-    }
-    if value(environment, "SDKROOT").is_none()
-        && let Some(platform) = value(environment, "APPLE_SDK_PLATFORM")
+/// none, and returns the Developer folder.
+fn add_xcode(environment: &mut Environment, xcodes: &str) -> Result<String> {
+    let dir = match value(environment, "DEVELOPER_DIR")? {
+        Some(dir) => dir.to_string(),
+        None => {
+            let dir = developer_dir(xcodes, value(environment, "XCODE_VERSION_OVERRIDE")?)?;
+            environment.insert("DEVELOPER_DIR".into(), dir.clone().into());
+            dir
+        }
+    };
+    if value(environment, "SDKROOT")?.is_none()
+        && let Some(platform) = value(environment, "APPLE_SDK_PLATFORM")?
     {
-        let dir = required(environment, "DEVELOPER_DIR")?;
-        let version = value(environment, "APPLE_SDK_VERSION_OVERRIDE").unwrap_or("");
+        // Bazel names no version for a platform's default SDK.
+        let version = value(environment, "APPLE_SDK_VERSION_OVERRIDE")?.unwrap_or_default();
         let sdk =
             format!("{dir}/Platforms/{platform}.platform/Developer/SDKs/{platform}{version}.sdk");
         if !Path::new(&sdk).is_dir() {
@@ -209,7 +217,7 @@ fn add_xcode(environment: &mut Environment, xcodes: &str) -> Result<()> {
         }
         environment.insert("SDKROOT".into(), sdk.into());
     }
-    Ok(())
+    Ok(dir)
 }
 
 /// What the action log calls <command>: its tool and what it makes.
@@ -459,18 +467,20 @@ impl<'a> Simulator<'a> {
                 unusable.words()
             ),
         };
-        Ok(Simulator {
+        let simulator = Simulator {
             places,
             system,
             developer_dir,
             lease,
             udid,
-        })
+        };
+        // An action the worker killed ended none of its apps.
+        simulator.end_apps()?;
+        Ok(simulator)
     }
 
-    /// Ends the device's apps, uninstalls those that are not Apple's and
-    /// lets the lease go.
-    fn end(self) -> Result<()> {
+    /// Ends the device's apps and uninstalls those that are not Apple's.
+    fn end_apps(&self) -> Result<()> {
         let device = self.lease.device();
         crate::simulator::end_apps(
             &mut script_runner(self.places, self.system, &self.developer_dir),
@@ -488,12 +498,19 @@ impl<'a> Simulator<'a> {
 
 /// The largest sum, in KiB, of the physical footprints of the processes of
 /// this process's group but itself, read every second until <ended> closes.
-/// None when it read none, as for a command that ended within a second. A
-/// process that starts and ends between two reads is missed.
+/// None when it read none, as for a command that ended within a second, or
+/// when it could not list the group, which it says. A process that starts and
+/// ends between two reads is missed.
 fn peak_footprint(ended: mpsc::Receiver<()>) -> Option<u64> {
     let mut peak = None;
     while ended.recv_timeout(SECOND) == Err(RecvTimeoutError::Timeout) {
-        let sum = group_footprint();
+        let sum = match group_footprint() {
+            Ok(sum) => sum,
+            Err(error) => {
+                note(error.text());
+                return None;
+            }
+        };
         if sum > 0 {
             peak = peak.max(Some(sum / 1024));
         }
@@ -501,8 +518,9 @@ fn peak_footprint(ended: mpsc::Receiver<()>) -> Option<u64> {
     peak
 }
 
+/// The processes of this process's group, itself among them.
 #[cfg(target_os = "macos")]
-fn group_footprint() -> u64 {
+fn group_processes() -> Result<Vec<i32>> {
     // `PROC_PGRP_ONLY` of <sys/proc_info.h>.
     const PROC_PGRP_ONLY: u32 = 2;
     let mut pids = [0 as libc::pid_t; 4096];
@@ -515,31 +533,46 @@ fn group_footprint() -> u64 {
             std::mem::size_of_val(&pids) as libc::c_int,
         )
     };
-    let count = size.max(0) as usize / std::mem::size_of::<libc::pid_t>();
-    let me = std::process::id() as libc::pid_t;
-    pids[..count]
-        .iter()
-        .filter(|pid| **pid != 0 && **pid != me)
-        .map(|pid| {
-            let mut info = std::mem::MaybeUninit::<libc::rusage_info_v0>::zeroed();
-            // SAFETY: <info> is the struct that flavor writes.
-            let read = unsafe {
-                libc::proc_pid_rusage(*pid, libc::RUSAGE_INFO_V0, info.as_mut_ptr().cast())
-            };
-            // A process that has ended has no footprint.
-            if read != 0 {
-                return 0;
-            }
-            // SAFETY: zeroed, then written by the call.
-            unsafe { info.assume_init() }.ri_phys_footprint
-        })
-        .sum()
+    // The group holds this process, so an empty list is a failure too.
+    if size <= 0 {
+        fail!(
+            "could not list the action's processes: {}",
+            std::io::Error::last_os_error()
+        );
+    }
+    let count = size as usize / std::mem::size_of::<libc::pid_t>();
+    Ok(pids[..count].to_vec())
 }
 
 /// Linux runs no worker.
 #[cfg(not(target_os = "macos"))]
-fn group_footprint() -> u64 {
-    0
+fn group_processes() -> Result<Vec<i32>> {
+    fail!("builds lists a process group's processes only on a Mac")
+}
+
+/// The sum, in bytes, of the physical footprints of the processes of this
+/// process's group but itself.
+fn group_footprint() -> Result<u64> {
+    let me = std::process::id() as i32;
+    let mut sum = 0;
+    for pid in group_processes()? {
+        if pid == 0 || pid == me {
+            continue;
+        }
+        match crate::procs::usage(pid) {
+            Some((_, footprint)) => sum += footprint,
+            None => {
+                let error = std::io::Error::last_os_error();
+                // A process that has ended has no footprint.
+                if error.raw_os_error() != Some(libc::ESRCH) {
+                    note(format!(
+                        "could not read the memory of process {pid}: {error}"
+                    ));
+                }
+            }
+        }
+    }
+    Ok(sum)
 }
 
 /// The CPU time of the processes this one has waited for, in seconds.
@@ -603,8 +636,7 @@ fn act(
     pressure: &dyn Fn() -> Result<Pressure>,
 ) -> Result<u8> {
     let worker = Worker::of(&environment)?;
-    add_xcode(&mut environment, &worker.xcodes)?;
-    let developer_dir = required(&environment, "DEVELOPER_DIR")?.to_string();
+    let developer_dir = add_xcode(&mut environment, &worker.xcodes)?;
     let (tool, what) = describe(command);
     let (level, waited) = wait_for_memory(
         pressure,
@@ -617,7 +649,7 @@ fn act(
     for name in OWN_VARIABLES {
         environment.remove(OsStr::new(name));
     }
-    let simulator = match value(&environment, SIMULATOR_TYPE) {
+    let simulator = match value(&environment, SIMULATOR_TYPE)? {
         Some(device_type) => Some(Simulator::lease(
             places,
             system,
@@ -635,7 +667,8 @@ fn act(
     }
     let ran = run_command(command, &environment);
     // The device is cleaned up however the command went.
-    let cleaned = simulator.map_or(Ok(()), Simulator::end);
+    // The lease goes once the device is clean again.
+    let cleaned = simulator.map_or(Ok(()), |simulator| simulator.end_apps());
     let ran = match ran {
         Ok(ran) => ran,
         Err(error) => {
@@ -705,11 +738,11 @@ pub fn run(args: &[OsString], system: Result<System>) -> u8 {
     match acted() {
         Ok(status) => status,
         Err(error) => {
-            note(format!(
-                "builds {COMMAND} on {}: {}",
-                value(&environment, "NL_WORKER").unwrap_or("?"),
-                error.text()
-            ));
+            let mac = match environment.get(OsStr::new("NL_WORKER")) {
+                Some(name) => format!(" on {}", name.to_string_lossy()),
+                None => String::new(),
+            };
+            note(format!("builds {COMMAND}{mac}: {}", error.text()));
             1
         }
     }

@@ -38,11 +38,16 @@ fn worker_environment(scratch: &Scratch) -> Environment {
 /// A command that writes `ran` to the log of calls and its environment to
 /// `out`, and exits with <status>.
 fn command(scratch: &Scratch, status: u8) -> Vec<OsString> {
+    command_that(scratch, &format!("exit {status}"))
+}
+
+/// A command that does as `command`'s, and then runs <end>.
+fn command_that(scratch: &Scratch, end: &str) -> Vec<OsString> {
     let path = scratch.dir.join("command");
     executable(
         &path,
         format!(
-            "#!/bin/sh\n/usr/bin/env >\"$OUT\"\necho \"ran $BUILDS_SIMULATOR\" >>\"$OUT.calls\"\nexit {status}\n"
+            "#!/bin/sh\n/usr/bin/env >\"$OUT\"\necho \"ran $BUILDS_SIMULATOR\" >>\"$OUT.calls\"\n{end}\n"
         ),
     );
     vec![path.into()]
@@ -141,7 +146,8 @@ fn an_action_that_asks_for_no_simulator_runs_with_its_xcode_and_cores() {
 }
 
 /// An action that asks for a simulator runs with the id of a booted device,
-/// whose apps end and are uninstalled after the command, and the lease frees.
+/// whose apps end and are uninstalled before and after the command, and the
+/// lease frees.
 #[test]
 fn a_simulator_action_runs_in_a_leased_device_that_is_cleaned_up_after() {
     let scratch = Scratch::new("worker-action-simulator");
@@ -159,7 +165,7 @@ fn a_simulator_action_runs_in_a_leased_device_that_is_cleaned_up_after() {
     assert_eq!(status, 0);
     assert_eq!(
         said(&scratch, "out.calls"),
-        "ran UDID1\nterminate fm.test.App /Applications/Xcode.app/Contents/Developer\nuninstall fm.test.App\n"
+        "terminate fm.test.App /Applications/Xcode.app/Contents/Developer\nuninstall fm.test.App\nran UDID1\nterminate fm.test.App /Applications/Xcode.app/Contents/Developer\nuninstall fm.test.App\n"
     );
     assert!(device_is_free(&scratch));
 }
@@ -183,26 +189,70 @@ fn a_failed_simulator_action_cleans_up_its_device() {
     assert!(said(&scratch, "out.calls").ends_with("uninstall fm.test.App\n"));
 }
 
-/// A cleanup that fails fails an action whose command passed, and the lease
-/// frees.
+/// A cleanup that fails after the command fails an action whose command
+/// passed, and the lease frees.
 #[test]
 fn a_failed_cleanup_fails_the_action() {
     let scratch = Scratch::new("worker-action-cleanup");
     let system = simulator_system(&scratch);
-    std::fs::write(scratch.dir.join("fails"), "").unwrap();
+    let fails = format!("touch '{}'", scratch.dir.join("fails").display());
     let mut environment = worker_environment(&scratch);
     environment.insert(SIMULATOR_TYPE.into(), PHONE.into());
     let status = act(
         &scratch.places(),
         &system,
         environment,
-        &command(&scratch, 0),
+        &command_that(&scratch, &fails),
         &normal,
     )
     .unwrap();
     assert_eq!(status, 1);
     assert!(device_is_free(&scratch));
     assert!(said(&scratch, "logs/actions.log").ends_with(" status=1\n"));
+}
+
+/// A device that cannot be cleaned up runs no command, and the lease frees.
+#[test]
+fn a_device_that_cannot_be_cleaned_up_runs_no_command() {
+    let scratch = Scratch::new("worker-action-dirty");
+    let system = simulator_system(&scratch);
+    std::fs::write(scratch.dir.join("fails"), "").unwrap();
+    let mut environment = worker_environment(&scratch);
+    environment.insert(SIMULATOR_TYPE.into(), PHONE.into());
+    let error = act(
+        &scratch.places(),
+        &system,
+        environment,
+        &command(&scratch, 0),
+        &normal,
+    )
+    .unwrap_err()
+    .text();
+    assert!(error.contains("builds-1 (UDID1)"), "{error}");
+    assert!(!said(&scratch, "out.calls").contains("ran"));
+    assert!(device_is_free(&scratch));
+}
+
+/// A variable that is set and is not UTF-8 fails the action, naming it.
+#[test]
+fn a_variable_that_is_not_utf_8_fails_the_action() {
+    use std::os::unix::ffi::OsStringExt;
+    let scratch = Scratch::new("worker-action-utf8");
+    let mut environment = worker_environment(&scratch);
+    environment.insert(SIMULATOR_TYPE.into(), OsString::from_vec(vec![0xff]));
+    let error = act(
+        &scratch.places(),
+        &scratch.system(),
+        environment,
+        &command(&scratch, 0),
+        &normal,
+    )
+    .unwrap_err()
+    .text();
+    assert!(
+        error.contains("BUILDS_SIMULATOR_TYPE is not UTF-8"),
+        "{error}"
+    );
 }
 
 /// A device that another run leases is waited for.
