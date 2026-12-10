@@ -939,8 +939,8 @@ fn on_volume(path: &Path, volume: u64) -> bool {
         .is_some_and(|meta| meta.dev() == volume)
 }
 
-/// Makes <to> hold what <from> holds, writing only files whose bytes differ,
-/// and returns how many files it wrote or deleted.
+/// Makes <to> hold what <from> holds, writing only files whose bytes or mode
+/// differ, and returns how many files it wrote or deleted.
 fn mirror(from: &Path, to: &Path) -> Result<usize> {
     let kind = from
         .symlink_metadata()
@@ -977,7 +977,7 @@ fn mirror(from: &Path, to: &Path) -> Result<usize> {
         std::os::unix::fs::symlink(&target, to).context(|| format!("linking {}", to.display()))?;
         return Ok(1);
     }
-    if present.is_some_and(|present| present.is_file()) && same_bytes(from, to)? {
+    if present.is_some_and(|present| present.is_file()) && same_file(from, to)? {
         return Ok(0);
     }
     if present.is_some() {
@@ -1000,6 +1000,19 @@ pub fn remove_any(path: &Path) -> Result<()> {
         std::fs::remove_file(path)
     }
     .context(|| format!("deleting {}", path.display()))
+}
+
+/// Whether the files <one> and <other> have the same mode and hold the same
+/// bytes: a file whose bytes match but whose mode differs, such as a new
+/// executable bit, is written again.
+fn same_file(one: &Path, other: &Path) -> Result<bool> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &Path| {
+        std::fs::metadata(path)
+            .map(|meta| meta.permissions().mode() & 0o7777)
+            .context(|| format!("reading {}", path.display()))
+    };
+    Ok(mode(one)? == mode(other)? && same_bytes(one, other)?)
 }
 
 /// Whether the files <one> and <other> hold the same bytes.

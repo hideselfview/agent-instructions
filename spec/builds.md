@@ -1179,15 +1179,15 @@ The spec uses these words:
   step's command, the git blobs of every file its input pathspecs match at HEAD,
   the declared variables' values and its program's bytes. When the host's store
   (`caches/steps` on the build volume) holds the key, builds puts the kept
-  outputs in the checkout, writing only files whose bytes differ and deleting
-  files that an output folder or an output pattern's matches hold and the kept
-  ones lack, and the step runs nothing. `builds app-build` looks in the store
-  before it admits the step on this Mac, so a step whose outputs the store holds
-  reserves nothing, joins no pool and waits for no turn. Otherwise the step
-  runs, and when it succeeds builds keeps its outputs under the key, as clones
-  where the file system makes them. A step whose inputs differ from HEAD runs
-  and builds keeps nothing, since its key would not describe what it read. A
-  step that read a file of the checkout that git does not ignore and that no
+  outputs in the checkout, writing only files whose bytes or mode differ and
+  deleting files that an output folder or an output pattern's matches hold and
+  the kept ones lack, and the step runs nothing. `builds app-build` looks in the
+  store before it admits the step on this Mac, so a step whose outputs the store
+  holds reserves nothing, joins no pool and waits for no turn. Otherwise the
+  step runs, and when it succeeds builds keeps its outputs under the key, as
+  clones where the file system makes them. A step whose inputs differ from HEAD
+  runs and builds keeps nothing, since its key would not describe what it read.
+  A step that read a file of the checkout that git does not ignore and that no
   input covers, as its declared dependency files say, fails, so a key never
   leaves out a file the outputs depend on. The store holds at most 64 GiB on
   each host: a run that keeps a key first deletes the least recently used keys
@@ -1248,7 +1248,7 @@ The spec uses these words:
   own store; then builds copies the outputs its `stored` lines declare to the
   build's Mac. That Mac unpacks them into a staging folder of its store, puts
   them in the build's worktree as it puts kept outputs in place, writing only
-  the files whose bytes differ, so an unchanged file keeps its inode and
+  the files whose bytes or mode differ, so an unchanged file keeps its inode and
   modification time, and keeps them in its store under the key that the step's
   inputs have in the build's worktree, as a run there would. So a stored step
   that ran on either Mac is a store hit on both. A step that fails there sends

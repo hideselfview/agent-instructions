@@ -436,6 +436,33 @@ fn outputs_from_another_mac_are_put_in_place_by_their_bytes_and_kept() {
     assert_eq!(wrapped.last(), command.last());
 }
 
+/// A file whose bytes match but whose mode differs is written again, so it
+/// takes the kept output's mode.
+#[test]
+fn an_output_whose_mode_differs_is_written_again() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = Scratch::new("step-store-mode");
+    let (kept, top) = (scratch.dir.join("kept"), scratch.dir.join("top"));
+    for at in [&kept, &top] {
+        std::fs::create_dir_all(at.join("out")).unwrap();
+        std::fs::write(at.join("out/tool"), "#!/bin/sh\n").unwrap();
+    }
+    std::fs::set_permissions(
+        kept.join("out/tool"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    std::fs::set_permissions(top.join("out/tool"), std::fs::Permissions::from_mode(0o644)).unwrap();
+    let changed = put_in_place(&kept, &top, &["out".to_string()]).unwrap();
+    assert_eq!(changed, 1);
+    let mode = std::fs::metadata(top.join("out/tool"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o755);
+    assert_eq!(put_in_place(&kept, &top, &["out".to_string()]).unwrap(), 0);
+}
+
 #[test]
 fn outputs_from_another_mac_with_no_key_are_put_in_place_and_not_kept() {
     let scratch = Scratch::new("step-store-receive-unkept");

@@ -968,8 +968,8 @@ not answer here is placed on its own, among the build's Mac and the other, as
 a build is (the Macs where the things it uses are free now, when any are): it
 runs where it would finish first, counting the copy of its outputs and no
 time for a cold worktree, in the build's job worktree there, and its declared outputs come back to the build's worktree. The build's Mac
-writes only the files whose bytes differ, so an unchanged file keeps its inode
-and time, and keeps the outputs in its own step store under the key of the
+writes only the files whose bytes or mode differ, so an unchanged file keeps
+its inode and time, and keeps the outputs in its own step store under the key of the
 step's inputs, so the step is a store hit on both Macs. A step that fails there
 sends nothing back. Every other
 step reads the compile tree of the steps before it, so it runs in the build's
@@ -1089,8 +1089,8 @@ A repo's `.app-build` at its root says what its app builds run, one line each:
                     variables' values and the program's bytes. When another
                     checkout on the host already ran the step with that key,
                     builds puts the kept outputs in place, writing only the
-                    files whose bytes differ, and runs nothing: on this Mac,
-                    before the step reserves its place, so it reserves and
+                    files whose bytes or mode differ, and runs nothing: on
+                    this Mac, before the step reserves its place, so it reserves and
                     waits for nothing. While another run of the same key runs
                     the step, builds waits on a lock of the key
                     (caches/step-locks) before it reserves, then uses the
