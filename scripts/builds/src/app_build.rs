@@ -140,6 +140,7 @@ use crate::checkout::Checkout;
 use crate::claim::Claim;
 use crate::fail;
 use crate::fail::{Context, Fail, Result};
+use crate::git::short;
 use crate::group_run::{self, Found, Keep, Within};
 use crate::host::{AppFault, Refused, Ssh};
 use crate::install_gate;
@@ -2465,11 +2466,6 @@ pub fn commit_and_config(
     let commit = resolve(&top, git_ref)?;
     let config = config_in(&top, &commit)?;
     Ok((top, commit, config))
-}
-
-/// The first 12 characters of a commit.
-fn short(commit: &str) -> &str {
-    &commit[..commit.len().min(12)]
 }
 
 /// The prefixes of the shots run <step>, which `lane_steps` names `shots

@@ -11,6 +11,7 @@
 use std::path::Path;
 
 use crate::checkout::{Checkout, worktree_list};
+use crate::commit_gate::Of;
 use crate::fail;
 use crate::fail::Result;
 use crate::git::short;
@@ -110,8 +111,8 @@ pub fn rebase(places: &Places, repo: &str, source: &Path, reference: &str) -> Re
         // it was asked for, so the commit's gate is held too.
         for lane in lanes_at(&top, &tip)? {
             for taken in [
-                crate::commit_gate::try_take_branch(places, repo, lane, reference, &what)?,
-                crate::commit_gate::try_take_commit(places, repo, lane, &tip, &what)?,
+                crate::commit_gate::try_take(places, repo, lane, Of::Branch(reference), &what)?,
+                crate::commit_gate::try_take(places, repo, lane, Of::Commit(&tip), &what)?,
             ] {
                 match taken {
                     Ok(gate) => gates.push(gate),

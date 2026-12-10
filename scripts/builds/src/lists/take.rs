@@ -572,10 +572,7 @@ fn move_base_for_waits(
                 Wait::Foreign { project, item } => {
                     // Only an item that landed or finished has work to wait
                     // for; the load holds that state already.
-                    if lists
-                        .foreign_item(project, *item)
-                        .is_some_and(|read| read.met())
-                    {
+                    if lists.foreign_item_read(project, *item).met() {
                         landed.extend(crate::lists::item_wait_foreign::landed_commits(
                             &tool.places.lists,
                             project,

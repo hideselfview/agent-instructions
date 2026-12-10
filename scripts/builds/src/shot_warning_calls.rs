@@ -243,9 +243,9 @@ pub fn text(mut calls: Vec<Call>) -> Result<String> {
             call.verdict.word(),
             warned.kind,
             warned.repo,
-            crate::shots_compare_again::short(&warned.commit),
+            crate::git::short(&warned.commit),
             warned.scene,
-            crate::shots_compare_again::short(&warned.comparison),
+            crate::git::short(&warned.comparison),
             call.by,
             call.why
         ));

@@ -53,13 +53,13 @@ use crate::app_build;
 use crate::app_timing::now;
 use crate::fail;
 use crate::fail::{Context, Fail, Result};
+use crate::git::short;
 use crate::host::sh_quote;
 use crate::lane::Lane;
 use crate::output::note;
 use crate::places::Places;
 use crate::shot_causes;
 use crate::shots_cache::{self, Cached, Key};
-use crate::shots_compare_again::short;
 
 /// The line the shots program's own output starts after: cargo's, for the
 /// command it runs.

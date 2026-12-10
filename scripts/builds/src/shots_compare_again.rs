@@ -23,6 +23,7 @@ use std::path::Path;
 
 use crate::fail;
 use crate::fail::{Context, Result};
+use crate::git::short;
 use crate::lane::Lane;
 use crate::output::note;
 use crate::places::Places;
@@ -187,11 +188,6 @@ pub(crate) fn cache_made_run(
     let file = report.join(shot_causes::FILE);
     std::fs::write(&file, findings).context(|| format!("writing {}", file.display()))?;
     finish(staging, &format!("{header}\n{}", shot_causes::text(&run)))
-}
-
-/// The first 12 characters of a commit id or a shots program version.
-pub fn short(version: &str) -> &str {
-    &version[..version.len().min(12)]
 }
 
 /// The findings.json of the run made from <source>: its own file, with the

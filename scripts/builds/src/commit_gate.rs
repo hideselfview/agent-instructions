@@ -113,35 +113,19 @@ pub fn take(
     Ok(gate)
 }
 
-/// Takes <repo>'s gate on the branch <branch> for <lane> at once, for the
-/// work <what> names, when no build holds it: the gate, or the words that
-/// name the build that holds it. A holder keeps every build of the branch
-/// out, so the worktree of a build that runs is never rebased.
-pub fn try_take_branch(
+/// Takes <repo>'s gate on <of> for <lane> at once, for the work <what>
+/// names, when no build holds it: the gate, or the words that name the build
+/// that holds it. A holder keeps every build of the branch or commit out, so
+/// the worktree of a build that runs is never rebased.
+pub fn try_take(
     places: &Places,
     repo: &str,
     lane: Lane,
-    branch: &str,
+    of: Of,
     what: &str,
 ) -> Result<std::result::Result<Gate, String>> {
     crate::host_lock::try_hold(
-        &Of::Branch(branch).file(places, repo, lane),
-        what,
-        (Access::Exclusive, Descriptor::Closed),
-    )
-}
-
-/// `try_take_branch` for the commit <commit>: builds of the commit, whatever
-/// ref each was asked for.
-pub fn try_take_commit(
-    places: &Places,
-    repo: &str,
-    lane: Lane,
-    commit: &str,
-    what: &str,
-) -> Result<std::result::Result<Gate, String>> {
-    crate::host_lock::try_hold(
-        &Of::Commit(commit).file(places, repo, lane),
+        &of.file(places, repo, lane),
         what,
         (Access::Exclusive, Descriptor::Closed),
     )

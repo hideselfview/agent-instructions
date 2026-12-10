@@ -65,7 +65,7 @@ fn a_call_keeps_the_new_warnings_of_its_scene_and_kind_and_lists_them() {
     assert_eq!(recorded[0].warned, found);
     assert_eq!(recorded[0].verdict, Verdict::Real);
     let listed = text(recorded).unwrap();
-    let comparison = crate::shots_compare_again::short(&found.comparison);
+    let comparison = crate::git::short(&found.comparison);
     let line = format!(
         "real foreground-colour demo aaaaaaaaaaaa mac.library.albums (comparison version {comparison}), by coordinator: the heading is invisible\n"
     );

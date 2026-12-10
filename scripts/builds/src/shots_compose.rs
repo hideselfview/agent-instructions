@@ -23,10 +23,11 @@ use serde_json::{Map, Value};
 
 use crate::fail;
 use crate::fail::{Context, Result};
+use crate::git::short;
 use crate::output::note;
 use crate::places::Places;
 use crate::shots_cache::{self, Cached, Key};
-use crate::shots_compare_again::{cache_made_run, short};
+use crate::shots_compare_again::cache_made_run;
 
 /// The parts of a findings.json that hold one entry for each scene, by its
 /// name.

@@ -215,9 +215,15 @@ fn a_branch_that_a_build_holds_is_not_rebased() {
     let _held: Vec<_> = lanes
         .iter()
         .map(|lane| {
-            crate::commit_gate::try_take_branch(&places, "demo", *lane, "work", "a build")
-                .unwrap()
-                .unwrap()
+            crate::commit_gate::try_take(
+                &places,
+                "demo",
+                *lane,
+                crate::commit_gate::Of::Branch("work"),
+                "a build",
+            )
+            .unwrap()
+            .unwrap()
         })
         .collect();
     let before = out(&top, &["rev-parse", "HEAD"]);
