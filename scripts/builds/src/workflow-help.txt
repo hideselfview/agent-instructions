@@ -452,7 +452,7 @@ start to its landing in its usual time. Each host's token pool hands its
 cores to every cargo run, app build step and `builds run` job on it, the
 oldest job first, while its memory pressure is normal (`builds help`, CORES),
 and `builds host list` shows how many jobs run on each host and what waits
-for its simulator devices, Gradle daemons or windows; jobs waiting for one of
+for its simulator devices or windows; jobs waiting for one of
 those take it by priority (the person's builds, then items placed first, then
 the rest) and then by arrival, and no running job stops for another. It proposes an improvement only on evidence (ENDED AGENTS).
 

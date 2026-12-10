@@ -283,12 +283,6 @@ impl Places {
         self.root.join(".app-windows").join(host)
     }
 
-    /// The lock that the Gradle steps on <host> hold shared while they run
-    /// (simulator_lock.rs `stop_unused`).
-    pub fn app_gradle_lock_file(&self, host: &str) -> PathBuf {
-        self.root.join(".app-gradle").join(host)
-    }
-
     /// The lease on <host>'s iOS simulator device <device>, which a test or
     /// shots run of a lane that uses the simulator holds while it runs in
     /// the device, across repos and lanes (simulator_lock.rs).

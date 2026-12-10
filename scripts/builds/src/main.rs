@@ -34,7 +34,6 @@ mod app_build_step_swift;
 mod app_build_step_tokens;
 mod app_build_step_usage;
 mod app_config;
-mod app_demand;
 mod app_design_shots;
 mod app_job;
 mod app_jobs;

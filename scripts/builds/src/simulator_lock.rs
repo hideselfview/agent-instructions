@@ -78,55 +78,24 @@ pub fn holder(places: &Places, host: &str, device: &str) -> Result<Option<String
 
 /// Compares <host>'s simulator devices with the states builds last saw of
 /// them, which writes each change that another process made to the host's
-/// simulator log (simulator_log.rs), and then keeps what <host> keeps warm to
-/// what <rule> says, reaching it with <ssh>: the number of devices booted
-/// that the rule's `devices-N` gives (simulator_devices.rs), and the Gradle
-/// and Kotlin daemons of builds only when a build will use them
-/// (app_demand.rs). The stop holds the devices and the daemons in the host's
-/// record while it acts (reservations.rs `hold_free`), which leaves the
-/// daemons while a step uses or waits for them. The stop of the devices and
-/// the stop of the daemons each run whether the other fails, and the errors
-/// of both return.
-pub fn stop_unused(
+/// simulator log (simulator_log.rs), and then keeps the number of devices
+/// booted that <rule>'s `devices-N` gives (simulator_devices.rs), reaching
+/// <host> with <ssh>. The builds daemon runs it for each host each round.
+pub fn keep_kept_devices(
     places: &Places,
     ssh: &crate::host::Ssh,
     host: &crate::host::Host,
-    (demand, rule): (crate::app_demand::Demand, &crate::reservations::Rule),
+    rule: &crate::reservations::Rule,
 ) -> Result<()> {
     let mut run = |script: &str, what: &str| {
         crate::host::output_at(ssh, host, script, what).map_err(crate::fail::Fail::Message)
     };
-    let devices = keep_devices(
+    keep_devices(
         places,
         host,
         crate::simulator_devices::kept_on(places, &host.name, rule)?,
         &mut run,
-    );
-    let daemons = if demand.gradle {
-        Ok(())
-    } else {
-        stop_unused_daemons(places, &host.name, &mut run)
-    };
-    fail::both(devices, daemons)
-}
-
-/// The Gradle and Kotlin daemons' part of `stop_unused`, when no build will
-/// use them. With no daemon of builds running it holds nothing: each hold
-/// changes the ledger, which wakes every job that waits.
-fn stop_unused_daemons(
-    places: &Places,
-    host: &str,
-    run: &mut dyn FnMut(&str, &str) -> Result<String>,
-) -> Result<()> {
-    if !crate::group_run::gradle_daemons_run(run)? {
-        return Ok(());
-    }
-    let what = "the builds daemon's stop of unused Gradle daemons";
-    let upkeep = crate::reservations::hold_free(places, host, what, &[], true)?;
-    match upkeep.hold.gradle() {
-        Some(_) => crate::group_run::stop_gradle_daemons(run),
-        None => Ok(()),
-    }
+    )
 }
 
 /// Keeps <host>'s simulator devices to <count>, the number that stay booted
@@ -192,7 +161,7 @@ fn boot_devices(
         .map(|number| crate::simulator::device_name(*number))
         .collect();
     let what = "the builds daemon's boot of a shut down simulator device";
-    let upkeep = crate::reservations::hold_free(places, &host.name, what, &names, false)?;
+    let upkeep = crate::reservations::hold_free(places, &host.name, what, &names)?;
     let free: Vec<String> = upkeep
         .hold
         .devices()
@@ -253,7 +222,7 @@ fn shut_down_above(
         .collect();
     let names: Vec<String> = chosen.iter().map(|device| device.name.clone()).collect();
     let what = "the builds daemon's shutdown of simulator devices above the count";
-    let upkeep = crate::reservations::hold_free(places, host, what, &names, false)?;
+    let upkeep = crate::reservations::hold_free(places, host, what, &names)?;
     let free: Vec<String> = upkeep
         .hold
         .devices()

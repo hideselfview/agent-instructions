@@ -728,9 +728,9 @@ pub struct Step {
 /// or a shots line (`shots:android`) (`runs_word`), since builds cannot tell it from a step's
 /// command: a script such as `./bae-bridge/build-android.sh` may run cargo,
 /// Gradle or xcodebuild. A step that no runs line names runs a script of no
-/// build tool. A step waits only for what its tool uses: a Gradle step holds
-/// its Mac's Gradle daemons (reservations.rs `Things::gradle`), and no other
-/// step does.
+/// build tool. The tool names the job a step counts as in the lines that name
+/// the jobs that wait (reservations.rs `Job`), and a Gradle step's hold
+/// measures the Gradle daemons it uses (step_meter.rs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
     Cargo,

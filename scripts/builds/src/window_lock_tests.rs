@@ -51,7 +51,6 @@ fn job_on(
             joined_at: 0,
             worktree: None,
             person: false,
-            gradle: false,
         },
         Takes {
             allowed: Where::Anywhere,

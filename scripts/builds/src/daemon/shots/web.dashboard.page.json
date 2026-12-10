@@ -1322,7 +1322,7 @@
     }
    ],
    "compile_cache_error": null,
-   "warm_stop_errors": [],
+   "device_errors": [],
    "fix_error": null,
    "repos": [
     {

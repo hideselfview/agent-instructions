@@ -52,21 +52,18 @@ fn standing(asked: Ask<'_>, standing: Standing) -> Ask<'_> {
 /// The things of a job in the simulator.
 const SIMULATOR: Things = Things {
     simulator: true,
-    gradle: false,
     window: None,
 };
 
 /// The things of a job that uses the windows alone.
 const WINDOWS_ALONE: Things = Things {
     simulator: false,
-    gradle: false,
     window: Some(Access::Exclusive),
 };
 
 /// The things of a job that shares the windows.
 const WINDOWS_SHARED: Things = Things {
     simulator: false,
-    gradle: false,
     window: Some(Access::Shared),
 };
 
@@ -374,14 +371,6 @@ fn a_job_ahead_keeps_off_only_a_job_that_wants_the_thing_it_waits_for() {
     assert!(!now.kept_by(&device, WINDOWS_ALONE));
     let shared = waiter_for(WINDOWS_SHARED);
     assert!(!now.kept_by(&shared, WINDOWS_SHARED), "both share them");
-    let gradle = Things {
-        gradle: true,
-        ..Things::default()
-    };
-    assert!(
-        !now.kept_by(&waiter_for(gradle), gradle),
-        "the daemons are shared"
-    );
     // A job ahead that wants a device and the windows waits for the held
     // windows, which a job in the simulator alone does not use.
     let held = Ledger {
@@ -403,7 +392,6 @@ fn a_job_ahead_keeps_off_only_a_job_that_wants_the_thing_it_waits_for() {
     let both = waiter_for(Things {
         simulator: true,
         window: Some(Access::Exclusive),
-        ..Things::default()
     });
     assert!(!now.kept_by(&both, SIMULATOR));
     assert!(now.kept_by(&both, WINDOWS_ALONE));
@@ -431,21 +419,10 @@ fn a_job_waits_for_the_pause_a_held_thing_a_job_ahead_or_a_lock_in_that_order() 
                 },
                 Use::Run,
             ),
-            held_on_mac(
-                Named {
-                    gradle: true,
-                    ..Named::default()
-                },
-                Use::Upkeep,
-            ),
         ],
         waiting: Vec::new(),
     };
     let now = HostNow::new(&host, &ledger, Vec::new(), rule);
-    let gradle = Things {
-        gradle: true,
-        ..Things::default()
-    };
     assert_eq!(
         now.why_waits(WINDOWS_SHARED, true, false),
         WaitReason::Paused
@@ -454,7 +431,6 @@ fn a_job_waits_for_the_pause_a_held_thing_a_job_ahead_or_a_lock_in_that_order() 
         now.why_waits(WINDOWS_SHARED, false, true),
         WaitReason::Windows
     );
-    assert_eq!(now.why_waits(gradle, false, false), WaitReason::Gradle);
     assert_eq!(now.why_waits(SIMULATOR, false, false), WaitReason::Device);
     assert_eq!(
         now.why_waits(Things::default(), false, true),
@@ -626,7 +602,7 @@ fn a_reservation_of_a_process_that_ended_counts_for_nothing() {
     let file = dir.join(format!("reserved.{pid}.0"));
     std::fs::write(
         &file,
-        "mac\trun\t\t\texclusive\ta run that ended\t\tnormal\t\t0\n",
+        "mac\trun\t\texclusive\ta run that ended\t\tnormal\t\t0\n",
     )
     .unwrap();
     assert!(read(&places).unwrap().reserved.is_empty());
@@ -638,17 +614,16 @@ fn a_reservation_of_a_process_that_ended_counts_for_nothing() {
     ));
 }
 
-/// The stop of idle things holds the devices and the Gradle lock no job
-/// holds, names them in the record, and says why it left each other
-/// device; it counts as no job.
+/// An upkeep hold holds the devices no job holds, names them in the record,
+/// and says why it left each other device; it counts as no job.
 #[test]
-fn the_stop_of_idle_things_holds_what_no_job_holds() {
+fn an_upkeep_hold_holds_what_no_job_holds() {
     let scratch = Scratch::new("ledger-upkeep");
     let places = scratch.places();
     let hosts = [capacity("mac", 14)];
     let running = take_at_once(&places, &in_simulator_under(&hosts, Rule::DEFAULT_NAME));
     let devices = ["builds-1", "builds-2"].map(String::from);
-    let upkeep = hold_free(&places, "mac", "the stop", &devices, true).unwrap();
+    let upkeep = hold_free(&places, "mac", "the stop", &devices).unwrap();
     assert_eq!(
         upkeep.left,
         [("builds-1".to_string(), Left::Reserved("a test".to_string()))]
@@ -661,23 +636,19 @@ fn the_stop_of_idle_things_holds_what_no_job_holds() {
             .collect::<Vec<_>>(),
         ["builds-2"]
     );
-    assert!(stop.gradle().is_some());
     let ledger = read(&places).unwrap();
     let record = ledger
         .reserved
         .iter()
         .find(|held| held.uses == Use::Upkeep)
         .unwrap();
-    assert_eq!(
-        (&record.named.devices, record.named.gradle),
-        (&vec!["builds-2".to_string()], true)
-    );
+    assert_eq!(record.named.devices, ["builds-2"]);
     assert_eq!(ledger.jobs_on()["mac"], 1, "the stop is no job");
     drop((stop, running));
 }
 
-/// A process that holds an upkeep hold for itself (the dashboard's stop of
-/// unused devices) is no job: a run it started inherits nothing from the hold,
+/// A process that holds an upkeep hold for itself (the dashboard's shutdown
+/// of devices above the count) is no job: a run it started inherits nothing from the hold,
 /// and still inherits from the reservation of a job that started it.
 #[test]
 fn a_run_inherits_from_the_job_that_started_it_never_from_its_parents_upkeep() {
@@ -694,9 +665,7 @@ fn a_run_inherits_from_the_job_that_started_it_never_from_its_parents_upkeep() {
         started: 0,
     };
     let listing = Processes::of(vec![process(4_000_000, me), process(me, 1)]);
-    let stop = hold_free(&places, "mac", "the stop", &[], true)
-        .unwrap()
-        .hold;
+    let stop = hold_free(&places, "mac", "the stop", &[]).unwrap().hold;
     assert_eq!(
         held_by_ancestor(&places, &listing, 4_000_000).unwrap(),
         None

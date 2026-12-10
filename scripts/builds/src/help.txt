@@ -1066,9 +1066,7 @@ A repo's `.app-build` at its root says what its app builds run, one line each:
                     step)
   runs <tool> <step | test:<lane>[:<name>] | shots:<lane>>...
                     the build tool each named step, test line or shots line
-                    runs: cargo, xcodebuild, gradle or script. A step waits
-                    only for what its tool uses: a gradle step for its Mac's
-                    Gradle daemons, and no other step for them. A step that
+                    runs: cargo, xcodebuild, gradle or script. A step that
                     no runs line names runs a script (bae: runs cargo
                     android-bridge)
   opens-windows <lane>[:<name>]...
@@ -1506,20 +1504,20 @@ of the toolchain and the tools before they reserve their place (above), and
 hold no core token while they wait.
 
 builds keeps one record on this Mac for each host, of the things on it that
-one job at a time holds: each of its simulator devices by name, its Gradle
-daemons and its windows, and of who holds each. A job asks the record once
-for the things it uses (a simulator device for a simulator or shots step
-whatever the number of its scenes, the Gradle daemons for a step that runs
-Gradle (a `runs gradle` line), the windows for a step that opens them, and the windows alone
-for `builds remote run` on a Mac). It gets all of them at once on one host, or
+one job at a time holds: each of its simulator devices by name and its
+windows, and of who holds each. A job asks the record once for the things it
+uses (a simulator device for a simulator or shots step whatever the number of
+its scenes, the windows for a step that opens them, and the windows alone for
+`builds remote run` on a Mac). It gets all of them at once on one host, or
 waits holding none of them, and holds them until its last process exits. A job
 that uses none of them gets its place at once, unless builds is paused. Two
-jobs never share a simulator device, two jobs share the windows only when
-both share them, and every job shares the Gradle daemons. A job takes a booted
-device that no job holds first, then another device builds knows, then a new
-one (`builds-1`, `builds-2` and on), among the first N, where N is the number
-of devices the live rule keeps booted (`devices-N`). It takes a device that is
-shut down, which boots it, and else waits for a device in use.
+jobs never share a simulator device, and two jobs share the windows only when
+both share them. Each Mac starts the Gradle and Kotlin daemons once, every
+Gradle step on it shares them, and builds never stops them. A job takes a
+booted device that no job holds first, then another device builds knows, then
+a new one (`builds-1`, `builds-2` and on), among the first N, where N is the
+number of devices the live rule keeps booted (`devices-N`). It takes a device
+that is shut down, which boots it, and else waits for a device in use.
 A step in the simulator of an app build on a host that keeps no simulator
 devices (`builds host simulators`) asks this Mac's record instead and runs
 here, in a copy of the host's worktree <name> at its commit: the job

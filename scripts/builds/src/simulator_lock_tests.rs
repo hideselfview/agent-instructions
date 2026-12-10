@@ -1,7 +1,7 @@
 use super::*;
 
-/// What a host answers a stop: its devices, builds-1 and builds-2 booted or
-/// not, and no daemon of builds. Records each command it ran.
+/// What a host answers a round: its devices, builds-1 and builds-2 booted or
+/// not. Records each command it ran.
 fn host(
     (first_booted, second_booted): (bool, bool),
     ran: &mut Vec<String>,
@@ -44,19 +44,21 @@ fn booted_any(ran: &[String]) -> bool {
     ran.iter().any(|script| script.contains("bootstatus"))
 }
 
-/// With the kept count of devices booted and no daemon of builds running,
-/// the stop holds nothing: a hold changes the ledger, which wakes every job
-/// that waits.
+/// With the kept count of devices booted, the round holds nothing: a hold
+/// changes the ledger, which wakes every job that waits.
 #[test]
-fn a_stop_with_the_kept_devices_booted_holds_nothing() {
-    let scratch = crate::testing::Scratch::new("simulator-stop-nothing");
+fn a_round_with_the_kept_devices_booted_holds_nothing() {
+    let scratch = crate::testing::Scratch::new("simulator-round-nothing");
     let places = scratch.places();
     let mut ran = Vec::new();
-    let mut run = host((true, false), &mut ran);
-    keep_devices(&places, &host_named("m1"), 1, &mut run).unwrap();
-    stop_unused_daemons(&places, "m1", &mut run).unwrap();
-    drop(run);
-    assert!(!ledger_written(&places), "the stop wrote to the ledger");
+    keep_devices(
+        &places,
+        &host_named("m1"),
+        1,
+        &mut host((true, false), &mut ran),
+    )
+    .unwrap();
+    assert!(!ledger_written(&places), "the round wrote to the ledger");
     assert!(!shut_down_any(&ran) && !booted_any(&ran), "{ran:?}");
 }
 

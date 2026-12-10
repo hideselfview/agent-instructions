@@ -71,7 +71,6 @@ fn held_in(scratch: &Scratch) -> AppJob {
             joined_at: crate::app_timing::now(),
             worktree: None,
             person: false,
-            gradle: false,
         },
         app_place::Takes {
             allowed: app_place::Where::Anywhere,
@@ -3433,21 +3432,26 @@ fn android_tools() -> Config {
     .unwrap()
 }
 
-/// A step that runs cargo asks for no Gradle daemons, whatever its lane, and
-/// is a cargo job.
+/// A step that runs cargo is a cargo job, whatever its lane, and its hold
+/// measures no Gradle daemons.
 #[test]
-fn a_cargo_step_of_the_android_lane_asks_for_no_gradle_daemons() {
+fn a_cargo_step_of_the_android_lane_is_a_cargo_job() {
     let config = android_tools();
-    let ask = ask_of(&config.steps[0]);
-    assert!(!ask.things.gradle);
-    assert_eq!(ask.job, crate::reservations::Job::Cargo);
+    assert_eq!(
+        ask_of(&config.steps[0]).job,
+        crate::reservations::Job::Cargo
+    );
+    assert!(!uses_gradle(&config.steps[0]));
 }
 
-/// A step that runs Gradle asks for its Mac's Gradle daemons.
+/// A step that runs Gradle is a Gradle job, and its hold measures the
+/// Gradle daemons. It asks its host for no thing: every Gradle step shares
+/// the Mac's daemons, which builds never stops.
 #[test]
-fn a_gradle_step_asks_for_the_gradle_daemons() {
+fn a_gradle_step_is_a_gradle_job_that_asks_for_no_thing() {
     let config = android_tools();
     let ask = ask_of(&config.steps[1]);
-    assert!(ask.things.gradle);
     assert_eq!(ask.job, crate::reservations::Job::Gradle);
+    assert_eq!(ask.things, crate::reservations::Things::default());
+    assert!(uses_gradle(&config.steps[1]));
 }

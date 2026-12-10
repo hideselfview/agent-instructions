@@ -91,14 +91,14 @@ The spec uses these words:
 ## Worktrees and claims
 
 - builds hands an agent a side worktree with a fresh branch from the repo's
-  build base, and claims it for the agent so no other session takes it. Two agents never get
-  the same worktree. A build that starts in an empty cargo build folder
-  (`target` and the apps' `target-*` folders) starts from a clone of the same
-  folder of a warm checkout of the repo that no build uses, or cold when every
-  one is building; it waits for no build. This covers a new worktree, a host's
-  job worktree that an app build claims, and a folder the cleanup emptied after
-  the agent got the worktree: `builds new`, `builds setup` and each
-  `builds cargo` run that takes its own place and stays on its Mac (not a
+  build base, and claims it for the agent so no other session takes it. Two
+  agents never get the same worktree. A build that starts in an empty cargo
+  build folder (`target` and the apps' `target-*` folders) starts from a clone
+  of the same folder of a warm checkout of the repo that no build uses, or cold
+  when every one is building; it waits for no build. This covers a new worktree,
+  a host's job worktree that an app build claims, and a folder the cleanup
+  emptied after the agent got the worktree: `builds new`, `builds setup` and
+  each `builds cargo` run that takes its own place and stays on its Mac (not a
   mutants run, and not a run inside an app build's step) clone the empty
   folders, on macOS only, since only macOS has `clonefile`. All the folders one
   clone fills come from the same checkout, and the worktree's unchanged files
@@ -614,11 +614,10 @@ The spec uses these words:
   processes used in each interval of about 5 seconds of its run, which shows its
   peaks. Each time a waiting job looks at the hosts, builds takes for each host
   the first reason of these that keeps the job off it: builds is paused; a job
-  there holds the windows the job needs; a stop of unused Gradle daemons holds
-  their lock; jobs hold every simulator device the job may use there; a job
-  ahead of it in line waits there for a thing the job uses too; or a process
-  outside builds' records holds a lock the job needs. The job's record in the
-  ledger carries the reasons of its latest look.
+  there holds the windows the job needs; jobs hold every simulator device the
+  job may use there; a job ahead of it in line waits there for a thing the job
+  uses too; or a process outside builds' records holds a lock the job needs. The
+  job's record in the ledger carries the reasons of its latest look.
 - builds records, for each `builds cargo` run that reserves its own place, the
   CPU time of every process cargo starts, the compiles that sccache's server
   runs for it included, and how long cargo ran, measured on the host that ran it
@@ -988,15 +987,13 @@ The spec uses these words:
   before the first step it admits that its store of kept outputs does not
   already serve.
 - builds keeps one record for each host of the things on it that one job at a
-  time holds: each of its simulator devices by name, its Gradle daemons and its
-  windows, and of who holds each. A job asks the record once for the things it
-  uses (a simulator device, the Gradle daemons or the windows), gets all of them
-  at once on one host or waits holding none, and holds them until its last
-  process exits. An app build's step uses the Gradle daemons only when it runs
-  Gradle, which a `runs gradle` line of `.app-build` says, since builds cannot
-  tell a step's build tool from its script: bae's Android bridges run cargo, so
-  they wait for no Gradle daemons and may move to a Mac whose daemons another
-  build holds. A `runs` line names steps by their names, test lines as
+  time holds: each of its simulator devices by name and its windows, and of who
+  holds each. A job asks the record once for the things it uses (a simulator
+  device or the windows), gets all of them at once on one host or waits holding
+  none, and holds them until its last process exits. An app build's step runs
+  Gradle only when a `runs gradle` line of `.app-build` says so, since builds
+  cannot tell a step's build tool from its script: bae's Android bridges run
+  cargo. A `runs` line names steps by their names, test lines as
   `test:<app>[:<name>]` and shots lines as `shots:<app>`, with their tool
   (cargo, xcodebuild, gradle or script), the job the step counts as in the lines
   that name the jobs that wait; a step that no `runs` line names runs a script.
@@ -1010,20 +1007,19 @@ The spec uses these words:
   build's Mac, as a step outside the simulator does, even on a Mac that keeps no
   simulators: a `here` line for the step that builds what it runs keeps the
   build on this Mac, as bae's line for its hosted tests' step does, since only
-  this Mac signs that app. Two jobs never share a device, two jobs share the
-  windows only when both share them, and every job shares the Gradle daemons.
-  Each thing has its own line: the jobs that wait for one thing take it in this
-  order, then by when they began to wait: the person's own job, then the builds
-  of items placed first in the queue, then every other job. A job passes the
-  jobs ahead of it that wait for things it does not use. When a step that ran in
-  a device ends, builds ends the apps that run in the device (`simctl terminate`
-  of each) and uninstalls each app that is not Apple's (`simctl uninstall` of
-  each bundle id of `simctl listapps` that is not `com.apple.*` and has
-  `ApplicationType = User`), so an idle device holds only the simulator's own
-  processes and apps, and no data container of a test app. A step that ran to
-  its end fails, naming the device, when either fails. `builds host list` shows,
-  for each host, how many jobs run there, what holds its things and which jobs
-  wait for it.
+  this Mac signs that app. Two jobs never share a device, and two jobs share the
+  windows only when both share them. Each thing has its own line: the jobs that
+  wait for one thing take it in this order, then by when they began to wait: the
+  person's own job, then the builds of items placed first in the queue, then
+  every other job. A job passes the jobs ahead of it that wait for things it
+  does not use. When a step that ran in a device ends, builds ends the apps that
+  run in the device (`simctl terminate` of each) and uninstalls each app that is
+  not Apple's (`simctl uninstall` of each bundle id of `simctl listapps` that is
+  not `com.apple.*` and has `ApplicationType = User`), so an idle device holds
+  only the simulator's own processes and apps, and no data container of a test
+  app. A step that ran to its end fails, naming the device, when either fails.
+  `builds host list` shows, for each host, how many jobs run there, what holds
+  its things and which jobs wait for it.
 - A host's record says whether it keeps simulator devices
   (`builds host simulators <name> keep|none`); this Mac always keeps them. A
   step in the simulator of an app build on a host that keeps none runs on this
@@ -1067,10 +1063,13 @@ The spec uses these words:
   a process to the efficiency cores.
 - A step leaves the devices it booted booted, and its Gradle daemon and Kotlin
   daemon running. The next step that leases a booted device skips the boot, and
-  a step leases a booted device before any other. Each round, the builds daemon
-  keeps the Gradle and Kotlin daemons up while an app build that runs will use
-  them, on the host of the tree it runs in, and stops them once no build will
-  use them and no step holds or waits for them, with no idle timer.
+  a step leases a booted device before any other. Each Mac starts the Gradle and
+  Kotlin daemons once, and every later Gradle step on that Mac uses them: every
+  Gradle step shares them and waits for nothing to use them. builds never stops
+  them, and they run until Gradle or Kotlin ends them, as each does after its
+  own idle timeout. An idle daemon holds no core token: each task gives its
+  tokens back when it finishes, and the pool frees every token of a job that
+  ends.
 - builds keeps exactly the number of simulator devices booted that the person
   sets, one unless they change it, and never boots or shuts one down on its own
   account: no wait, idle time or load changes the number.

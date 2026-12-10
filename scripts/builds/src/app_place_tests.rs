@@ -5,7 +5,6 @@ use crate::testing::Scratch;
 /// of its host.
 const STEP: crate::reservations::Things = crate::reservations::Things {
     simulator: false,
-    gradle: false,
     window: None,
 };
 

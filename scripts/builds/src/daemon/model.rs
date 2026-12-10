@@ -280,9 +280,9 @@ struct PageRead {
     /// Each host's Rust compile cache hit rates over the last hour, day and week.
     compile_cache: Vec<crate::sccache_history::HostRates>,
     compile_cache_error: Option<String>,
-    /// The hosts whose unused devices or daemons could not be stopped in the
-    /// last round, each with what went wrong.
-    warm_stop_errors: Vec<(String, String)>,
+    /// The hosts whose simulator devices could not be kept to the person's
+    /// count in the last round, each with what went wrong.
+    device_errors: Vec<(String, String)>,
     /// Why the last `builds fix` run failed (daemon/fixes.rs).
     fix_error: Option<String>,
     host_scan: Option<Arc<crate::health::Scanned>>,
@@ -890,27 +890,24 @@ impl Model {
             if self.stopped.load(Ordering::SeqCst) {
                 return;
             }
-            // The devices and daemons that no running or waiting build will
-            // use stop; a host that fails keeps them for the next round, and
-            // the dashboard shows why. When the hosts or the builds cannot be
-            // read, no host stops anything, and the dashboard shows that error
-            // for every host.
-            let warm_stop_errors = match crate::host::all(&self.places).and_then(|hosts| {
-                Ok((
-                    hosts,
-                    crate::app_demand::read(&self.places)?,
-                    crate::reservations::Rule::live(&self.places)?,
-                ))
-            }) {
-                Ok((hosts, demand, rule)) => {
+            // Each host keeps the person's count of simulator devices booted;
+            // a host that fails stays as it is until the next round, and the
+            // dashboard shows why. When the hosts or the live rule cannot be
+            // read, no host changes, and the dashboard shows that error for
+            // every host. The Gradle and Kotlin daemons are no part of the
+            // round: each Mac starts them once, and they serve every later
+            // Gradle step.
+            let device_errors = match crate::host::all(&self.places)
+                .and_then(|hosts| Ok((hosts, crate::reservations::Rule::live(&self.places)?)))
+            {
+                Ok((hosts, rule)) => {
                     let mut errors = Vec::new();
                     for host in hosts {
-                        let wanted = demand.get(&host.name).copied().unwrap_or_default();
-                        if let Err(error) = crate::simulator_lock::stop_unused(
+                        if let Err(error) = crate::simulator_lock::keep_kept_devices(
                             &self.places,
                             &ssh,
                             &host,
-                            (wanted, &rule),
+                            &rule,
                         ) {
                             errors.push((host.name, error.text()));
                         }
@@ -919,16 +916,13 @@ impl Model {
                 }
                 Err(error) => vec![(
                     "every host".to_string(),
-                    format!(
-                        "reading the hosts and the builds that will use them: {}",
-                        error.text()
-                    ),
+                    format!("reading the hosts and the live rule: {}", error.text()),
                 )],
             };
             {
                 let mut state = self.state.lock().expect("no panic holding it");
-                if state.page.warm_stop_errors != warm_stop_errors {
-                    state.page.warm_stop_errors = warm_stop_errors;
+                if state.page.device_errors != device_errors {
+                    state.page.device_errors = device_errors;
                     self.changes.advance();
                 }
             }
@@ -1755,7 +1749,7 @@ impl Model {
             host_cpu: state.host_cpu,
             compile_cache: state.compile_cache,
             compile_cache_error: state.compile_cache_error,
-            warm_stop_errors: state.warm_stop_errors,
+            device_errors: state.device_errors,
             fix_error: state.fix_error,
             jobs,
             simulator,
@@ -2222,9 +2216,9 @@ pub struct Page {
     pub compile_cache: Vec<crate::sccache_history::HostRates>,
     /// Why the history behind `compile_cache` could not be read.
     pub compile_cache_error: Option<String>,
-    /// The hosts whose unused devices or daemons could not be stopped, each
-    /// with what went wrong.
-    pub warm_stop_errors: Vec<(String, String)>,
+    /// The hosts whose simulator devices could not be kept to the person's
+    /// count, each with what went wrong.
+    pub device_errors: Vec<(String, String)>,
     /// Why the last `builds fix` run failed, so that some fixes may not have
     /// run.
     pub fix_error: Option<String>,

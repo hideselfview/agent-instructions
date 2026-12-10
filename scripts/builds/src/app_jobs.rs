@@ -3,10 +3,9 @@
 //! named for its pid, which the process writes whole once it has its tree,
 //! again as each step starts or a host holds it, and deletes when it ends
 //! (`Recorded`). The dashboard's daemon reads the records to know which
-//! builds a host's dialog holds (host_dialog.rs `held_in`) and which Macs
-//! will use their Gradle daemons (app_demand.rs). A record whose process no
-//! longer builds an app was left by a process that was killed: no build
-//! refers to it, and `running` deletes it.
+//! builds a host's dialog holds (host_dialog.rs `held_in`). A record whose
+//! process no longer builds an app was left by a process that was killed: no
+//! build refers to it, and `running` deletes it.
 
 use std::path::{Path, PathBuf};
 
@@ -29,9 +28,6 @@ pub struct Running {
     pub tree: String,
     /// The worktree the build is for; None when it runs in none.
     pub worktree: Option<String>,
-    /// Whether one of the build's steps runs Gradle (app_config.rs `Tool`),
-    /// so that the build will use its Mac's Gradle daemons.
-    pub gradle: bool,
     /// The step it runs now, or that a host holds; None before its first
     /// step.
     pub step: Option<RunningStep>,

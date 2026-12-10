@@ -142,10 +142,11 @@ pub const STATE_VARIABLE: &str = "BUILDS_STATE_USE";
 /// checkouts, lanes or queue: it takes the checkout counts out of the live
 /// rule's file and deletes each repo's sets of app checkouts, their removal
 /// and owner records, locks and queues (install.rs `move_to_format_16`).
-/// Format 17 adds to each app build's record whether one of its steps runs
-/// Gradle (app_jobs.rs `Running::gradle`), which no record of an earlier
-/// build has, so install waits for every app build.
-pub const FORMAT: u32 = 17;
+/// Format 17 added to each app build's record whether one of its steps runs
+/// Gradle, and format 18 takes that out again with the Gradle lock: the
+/// ledger's reservations and waiting jobs lose their Gradle field, and no
+/// look names a wait for the Gradle lock.
+pub const FORMAT: u32 = 18;
 
 /// Runs the program at this program's path with this process's arguments in
 /// its place; returns only when it cannot, with the error that says why.

@@ -611,40 +611,6 @@ fn run_group(
     }
 }
 
-/// The script that prints the pid of each Gradle and Kotlin daemon that a
-/// job of builds started, which carry the job's reservation id in their
-/// environment: the person's own daemons carry none. The brackets keep the
-/// script's own command line out of its match.
-fn daemons_script() -> String {
-    format!(
-        "list=$(ps axeww -o pid=,command=) || exit 1\nprintf '%s\\n' \"$list\" | awk '/[G]radleDaemon|[K]otlinCompileDaemon/ && /{}=/ {{print $1}}'",
-        crate::reservations::ID_VARIABLE
-    )
-}
-
-/// The script that stops the daemons `daemons_script` prints.
-fn stop_daemons_script() -> String {
-    format!(
-        "pids=$({}) || exit 1\n[ -z \"$pids\" ] || kill $pids",
-        daemons_script()
-    )
-}
-
-/// Whether a Gradle or Kotlin daemon of builds runs, asked with <run>.
-pub fn gradle_daemons_run(run: &mut dyn FnMut(&str, &str) -> Result<String>) -> Result<bool> {
-    run(
-        &daemons_script(),
-        "looking for the Gradle daemons of builds",
-    )
-    .map(|pids| !pids.trim().is_empty())
-}
-
-/// Stops the Gradle and Kotlin daemons of builds with <run>, on a host where
-/// the caller holds their lock exclusively, so no step uses them.
-pub fn stop_gradle_daemons(run: &mut dyn FnMut(&str, &str) -> Result<String>) -> Result<()> {
-    run(&stop_daemons_script(), "stopping the unused Gradle daemons").map(|_| ())
-}
-
 #[cfg(test)]
 #[path = "group_run_tests.rs"]
 mod tests;

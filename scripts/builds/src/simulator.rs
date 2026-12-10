@@ -321,7 +321,7 @@ pub struct Device {
     /// The id of the runtime it runs on.
     pub runtime: String,
     /// Whether it is booted: a device a step used stays booted as the host's
-    /// warm device (simulator_lock.rs `stop_unused`).
+    /// warm device (simulator_lock.rs `keep_devices`).
     pub booted: bool,
 }
 
@@ -1035,7 +1035,6 @@ pub fn set_up(
             name,
             "`builds host setup`, which moves the device's data to the build volume",
             std::slice::from_ref(&device.name),
-            false,
         )?;
         if let Some((_, left)) = upkeep.left.first() {
             held.push(match left {

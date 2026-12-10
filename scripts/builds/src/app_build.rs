@@ -1143,7 +1143,6 @@ fn kind_of(step: &Step) -> StepKind {
 fn things_of(step: &Step) -> crate::reservations::Things {
     crate::reservations::Things {
         simulator: step.simulator.is_some(),
-        gradle: uses_gradle(step),
         window: step.window,
     }
 }
@@ -1191,8 +1190,8 @@ fn step_variables(
         .collect()
 }
 
-/// Whether <step> uses the Gradle daemons, which it holds the host's Gradle
-/// lock for while it runs: a step that runs Gradle, and no other.
+/// Whether <step> uses the Gradle daemons: a step that runs Gradle, and no
+/// other.
 fn uses_gradle(step: &Step) -> bool {
     step.tool == crate::app_config::Tool::Gradle
 }
@@ -3710,7 +3709,6 @@ fn build_lane(
                 joined_at,
                 worktree: worktree.clone(),
                 person: request.of.person,
-                gradle: steps.iter().any(uses_gradle),
             },
             takes.clone(),
         )?;
