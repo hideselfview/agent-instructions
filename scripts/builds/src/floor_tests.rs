@@ -470,3 +470,32 @@ fn under_the_floor_idle_files_of_the_shared_compile_cache_go() {
         "the floor deleted a file a compile used lately"
     );
 }
+
+/// Under the floor, a compile mirror loses its files that no compile read
+/// lately, and the floor leaves a staging folder to the prune.
+#[test]
+fn under_the_floor_idle_files_of_the_compile_mirrors_go() {
+    let scratch = Scratch::new("floor-compile-mirror");
+    let tool = scratch.tool(0);
+    repo(&scratch.dir.join("demo"), "target 1G\n");
+    let mirror = crate::rustc_wrapper::compile_mirror::mirror(&tool.places, "mac");
+    let (old, new) = (mirror.join("u/a/old.rlib"), mirror.join("u/a/new.rlib"));
+    let staged = mirror.join(".staging-1-2/u/a/half.rlib");
+    for (path, kib) in [(&old, 2048), (&new, 64), (&staged, 2048)] {
+        fill(path, kib);
+    }
+    used_hours_ago(&old, 2);
+    used_hours_ago(&staged, 2);
+    let tool = scratch.tool(1 << 30);
+    let roots = all_roots(&tool.places).unwrap();
+    keep_floor_with(&tool, &roots, Run::Real, &|| Ok(false)).unwrap();
+    assert!(!old.exists(), "the floor kept an idle file of a mirror");
+    assert!(
+        new.exists(),
+        "the floor deleted a file a compile read lately"
+    );
+    assert!(
+        staged.exists(),
+        "the floor deleted a file of a staging folder"
+    );
+}

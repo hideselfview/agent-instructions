@@ -20,8 +20,11 @@
 //! it passed, a tar archive of its outputs.
 //!
 //! The outputs stay in the mirror, so a later compile that reads them needs
-//! nothing sent once the sender has them with the same time. The prune
-//! deletes each mirror file that no compile read for a day.
+//! nothing sent once the sender has them with the same time. The mirror
+//! keeps each file until the host's volume is under its floor, which deletes
+//! the mirror's files with the rest of the build output, the least recently
+//! read first (`files`, floor.rs). The prune deletes only the staging folders
+//! that an ended `run` left (`prune`).
 
 use std::ffi::OsString;
 use std::io::{BufRead, Read, Write};
@@ -38,10 +41,18 @@ pub const COMMAND: &str = "__compile-mirror";
 /// The mirrors' folder in a host's builds root.
 pub const FOLDER: &str = ".compile-mirror";
 
+/// The mirrors' folder on the host of <places>.
+pub fn folder(places: &Places) -> PathBuf {
+    places.root.join(FOLDER)
+}
+
 /// The mirror of the files of the sender <sender> on the host of <places>.
 pub fn mirror(places: &Places, sender: &str) -> PathBuf {
-    places.root.join(FOLDER).join(sender)
+    folder(places).join(sender)
 }
+
+/// What a staging folder's name starts with (`unpack`).
+const STAGING: &str = ".staging-";
 
 /// A file a compile reads, as the sender has it.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -342,7 +353,7 @@ fn receive(input: &mut impl Read, mirror: &Path, store: Option<&Path>) -> Result
 /// compile never reads one half written. Returns the files it placed.
 pub fn unpack(input: &mut impl Read, into: &Path, what: &str) -> Result<Vec<PathBuf>> {
     let staging = into.join(format!(
-        ".staging-{}-{}",
+        "{STAGING}{}-{}",
         std::process::id(),
         crate::job_claim::now_nanos()
     ));
@@ -413,45 +424,71 @@ pub fn run_command(args: &[OsString]) -> Result<()> {
     }
 }
 
-/// Deletes each file in the mirrors that no compile read for a day, those
-/// of a staging folder that a `run` left among them (prune.rs).
+/// Deletes each staging folder in the mirrors that a `run` left when it
+/// ended before it removed the folder: one that nothing wrote in for a day,
+/// since a run's unpack takes seconds (prune.rs).
 pub fn prune(tool: &crate::tool::Tool, run: crate::prune::Run) {
-    let root = tool.places.root.join(FOLDER);
-    let mut old = Vec::new();
-    let listed = unread_for_a_day(&root, tool.now, &mut old);
+    let root = folder(&tool.places);
+    let listing = (|| {
+        let mirrors: Vec<PathBuf> = match std::fs::read_dir(&root) {
+            Ok(entries) => entries
+                .filter_map(|entry| entry.ok())
+                .map(|entry| entry.path())
+                .filter(|path| path.is_dir())
+                .collect(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(format!("{}: {error}", root.display())),
+        };
+        crate::prune::old_entries(&mirrors, 1, tool.places.uid, tool.now, |name, meta| {
+            name.starts_with(STAGING) && meta.is_dir()
+        })
+    })();
     crate::prune::prune_listed(
         run,
-        "files of the compile mirrors, read by no compile for a day",
-        listed.map(|()| old),
+        "staging folders of the compile mirrors that ended runs left",
+        listing,
     );
 }
 
-/// Adds to <old> each file under <folder> whose access time is more than a
-/// day before <now>.
-fn unread_for_a_day(
-    folder: &Path,
-    now: i64,
-    old: &mut Vec<PathBuf>,
-) -> std::result::Result<(), String> {
-    use std::os::unix::fs::MetadataExt;
+/// Every file in the mirrors on the host of <places> but those of a staging
+/// folder, each last used when a compile last read it, which the floor may
+/// delete.
+pub fn files(places: &Places) -> Result<Vec<crate::floor::StoreFile>> {
+    let mut found = Vec::new();
+    let root = folder(places);
+    for (_, mirror) in crate::capped_store::folders_in(&root)? {
+        files_in(&mirror, &mut found)?;
+    }
+    Ok(found)
+}
+
+/// Adds to <found> each file under <folder>, leaving out the staging
+/// folders.
+fn files_in(folder: &Path, found: &mut Vec<crate::floor::StoreFile>) -> Result<()> {
     let entries = match std::fs::read_dir(folder) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(format!("{}: {error}", folder.display())),
+        Err(error) => fail!("listing {}: {error}", folder.display()),
     };
     for entry in entries {
-        let entry = entry.map_err(|error| format!("{}: {error}", folder.display()))?;
+        let entry = entry.context(|| format!("listing {}", folder.display()))?;
         let path = entry.path();
         let meta = match std::fs::symlink_metadata(&path) {
             Ok(meta) => meta,
             // A compile renamed it away after the listing.
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(format!("{}: {error}", path.display())),
+            Err(error) => fail!("reading {}: {error}", path.display()),
         };
         if meta.is_dir() {
-            unread_for_a_day(&path, now, old)?;
-        } else if now - meta.atime() > 86400 {
-            old.push(path);
+            if !entry.file_name().to_string_lossy().starts_with(STAGING) {
+                files_in(&path, found)?;
+            }
+        } else {
+            found.push(crate::floor::StoreFile {
+                used: meta.accessed().unwrap_or(std::time::UNIX_EPOCH),
+                bytes: meta.len(),
+                path,
+            });
         }
     }
     Ok(())

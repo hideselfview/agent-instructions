@@ -396,8 +396,10 @@ The spec uses these words:
   - A compile that the other Mac did not take, or that failed there, compiles
     here, and one line on stderr says why, naming rustc's first error there: a
     file that the crate's last dep-info did not name is missing there.
-  - The prune on each Mac deletes each mirror file that no compile read for a
-    day.
+  - A mirror keeps each file until the Mac's build volume is under its floor;
+    then the floor deletes the mirror's files with the rest of the build output,
+    the least recently read first (Disk). The prune on each Mac deletes only the
+    staging folders of runs that ended before they put their files in place.
 - builds records each crate's compiles on each host. After every compile of a
   crate that passes, the compiler wrapper adds a line to the record of the
   crate's key: when it ended, the host it ran on, how long it took (on another
@@ -1737,10 +1739,11 @@ The spec uses these words:
   the floor plus its margin free:
   - the build roots of checkouts that are gone;
   - among what no claim, agent or job holds, the least recently used first: each
-    DerivedData entry; each file of the shared compile cache; each shared
-    cache's entry; and in each side or job worktree, free side worktrees
-    included, each of cargo's build copies, each Xcode tree or SwiftPM build
-    inside a build folder, and each build folder that holds neither;
+    DerivedData entry; each file of the shared compile cache and of the compile
+    mirrors; each shared cache's entry; and in each side or job worktree, free
+    side worktrees included, each of cargo's build copies, each Xcode tree or
+    SwiftPM build inside a build folder, and each build folder that holds
+    neither;
   - what is left of those worktrees' build folders, each folder whole, the least
     recently written first;
   - each free side worktree, retired whole with what is left of its build root,

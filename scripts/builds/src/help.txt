@@ -1780,7 +1780,8 @@ clone store's files that no other file is a clone of, and does so again after
 each batch of deletions, so it reads what each deletion really freed. It
 deletes the build roots of checkouts that are gone first. Then, among what no
 claim, agent or job holds, the least recently used first: DerivedData
-entries; the shared compile cache's files; the shared caches' entries; and in the side and job worktrees, free
+entries; the files of the shared compile cache and the compile mirrors; the
+shared caches' entries; and in the side and job worktrees, free
 ones included, cargo's build copies, the Xcode trees and SwiftPM builds
 inside a folder, and the folders that hold neither. Then the rest of those
 worktrees' folders, each whole. Then the free side worktrees, each retired

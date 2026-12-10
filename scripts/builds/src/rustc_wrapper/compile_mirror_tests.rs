@@ -164,3 +164,35 @@ fn the_dep_info_names_the_senders_paths() {
         before
     );
 }
+
+/// The prune deletes a staging folder that an ended run left, and keeps
+/// every file of the mirror, however long ago a compile read it: those go
+/// only under the floor.
+#[test]
+fn the_prune_deletes_only_staging_folders_that_ended_runs_left() {
+    let scratch = Scratch::new("compile-mirror-prune");
+    let tool = scratch.tool(0);
+    let mirror = mirror(&tool.places, "mac");
+    let kept = mirror.join("u/a/lib.rlib");
+    let staging = mirror.join(".staging-1-2");
+    crate::testing::fill(&kept, 1);
+    crate::testing::fill(&staging.join("u/a/half.rlib"), 1);
+    crate::testing::age_all(&mirror, 48);
+    let read = std::time::SystemTime::now() - std::time::Duration::from_secs(48 * 3600);
+    std::fs::File::options()
+        .write(true)
+        .open(&kept)
+        .unwrap()
+        .set_times(
+            std::fs::FileTimes::new()
+                .set_accessed(read)
+                .set_modified(read),
+        )
+        .unwrap();
+    prune(&tool, crate::prune::Run::Real);
+    assert!(kept.exists(), "the prune deleted a file of the mirror");
+    assert!(
+        !staging.exists(),
+        "the prune kept an ended run's staging folder"
+    );
+}

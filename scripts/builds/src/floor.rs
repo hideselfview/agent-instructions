@@ -23,7 +23,8 @@
 //!   1. the build roots of checkouts that are gone, which nothing builds in;
 //!   2. among what no claim, agent or job holds, the least recently used
 //!      first, each on its own: a DerivedData entry; a file of the shared
-//!      compile cache (shared_cache.rs); a shared cache's entry
+//!      compile cache or of a compile mirror (`StoreFile`); a shared cache's
+//!      entry
 //!      (cache_entries.rs); and, in each side or job worktree, the free ones
 //!      among them, each of cargo's build copies, each Xcode tree or SwiftPM
 //!      build inside a folder (trees.rs), and each build folder that holds
@@ -69,6 +70,16 @@ use crate::prune::{Run, delete_folder, derived_data};
 use crate::text::{counted, human, local_minute};
 use crate::tool::Tool;
 
+/// A file of a store that the floor may delete on its own, since its loss
+/// costs a later build only a compile: a file of the shared compile cache
+/// (shared_cache.rs) or of a compile mirror (compile_mirror.rs).
+pub struct StoreFile {
+    pub path: PathBuf,
+    pub bytes: u64,
+    /// When a compile last used it.
+    pub used: std::time::SystemTime,
+}
+
 /// Something the floor may delete, with what it takes and when a build last
 /// used it, in seconds since 1970.
 struct Candidate {
@@ -92,8 +103,7 @@ enum What {
     Folder { path: PathBuf, recreate: Recreate },
     /// An entry of the shared cache whose folder is <cache>.
     Entry { cache: PathBuf, path: PathBuf },
-    /// A file of the store <store> whose loss costs a later build only a
-    /// compile: a file of the shared compile cache (shared_cache.rs).
+    /// A file of the store <store> (`StoreFile`).
     File { store: PathBuf, path: PathBuf },
 }
 
@@ -467,8 +477,8 @@ fn delete_lru(
 
 /// The candidates of the floor's step that no claim, agent or job holds
 /// (module doc, step 2): DerivedData's entries but those of a workspace in
-/// one of the main checkouts <mains>, the shared compile cache's files, the
-/// shared caches' entries and the parts of <worktrees>' unclaimed build
+/// one of the main checkouts <mains>, the files of the shared compile cache
+/// and the compile mirrors, the shared caches' entries and the parts of <worktrees>' unclaimed build
 /// folders.
 fn unclaimed_parts(
     tool: &Tool,
@@ -492,19 +502,30 @@ fn unclaimed_parts(
             used: entry.newest,
         });
     }
-    let store = crate::shared_cache::data_dir(&tool.places.caches());
-    for file in crate::shared_cache::files(&tool.places.caches())? {
-        candidates.push(Candidate {
-            kib: file.bytes.div_ceil(1024),
-            used: file
-                .used
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |since| since.as_secs() as i64),
-            what: What::File {
-                store: store.clone(),
-                path: file.path,
-            },
-        });
+    let stores = [
+        (
+            crate::shared_cache::data_dir(&tool.places.caches()),
+            crate::shared_cache::files(&tool.places.caches())?,
+        ),
+        (
+            crate::rustc_wrapper::compile_mirror::folder(&tool.places),
+            crate::rustc_wrapper::compile_mirror::files(&tool.places)?,
+        ),
+    ];
+    for (store, files) in stores {
+        for file in files {
+            candidates.push(Candidate {
+                kib: file.bytes.div_ceil(1024),
+                used: file
+                    .used
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |since| since.as_secs() as i64),
+                what: What::File {
+                    store: store.clone(),
+                    path: file.path,
+                },
+            });
+        }
     }
     for entry in crate::cache_entries::all_entries(tool)? {
         candidates.push(Candidate {

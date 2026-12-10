@@ -374,20 +374,27 @@ pub fn serve(places: &Places, system: &crate::system::System, address: Ipv4Addr)
 }
 
 /// One file of the cache.
-pub struct Entry {
-    pub path: PathBuf,
-    pub bytes: u64,
+struct Entry {
+    path: PathBuf,
+    bytes: u64,
     /// When a compile last read the file, or when it was written if that is
     /// later.
-    pub used: SystemTime,
+    used: SystemTime,
 }
 
 /// Every file of the cache in the build root's <caches>, which the floor may
 /// delete; none on a host that serves no cache.
-pub fn files(caches: &Path) -> Result<Vec<Entry>> {
+pub fn files(caches: &Path) -> Result<Vec<crate::floor::StoreFile>> {
     let mut found = Vec::new();
     entries(&data_dir(caches), &mut found)?;
-    Ok(found)
+    Ok(found
+        .into_iter()
+        .map(|entry| crate::floor::StoreFile {
+            path: entry.path,
+            bytes: entry.bytes,
+            used: entry.used,
+        })
+        .collect())
 }
 
 /// Every file under <dir>.
