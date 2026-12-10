@@ -11,7 +11,8 @@ use crate::worktree::{cmd_new, cmd_retire};
 fn candidate(name: &str, same_lock: bool, finished: i64) -> Candidate {
     Candidate {
         root: PathBuf::from(name),
-        folder: "target".to_string(),
+        kind: Kind::Cargo,
+        folders: vec!["target".to_string()],
         top: PathBuf::from(name),
         units: 0,
         same_lock,
@@ -62,8 +63,27 @@ fn warm_main_capped(scratch: &Scratch, tool: &Tool, cap: &str) -> (PathBuf, Path
 
 /// `warm_main` with <dirs> as the checkout's `.build-dirs`.
 fn warm_main_dirs(scratch: &Scratch, tool: &Tool, dirs: &str) -> (PathBuf, PathBuf) {
+    warm_main_with(scratch, tool, dirs, &[])
+}
+
+/// `warm_main_dirs` with each of <files> committed, as a path and its text.
+fn warm_main_with(
+    scratch: &Scratch,
+    tool: &Tool,
+    dirs: &str,
+    files: &[(&str, &str)],
+) -> (PathBuf, PathBuf) {
     let main = scratch.dir.join("demo");
     repo(&main, dirs);
+    for (path, text) in files {
+        let file = main.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, text).unwrap();
+        git(&main, &["add", path]);
+    }
+    if !files.is_empty() {
+        git(&main, &["commit", "-q", "-m", "Files"]);
+    }
     let origin = scratch.dir.join("origin.git");
     git(
         &scratch.dir,
@@ -405,7 +425,8 @@ fn a_source_a_hand_run_cargo_holds_is_passed_over() {
 fn candidate_at(root: &Path) -> Candidate {
     Candidate {
         root: root.to_path_buf(),
-        folder: "target".to_string(),
+        kind: Kind::Cargo,
+        folders: vec!["target".to_string()],
         top: root.to_path_buf(),
         units: 0,
         same_lock: true,
@@ -824,6 +845,62 @@ fn setup_fills_an_empty_target_and_leaves_a_built_one() {
     std::fs::create_dir(&target).unwrap();
     setup(&tool, &crate::testing::no_ssh(), &checkout).unwrap();
     assert!(target.join("debug/deps/libdep-1.rlib").is_file());
+}
+
+/// A Gradle project's `.gradle` and `build` folders read as up to date at a
+/// new path, so a new worktree gets them from a sibling; an Xcode or SwiftPM
+/// `.build` compiles everything again at a new path, so it stays empty.
+#[test]
+fn a_gradle_projects_folders_are_cloned_and_an_xcode_build_folder_is_not() {
+    let scratch = Scratch::new("warm-gradle");
+    let tool = scratch.tool(0);
+    let (main, _) = warm_main_with(
+        &scratch,
+        &tool,
+        "target 1G\nandroid/.gradle 1G  lane android\nandroid/app/build 1G  lane android\nandroid/lib/build 1G  lane android\nmac/.build 1G  lane mac\n",
+        &[
+            ("android/settings.gradle.kts", "include(\":app\")\n"),
+            ("android/app/build.gradle.kts", "plugins {}\n"),
+            ("android/lib/build.gradle.kts", "plugins {}\n"),
+            ("mac/Package.swift", "// swift-tools-version:5.9\n"),
+        ],
+    );
+    let root = tool.places.root.join("demo/main");
+    let history = "android/.gradle/8.10.2/executionHistory/executionHistory.bin";
+    let output = "android/app/build/intermediates/classes.jar";
+    fill_file(&root.join(history), 8);
+    fill_file(&root.join(output), 8);
+    fill_file(&root.join("mac/.build/debug/App"), 8);
+    new_worktree(&scratch, &tool, &main);
+    let side_root = tool.places.root.join("demo/side-1");
+    assert!(side_root.join(history).is_file());
+    assert!(side_root.join(output).is_file());
+    assert!(
+        is_empty_dir(&side_root.join("android/lib/build")).unwrap(),
+        "a folder the source never built stays empty"
+    );
+    assert!(is_empty_dir(&side_root.join("mac/.build")).unwrap());
+    assert!(side_root.join("target/debug/deps/libdep-1.rlib").is_file());
+}
+
+#[test]
+fn a_folder_is_of_the_gradle_project_whose_scripts_are_beside_it() {
+    let scratch = Scratch::new("warm-gradle-project");
+    let top = &scratch.dir;
+    for script in [
+        "android/settings.gradle.kts",
+        "android/app/build.gradle.kts",
+        "solo/build.gradle",
+    ] {
+        fill_file(&top.join(script), 1);
+    }
+    let project = |path: &str| gradle_project(top, path);
+    assert_eq!(project("android/.gradle"), Some(PathBuf::from("android")));
+    assert_eq!(project("android/app/build"), Some(PathBuf::from("android")));
+    assert_eq!(project("solo/build"), Some(PathBuf::from("solo")));
+    assert_eq!(project("android/debug-symbols"), None);
+    assert_eq!(project("mac/.build"), None);
+    assert_eq!(project("target"), None);
 }
 
 #[test]

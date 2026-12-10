@@ -379,9 +379,11 @@ Each repo has a main checkout, the person's, and side worktrees for agents at
 <parent>/<repo>-worktrees/side-N. side-1 is long-lived; `builds new` and
 `builds item take --repo` hand out the others, and `builds fix` and the
 cleanup retire each one that is free. A new worktree starts from a clone of a
-warm checkout's build that no build uses, so its first build compiles little;
-when every warm checkout is building, builds waits for the best one's build to
-end and clones that one.
+warm checkout's cargo folders and Gradle project folders that no build uses, so
+its first build compiles little; when every warm checkout is building, builds
+waits for the best one's build to end and clones that one. builds clones no
+Xcode or SwiftPM .build folder, because a build at a new path compiles every
+file in it again.
 
 A claim records who works in a side worktree, so that no other session takes
 it. A claim is no lock: an agent that ends without releasing leaves its claim,

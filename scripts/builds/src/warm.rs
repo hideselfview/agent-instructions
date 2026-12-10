@@ -1,4 +1,5 @@
-//! A checkout's empty cargo build folders, filled from a warm checkout's.
+//! A checkout's empty cargo and Gradle build folders, filled from a warm
+//! checkout's.
 //!
 //! A worktree whose `target` is empty spends its first clippy or test
 //! build on the third-party build scripts and proc-macros sccache never
@@ -8,23 +9,49 @@
 //! blocks until either side writes. Every build that starts in an empty
 //! folder does that: `builds new` for the worktree it hands out, `builds
 //! setup` (which a host's job worktree runs when an app build claims it), and
-//! `builds cargo` for a folder the cleanup emptied after the hand-out. A
-//! folder is one of the manifest's build folders that a sibling's same folder
-//! holds a cargo profile in (`target`, and the lane folders `target-ios`,
-//! `target-macos`, `target-android`); the others are never cloned.
+//! `builds cargo` for a folder the cleanup emptied after the hand-out.
 //!
-//! Source choice, for each empty folder: among the repo's other checkouts
+//! Two kinds of the manifest's build folders are cloned, the kinds whose
+//! builds read a copy at a new path as up to date:
+//!
+//! - A cargo folder: one that a sibling's same folder holds a cargo profile in
+//!   (`target`, and the lane folders `target-ios`, `target-macos`,
+//!   `target-android`). Cargo records the sources by their times and paths
+//!   relative to the workspace, and the build script runs as the section
+//!   below says.
+//! - A Gradle folder: a project's `build` beside its build script, or a root
+//!   project's `.gradle` beside its settings script. Gradle checks a task's
+//!   inputs and outputs by content and by paths relative to the project, so
+//!   a clone of a project's folders at a new path reads as up to date (with
+//!   Gradle 9, every task of a cloned project was UP-TO-DATE, where an empty
+//!   copy took its outputs from the build cache and ran the rest), and the
+//!   build cache already moves the same outputs between checkouts. A root
+//!   project's folders all come from one checkout, since the history in its
+//!   `.gradle` records the outputs its `build` folders hold.
+//!
+//! Every other folder starts empty. Xcode's derived data and SwiftPM's `.build`
+//! record each source and output by its absolute path, and a build at a new
+//! path compiles every file again: a package cloned to another folder with its
+//! derived data, or with its `.build`, recompiled every Swift file under
+//! xcodebuild and under `swift build`. builds knows no rule by which the other
+//! writers (dotnet's obj and bin, Lake's .lake, a script's output folder) read
+//! a moved copy as fresh, so it clones none of them.
+//!
+//! Source choice, for each empty cargo folder: among the repo's other checkouts
 //! (main's folder is only read) whose same folder holds a built profile and
 //! fits the folder's cap, the one whose committed Cargo.lock is origin/main's
 //! (same dependencies the worktree will build), then the one with the most
 //! units built (units with a fingerprint folder in a profile, as prune lists
 //! them),
 //! then the one whose last `builds cargo` build finished most recently
-//! (`.after-build.log`, written as each build exits). A copy is taken while
+//! (`.after-build.log`, written as each build exits). For a Gradle project:
+//! among the other checkouts, the one in which the most of the project's empty
+//! folders hold anything and fit their caps, then the one whose folders
+//! changed most recently. A copy is taken while
 //! holding the source's guard (`units::GUARD`, what `builds cargo` holds
 //! while cargo runs and an app build's job holds for its whole run) and every
-//! `.cargo-lock` of its folder, exclusively, so the clone is a state cargo
-//! itself left and no build starts in the source meanwhile.
+//! `.cargo-lock` of its folders, exclusively, so the clone is a state its
+//! build left and no build starts in the source meanwhile.
 //! A source a build holds is passed over for the next; when every candidate is
 //! building, the call waits on the best one's guard and cargo locks, which
 //! each build drops when it ends (no time limit, no retry), so a new folder
@@ -78,30 +105,45 @@ use crate::units::other_checkouts::OtherCheckouts;
 use crate::units::unit::built_count;
 use crate::units::{GUARD, Guard, lock_guard_creating, profile_dirs};
 
-/// A checkout whose host `target` could be cloned.
+/// The kinds of build folder a clone at a new path is reused in (the module's
+/// doc says why no other kind is cloned).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// A cargo target folder: it holds a cargo profile.
+    Cargo,
+    /// The `.gradle` and `build` folders of one Gradle root project.
+    Gradle,
+}
+
+/// A checkout whose build folders could be cloned.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Candidate {
     /// Its build root.
     pub root: PathBuf,
-    /// The build folder cloned, relative to the root: `target`,
-    /// `target-ios`.
-    pub folder: String,
-    /// Its working tree: the sources its `target` was built from.
+    pub kind: Kind,
+    /// The build folders cloned, relative to the root: `target`, or a Gradle
+    /// project's `bae-android/.gradle` and `bae-android/app/build`.
+    pub folders: Vec<String>,
+    /// Its working tree: the sources its folders were built from.
     pub top: PathBuf,
-    /// Does its committed Cargo.lock equal origin/main's?
+    /// Does its committed Cargo.lock equal origin/main's? True for a Gradle
+    /// project, which reads no Cargo.lock.
     pub same_lock: bool,
-    /// How many units its debug profile holds a fingerprint for: a target a
-    /// recent small build touched holds a few hundred, one that has run the
-    /// hook's clippy holds the whole dependency tree.
+    /// How much of the build it holds. For a cargo folder, how many units its
+    /// profiles hold a fingerprint for: a target a recent small build touched
+    /// holds a few hundred, one that has run the hook's clippy holds the whole
+    /// dependency tree. For a Gradle project, how many of its empty folders
+    /// hold anything there.
     pub units: usize,
-    /// When its last `builds cargo` build finished, in seconds since 1970; 0
-    /// when none is recorded.
+    /// For a cargo folder, when its last `builds cargo` build finished; for a
+    /// Gradle project, when its folders last changed. In seconds since 1970;
+    /// 0 when none is recorded.
     pub finished: i64,
 }
 
-/// Best source first: origin/main's dependencies, then the most units built
-/// (the clone saves what was built, so a recent build of one small crate must
-/// not outrank a target that holds the whole tree), then the newest build.
+/// Best source first: origin/main's dependencies, then the most built (the
+/// clone saves what was built, so a recent build of one small crate must not
+/// outrank a target that holds the whole tree), then the newest build.
 pub fn rank(candidates: &mut [Candidate]) {
     candidates.sort_by(|a, b| {
         (
@@ -138,9 +180,13 @@ fn try_hold(candidate: &Candidate) -> Result<Option<Held>> {
         Guard::Busy => return Ok(None),
         guard => guard,
     };
-    let Some(locks) = cargo_locks(&candidate.root.join(&candidate.folder))? else {
-        return Ok(None);
-    };
+    let mut locks = Vec::new();
+    for folder in &candidate.folders {
+        let Some(held) = cargo_locks(&candidate.root.join(folder))? else {
+            return Ok(None);
+        };
+        locks.extend(held);
+    }
     Ok(Some(Held {
         candidate: candidate.clone(),
         _hold: Hold {
@@ -151,16 +197,18 @@ fn try_hold(candidate: &Candidate) -> Result<Option<Held>> {
 }
 
 /// The source's guard and cargo locks, waiting while a build holds either;
-/// None when its build root is gone or, once the wait ends, its folder holds
+/// None when its build root is gone or, once the wait ends, its folders hold
 /// no build.
 fn wait_hold(candidate: &Candidate) -> Result<Option<Held>> {
     if !candidate.root.is_dir() {
         return Ok(None);
     }
     let guard = lock_creating(&candidate.root.join(GUARD), libc::LOCK_EX)?;
-    let folder = candidate.root.join(&candidate.folder);
-    let locks = wait_cargo_locks(&folder)?;
-    if profile_dirs(&folder)?.is_empty() {
+    let mut locks = Vec::new();
+    for folder in &candidate.folders {
+        locks.extend(wait_cargo_locks(&candidate.root.join(folder))?);
+    }
+    if !holds_a_build(candidate)? {
         return Ok(None);
     }
     Ok(Some(Held {
@@ -172,11 +220,27 @@ fn wait_hold(candidate: &Candidate) -> Result<Option<Held>> {
     }))
 }
 
+/// Does <candidate> still hold what made it one: a cargo profile in its
+/// folder, or anything in one of a Gradle project's folders?
+fn holds_a_build(candidate: &Candidate) -> Result<bool> {
+    for folder in &candidate.folders {
+        let folder = candidate.root.join(folder);
+        let built = match candidate.kind {
+            Kind::Cargo => !profile_dirs(&folder)?.is_empty(),
+            Kind::Gradle => folder.is_dir() && !is_empty_dir(&folder)?,
+        };
+        if built {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Clones <from> to <to>, an empty folder, as one step: the clone is made
 /// beside <to>, its build script runs that name a checkout but <others>' own
 /// outside their own OUT_DIR are forgotten (`OtherCheckouts::forget_runs_in`),
-/// and it is renamed over <to>, so <to> is empty or whole. A clone that fails is deleted, and a failure to delete it is part of
-/// the error.
+/// and it is renamed over <to>, so <to> is empty or whole. A clone that fails
+/// is deleted, and a failure to delete it is part of the error.
 fn clone_into_place(from: &Path, to: &Path, others: &OtherCheckouts) -> Result<()> {
     let staging = to.with_file_name(format!(
         ".{}.warm.{}",
@@ -215,7 +279,7 @@ pub fn acquire(ranked: &[Candidate]) -> Result<Option<Held>> {
         note(format!(
             "waiting for the build in {} to end, to clone its {}",
             candidate.root.display(),
-            candidate.folder
+            candidate.folders.join(", ")
         ));
         if let Some(held) = wait_hold(candidate)? {
             return Ok(Some(held));
@@ -290,30 +354,42 @@ pub(crate) fn is_empty_dir(dir: &Path) -> Result<bool> {
         .is_none())
 }
 
+/// The build roots among <roots> of <checkout>'s repo's other live
+/// checkouts, with each one's checkout.
+fn siblings<'a>(
+    tool: &Tool,
+    checkout: &Checkout,
+    roots: &'a [Root],
+) -> impl Iterator<Item = (&'a Root, &'a Checkout)> {
+    let dest_root = checkout.build_root(&tool.places);
+    let main = checkout.main.clone();
+    roots.iter().filter_map(move |root| {
+        let live = root.live.as_ref()?;
+        (live.main == main && root.path != dest_root).then_some((root, live))
+    })
+}
+
 /// Every other checkout of <checkout>'s repo whose build folder <entry> holds
-/// a built cargo profile and fits <entry>'s cap, unranked. <roots> are the
-/// build roots of the volume.
-fn candidates(
+/// a built cargo profile and fits <entry>'s cap, unranked; None when no
+/// other checkout's <entry> holds a cargo profile, so it is no cargo folder or
+/// none was built. <roots> are the build roots of the volume.
+fn cargo_candidates(
     tool: &Tool,
     checkout: &Checkout,
     entry: &BuildDir,
     roots: &[Root],
-) -> Result<Vec<Candidate>> {
-    let dest_root = checkout.build_root(&tool.places);
+) -> Result<Option<Vec<Candidate>>> {
     let wanted = revision_in(&checkout.top, "origin/main:Cargo.lock")?;
     let mut found: Vec<(&Root, &Checkout, Vec<PathBuf>)> = Vec::new();
-    for root in roots {
-        let Some(live) = root.live.as_ref() else {
-            continue;
-        };
-        if live.main != checkout.main || root.path == dest_root {
-            continue;
-        }
+    for (root, live) in siblings(tool, checkout, roots) {
         let profiles = profile_dirs(&root.path.join(&entry.path))?;
         if profiles.is_empty() {
             continue;
         }
         found.push((root, live, profiles));
+    }
+    if found.is_empty() {
+        return Ok(None);
     }
     let folders: Vec<PathBuf> = found
         .iter()
@@ -337,14 +413,112 @@ fn candidates(
         }
         candidates.push(Candidate {
             top: live.top.clone(),
-            folder: entry.path.clone(),
+            kind: Kind::Cargo,
+            folders: vec![entry.path.clone()],
             units,
             same_lock: revision_in(&live.top, "HEAD:Cargo.lock")? == wanted,
             root: root.path.clone(),
             finished,
         });
     }
+    Ok(Some(candidates))
+}
+
+/// Every other checkout of <checkout>'s repo in which any of <entries>, the
+/// empty folders of one Gradle project, holds anything and fits its cap,
+/// unranked; each names those of its folders only. <roots> are the build
+/// roots of the volume.
+fn gradle_candidates(
+    tool: &Tool,
+    checkout: &Checkout,
+    entries: &[BuildDir],
+    roots: &[Root],
+) -> Result<Vec<Candidate>> {
+    let mut found: Vec<(&Root, &Checkout, Vec<&BuildDir>)> = Vec::new();
+    for (root, live) in siblings(tool, checkout, roots) {
+        let mut filled = Vec::new();
+        for entry in entries {
+            let folder = root.path.join(&entry.path);
+            if folder.is_dir() && !is_empty_dir(&folder)? {
+                filled.push(entry);
+            }
+        }
+        if !filled.is_empty() {
+            found.push((root, live, filled));
+        }
+    }
+    let folders: Vec<PathBuf> = found
+        .iter()
+        .flat_map(|(root, _, filled)| filled.iter().map(|entry| root.path.join(&entry.path)))
+        .collect();
+    let mut sizes = tool.measure_all(&folders)?.into_iter();
+    let mut candidates = Vec::new();
+    for (root, live, filled) in found {
+        let mut folders = Vec::new();
+        let mut finished = 0;
+        for entry in filled {
+            let size = sizes.next().expect("one size for each folder measured");
+            // A clone over the cap would be deleted whole by the next prune.
+            if size.kib > entry.cap_kib() {
+                continue;
+            }
+            let changed = std::fs::metadata(root.path.join(&entry.path))
+                .and_then(|meta| meta.modified())
+                .context(|| {
+                    format!(
+                        "reading the time of {}",
+                        root.path.join(&entry.path).display()
+                    )
+                })?;
+            finished = finished.max(
+                changed
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |since| since.as_secs() as i64),
+            );
+            folders.push(entry.path.clone());
+        }
+        if folders.is_empty() {
+            continue;
+        }
+        candidates.push(Candidate {
+            root: root.path.clone(),
+            kind: Kind::Gradle,
+            units: folders.len(),
+            folders,
+            top: live.top.clone(),
+            same_lock: true,
+            finished,
+        });
+    }
     Ok(candidates)
+}
+
+/// The root project of the Gradle build that writes <path>, a build folder of
+/// the checkout <top>, as its folder relative to <top>: for a project's
+/// `build` beside its build script, the nearest folder at or above the
+/// project's with a settings script; for a `.gradle` beside a settings
+/// script, that folder. None for a folder no Gradle build writes.
+fn gradle_project(top: &Path, path: &str) -> Option<PathBuf> {
+    let path = Path::new(path);
+    let parent = path.parent()?;
+    let has = |dir: &Path, script: &str| {
+        ["gradle", "gradle.kts"].iter().any(|extension| {
+            top.join(dir)
+                .join(format!("{script}.{extension}"))
+                .is_file()
+        })
+    };
+    match path.file_name()?.to_str()? {
+        ".gradle" if has(parent, "settings") => Some(parent.to_path_buf()),
+        "build" if has(parent, "build") => Some(
+            parent
+                .ancestors()
+                .find(|dir| has(dir, "settings"))
+                .unwrap_or(parent)
+                .to_path_buf(),
+        ),
+        _ => None,
+    }
 }
 
 /// The object ID <rev> names in the repository of <dir>; None when it names
@@ -458,15 +632,17 @@ pub fn fill_unlocked_run(tool: &Tool, checkout: &Checkout) -> Result<()> {
     }
 }
 
-/// Fills each empty cargo build folder of <checkout> from a warm checkout's
-/// (a new worktree's, a free one whose folder prune, a cap or the floor
-/// deleted, or one the cleanup emptied while an agent held it). Nothing to
-/// clone from is not a failure: the first build is cold, as it always was.
+/// Fills each empty cargo and Gradle build folder of <checkout> from a warm
+/// checkout's (a new worktree's, a free one whose folder prune, a cap or the
+/// floor deleted, or one the cleanup emptied while an agent held it). Nothing
+/// to clone from is not a failure: the first build is cold, as it always was.
 ///
-/// Every folder of one call comes from one checkout, the best for the first
-/// folder: `match_times` gives the worktree's files the mtimes of one source,
-/// which are what that source's fingerprints were made from. A call that finds
-/// another folder already built leaves the file times alone. The caller holds the
+/// Every cargo folder of one call comes from one checkout, the best for the
+/// first folder: `match_times` gives the worktree's files the mtimes of one
+/// source, which are what that source's fingerprints were made from. A call
+/// that finds another cargo folder already built leaves the file times alone.
+/// Each Gradle project's folders come from one checkout, which may be another
+/// one: Gradle reads files by content, not by time. The caller holds the
 /// checkout's build folder lock (`build_folder`), so no build writes a folder
 /// between the check that it is empty and the clone. Only macOS has
 /// `clonefile`, and only a Mac hands out worktrees that need a seed.
@@ -475,48 +651,48 @@ pub fn fill(tool: &Tool, checkout: &Checkout) -> Result<()> {
         return Ok(());
     }
     let root = checkout.build_root(&tool.places);
-    let mut roots: Option<Vec<Root>> = None;
-    let mut from: Option<PathBuf> = None;
-    let entries = build_dirs(&checkout.top)?;
-    // A folder some build already wrote has fingerprints made from the
+    let mut cargo = Vec::new();
+    let mut gradle: Vec<(PathBuf, Vec<BuildDir>)> = Vec::new();
+    // A cargo folder some build already wrote has fingerprints made from the
     // worktree's own file times: setting the times to a source's would make
     // them newer than that folder's outputs, and cargo would rebuild there.
     let mut built = false;
-    for entry in &entries {
+    for entry in build_dirs(&checkout.top)? {
         let dest = root.join(&entry.path);
-        built |= dest.is_dir() && !is_empty_dir(&dest)?;
+        if !dest.is_dir() {
+            continue;
+        }
+        let empty = is_empty_dir(&dest)?;
+        match gradle_project(&checkout.top, &entry.path) {
+            Some(project) if empty => match gradle.iter_mut().find(|(at, _)| *at == project) {
+                Some((_, entries)) => entries.push(entry),
+                None => gradle.push((project, vec![entry])),
+            },
+            Some(_) => {}
+            None if empty => cargo.push(entry),
+            None => built |= !profile_dirs(&dest)?.is_empty(),
+        }
     }
-    for entry in entries {
-        let dest = root.join(&entry.path);
-        if !dest.is_dir() || !is_empty_dir(&dest)? {
+    if cargo.is_empty() && gradle.is_empty() {
+        return Ok(());
+    }
+    let roots = tool.roots_keeping_env()?;
+    let others = OtherCheckouts::of(&tool.places, checkout);
+    let mut from: Option<PathBuf> = None;
+    for entry in cargo {
+        // None: no other checkout's folder holds a cargo profile, so the
+        // folder is of a kind no clone is reused in (the module's doc).
+        let Some(mut ranked) = cargo_candidates(tool, checkout, &entry, &roots)? else {
             continue;
-        }
-        let roots = match &mut roots {
-            Some(roots) => roots,
-            none => none.insert(tool.roots_keeping_env()?),
         };
-        let mut ranked = candidates(tool, checkout, &entry, roots)?;
         ranked.retain(|candidate| from.as_ref().is_none_or(|top| *top == candidate.top));
-        if ranked.is_empty() {
-            note(format!(
-                "no warm {} of {} to clone; its first build is cold",
-                entry.path,
-                checkout.repo()
-            ));
-            continue;
-        }
-        rank(&mut ranked);
-        let Some(held) = acquire(&ranked)? else {
-            note(format!(
-                "every warm {} of {} was deleted while this waited; its first build is cold",
-                entry.path,
-                checkout.repo()
-            ));
+        let Some(held) = take(&mut ranked, &entry.path, checkout)? else {
             continue;
         };
         let source = held.candidate.root.join(&entry.path);
+        let dest = root.join(&entry.path);
         tool.changed.add(root.clone());
-        clone_into_place(&source, &dest, &OtherCheckouts::of(&tool.places, checkout))?;
+        clone_into_place(&source, &dest, &others)?;
         // The source's files are read while its guard is held: no build there
         // writes them, so their mtimes are what its fingerprints were made from.
         if from.is_none() {
@@ -532,7 +708,50 @@ pub fn fill(tool: &Tool, checkout: &Checkout) -> Result<()> {
             dest.display()
         ));
     }
+    for (project, entries) in gradle {
+        let mut ranked = gradle_candidates(tool, checkout, &entries, &roots)?;
+        let what = format!("Gradle build of {}", project.display());
+        let Some(held) = take(&mut ranked, &what, checkout)? else {
+            continue;
+        };
+        for folder in &held.candidate.folders {
+            let source = held.candidate.root.join(folder);
+            // A folder the source's last build emptied has nothing to give.
+            if !source.is_dir() || is_empty_dir(&source)? {
+                continue;
+            }
+            let dest = root.join(folder);
+            tool.changed.add(root.clone());
+            clone_into_place(&source, &dest, &others)?;
+            note(format!(
+                "cloned {} into {}",
+                source.display(),
+                dest.display()
+            ));
+        }
+    }
     Ok(())
+}
+
+/// Ranks <candidates> and takes the best one (`acquire`), saying why when
+/// there is none: <what> names what the clone would fill.
+fn take(candidates: &mut [Candidate], what: &str, checkout: &Checkout) -> Result<Option<Held>> {
+    if candidates.is_empty() {
+        note(format!(
+            "no warm {what} of {} to clone; its first build is cold",
+            checkout.repo()
+        ));
+        return Ok(None);
+    }
+    rank(candidates);
+    let held = acquire(candidates)?;
+    if held.is_none() {
+        note(format!(
+            "every warm {what} of {} was deleted while this waited; its first build is cold",
+            checkout.repo()
+        ));
+    }
+    Ok(held)
 }
 
 #[cfg(test)]
