@@ -85,7 +85,7 @@ fn prepare(path: &OsStr, extra: &[PathBuf], folder: &Path) -> Result<Option<OsSt
             for problem in &problems {
                 crate::output::note(format!("python: {problem}"));
             }
-            crate::built_tools::point(&python3, &found)?
+            point(&python3, &found)?
         }
         None => {
             let mut why = format!(
@@ -198,7 +198,6 @@ impl crate::command::Command {
             | Ack
             | RulesOnEdit
             | Setup
-            | Tool
             | Claim
             | Note
             | Release
@@ -207,7 +206,6 @@ impl crate::command::Command {
             | Main(main_sync::Sync)
             | Bazel
             | Simulator
-            | Toolchain
             | Prune
             | Cleanup
             | Du
@@ -218,7 +216,6 @@ impl crate::command::Command {
             | Brief
             | Install
             | Version
-            | Token
             | WorkerAction
             | Next
             | Pause
@@ -246,8 +243,6 @@ impl crate::command::Command {
                 | host::SetupHere
                 | host::List
                 | host::Remove
-                | host::ClearXcode
-                | host::CacheServer
                 | host::NativelinkServer
                 | host::Simulators
                 | host::AlertsEnd
@@ -255,7 +250,6 @@ impl crate::command::Command {
             )
             | Units(units::GitCheckouts)
             | Dashboard(dashboard::Stage | dashboard::Serve)
-            | TokenPool(pool::Serve | pool::Join | pool::Jobs | pool::Place | pool::Size)
             | Review(
                 review::Run
                 | review::Copy
@@ -330,6 +324,14 @@ impl crate::command::Command {
             ) => false,
         }
     }
+}
+
+/// Points <link> at <dest>, unless it already points there.
+fn point(link: &Path, dest: &Path) -> Result<()> {
+    if std::fs::read_link(link).is_ok_and(|current| current == dest) {
+        return Ok(());
+    }
+    crate::setup::replace_link(dest, link)
 }
 
 #[cfg(test)]

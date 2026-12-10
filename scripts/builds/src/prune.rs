@@ -154,7 +154,6 @@ pub fn prune_tools_and_floor(
 ) -> Result<()> {
     prune_cargo_git(tool, roots, run)?;
     prune_installed(tool, roots, run)?;
-    crate::built_tools::prune_tools(&tool.places, roots, run)?;
     let readable: Vec<Root> = roots
         .iter()
         .filter(|root| !unreadable.contains(&root.path))

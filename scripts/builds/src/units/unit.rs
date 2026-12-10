@@ -80,25 +80,6 @@ impl Unit {
         }
         Ok(newest)
     }
-
-    /// The file a build script's run wrote its `cargo:` lines to, in either
-    /// layout; None for a unit that is no run.
-    pub fn printed(&self) -> Option<PathBuf> {
-        match &self.place {
-            Place::Shared { build, .. } => build.as_ref().map(|build| build.join("output")),
-            Place::Own { folder } => Some(folder.join("run/stdout")),
-        }
-    }
-
-    /// The file a build script's run wrote its OUT_DIR to, beside its
-    /// `cargo:` lines; None for a unit that is no run. Cargo reads it when
-    /// it reads the lines again, and replaces that OUT_DIR in them with
-    /// the run's OUT_DIR where the folder now is, so a moved or cloned
-    /// folder's run names its own new folder.
-    pub fn root_output(&self) -> Option<PathBuf> {
-        self.printed()
-            .map(|printed| printed.with_file_name("root-output"))
-    }
 }
 
 /// The units of one profile folder, in the order they were found.
@@ -165,16 +146,6 @@ pub fn units_in(profile: &Path) -> Result<Units> {
         }
     }
     Ok(units)
-}
-
-/// How many of <profile>'s units, as `units_in` lists them, have a
-/// fingerprint folder: the units cargo built there.
-pub fn built_count(profile: &Path) -> Result<usize> {
-    Ok(units_in(profile)?
-        .list
-        .iter()
-        .filter(|unit| unit.fingerprint.is_some())
-        .count())
 }
 
 #[cfg(test)]

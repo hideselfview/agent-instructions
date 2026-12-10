@@ -20,7 +20,6 @@
 //! folder and the files in it.
 
 pub mod git_checkouts;
-pub mod other_checkouts;
 pub mod unit;
 
 use std::fs::File;

@@ -86,7 +86,7 @@ fn compare_again(places: &Places, key: &Key, program: &Path) -> Result<Option<Ca
     else {
         return Ok(None);
     };
-    let again = shots_check_program::recheck(places, program, &source)?;
+    let again = shots_check_program::recheck(program, &source)?;
     let (findings, passed) = findings_from(&source, &again, key)?;
     let header = format!(
         "builds shots: compared again from the run of comparison version {} with the pictures of capture version {}; it has no report page and no verdict against the base run",

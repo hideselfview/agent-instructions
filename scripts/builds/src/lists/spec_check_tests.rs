@@ -84,7 +84,6 @@ fn bench_with(name: &str, spec_globs: bool, brief_text: &str) -> Bench {
     let details = demo.brief("details.txt");
     item_words(
         &demo.tool,
-        &crate::testing::no_ssh(),
         &words(&[
             "add",
             "--title",
@@ -139,11 +138,7 @@ impl Bench {
             "--reviewer",
             &program,
         ];
-        item_words(
-            &self.demo.tool,
-            &crate::testing::no_ssh(),
-            &crate::lists::item_fixtures::words(&args),
-        )
+        item_words(&self.demo.tool, &crate::lists::item_fixtures::words(&args))
     }
 
     /// `builds item check-brief` with the brief, in side worktree 1.
@@ -164,7 +159,6 @@ impl Bench {
         args.extend_from_slice(extra);
         item_words(
             &self.demo.tool,
-            &crate::testing::no_ssh(),
             &crate::lists::item_fixtures::read_words(&args),
         )
     }
@@ -634,7 +628,6 @@ fn check_brief_needs_a_worktree_and_names_no_items() {
     let b = bench("spec-check-brief-args", true);
     let none = refusal(item_words(
         &b.demo.tool,
-        &crate::testing::no_ssh(),
         &crate::lists::item_fixtures::read_words(&["check-brief", "--brief", &b.brief]),
     ));
     assert!(none.starts_with("--worktree is required"), "{none}");

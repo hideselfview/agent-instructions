@@ -14,7 +14,7 @@
 
 use crate::fail;
 use crate::fail::Result;
-use crate::host::{self, Host, Refused, Ssh};
+use crate::host::{self, Host, Ssh};
 use crate::places::Places;
 
 /// One setting that UI tests need on a host.
@@ -166,12 +166,10 @@ pub fn read(places: &Places, ssh: &Ssh, host: &Host) -> Result<UiTestSettings> {
 
 /// `builds host setup`'s step for these settings: checks them on <host>, and
 /// when some are off, turns them on there through sudo (`host::sudo_step`),
-/// which fails with no one at this terminal to type the password. Once all
-/// are on, it removes the host's record of UI tests timing out, so mac app
-/// builds use the host again. Returns what it says about the host.
+/// which fails with no one at this terminal to type the password. Returns
+/// what it says about the host.
 pub fn set_up(places: &Places, ssh: &Ssh, host: &Host, at_terminal: bool) -> Result<String> {
     set_up_with(
-        places,
         &host.name,
         at_terminal,
         read(places, ssh, host)?,
@@ -182,7 +180,6 @@ pub fn set_up(places: &Places, ssh: &Ssh, host: &Host, at_terminal: bool) -> Res
 /// `set_up`, with <settings> as the host said them and <run> running a
 /// script there at this terminal.
 fn set_up_with(
-    places: &Places,
     name: &str,
     at_terminal: bool,
     settings: UiTestSettings,
@@ -204,11 +201,6 @@ fn set_up_with(
         )?;
         format!("turned on {}", settings.whats())
     };
-    host::clear_refusal(
-        places,
-        Refused::AppBuilds(crate::host::AppFault::UiAutomation),
-        name,
-    )?;
     Ok(said)
 }
 

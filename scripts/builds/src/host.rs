@@ -1,36 +1,12 @@
-//! Hosts: the Macs builds can run a job on. This Mac is always one (`local`);
-//! `builds host add` records another, reached over ssh. builds keeps the list
-//! in the file `hosts` beside the lists folder, one `<name> <target> <cores>`
-//! per line. builds asks each host for its load, cores, free disk and memory,
-//! and whether git runs there, when `builds host list` needs them. Which host a job takes is the ledger's decision (reservations.rs):
-//! no load, band or core speed enters it.
+//! Hosts: the Macs that run NativeLink's workers and keep simulator devices
+//! for builds. This Mac is always one (`local`); `builds host add` records
+//! another, reached over ssh. builds keeps the list in the file `hosts`
+//! beside the lists folder, one `<name> <target> <cores>` per line. builds
+//! asks each host for its load, cores, free disk and memory, and whether git
+//! runs there, when `builds host list` or `builds fix` needs them.
 //!
-//! A host refuses jobs when it answers but cannot start one: git fails there
-//! (as when its Xcode license is not accepted), or sending a job's commit or
-//! claiming a worktree for it failed there. builds records each such host in
-//! the folder `host-refusals` beside `hosts`, one file per host holding when it
-//! first refused and what it said, and passes over a host recorded there. A
-//! probe that finds the host answering and git running removes the record, so
-//! the next pick may choose the host again.
-//!
-//! A host refuses the app builds of lanes that build with Xcode (mac, ios)
-//! when its Xcode cannot start (xcode.rs): an app build whose step failed that
-//! way records the host, this Mac included, in the folder
-//! `host-xcode-failures` the same way, and those lanes skip the host's app
-//! checkouts. No probe can find out whether Xcode starts
-//! again, so the record stays until `builds host clear-xcode` removes it,
-//! once someone has run the fix xcodebuild named on the host. An app build
-//! whose step timed out turning on automation mode for UI tests records the
-//! host in the folder `host-ui-automation-failures`, with the same effect,
-//! until `builds host setup` finds the settings that UI tests need in place there
-//! (ui_test_settings.rs). An app build of a lane that uses the iOS simulator
-//! whose host has no iOS runtime it can use (simulator.rs `Unusable`) records
-//! the host in the folder `host-simulator-failures`, and those apps' builds
-//! pass over the host until `builds host setup` sets up its runtime
-//! (host_setup.rs).
-//!
-//! host_installed.rs checks what each host has set up for builds' jobs, and
-//! host_setup.rs sets a host up to take jobs.
+//! host_installed.rs checks what each host has set up for builds, and
+//! host_setup.rs sets a host up.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -91,11 +67,6 @@ impl Ssh {
             masters,
             unanswering: Default::default(),
         }
-    }
-
-    /// The programs the scripts run.
-    pub fn system(&self) -> &System {
-        &self.system
     }
 
     /// The options every connection takes: never ask for a password, give
@@ -433,23 +404,14 @@ impl Probe {
 }
 
 /// Runs on the host to print what `parse_probe` reads, after the lines that
-/// name its platform (`host_platform::SCRIPT`), which set `os`: macOS's
-/// sysctl names the cores and load, and Linux's nproc and /proc/loadavg do.
+/// name its platform (`host_platform::SCRIPT`): sysctl names the cores and
+/// load.
 /// On another host, git runs in the shell ssh starts, with no PATH of
 /// builds' own, as the `git-receive-pack` that a job's push starts there
 /// does; on this Mac, it runs as a job's git here does.
-const PROBE_SCRIPT: &str = r#"case "$os" in
-Darwin)
-  echo cores=$(sysctl -n hw.ncpu)
-  echo load=$(sysctl -n vm.loadavg | tr -d '{}')
-  echo cpu_used_percent=$(top -l 2 -n 0 -s 1 | awk '/^CPU usage/{idle=$(NF-1)} END{gsub("%","",idle); if (idle != "") printf "%d", 100-idle+0.5}')
-  ;;
-*)
-  echo cores=$(nproc)
-  echo load=$(cut -d ' ' -f 1-3 /proc/loadavg)
-  echo cpu_used_percent=$( (head -n 1 /proc/stat; sleep 1; head -n 1 /proc/stat) | awk 'NR==1{for(i=2;i<=NF;i++)a+=$i; ai=$5+$6} NR==2{for(i=2;i<=NF;i++)b+=$i; bi=$5+$6} END{if (b>a) printf "%d", (b-a-(bi-ai))*100/(b-a)+0.5}')
-  ;;
-esac
+const PROBE_SCRIPT: &str = r#"echo cores=$(sysctl -n hw.ncpu)
+echo load=$(sysctl -n vm.loadavg | tr -d '{}')
+echo cpu_used_percent=$(top -l 2 -n 0 -s 1 | awk '/^CPU usage/{idle=$(NF-1)} END{gsub("%","",idle); if (idle != "") printf "%d", 100-idle+0.5}')
 echo free_kib=$(df -Pk "$HOME" | awk 'NR==2{print $4}')
 if ! said=$(git --version 2>&1); then echo "git_fails=$(printf '%s' "$said" | tr '\n' ' ')"; fi
 "#;
@@ -511,7 +473,7 @@ pub fn parse_probe(text: &str) -> Result<Probe> {
         .map(|said| said.trim().to_string());
     let platform = crate::host_platform::Platform::parse(text)?;
     Ok(Probe {
-        memory: Memory::parse(text, platform.os)?,
+        memory: Memory::parse(text)?,
         platform,
         cores,
         load,
@@ -579,98 +541,13 @@ pub fn read_memory_here(ssh: &Ssh) -> std::result::Result<Memory, String> {
     );
     let command = command_on(ssh, None, &script, Terminal::None).map_err(Fail::text)?;
     let said = output_of(command, "reading this Mac's memory")?;
-    let platform = crate::host_platform::Platform::parse(&said).map_err(|fail| fail.text())?;
-    Memory::parse(&said, platform.os).map_err(|fail| fail.text())
+    crate::host_platform::Platform::parse(&said).map_err(|fail| fail.text())?;
+    Memory::parse(&said).map_err(|fail| fail.text())
 }
 
-/// Asks <host>, and keeps its record of refusing jobs current with the
-/// answer: `probe` records a host whose git fails as refusing jobs, and
-/// removes the record of a host whose git runs. A host that does not answer
-/// keeps its record as it is.
-pub fn probe(places: &Places, ssh: &Ssh, host: &Host) -> std::result::Result<Probe, String> {
-    let probe = read_probe(ssh, host.target.as_deref())?;
-    let kept = match &probe.git_fails {
-        Some(said) => record_refusal(
-            places,
-            Refused::Jobs,
-            &host.name,
-            &format!("git fails there: {said}"),
-        ),
-        None => clear_refusal(places, Refused::Jobs, &host.name),
-    };
-    kept.map_err(|fail| fail.text())?;
-    Ok(probe)
-}
-
-/// What a host refuses.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Refused {
-    /// Every job: git fails there, or a job could not start there.
-    Jobs,
-    /// The app builds of some lanes, for the reason <AppFault> gives.
-    AppBuilds(AppFault),
-}
-
-/// Why a host refuses the app builds of some lanes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum AppFault {
-    /// Its Xcode cannot start.
-    Xcode,
-    /// Its UI tests timed out turning on automation mode, which asks for a
-    /// password there (ui_test_settings.rs).
-    UiAutomation,
-    /// It has no iOS simulator runtime the lanes that use the simulator can
-    /// use (simulator.rs `Unusable`).
-    Simulator,
-}
-
-impl Refused {
-    const ALL: [Refused; 4] = [
-        Refused::Jobs,
-        Refused::AppBuilds(AppFault::Xcode),
-        Refused::AppBuilds(AppFault::UiAutomation),
-        Refused::AppBuilds(AppFault::Simulator),
-    ];
-
-    /// The folder of its records, beside the hosts file.
-    fn dir(self, places: &Places) -> PathBuf {
-        hosts_file(places).with_file_name(match self {
-            Refused::Jobs => "host-refusals",
-            Refused::AppBuilds(AppFault::Xcode) => "host-xcode-failures",
-            Refused::AppBuilds(AppFault::UiAutomation) => "host-ui-automation-failures",
-            Refused::AppBuilds(AppFault::Simulator) => "host-simulator-failures",
-        })
-    }
-}
-
-impl AppFault {}
-
-/// Records that host <name> refused <refused>, saying <said>. A host already
-/// recorded keeps the time of its first refusal and what it said then.
-pub fn record_refusal(places: &Places, refused: Refused, name: &str, said: &str) -> Result<()> {
-    let dir = refused.dir(places);
-    let file = dir.join(name);
-    if file.exists() {
-        return Ok(());
-    }
-    std::fs::create_dir_all(&dir).context(|| format!("creating {}", dir.display()))?;
-    let at = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs() as i64);
-    let part = dir.join(format!(".{name}.{}", std::process::id()));
-    std::fs::write(&part, format!("{at}\n{said}\n"))
-        .context(|| format!("writing {}", part.display()))?;
-    std::fs::rename(&part, &file).context(|| format!("replacing {}", file.display()))
-}
-
-/// Removes host <name>'s record of refusing <refused>, when it has one.
-pub fn clear_refusal(places: &Places, refused: Refused, name: &str) -> Result<()> {
-    let file = refused.dir(places).join(name);
-    match std::fs::remove_file(&file) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => fail!("removing {}: {error}", file.display()),
-    }
+/// Asks <host>.
+pub fn probe(ssh: &Ssh, host: &Host) -> std::result::Result<Probe, String> {
+    read_probe(ssh, host.target.as_deref())
 }
 
 /// The folder of the hosts that keep no simulator devices, one empty file
@@ -704,74 +581,6 @@ fn set_keeps_simulators(places: &Places, name: &str, keeps: bool) -> Result<()> 
     }
     std::fs::create_dir_all(&dir).context(|| format!("creating {}", dir.display()))?;
     std::fs::write(&file, "").context(|| format!("writing {}", file.display()))
-}
-
-/// Why a host cannot take a job.
-#[derive(Clone, Debug, PartialEq)]
-pub enum PassedOver {
-    /// The host did not answer its probe; <error> says why.
-    Unreachable { host: String, error: String },
-    /// The host has less free disk than the floor.
-    UnderFloor {
-        host: String,
-        free_kib: u64,
-        floor_kib: u64,
-    },
-    /// Git fails on the host, as <said>, so it refuses every job.
-    GitFails { host: String, said: String },
-}
-
-impl std::fmt::Display for PassedOver {
-    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            PassedOver::Unreachable { host, error } => {
-                write!(out, "{host} is unreachable ({error})")
-            }
-            PassedOver::UnderFloor {
-                host,
-                free_kib,
-                floor_kib,
-            } => write!(
-                out,
-                "{host} has {} free, under the floor of {}",
-                human(*free_kib),
-                human(*floor_kib)
-            ),
-            PassedOver::GitFails { host, said } => {
-                write!(out, "{host} refuses jobs (git fails there: {said})")
-            }
-        }
-    }
-}
-
-/// Why <probe> keeps <host> from taking a job, or None when it can take one:
-/// it does not answer, its free disk is under <floor_kib>, or it refuses
-/// jobs.
-pub fn passed_over(
-    host: &Host,
-    probe: &std::result::Result<Probe, String>,
-    floor_kib: u64,
-) -> Option<PassedOver> {
-    let name = host.name.clone();
-    match probe {
-        Err(error) => Some(PassedOver::Unreachable {
-            host: name,
-            error: error.clone(),
-        }),
-        Ok(probe) if probe.free_kib < floor_kib => Some(PassedOver::UnderFloor {
-            host: name,
-            free_kib: probe.free_kib,
-            floor_kib,
-        }),
-        Ok(Probe {
-            git_fails: Some(said),
-            ..
-        }) => Some(PassedOver::GitFails {
-            host: name,
-            said: said.clone(),
-        }),
-        Ok(_) => None,
-    }
 }
 
 /// The file the hosts are kept in, beside the lists folder.
@@ -914,9 +723,6 @@ pub fn remove(places: &Places, name: &str) -> Result<()> {
         file.remove(at);
         Ok(())
     })?;
-    for refused in Refused::ALL {
-        clear_refusal(places, refused, name)?;
-    }
     set_keeps_simulators(places, name, true)
 }
 
@@ -927,13 +733,13 @@ pub fn list_line(host: &Host, probe: &std::result::Result<Probe, String>) -> Str
             "{}  {}  {}  {} cores  load {:.2} per core  {}  free {}  {}",
             host.name,
             host.describe(),
-            probe.platform.text(),
+            probe.platform.arch,
             probe.cores,
             probe.load_per_core(),
             probe.memory.text(),
             human(probe.free_kib),
             match &probe.git_fails {
-                Some(said) => format!("refuses jobs: git fails there: {said}"),
+                Some(said) => format!("git fails there: {said}"),
                 None => "reachable".to_string(),
             }
         ),
@@ -947,12 +753,8 @@ pub fn list_line(host: &Host, probe: &std::result::Result<Probe, String>) -> Str
 }
 
 /// Asks every host at the same time.
-pub fn probe_all(
-    places: &Places,
-    ssh: &Ssh,
-    hosts: Vec<Host>,
-) -> Vec<(Host, std::result::Result<Probe, String>)> {
-    let probes = parallel_map(&hosts, |host| probe(places, ssh, host));
+pub fn probe_all(ssh: &Ssh, hosts: Vec<Host>) -> Vec<(Host, std::result::Result<Probe, String>)> {
+    let probes = parallel_map(&hosts, |host| probe(ssh, host));
     hosts.into_iter().zip(probes).collect()
 }
 
@@ -965,9 +767,6 @@ pub const VOLUME: &str = "/Volumes/Builds";
 /// there, as a side worktree's live under /Volumes/Builds here. Spotlight
 /// skips a folder whose name ends in `.noindex` (spotlight.rs).
 pub const REMOTE_ROOT: &str = "builds-root.noindex";
-
-/// The builds root on a Linux host, relative to the host's home.
-pub const LINUX_ROOT: &str = "builds-root";
 
 /// `builds host add`.
 pub fn cmd_add(tool: &Tool, ssh: &Ssh, args: &crate::args::Args) -> Result<()> {
@@ -1002,17 +801,20 @@ pub fn cmd_setup(tool: &Tool, ssh: &Ssh, args: &crate::args::Args) -> Result<()>
 /// needs (host_setup.rs `setup_here_words`).
 pub fn cmd_setup_here(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     let kept = args.positional();
-    let role = crate::shared_cache::Role::of_args(args)?;
     let nativelink = nativelink_of_args(args)?;
     crate::install::move_host_state(&tool.places, &mut |line| crate::output::note(line))?;
     tool.places.mark_host()?;
     crate::programs::remove_others(&tool.places.home, kept)?;
-    crate::install::run_sccache_server(&tool.places, &tool.system, role.as_ref())?;
     crate::cleanup_service::install(&tool.places, &tool.system)?;
     if let Some(here) = nativelink {
         crate::nativelink_service::install(&tool.places, &tool.system, &here)?;
     }
-    crate::token_pool_service::install(&tool.places, &tool.system, None)
+    crate::retired_services::remove(
+        &tool.places.home,
+        &tool.system,
+        tool.places.uid,
+        &mut |line| crate::output::note(line),
+    )
 }
 
 /// The NativeLink jobs that `builds host setup-here --worker <name>
@@ -1036,22 +838,6 @@ fn nativelink_of_args(args: &crate::args::Args) -> Result<Option<crate::nativeli
         signing: false,
         place: crate::nativelink_service::Place::of_args(args)?,
     }))
-}
-
-/// `builds host clear-xcode`.
-pub fn cmd_clear_xcode(tool: &Tool, args: &crate::args::Args) -> Result<()> {
-    let [name] = args.positional() else {
-        fail!(
-            "{}",
-            crate::command::Command::Host(crate::command::host::ClearXcode).usage_text()
-        );
-    };
-    if !all(&tool.places)?.iter().any(|host| host.name == *name) {
-        fail!("no host named {name} (`builds host list`)");
-    }
-    clear_refusal(&tool.places, Refused::AppBuilds(AppFault::Xcode), name)?;
-    crate::output::say(format!("mac and ios app builds run on host {name} again"));
-    Ok(())
 }
 
 /// `builds host simulators`.
@@ -1106,7 +892,7 @@ pub fn cmd_list(tool: &Tool, ssh: &Ssh) -> Result<()> {
     if let Some(pause) = crate::pause::read(&tool.places)? {
         crate::output::answer_line(pause.line());
     }
-    let probed = probe_all(&tool.places, ssh, all(&tool.places)?);
+    let probed = probe_all(ssh, all(&tool.places)?);
     for (host, probe) in &probed {
         let mut line = list_line(host, probe);
         if !keeps_simulators(&tool.places, &host.name)? {

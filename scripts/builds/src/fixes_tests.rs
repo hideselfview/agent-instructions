@@ -76,7 +76,7 @@ fn placement_and_the_fix_share_the_disk_threshold() {
     let lines = fix_hosts(
         &hosts,
         &probes,
-        rules.passed_over_kib(),
+        rules.floor_kib,
         &Fixes {
             prune: &|| {
                 starts.set(starts.get() + 1);
@@ -86,10 +86,6 @@ fn placement_and_the_fix_share_the_disk_threshold() {
     );
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].contains("host m2"), "{lines:?}");
-    for (host, probe) in hosts.iter().zip(&probes) {
-        let placed = crate::host::passed_over(host, probe, rules.passed_over_kib()).is_none();
-        assert_eq!(placed, host.name == "m1");
-    }
 }
 
 /// Two hosts under the floor start one prune, and each host's line says what
@@ -242,7 +238,7 @@ mod stalled_claims {
     }
 
     fn item(demo: &Demo, args: &[&str]) {
-        crate::lists::item_words(&demo.tool, &crate::testing::no_ssh(), &words(args)).unwrap();
+        crate::lists::item_words(&demo.tool, &words(args)).unwrap();
     }
 
     fn take_in(demo: &Demo, side: &std::path::Path) {
@@ -278,7 +274,7 @@ mod stalled_claims {
     fn side(demo: &Demo) -> (std::path::PathBuf, Checkout) {
         let side = demo.add_side(1, "agent A", "work");
         let checkout = Checkout::find(&side.display().to_string()).unwrap();
-        crate::setup::setup(&demo.tool, &crate::testing::no_ssh(), &checkout).unwrap();
+        crate::setup::setup(&demo.tool, &checkout).unwrap();
         crate::claim::write_claim(
             &checkout,
             "agent A",
@@ -303,7 +299,7 @@ mod stalled_claims {
         let loaded = crate::lists::store::load_all(&tool.places);
         let progress = crate::worktree_movement::Progress::read(&tool.places, &loaded);
         crate::worktree_movement::append(&mut health, &progress, &scanned);
-        release_stalled_claims(tool, &crate::testing::no_ssh(), &health).unwrap()
+        release_stalled_claims(tool, &health).unwrap()
     }
 
     fn fix(demo: &Demo) -> Vec<String> {

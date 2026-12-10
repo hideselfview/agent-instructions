@@ -1,7 +1,7 @@
 //! The entries of the shared caches (manifest.rs `SHARED_CACHES`) that the
 //! floor deletes, the least recently written first, when the volume is under
 //! it (floor.rs). builds never replaces a cache with an empty folder: each
-//! cache names, by patterns (`Bound::Entries`), the entries its tool fetches
+//! cache names, by patterns (`SharedCache::entries`), the entries its tool fetches
 //! or makes again when it finds one missing, and the rest of the cache, such
 //! as its settings, databases, journals and lock files, stays.
 //!
@@ -17,7 +17,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::fail::Result;
-use crate::manifest::{Bound, SHARED_CACHES, SharedCache};
+use crate::manifest::{SHARED_CACHES, SharedCache};
 use crate::prune::Run;
 use crate::tool::Tool;
 use crate::usage::Measure;
@@ -107,11 +107,8 @@ pub fn all_entries(tool: &Tool) -> Result<Vec<CacheEntry>> {
 
 /// The entries of <cache>, whose folder is <dir>, that the floor may delete.
 pub fn entries_of(cache: &SharedCache, dir: &Path) -> Result<Vec<PathBuf>> {
-    let Bound::Entries(patterns) = cache.bound else {
-        return Ok(Vec::new());
-    };
     let mut entries = Vec::new();
-    for pattern in patterns {
+    for pattern in cache.entries {
         entries.extend(expand(dir, pattern)?);
     }
     Ok(entries)

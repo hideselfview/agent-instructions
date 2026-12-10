@@ -461,15 +461,15 @@ fn the_dashboard_and_the_forked_shell_of_a_command_are_not_shells_of_their_own()
 
 #[test]
 fn a_cargo_with_a_compile_in_flight_is_not_idle() {
-    // The compile runs in the sccache server's tree; the client under cargo
-    // uses no CPU.
+    // The compiler has only started, and the shell's CPU over its whole age
+    // is low.
     let compiling = shell(1, 40, &side(1), "scripts/cargo.sh check -p a");
     let cargo = child(11, &compiling, 1.0, &["cargo", "check"]);
     let client = child(
         12,
         &cargo,
         0.0,
-        &["sccache", "/toolchain/bin/rustc", "--crate-name", "a"],
+        &["/toolchain/bin/rustc", "--crate-name", "a"],
     );
     // The same cargo blocked on another's build-directory lock: no child.
     let blocked = shell(2, 40, &side(2), "scripts/cargo.sh check -p a");

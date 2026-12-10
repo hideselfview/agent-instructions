@@ -431,8 +431,7 @@ fn a_test_time_line_that_does_not_name_a_test_line_or_a_time_is_refused() {
     }
 }
 
-/// A `cores` line names no field: each host's token pool hands out its
-/// cores.
+/// A `cores` line names no field: builds books no cores for a step.
 #[test]
 fn a_cores_line_is_refused() {
     let said = super::parse_config("step mac a ./a\ncores step a 2\n")

@@ -1,6 +1,6 @@
 use super::*;
 
-const PS: &str = "    1     0     0   0.0   1:00.00 9-00:00:00 S /sbin/launchd\n44790     1   501   0.0  10:00.00 2-07:02:40 S /Users/x/.cargo/bin/sccache\n";
+const PS: &str = "    1     0     0   0.0   1:00.00 9-00:00:00 S /sbin/launchd\n44790     1   501   0.0  10:00.00 2-07:02:40 S /opt/homebrew/bin/nativelink\n";
 
 #[test]
 fn reads_what_a_host_printed() {
@@ -136,9 +136,6 @@ fn parses_ps_lines() {
     assert!(rows[2].zombie && !rows[0].zombie);
     assert_eq!(rows[2].command, "(sleep)");
     assert!(parse_ps("1 2 3\n").is_err());
-    // Linux's ps prints CPU time as [dd-]hh:mm:ss.
-    let linux = parse_ps("  901     1  1000  2.0 1-02:03:04 3-00:00:01 S /usr/bin/x\n").unwrap();
-    assert_eq!(linux[0].cpu_seconds, 86_400.0 + 7_384.0);
 }
 
 /// A reading of a host names the processes that builds detached there and

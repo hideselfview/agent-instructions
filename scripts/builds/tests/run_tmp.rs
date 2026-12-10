@@ -24,11 +24,6 @@ fn a_child_of_builds_bazel_sees_a_tmpdir_on_the_build_volume_that_the_end_of_the
         r#"#!/bin/sh
 echo "$TMPDIR" > "$RECORD"
 echo x > "$TMPDIR/tmpdir-file"
-echo "$SCCACHE_START_SERVER" > "$RECORD.sccache-mode"
-# sccache makes a socket in TMPDIR, and the run's folder here, inside the test
-# run's own, leaves its path no room: the test's folder stands in for it.
-TMPDIR="$(dirname "$RECORD")" sccache /usr/bin/true > "$RECORD.sccache" 2>&1
-test "$?" -ne 0
 "#,
     )
     .unwrap();
@@ -38,7 +33,6 @@ test "$?" -ne 0
     )
     .unwrap();
     let record = dir.join("record");
-    let socket = dir.join("sccache.sock");
     let path = std::env::var_os("PATH").unwrap();
     let ran = common::builds(&dir)
         .args(["bazel", "info"])
@@ -46,12 +40,6 @@ test "$?" -ne 0
         .env("PATH", path)
         .env("TMPDIR", dir.join("system-tmp"))
         .env("RECORD", &record)
-        .env("SCCACHE_START_SERVER", "1")
-        .env("SCCACHE_ERROR_LOG", dir.join("server.log"))
-        .env("SCCACHE_SERVER_UDS", &socket)
-        .env("SCCACHE_DIR", dir.join("cache"))
-        .env("SCCACHE_CONF", dir.join("sccache.conf"))
-        .env("SCCACHE_IDLE_TIMEOUT", "2")
         .output()
         .unwrap();
     let said = String::from_utf8_lossy(&ran.stderr).into_owned();
@@ -59,14 +47,6 @@ test "$?" -ne 0
     let seen = PathBuf::from(std::fs::read_to_string(&record).unwrap().trim());
     assert_eq!(seen.parent().unwrap(), volume.join(".tmp"), "{said}");
     assert!(!seen.exists(), "the run's folder is still there: {said}");
-    let mode = std::fs::read_to_string(dir.join("record.sccache-mode")).unwrap();
-    assert_eq!(mode.trim(), "0");
-    let sccache = std::fs::read_to_string(dir.join("record.sccache")).unwrap();
-    assert!(
-        sccache.contains("Cannot open/write log file '/dev/null/local.sccache-server'"),
-        "{sccache}"
-    );
-    assert!(!socket.exists(), "sccache started a scratch server");
     assert_eq!(
         std::fs::read_dir(dir.join("system-tmp")).unwrap().count(),
         0,

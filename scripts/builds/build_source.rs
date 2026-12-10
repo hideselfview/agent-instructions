@@ -1,5 +1,5 @@
-//! The files cargo builds `builds` from, which build.rs hashes and keeps a
-//! copy of, and which build.rs's `cargo:rerun-if-changed` lines name. build.rs
+//! The files cargo builds `builds` from, which build.rs hashes, and which
+//! build.rs's `cargo:rerun-if-changed` lines name. build.rs
 //! includes this file as a module, and the tests in src/build_source_tests.rs
 //! include it too.
 //!

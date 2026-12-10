@@ -35,8 +35,7 @@ pub const STOP_GRACE: Duration = Duration::from_secs(10);
 
 /// How much later than its true start a reading may put a process's start: a
 /// scan subtracts a process's age, in whole seconds, from the time it read
-/// before it listed the processes, and Linux gives a start in clock ticks
-/// since a boot time in whole seconds.
+/// before it listed the processes.
 const START_SLACK_SECONDS: i64 = 1;
 
 /// The record of a process builds detached.

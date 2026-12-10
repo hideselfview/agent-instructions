@@ -22,7 +22,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use crate::args::Args;
-use crate::checks::{CONFIG, Kind, Line, Machine, Planned, parse, plan};
+use crate::checks::{CONFIG, Kind, Line, Planned, parse, plan};
 use crate::clock::Moment;
 use crate::fail;
 use crate::fail::{Context, Fail, Result};
@@ -38,12 +38,12 @@ pub fn run_worktree(args: &Args) -> &Path {
 }
 
 /// `builds checks run`: the hook's checks, through Bazel in a Bazel repo.
-pub fn cmd_run(machine: Machine, args: &Args) -> Result<()> {
+pub fn cmd_run(args: &Args) -> Result<()> {
     let top = top_of(run_worktree(args))?;
     if crate::bazel_checks::is_bazel_repo(&top) {
         crate::bazel_checks::hook(&top)
     } else {
-        run_staged(machine, &top)
+        run_staged(&top)
     }
 }
 
@@ -100,13 +100,8 @@ struct Ran {
     output: String,
 }
 
-/// The variable that marks a check of a hook run, which a `builds tool` the
-/// check runs reads: it builds no tool (built_tools.rs).
-pub const HOOK_CHECK_VARIABLE: &str = "BUILDS_HOOK_CHECK";
-
-/// Runs <planned> in <top> and keeps its output, marked as a check of a hook
-/// run (`HOOK_CHECK_VARIABLE`) when <in_hook>.
-fn execute(top: &Path, planned: &Planned, in_hook: bool) -> Result<Ran> {
+/// Runs <planned> in <top> and keeps its output.
+fn execute(top: &Path, planned: &Planned) -> Result<Ran> {
     let (program, args) = planned.argv.split_first().expect("a line has a program");
     let path = if program.contains('/') {
         top.join(program)
@@ -116,9 +111,6 @@ fn execute(top: &Path, planned: &Planned, in_hook: bool) -> Result<Ran> {
     let mut command = Command::new(path);
     command.args(args).current_dir(top).stdin(Stdio::null());
     crate::checkout::without_git_variables(&mut command)?;
-    if in_hook {
-        command.env(HOOK_CHECK_VARIABLE, "1");
-    }
     let started = Moment::now();
     Ok(match command.output() {
         Ok(output) => Ran {
@@ -143,7 +135,7 @@ fn seconds(took: Duration) -> String {
 }
 
 /// Runs the checks and fixes of `.checks` that the staged files pick.
-pub fn run_staged(machine: Machine, top: &Path) -> Result<()> {
+pub fn run_staged(top: &Path) -> Result<()> {
     let started = Moment::now();
     let lines = load(top)?;
     let staged = staged(top)?;
@@ -160,7 +152,6 @@ pub fn run_staged(machine: Machine, top: &Path) -> Result<()> {
         );
     }
     let picked = plan(
-        machine,
         top,
         &lines,
         &[Kind::Check, Kind::Fix],
@@ -189,7 +180,7 @@ fn run_lines(top: &Path, picked: &[Planned], started: Moment) -> Result<()> {
         for file in &planned.files {
             before.push((file.clone(), contents(top, file)?));
         }
-        let ran = execute(top, planned, true)?;
+        let ran = execute(top, planned)?;
         let mut changed: Vec<&str> = Vec::new();
         for (file, was) in &before {
             if contents(top, file)? != *was {
@@ -214,7 +205,7 @@ fn run_lines(top: &Path, picked: &[Planned], started: Moment) -> Result<()> {
     let ran_all: Vec<Result<Ran>> = std::thread::scope(|scope| {
         let handles: Vec<_> = checks
             .iter()
-            .map(|planned| scope.spawn(move || execute(top, planned, true)))
+            .map(|planned| scope.spawn(move || execute(top, planned)))
             .collect();
         handles
             .into_iter()
@@ -271,17 +262,13 @@ pub struct WholeFailure {
 /// Runs every `whole` line of the repo's `.checks` on the tree at <top>,
 /// whatever changed, all at the same time, printing each one's name, result and
 /// time to <out>. Every line runs even after one fails. A repo with no `.checks` has none to run.
-pub fn run_whole(
-    machine: Machine,
-    top: &Path,
-    out: &mut crate::output::Report,
-) -> Result<Vec<WholeFailure>> {
+pub fn run_whole(top: &Path, out: &mut crate::output::Report) -> Result<Vec<WholeFailure>> {
     if !top.join(CONFIG).is_file() {
         return Ok(Vec::new());
     }
     let started = Moment::now();
     let lines = load(top)?;
-    let picked: Vec<Planned> = plan(machine, top, &lines, &[Kind::Check], &[], true, None)?
+    let picked: Vec<Planned> = plan(top, &lines, &[Kind::Check], &[], true, None)?
         .into_iter()
         .filter(|planned| planned.line.whole)
         .collect();
@@ -290,7 +277,7 @@ pub fn run_whole(
     let ran_all: Vec<Result<Ran>> = std::thread::scope(|scope| {
         let handles: Vec<_> = picked
             .iter()
-            .map(|planned| scope.spawn(move || execute(top, planned, false)))
+            .map(|planned| scope.spawn(move || execute(top, planned)))
             .collect();
         handles
             .into_iter()

@@ -6,8 +6,8 @@
 //! builds names: the service managers, power, displays, settings, the screen's
 //! apps, Xcode, other processes, sudo, other machines and the agent CLIs. A
 //! test that ran one of the machine's own would act on the person's Mac. The
-//! POSIX tools, git and the build tools (sh, ps, df, sysctl, git, tar, cargo,
-//! sccache) only read files and counts or act on paths builds names, and
+//! POSIX tools, git and the build tools (sh, ps, df, sysctl, git, tar, cargo)
+//! only read files and counts or act on paths builds names, and
 //! builds runs them by name.
 //!
 //! main reads `VARIABLE` once, and every builds process a command starts
@@ -35,10 +35,8 @@ pub enum Program {
     Claude,
     /// The Codex CLI: thread notifications, and a reviewer.
     Codex,
-    /// launchd, which runs the sccache server on a Mac (service_manager.rs).
+    /// launchd, which runs builds' services (service_manager.rs).
     Launchctl,
-    /// The user's systemd, which runs it on Linux.
-    Systemctl,
     /// The registry that says whether a Mac's screen is locked and its lid
     /// closed (host_display.rs `SCRIPT`).
     Ioreg,
@@ -59,13 +57,10 @@ pub enum Program {
     Xcrun,
     /// The files and ports other processes hold open.
     Lsof,
-    /// Another process's children (sccache.rs `compiles`).
+    /// Whether an app runs on a Mac (host_display.rs `ALERTS_SCRIPT`).
     Pgrep,
     /// What `builds host setup` turns on as root.
     Sudo,
-    /// Installs and reads this machine's Rust toolchains
-    /// (rust_toolchain.rs).
-    Rustup,
     /// The share of a Mac's CPU that sat idle (host.rs `PROBE_SCRIPT`): the
     /// kernel's counters, which a test's sandbox may refuse to read.
     Top,
@@ -75,12 +70,11 @@ pub enum Program {
 }
 
 impl Program {
-    pub const ALL: [Program; 19] = [
+    pub const ALL: [Program; 17] = [
         Program::Ssh,
         Program::Claude,
         Program::Codex,
         Program::Launchctl,
-        Program::Systemctl,
         Program::Ioreg,
         Program::SystemProfiler,
         Program::Lsappinfo,
@@ -92,7 +86,6 @@ impl Program {
         Program::Lsof,
         Program::Pgrep,
         Program::Sudo,
-        Program::Rustup,
         Program::Top,
         Program::Networksetup,
     ];
@@ -104,7 +97,6 @@ impl Program {
             Program::Claude => "claude",
             Program::Codex => "codex",
             Program::Launchctl => "launchctl",
-            Program::Systemctl => "systemctl",
             Program::Ioreg => "ioreg",
             Program::SystemProfiler => "system_profiler",
             Program::Lsappinfo => "lsappinfo",
@@ -116,7 +108,6 @@ impl Program {
             Program::Lsof => "lsof",
             Program::Pgrep => "pgrep",
             Program::Sudo => "sudo",
-            Program::Rustup => "rustup",
             Program::Top => "top",
             Program::Networksetup => "networksetup",
         }
@@ -213,11 +204,7 @@ impl System {
     pub fn power(&self) -> crate::awake::Power {
         match self {
             System::Real => crate::awake::Power::Powerd,
-            #[cfg(target_os = "macos")]
             System::StandIn(folder) => crate::awake::Power::Record(folder.join("power")),
-            // Linux takes no assertions (awake.rs), so a stand-in has none to record.
-            #[cfg(not(target_os = "macos"))]
-            System::StandIn(_) => crate::awake::Power::Powerd,
         }
     }
 

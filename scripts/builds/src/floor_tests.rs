@@ -44,7 +44,7 @@ fn three_checkouts(scratch: &Scratch, tool: &Tool) {
         scratch.dir.join("demo-worktrees/side-2"),
     ] {
         let checkout = Checkout::find(&top.display().to_string()).unwrap();
-        crate::setup::setup(tool, &crate::testing::no_ssh(), &checkout).unwrap();
+        crate::setup::setup(tool, &checkout).unwrap();
         let target = checkout.build_root(&tool.places).join("target");
         fill(&target.join("blob"), 2048);
         age_all(&target, 2);
@@ -148,7 +148,7 @@ fn job_worktrees(scratch: &Scratch, tool: &Tool) {
             ],
         );
         let checkout = Checkout::find(&dir.display().to_string()).unwrap();
-        crate::setup::setup(tool, &crate::testing::no_ssh(), &checkout).unwrap();
+        crate::setup::setup(tool, &checkout).unwrap();
         let target = checkout.build_root(&tool.places).join("target");
         fill(&target.join("blob"), 2048);
         age_all(&target, 2);
@@ -278,7 +278,7 @@ fn build_copies_go_one_by_one_and_a_recent_one_stays() {
         ],
     );
     let checkout = Checkout::find(&dir.display().to_string()).unwrap();
-    crate::setup::setup(&tool, &crate::testing::no_ssh(), &checkout).unwrap();
+    crate::setup::setup(&tool, &checkout).unwrap();
     write_claim(&checkout, "agent A", tool.now, None).unwrap();
     let debug = checkout.build_root(&tool.places).join("target/debug");
     let copy = |name: &str, hash: &str, hours: u64| {
@@ -301,10 +301,9 @@ fn build_copies_go_one_by_one_and_a_recent_one_stays() {
 
 /// Under the floor, the floor deletes the shared caches' entries that nothing
 /// wrote to lately, and keeps the rest of each cache, such as Gradle's
-/// settings, an entry written lately, and sccache's cache, which counts its
-/// own files.
+/// settings and an entry written lately.
 #[test]
-fn under_the_floor_idle_cache_entries_go_but_settings_and_sccache_stay() {
+fn under_the_floor_idle_cache_entries_go_but_settings_stay() {
     let scratch = Scratch::new("floor-capacity");
     let tool = scratch.tool(0);
     repo(&scratch.dir.join("demo"), "target 1G\n");
@@ -312,11 +311,9 @@ fn under_the_floor_idle_cache_entries_go_but_settings_and_sccache_stay() {
     let module = caches.join("gradle/caches/modules-2/files-2.1/g/m/1.0/sha");
     fill(&module.join("m.jar"), 2048);
     fill(&caches.join("gradle/gradle.properties"), 1);
-    fill(&caches.join("sccache/a/b/old"), 2048);
     age_all(&caches, 2);
     let fresh = caches.join("gradle/caches/build-cache-1/0123");
     fill(&fresh, 64);
-    fill(&caches.join("sccache/a/c/new"), 64);
     let tool = scratch.tool(1 << 30);
     let roots = all_roots(&tool.places).unwrap();
     keep_floor(&tool, &roots, Run::Real).unwrap();
@@ -326,10 +323,6 @@ fn under_the_floor_idle_cache_entries_go_but_settings_and_sccache_stay() {
         "the floor deleted a cache's settings"
     );
     assert!(fresh.exists(), "the floor deleted an entry written lately");
-    assert!(
-        caches.join("sccache/a/b/old").exists(),
-        "the floor deleted sccache's output, which the server still counts"
-    );
 }
 
 /// Under the floor, a DerivedData entry whose `info.plist` names a workspace
@@ -411,45 +404,6 @@ fn a_free_worktrees_builds_go_before_the_worktree() {
             ..
         }]
     ));
-}
-
-/// Sets the access and modification times of the file <path> <hours> back.
-fn used_hours_ago(path: &std::path::Path, hours: u64) {
-    let when = std::time::SystemTime::now() - std::time::Duration::from_secs(hours * 3600);
-    let times = std::fs::FileTimes::new()
-        .set_accessed(when)
-        .set_modified(when);
-    std::fs::File::options()
-        .write(true)
-        .open(path)
-        .unwrap()
-        .set_times(times)
-        .unwrap();
-}
-
-/// Under the floor, the shared compile cache loses its files that no
-/// compile used lately, and keeps one used lately.
-#[test]
-fn under_the_floor_idle_files_of_the_shared_compile_cache_go() {
-    let scratch = Scratch::new("floor-shared-cache");
-    let tool = scratch.tool(0);
-    repo(&scratch.dir.join("demo"), "target 1G\n");
-    let dir = crate::shared_cache::data_dir(&tool.places.caches());
-    let (old, new) = (dir.join("a/b/old"), dir.join("a/c/new"));
-    fill(&old, 2048);
-    fill(&new, 64);
-    used_hours_ago(&old, 2);
-    let tool = scratch.tool(1 << 30);
-    let roots = all_roots(&tool.places).unwrap();
-    keep_floor(&tool, &roots, Run::Real).unwrap();
-    assert!(
-        !old.exists(),
-        "the floor kept an idle file of the shared cache"
-    );
-    assert!(
-        new.exists(),
-        "the floor deleted a file a compile used lately"
-    );
 }
 
 /// Under the floor, the step store loses its units that no build used

@@ -2,18 +2,13 @@
 //! devices by name, its windows and its Gradle daemons. Every job, such as a
 //! `builds simulator run`, asks the record once for the things it needs (`Ask`, `Things`), gets all of them at
 //! once on one host or waits holding none of them, and holds a reservation
-//! while it runs. No job books cores or memory: each takes core tokens from
-//! its host's token pool (token_pool.rs) while its processes run, and the
-//! pool hands out none while the host's memory pressure is not normal. A
-//! job's commands get the host's cores in `VARIABLE`, which they pass to
-//! cargo's `-j`, xcodebuild's `-jobs` and Gradle's `--max-workers`, and the
-//! reservation's id in `ID_VARIABLE`, by which the host finds the job's
-//! processes.
+//! while it runs. No job books cores or memory: NativeLink runs Bazel's
+//! actions on whichever Mac has a free slot.
 //!
 //! A host admits a job when each thing the job uses is free there and no job
 //! ahead of it in line waits there for one of those things
 //! (`HostNow::kept_by`): each thing has its own line. A job that uses no
-//! thing, such as a cargo run, starts at once unless builds is paused. A job
+//! thing starts at once unless builds is paused. A job
 //! in the simulator takes the first free one of the host's first
 //! `Rule::devices_max` devices, a booted one that builds last saw
 //! (simulator_log.rs) before the others, else one that is shut down, which
@@ -101,18 +96,6 @@ fn lower_priority() {
         }
     });
 }
-
-/// The variable that tells the commands of a job how many cores its host
-/// has. A command that starts a build
-/// tool passes it on: xcodebuild's `-jobs`, Gradle's `--max-workers`, the
-/// number of test threads. The host's token pool, not this number, limits
-/// how many of the job's processes run at once (token_pool.rs).
-pub const VARIABLE: &str = "BUILDS_CORES";
-
-/// The variable that names a job's reservation to the job's commands, which
-/// pass it on to each process they start: the processes whose environment
-/// carries a reservation's id are that job's.
-pub const ID_VARIABLE: &str = "BUILDS_RESERVATION";
 
 /// How often a waiting job says that it still waits. A step's time limit
 /// counts from its last output, so a job in line is not a stuck one.
@@ -245,19 +228,6 @@ impl Standing {
         Standing {
             priority,
             person: false,
-        }
-    }
-
-    /// The standing of a job that runs the person's way when <person> says
-    /// so, else waits its turn at <priority>.
-    pub fn of(priority: Priority, person: bool) -> Standing {
-        if person {
-            Standing {
-                priority: Priority::Person,
-                person,
-            }
-        } else {
-            Standing::waits(priority)
         }
     }
 }
@@ -478,8 +448,6 @@ impl std::fmt::Debug for Holds {
 pub struct Reservation {
     path: PathBuf,
     pub host: String,
-    /// The cores of its host, which its tools run with.
-    tools: u32,
     /// The locks of its things.
     holds: Holds,
 }
@@ -501,51 +469,7 @@ fn entries_in<T>(
         .collect()
 }
 
-/// Reserves on this Mac a job of kind <job> that uses none of its things: it
-/// starts at once, unless builds is paused for it.
-pub fn reserve_here_as(
-    (places, rule): (&Places, Rule),
-    job: Job,
-    standing: Standing,
-    (what, worktree): (&str, Option<&str>),
-    say: &dyn Fn(String),
-) -> Result<Reservation> {
-    let local = crate::host::Host::local();
-    let hosts = [Capacity {
-        host: local.name.clone(),
-        cores: local.cores,
-    }];
-    reserve(
-        places,
-        &Ask {
-            request: Request {
-                job,
-                things: Things::default(),
-                standing,
-                hosts: &hosts,
-                preferred: None,
-            },
-            what,
-            worktree,
-            rule,
-        },
-        say,
-    )
-}
-
 impl Reservation {
-    /// The id that marks the job's processes in their environment
-    /// (`ID_VARIABLE`).
-    pub fn id(&self) -> String {
-        id_of(&self.path)
-    }
-
-    /// The variables that give the job's commands the cores of its host
-    /// (`VARIABLE`) and mark its processes as the job's (`ID_VARIABLE`).
-    pub fn variables(&self) -> [(&'static str, String); 2] {
-        [(VARIABLE, self.tools.to_string()), (ID_VARIABLE, self.id())]
-    }
-
     /// The name of the simulator device the job leased, when it asked for
     /// one: `builds-2`.
     pub fn device(&self) -> Option<String> {
@@ -561,16 +485,15 @@ impl Reservation {
     }
 
     /// A reservation on <host> in the ledger of <places>, as a run of this
-    /// process holds it, which ends with the value; its tools run with
-    /// <cores>.
+    /// process holds it, which ends with the value.
     #[cfg(test)]
-    pub fn in_ledger_for_test(places: &Places, host: &str, cores: u32) -> Reservation {
+    pub fn in_ledger_for_test(places: &Places, host: &str) -> Reservation {
         let dir = dir_of(places);
         std::fs::create_dir_all(&dir).unwrap();
         let number = MADE.fetch_add(1, Ordering::SeqCst);
         let path = dir.join(format!("reserved.{}.{number}", std::process::id()));
         std::fs::write(&path, format!("{host}\trun\t\t\t\ta test\t\tnormal\t\t0\n")).unwrap();
-        Reservation::for_test(path, host, cores)
+        Reservation::for_test(path, host)
     }
 
     /// A job in the ledger of <places> that waits for <host>'s windows alone,
@@ -588,14 +511,12 @@ impl Reservation {
         .unwrap();
     }
 
-    /// A reservation on <host> whose tools run with <cores>, whose record is
-    /// <path>, which a test wrote.
+    /// A reservation on <host> whose record is <path>, which a test wrote.
     #[cfg(test)]
-    pub fn for_test(path: PathBuf, host: &str, cores: u32) -> Reservation {
+    pub fn for_test(path: PathBuf, host: &str) -> Reservation {
         Reservation {
             path,
             host: host.to_string(),
-            tools: cores,
             holds: Holds::default(),
         }
     }
@@ -946,34 +867,6 @@ fn id_of(path: &Path) -> String {
         .to_string()
 }
 
-/// The reservation of the job that started <pid>, if one did: the nearest
-/// reservation of `Use::Run` held by a process that <pid> descends from, by
-/// the processes <processes> lists. A job's commands run below the process
-/// that holds its reservation. A reservation of `Use::Upkeep` belongs to no
-/// job: a long-lived process (the dashboard) holds one for its own upkeep,
-/// and the runs it starts are not inside it.
-pub fn held_by_ancestor(
-    places: &Places,
-    processes: &crate::procs::Processes,
-    pid: i32,
-) -> Result<Option<Held>> {
-    if !dir_of(places).is_dir() {
-        return Ok(None);
-    }
-    let ledger = read(places)?;
-    Ok(processes
-        .ancestry(pid)
-        .into_iter()
-        .skip(1)
-        .find_map(|ancestor| {
-            ledger
-                .reserved
-                .iter()
-                .find(|held| held.pid == ancestor.pid && held.uses == Use::Run)
-        })
-        .cloned())
-}
-
 /// One line of a record: its fields without tabs and newlines, which separate
 /// them.
 pub(crate) fn field(text: &str) -> String {
@@ -1024,8 +917,7 @@ fn read_locked(dir: &Path, _lock: &std::fs::File) -> Result<Ledger> {
                 ) else {
                     fail!("{} is not a reservation: {text:?}", path.display());
                 };
-                // A person's job stands at the person's priority
-                // (`Standing::of`).
+                // A person's job stands at the person's priority.
                 if person && priority != Priority::Person {
                     fail!("{} is not a reservation: {text:?}", path.display());
                 }
@@ -1555,13 +1447,7 @@ pub fn reserve(places: &Places, ask: &Ask, say: &dyn Fn(String)) -> Result<Reser
                         started: crate::job_claim::now_nanos(),
                     };
                     crate::whole_file::write(&path, held.record())?;
-                    let cores = request
-                        .hosts
-                        .iter()
-                        .find(|capacity| capacity.host == held.host)
-                        .expect("the job starts on one of its hosts")
-                        .cores;
-                    let reservation = Reservation::start(path, (&held, holds, cores));
+                    let reservation = Reservation::start(path, &held, holds);
                     drop(lock);
                     drop(pending);
                     return Ok(reservation);
@@ -1606,9 +1492,8 @@ pub fn reserve(places: &Places, ask: &Ask, say: &dyn Fn(String)) -> Result<Reser
 
 impl Reservation {
     /// The reservation of <held>, whose record is <path> in the ledger's
-    /// folder, with the locks of its things (<holds>), on a host of <cores>
-    /// cores.
-    fn start(path: PathBuf, (held, holds, cores): (&Held, Holds, u32)) -> Reservation {
+    /// folder, with the locks of its things (<holds>).
+    fn start(path: PathBuf, held: &Held, holds: Holds) -> Reservation {
         // The person's own jobs keep the priority they have.
         if held.standing.priority != Priority::Person {
             lower_priority();
@@ -1616,7 +1501,6 @@ impl Reservation {
         Reservation {
             path,
             host: held.host.clone(),
-            tools: cores,
             holds,
         }
     }
@@ -1727,8 +1611,6 @@ fn upkeep_hold(
     Ok(Reservation {
         path,
         host: host.to_string(),
-        // An upkeep hold takes what is free at once, and runs no tools.
-        tools: 0,
         holds,
     })
 }

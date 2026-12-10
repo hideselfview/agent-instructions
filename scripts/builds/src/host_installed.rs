@@ -6,50 +6,33 @@
 use crate::checkout::parallel_map;
 use crate::fail::Result;
 use crate::host::{Host, Ssh};
-use crate::host_platform::Os;
 use crate::places::Places;
 use crate::remote::Transport;
 
 /// What a host has set up.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Installed {
-    /// What a Mac has of what only a Mac runs; None for a Linux host, which
-    /// takes no app builds.
-    pub mac: Option<MacInstalled>,
-}
-
-/// What a Mac host has of what app builds need.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MacInstalled {
     /// The settings that UI tests need on this host, which `builds host
     /// setup` turns on.
     pub ui_tests: crate::ui_test_settings::UiTestSettings,
 }
 
 /// Runs on a host, and on this Mac, to print what `parse_installed` reads:
-/// the host's platform and, on a Mac, the settings that UI tests need.
+/// the host's platform and the settings that UI tests need.
 fn installed_script() -> String {
     format!(
-        r#"{platform}
-case "$os" in
-Darwin)
-{ui_tests}
-  ;;
-esac"#,
-        platform = crate::host_platform::SCRIPT,
-        ui_tests = crate::ui_test_settings::SCRIPT,
+        "{}\n{}",
+        crate::host_platform::SCRIPT,
+        crate::ui_test_settings::SCRIPT
     )
 }
 
 /// Reads what `installed_script` printed.
 fn parse_installed(text: &str) -> Result<Installed> {
-    let mac = match crate::host_platform::Platform::parse(text)?.os {
-        Os::Linux => None,
-        Os::Mac => Some(MacInstalled {
-            ui_tests: crate::ui_test_settings::parse(text)?,
-        }),
-    };
-    Ok(Installed { mac })
+    crate::host_platform::Platform::parse(text)?;
+    Ok(Installed {
+        ui_tests: crate::ui_test_settings::parse(text)?,
+    })
 }
 
 /// Asks <host> what it has installed; for this Mac, <places>' home holds

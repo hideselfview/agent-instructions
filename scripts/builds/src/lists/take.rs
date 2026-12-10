@@ -33,7 +33,6 @@ use crate::claim::{Claim, Note};
 use crate::fail;
 use crate::fail::{Fail, Result};
 use crate::git::branch_exists;
-use crate::host::Ssh;
 use crate::lists::draft::find_brief;
 use crate::lists::held::waits_on_open;
 use crate::lists::item::{Item, open_item};
@@ -454,7 +453,7 @@ pub fn check(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn take(tool: &Tool, ssh: &Ssh, args: &Args, cwd: &Path) -> Result<()> {
+pub fn take(tool: &Tool, args: &Args, cwd: &Path) -> Result<()> {
     let ids = args.positional_ids()?;
     let design_session = match args.value("as")? {
         None => false,
@@ -515,7 +514,7 @@ pub fn take(tool: &Tool, ssh: &Ssh, args: &Args, cwd: &Path) -> Result<()> {
             usage = crate::command::Command::Item(crate::command::item::Take).usage_text()
         );
     }
-    let handed = hand_out_places(tool, ssh, &store.load()?, &stamp, args)?;
+    let handed = hand_out_places(tool, &store.load()?, &stamp, args)?;
     let places: Vec<Place> = handed.iter().map(|(place, _)| place.clone()).collect();
     match request.run(&places) {
         Ok(()) => Ok(()),
@@ -551,7 +550,6 @@ struct Request<'a> {
 /// worktrees of the repos before it go back as they were.
 fn hand_out_places(
     tool: &Tool,
-    ssh: &Ssh,
     lists: &Lists,
     stamp: &Stamp,
     args: &Args,
@@ -595,7 +593,6 @@ fn hand_out_places(
         let start = Start::Fresh(Some(branch.to_string()));
         let made = hand_out(
             tool,
-            ssh,
             &main.display().to_string(),
             start,
             &stamp.by,

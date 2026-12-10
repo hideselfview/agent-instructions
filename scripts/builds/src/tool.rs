@@ -165,12 +165,6 @@ impl Tool {
         all_roots(&self.places)
     }
 
-    /// `roots` for a command that runs in its caller's environment as it is
-    /// (`builds cargo`, inside a hook).
-    pub fn roots_keeping_env(&self) -> Result<Vec<Root>> {
-        crate::checkout::all_roots_unsetting(&self.places, &crate::checkout::git_local_env_vars()?)
-    }
-
     /// The volume's free space in KiB, as `df -k` gives Available.
     pub fn free_kib(&self) -> Result<u64> {
         Ok(volume_space(&self.places.root)?.free_kib)

@@ -1,6 +1,5 @@
-//! The program each builds service runs under the service manager: the token
-//! pool (token_pool_service.rs), the cleanup (cleanup_service.rs) and
-//! NativeLink (nativelink_service.rs).
+//! The program each builds service runs under launchd: the cleanup
+//! (cleanup_service.rs) and NativeLink (nativelink_service.rs).
 //!
 //! launchd keeps a code requirement for each job's program, which goes stale
 //! when the file at the program's path is replaced: the job then fails to
@@ -8,9 +7,8 @@
 //! again. So a service never runs `~/.local/bin/builds`, which `builds
 //! install` replaces at every install. It runs a copy of builds in a folder
 //! named for what the service runs,
-//! `~/.local/lib/builds-services/<service>/<key>/builds`: the pool's code
-//! (token_pool.rs `CODE`) for the pool, builds' version (`builds version`)
-//! for the cleanup. Install writes each copy once, by a rename, and never
+//! `~/.local/lib/builds-services/<service>/<key>/builds`: builds' version
+//! (`builds version`) for the cleanup. Install writes each copy once, by a rename, and never
 //! writes over it, so the requirement launchd keeps always matches the file.
 //! The job's file names the copy's path, so the file's text changes exactly
 //! when the key does, and install loads the job again exactly then.

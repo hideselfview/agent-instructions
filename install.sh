@@ -97,7 +97,7 @@ done
 
 # The build volume's tool, a Rust program: built here, then its own `install`
 # copies it onto PATH in one rename, so a failed build leaves the installed one
-# as it was, and sets up the shared caches and the sccache server. It is built
+# as it was, and sets up the shared caches and its services. It is built
 # from the committed HEAD, never the working tree: another session's commit
 # runs this too, and would otherwise install whatever edit is in progress in
 # main. The export is synced into a folder that stays put, rewriting only the

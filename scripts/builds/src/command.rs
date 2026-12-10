@@ -105,11 +105,7 @@ declare! {
             "builds ack --codex-compacted",
         ];
         RulesOnEdit => [["rules-on-edit"]], ["builds rules-on-edit"];
-        Setup => [["setup"]], ["builds setup [--no-prepare] [<checkout>]"];
-        Tool => [["tool"]], ["builds tool <name> [<checkout>]"];
-        Toolchain => [["toolchain"]], [
-            "builds toolchain <channel> [--profile P] [--component C]... [--target T]...",
-        ];
+        Setup => [["setup"]], ["builds setup [<checkout>]"];
         New => [["new"]], [
             "builds new [<repo>] [-b <branch> | --resume <branch>] [--for <who>] [--project P]",
         ];
@@ -128,7 +124,6 @@ declare! {
         Bazel => [["bazel"]], [
             "builds bazel [--person] [--download] <verb> [--affected] [<args>...]",
         ];
-        Token => [["token"]], ["builds token [--count N] -- <command> [<args>...]"];
         WorkerAction => [["worker-action"]], ["builds worker-action -- <command> [<args>...]"];
         Simulator => [["simulator"]], [
             "builds simulator run -- <command> [<args>...]",
@@ -219,17 +214,10 @@ declare! {
                 "builds host setup <name>",
                 "builds host setup local",
             ];
-            SetupHere => [["host", "setup-here"]], ["builds host setup-here [--cache <address>] [--serve] [--worker <name>] [--simulators <count>] [--nativelink-server <address>] [--nativelink-serves] [<version>...]"];
+            SetupHere => [["host", "setup-here"]], ["builds host setup-here [--worker <name>] [--simulators <count>] [--nativelink-server <address>] [--nativelink-serves] [<version>...]"];
             List => [["host", "list"]], ["builds host list"];
             Remove => [["host", "remove"]], ["builds host remove <name>"];
             Simulators => [["host", "simulators"]], ["builds host simulators <name> keep|none"];
-            ClearXcode => [["host", "clear-xcode"]], ["builds host clear-xcode <name>"];
-            CacheServer => [["host", "cache-server"]], [
-                "builds host cache-server",
-                "builds host cache-server <name> <address>",
-                "builds host cache-server none",
-                "builds host cache-server --here",
-            ];
             NativelinkServer => [["host", "nativelink-server"]], [
                 "builds host nativelink-server",
                 "builds host nativelink-server <name>",
@@ -237,17 +225,6 @@ declare! {
             AlertsEnd => [["host", "alerts", "end"]], ["builds host alerts end <name>"];
             /// The display worker's precondition (host_display.rs).
             CanShowWindows => [["host", "can-show-windows"]], ["builds host can-show-windows"];
-        }
-        TokenPool(pool::TokenPool) {
-            Serve => [["token-pool", "serve"]], ["builds token-pool serve"];
-            Join => [["token-pool", "join"]], [
-                "builds token-pool join --started <ms> --what <text> [--placed <name>] -- <command> [<args>...]",
-            ];
-            Place => [["token-pool", "place"]], [
-                "builds token-pool place --started <ms> --name <name> --what <text>",
-            ];
-            Jobs => [["token-pool", "jobs"]], ["builds token-pool jobs"];
-            Size => [["token-pool", "size"]], ["builds token-pool size [<count>|cores]"];
         }
         Units(units::Units) {
             GitCheckouts => [["units", "git-checkouts"]], [

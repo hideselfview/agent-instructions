@@ -2,7 +2,7 @@
 //! <commit> --shots <prefix>` for each lane of a component whose shots of a
 //! commit the component page shows and builds has none cached of
 //! (component_shots.rs). Each runs as a child exactly as the person would
-//! type it, so it joins a host's token pool like any other app build.
+//! type it.
 //!
 //! Each run is kept by its repo, lane and prefix, in memory and in two files
 //! under `<daemon dir>/runs/`: `<repo>.shots.<prefix>json` (who started it,

@@ -18,13 +18,15 @@ pub struct MemoryPage {
     pub total_bytes: u64,
     /// The swap in use, in MiB.
     pub swap_used_mib: f64,
-    /// The memory the macOS compressor takes; None on Linux.
+    /// The memory the macOS compressor takes; None when `vm_stat` printed
+    /// no figures.
     pub compressor_bytes: Option<u64>,
-    /// The pages the compressor holds, in bytes; None on Linux.
+    /// The pages the compressor holds, in bytes; None when `vm_stat`
+    /// printed no figures.
     pub compressed_bytes: Option<u64>,
     /// The pages swapped in and out per second over the last minute (the
-    /// daemon fills it from the samples it kept: `swap_rate`); None on
-    /// Linux and until the daemon has two samples.
+    /// daemon fills it from the samples it kept: `swap_rate`); None until
+    /// the daemon has two samples that have the figures.
     pub swapping_per_second: Option<f64>,
     /// The pages swapped since boot at this reading, which the rate comes
     /// from; the page does not read it.
@@ -101,7 +103,7 @@ pub fn read(places: &Places, ssh: &Ssh) -> Result<Vec<HostPage>> {
         .into_iter()
         .filter(|host| host.target.is_some())
         .collect();
-    Ok(host::probe_all(places, ssh, others)
+    Ok(host::probe_all(ssh, others)
         .into_iter()
         .map(|(host, probe)| HostPage {
             load: probe.as_ref().ok().map(|probe| probe.load),

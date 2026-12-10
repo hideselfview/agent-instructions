@@ -1,5 +1,5 @@
 use super::*;
-use crate::host_installed::{Installed, MacInstalled};
+use crate::host_installed::Installed;
 use crate::lists::How;
 use crate::lists::fixtures::{NOON, make_store};
 use crate::lists::question::Position;
@@ -10,12 +10,10 @@ fn read(host: &str, missing: Vec<Setting>) -> HostInstalled {
     HostInstalled {
         host: host.to_string(),
         read: Ok(Installed {
-            mac: Some(MacInstalled {
-                ui_tests: UiTestSettings {
-                    user: "dev".to_string(),
-                    missing,
-                },
-            }),
+            ui_tests: UiTestSettings {
+                user: "dev".to_string(),
+                missing,
+            },
         }),
     }
 }

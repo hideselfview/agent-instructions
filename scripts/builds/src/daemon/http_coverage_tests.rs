@@ -33,7 +33,7 @@ fn the_checkout_stream_answers_while_git_reads_a_review_verdict() {
         std::fs::write(side.join("a.rs"), "const N: u32 = 2;\n").unwrap();
         git(&side, &["commit", "-qam", "Change the constant"]);
         let checkout = crate::checkout::Checkout::find(side.to_str().unwrap()).unwrap();
-        crate::setup::setup(&scratch.tool(0), &crate::testing::no_ssh(), &checkout).unwrap();
+        crate::setup::setup(&scratch.tool(0), &checkout).unwrap();
 
         // The real Git diff invokes the driver before it can return its text.
         let driver = scratch.script(

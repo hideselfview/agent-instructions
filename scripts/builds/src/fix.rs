@@ -161,7 +161,7 @@ fn fix_pass(tool: &Tool, timing: &mut crate::fix_timing::Timing) -> Result<()> {
         let scans = parallel_map(&hosts, |host| {
             (
                 crate::host_scan::read(&ssh, host, &tool.places),
-                crate::host::probe(&tool.places, &ssh, host),
+                crate::host::probe(&ssh, host),
             )
         })
         .into_iter()
@@ -179,7 +179,7 @@ fn fix_pass(tool: &Tool, timing: &mut crate::fix_timing::Timing) -> Result<()> {
         &crate::fixes::fix_hosts(
             &hosts,
             &probes,
-            tool.rules.passed_over_kib(),
+            tool.rules.floor_kib,
             &crate::fixes::Fixes {
                 prune: &|| match crate::cleanup::ask(tool) {
                     Ok(crate::cleanup::Asked::Started) => Ok(()),
@@ -277,7 +277,7 @@ fn fix_pass(tool: &Tool, timing: &mut crate::fix_timing::Timing) -> Result<()> {
     log(tool, &stops);
     timing.done("stop orphans");
     crate::worktree_movement::append(&mut health, &progress, &scanned);
-    match crate::fixes::release_stalled_claims(tool, &ssh, &health) {
+    match crate::fixes::release_stalled_claims(tool, &health) {
         Ok(lines) => log(tool, &lines),
         Err(error) => log(
             tool,

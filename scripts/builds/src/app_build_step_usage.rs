@@ -15,13 +15,13 @@ use rusqlite::Connection;
 #[cfg(test)]
 use rusqlite::{Transaction, params};
 
+use crate::app_build_step_tokens::TokenTime;
 #[cfg(test)]
 use crate::app_timing::StepRecord;
 use crate::db::Sql;
 use crate::fail;
 use crate::fail::Result;
 use crate::step_meter::{CpuSample, WarmMemory};
-use crate::step_tokens::TokenTime;
 use crate::text::human_bytes;
 use crate::text::seconds;
 

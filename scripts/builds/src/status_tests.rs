@@ -27,7 +27,6 @@ fn a_missing_folder_on_a_host_says_what_a_host_keeps_instead() {
         "{}",
         lines[1]
     );
-    assert!(lines[1].contains("sccache"), "{}", lines[1]);
 }
 
 #[test]

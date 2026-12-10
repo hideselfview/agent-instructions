@@ -9,7 +9,6 @@ fn add_item(demo: &Demo, title: &str) {
     let details = demo.brief("details.txt");
     item_words(
         &demo.tool,
-        &crate::testing::no_ssh(),
         &words(&[
             "add",
             "--title",
@@ -41,7 +40,7 @@ fn take_with(
     args.extend_from_slice(ids);
     args.extend(["--worktree", &side, "--branch", branch, "--brief", brief]);
     args.extend_from_slice(extra);
-    item_words(&demo.tool, &crate::testing::no_ssh(), &words(&args)).unwrap();
+    item_words(&demo.tool, &words(&args)).unwrap();
 }
 
 /// A demo with the project file the run reads, two items and a brief.
@@ -231,7 +230,7 @@ fn an_agent_that_ends_with_running_items_stops_them_and_keeps_its_worktree_witho
     let demo = project_demo("agent-end-stops");
     let side = demo.add_side(1, "agent A", "work");
     let checkout = crate::checkout::Checkout::find(&side.display().to_string()).unwrap();
-    crate::setup::setup(&demo.tool, &crate::testing::no_ssh(), &checkout).unwrap();
+    crate::setup::setup(&demo.tool, &checkout).unwrap();
     demo.commit(&side, "unlanded");
     let brief = demo.brief("b.md");
     take(&demo, &["1", "2"], &side, "work", &brief);
@@ -278,7 +277,7 @@ fn an_agent_that_ends_with_a_scratch_board_keeps_its_worktree_and_names_the_boar
     let demo = project_demo("agent-end-scratch");
     let side = demo.add_side(1, "agent A", "work");
     let checkout = crate::checkout::Checkout::find(&side.display().to_string()).unwrap();
-    crate::setup::setup(&demo.tool, &crate::testing::no_ssh(), &checkout).unwrap();
+    crate::setup::setup(&demo.tool, &checkout).unwrap();
     let board = crate::testing::scratch_board(&side, "pick");
     let brief = demo.brief("b.md");
     take(&demo, &["1"], &side, "work", &brief);
@@ -355,12 +354,7 @@ fn an_agent_that_ends_with_running_items_tells_the_coordinator_with_its_last_mes
 #[test]
 fn the_end_of_an_agent_stops_no_item_that_landed() {
     let (demo, session) = ended_agent("agent-end-landed");
-    item_words(
-        &demo.tool,
-        &crate::testing::no_ssh(),
-        &words(&["finished", "2", "--made", "the work"]),
-    )
-    .unwrap();
+    item_words(&demo.tool, &words(&["finished", "2", "--made", "the work"])).unwrap();
     let stamp = ending_stamp(&session, 1);
     let stops = plan_stops(&demo.tool.places, &demo.store, &session, &stamp).unwrap();
     assert_eq!(
@@ -897,12 +891,7 @@ fn resume_takes_an_item_on_a_new_branch_of_the_agents_worktree_and_records_it() 
     for inbox in [false, true] {
         let (demo, session) = ended_agent(if inbox { "ar-new-in" } else { "ar-new" });
         for id in ["1", "2"] {
-            item_words(
-                &demo.tool,
-                &crate::testing::no_ssh(),
-                &words(&["finished", id, "--made", "the work"]),
-            )
-            .unwrap();
+            item_words(&demo.tool, &words(&["finished", id, "--made", "the work"])).unwrap();
         }
         add_item(&demo, "Do the third thing now");
         let side = demo.main.parent().unwrap().join("demo-worktrees/side-1");
@@ -941,12 +930,7 @@ fn resume_takes_an_item_on_a_new_branch_of_the_agents_worktree_and_records_it() 
 /// Finishes items 1 and 2, then takes a new item 3 in a second worktree.
 fn take_third_in_another_worktree(demo: &Demo) -> std::path::PathBuf {
     for id in ["1", "2"] {
-        item_words(
-            &demo.tool,
-            &crate::testing::no_ssh(),
-            &words(&["finished", id, "--made", "the work"]),
-        )
-        .unwrap();
+        item_words(&demo.tool, &words(&["finished", id, "--made", "the work"])).unwrap();
     }
     add_item(demo, "Do the third thing now");
     let side = demo.add_side(2, "agent B", "elsewhere");
@@ -1019,12 +1003,7 @@ fn a_running_agent_is_refused_a_message_for_an_item_in_another_worktree() {
 #[test]
 fn resume_with_no_item_starts_the_agent_where_its_running_item_runs() {
     let (demo, session) = ended_agent("ar-no-item");
-    item_words(
-        &demo.tool,
-        &crate::testing::no_ssh(),
-        &words(&["stop", "1", "--why", "moved"]),
-    )
-    .unwrap();
+    item_words(&demo.tool, &words(&["stop", "1", "--why", "moved"])).unwrap();
     let side = demo.add_side(2, "agent B", "elsewhere");
     take(
         &demo,
@@ -1221,12 +1200,7 @@ fn resume_refuses_nothing_to_say_an_unknown_agent_and_an_item_that_does_not_run(
 fn resume_runs_a_finished_agent_whose_folder_is_gone() {
     let (demo, session) = ended_agent("ar-pruned");
     for id in ["1", "2"] {
-        item_words(
-            &demo.tool,
-            &crate::testing::no_ssh(),
-            &words(&["finished", id, "--made", "the work"]),
-        )
-        .unwrap();
+        item_words(&demo.tool, &words(&["finished", id, "--made", "the work"])).unwrap();
     }
     let folder = demo.tool.places.agents().join(&session);
     assert!(!folder.exists(), "the last item's close deleted it");

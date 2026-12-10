@@ -2,17 +2,13 @@ use super::*;
 use crate::checkout::Checkout;
 use crate::testing::{Scratch, age_all, fill, git, repo};
 
-/// The service manager's program for this OS as a stand-in that logs each
+/// launchctl as a stand-in that logs each
 /// call to <log> and reports the job loaded and not running.
 fn manager(scratch: &Scratch, log: &std::path::Path) {
-    let name = match crate::host_platform::Os::here() {
-        crate::host_platform::Os::Mac => "launchctl",
-        crate::host_platform::Os::Linux => "systemctl",
-    };
     scratch.stand_in(
-        name,
+        "launchctl",
         &format!(
-            "echo \"$@\" >> {}\nprintf '\\tstate = not running\\nLoadState=loaded\\nSubState=dead\\nMainPID=0\\n'\n",
+            "echo \"$@\" >> {}\nprintf '\\tstate = not running\\n'\n",
             log.display()
         ),
     );
@@ -35,7 +31,7 @@ fn idle_side(scratch: &Scratch, tool: &Tool) -> std::path::PathBuf {
         ],
     );
     let checkout = Checkout::find(&dir.display().to_string()).unwrap();
-    crate::setup::setup(tool, &crate::testing::no_ssh(), &checkout).unwrap();
+    crate::setup::setup(tool, &checkout).unwrap();
     let target = checkout.build_root(&tool.places).join("target");
     fill(&target.join("blob"), 2048);
     age_all(&target, 2);
@@ -59,13 +55,7 @@ fn setup_under_the_floor_deletes_nothing_and_asks_the_service() {
             .to_string(),
     )
     .unwrap();
-    crate::setup::setup_with(
-        &tool,
-        &crate::testing::no_ssh(),
-        &checkout,
-        crate::setup::Prepare::No,
-    )
-    .unwrap();
+    crate::setup::setup(&tool, &checkout).unwrap();
     assert!(blob.exists(), "setup deleted a file");
     let asked = std::fs::read_to_string(&log).unwrap();
     assert!(
@@ -90,14 +80,9 @@ fn setup_under_the_hard_floor_fails_and_names_the_service() {
             .to_string(),
     )
     .unwrap();
-    let failed = crate::setup::setup_with(
-        &tool,
-        &crate::testing::no_ssh(),
-        &checkout,
-        crate::setup::Prepare::No,
-    )
-    .expect_err("setup went on under the hard floor")
-    .text();
+    let failed = crate::setup::setup(&tool, &checkout)
+        .expect_err("setup went on under the hard floor")
+        .text();
     assert!(failed.contains("hard floor"), "{failed}");
     assert!(failed.contains("cleanup service"), "{failed}");
     assert!(blob.exists(), "setup deleted a file");
@@ -182,7 +167,7 @@ fn a_worktree_whose_build_dirs_do_not_read_stops_no_cleanup() {
         ],
     );
     let checkout = Checkout::find(&old.display().to_string()).unwrap();
-    crate::setup::setup(&tool, &crate::testing::no_ssh(), &checkout).unwrap();
+    crate::setup::setup(&tool, &checkout).unwrap();
     let kept = checkout.build_root(&tool.places).join("target/blob");
     fill(&kept, 2048);
     age_all(&checkout.build_root(&tool.places).join("target"), 2);

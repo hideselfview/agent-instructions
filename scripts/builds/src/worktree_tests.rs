@@ -30,7 +30,6 @@ fn new_claims_a_worktree_and_retire_removes_it() {
 
     cmd_new(
         &tool,
-        &crate::testing::no_ssh(),
         &crate::args::Args::of(
             crate::command::Command::New,
             &[main.display().to_string(), "--for".into(), "agent A".into()],
@@ -129,7 +128,6 @@ fn new_and_claim_record_the_project_and_release_forgets_it() {
     assert!(
         refusal(cmd_new(
             &tool,
-            &crate::testing::no_ssh(),
             &crate::args::Args::of(
                 crate::command::Command::New,
                 &[
@@ -148,7 +146,6 @@ fn new_and_claim_record_the_project_and_release_forgets_it() {
 
     cmd_new(
         &tool,
-        &crate::testing::no_ssh(),
         &crate::args::Args::of(
             crate::command::Command::New,
             &[
@@ -209,7 +206,6 @@ fn new_and_claim_record_the_project_and_release_forgets_it() {
     // The next worktree handed out without --project has none.
     cmd_new(
         &tool,
-        &crate::testing::no_ssh(),
         &crate::args::Args::of(crate::command::Command::New, &[main.display().to_string()])
             .unwrap(),
     )
@@ -257,7 +253,6 @@ fn a_repo_two_projects_hold_gets_no_worktree_or_claim_without_a_project() {
     assert!(
         refusal(cmd_new(
             &tool,
-            &crate::testing::no_ssh(),
             &crate::args::Args::of(
                 crate::command::Command::New,
                 &[main_arg.clone(), "--for".into(), "agent A".into()]
@@ -271,7 +266,6 @@ fn a_repo_two_projects_hold_gets_no_worktree_or_claim_without_a_project() {
     // With it, the worktree is claimed for that project and released again.
     cmd_new(
         &tool,
-        &crate::testing::no_ssh(),
         &crate::args::Args::of(
             crate::command::Command::New,
             &[
@@ -363,7 +357,6 @@ fn new_that_fails_after_adding_a_worktree_removes_the_worktree_and_its_branch() 
 
     let error = refusal(cmd_new(
         &tool,
-        &crate::testing::no_ssh(),
         &crate::args::Args::of(
             crate::command::Command::New,
             &[
@@ -391,11 +384,9 @@ fn new_that_fails_in_a_free_worktree_leaves_it_unclaimed_and_without_the_new_bra
     let scratch = Scratch::new("worktree-new-undo-reuse");
     let tool = scratch.tool(0);
     let main = demo_with_failing_hook(&scratch);
-    let ssh = crate::testing::no_ssh();
     let arg = main.display().to_string();
     cmd_new(
         &tool,
-        &ssh,
         &crate::args::Args::of(
             crate::command::Command::New,
             &[arg.clone(), "--for".into(), "agent A".into()],
@@ -418,7 +409,6 @@ fn new_that_fails_in_a_free_worktree_leaves_it_unclaimed_and_without_the_new_bra
 
     let error = refusal(cmd_new(
         &tool,
-        &ssh,
         &crate::args::Args::of(
             crate::command::Command::New,
             &[

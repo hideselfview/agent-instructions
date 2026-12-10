@@ -132,8 +132,8 @@ pub const STATE_VARIABLE: &str = "BUILDS_STATE_USE";
 /// its hosts (reservations.rs `Look`), format 14 takes from each
 /// reservation the mark that said a person's job had suspended it, and
 /// format 15 takes the cores and memory out of the ledger's records, the
-/// queue tickets, since each host's token pool hands out its cores
-/// (token_pool.rs), and takes the booking's words out of the live rule's
+/// queue tickets, since each host's token pool handed out its cores then,
+/// and takes the booking's words out of the live rule's
 /// file. Format 16 runs each app's build in a worktree, with no app
 /// checkouts, lanes or queue: it takes the checkout counts out of the live
 /// rule's file and deletes each repo's sets of app checkouts, their removal
@@ -1166,15 +1166,12 @@ impl crate::command::Command {
             Help
             | Brief
             | Version
-            | Token
             | WorkerAction
             | Install
             | Simulator
-            | Toolchain
             | Agent(agent::Start)
             | Host(host::SetupHere | host::CanShowWindows)
             | Dashboard(dashboard::Serve | dashboard::Stage)
-            | TokenPool(pool::Serve | pool::Join | pool::Jobs | pool::Place | pool::Size)
             | Shots(shots::Checker)
             | Web(web::Picture) => Stores::Storeless,
             // A review records what the reviewers answered once they answer
@@ -1183,7 +1180,6 @@ impl crate::command::Command {
             Ack
             | RulesOnEdit
             | Setup
-            | Tool
             | New
             | Claim
             | Note
@@ -1218,8 +1214,6 @@ impl crate::command::Command {
                 | host::Setup
                 | host::List
                 | host::Remove
-                | host::ClearXcode
-                | host::CacheServer
                 | host::NativelinkServer
                 | host::Simulators
                 | host::AlertsEnd,

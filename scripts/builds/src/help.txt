@@ -227,29 +227,15 @@ other lines:
   installed <folder> <file> a tool a script installs once per version into
                             <folder> in ${XDG_CACHE_HOME:-~/.cache}; <file>
                             in the checkout names the version it runs
-  prepare <program>         a program of the checkout that `builds setup`
-                            runs in its top folder, which puts
-                            in place what its builds need beyond their
-                            folders (coven: tools/typed-lints/prepare-build.sh).
-                            It finishes at once when everything is in place
-                            and never asks for a password. A hook check runs
-                            no prepare program
-  tool <name> <program> <link>
-                            a tool the repo builds from its own sources
-                            (BUILT TOOLS)
-  linux-package <name>...   Debian packages a Linux host needs to build the
-                            repo; `builds host setup` installs them
-  macos <package>...        cargo packages part of whose code compiles only
-                            for macOS
 
 Every build follows these rules:
 
   - Never set CARGO_TARGET_DIR, in the shell profile or on a command: the
     checkout's target link is the target folder.
   - Never set another CARGO_* variable on a command or in a script (such as
-    CARGO_INCREMENTAL or CARGO_PROFILE_*): such a build gets no cache hits.
-    A setting goes in a --config argument or in Cargo.toml.
-  - Never set RUSTC_WRAPPER="".
+    CARGO_INCREMENTAL or CARGO_PROFILE_*): a build with one rebuilds what the
+    builds without it built. A setting goes in a --config argument or in
+    Cargo.toml.
   - Never point a build at /private/tmp or the user's temporary folder (a
     -derivedDataPath there, a probe crate built where it was made): build in
     a checkout.
@@ -267,58 +253,9 @@ lists in `.build-dirs` with its own cap.
       Links the checkout's build folders and recreates any that is missing,
       and lists each link path of `.build-dirs` in the repo's shared
       .git/info/exclude, so git ignores the link at every commit, even one
-      whose .gitignore predates the path. Then it installs the Rust
-      toolchain the checkout pins, runs its `prepare` programs, installs the
-      Lean toolchains its packages pin and puts each of its tools in place.
-      builds runs it when it hands out a worktree, and the repo's scripts run
-      it. Under the disk floor it asks the cleanup for room, and under the
-      hard floor it fails (DISK). --no-prepare leaves out the
-      toolchains, the prepare programs and the tools.
-
-
-BUILT TOOLS
-
-A `tool <name> <program> <link>` line of `.build-dirs` names a program the
-repo builds from its own sources, such as coven's typed lints' driver. The
-repo's <program> answers two requests in the checkout's top folder:
-
-  <program> key             print the checkout's key: two words, the
-                            toolchain's id and a hash of the tool's sources
-  <program> build <folder>  build the tool into <folder>, an empty folder, and
-                            write <folder>/check, a program that fails unless
-                            the tool runs on the host it is on.
-                            BUILDS_TOOL_WORK names a folder where the program
-                            keeps what the next build can reuse
-
-builds keeps one build of each key on each host and points <link> in the
-checkout at it. `builds setup` and `builds tool` put the
-checkout's key in place, by copying it from another host of the same platform
-or building it, and say why when they build. A hook check builds nothing. A
-cargo wrapper under a link that points at no build fails the command, naming
-`builds tool`.
-
-  {tool}
-      Puts the checkout's key of tool <name> in place on this machine, points
-      the checkout's link at it and prints its folder. A repo's script runs
-      it before it runs the tool, wherever cargo runs. In a hook check it only points the link at
-      a build the machine has, and fails naming `builds setup` when there is
-      none.
-
-
-RUST TOOLCHAINS
-
-A checkout pins its Rust toolchain in rust-toolchain or rust-toolchain.toml.
-Before `builds setup`, `builds tool` and `builds checks` need it, builds
-installs the pinned toolchain, with each
-component and target the file names, when the host lacks any of it. A failed
-install fails the job with rustup's error. When an install succeeds and the
-toolchain still lacks a program, the job fails and names the command that
-repairs it (`rustup toolchain uninstall`).
-
-  {toolchain}
-      Makes sure this machine has toolchain <channel> with the components and
-      targets named, installing what it lacks. builds runs it on a host
-      before it builds a tool there.
+      whose .gitignore predates the path. builds runs it when it hands out a
+      worktree, and the repo's scripts run it. Under the disk floor it asks
+      the cleanup for room, and under the hard floor it fails (DISK).
 
 
 WORKTREES AND CLAIMS
@@ -326,16 +263,9 @@ WORKTREES AND CLAIMS
 Each repo has a main checkout, the person's, and side worktrees for agents at
 <parent>/<repo>-worktrees/side-N. side-1 is long-lived; `builds new` and
 `builds item take --repo` hand out the others. A free worktree keeps its build
-folders and its job worktrees on the hosts, and `builds new` hands out the
-free one that built most recently. A job worktree stays on its host after
-its worktree here is retired, so a new worktree of the same name starts warm
-there; only the host's floor deletes its build output. Besides `builds retire`, only the cleanup
-retires free worktrees, the least recently built first, when the volume is
-under the floor (DISK). A new worktree starts from a clone of a warm
-checkout's cargo folders and Gradle project folders that no build uses, so its
-first build compiles little. When every warm checkout is building, `builds
-new` and `builds setup` leave the folder empty. builds clones no Xcode or SwiftPM .build folder, because a build at
-a new path compiles every file in it again.
+folders, and `builds new` hands out the free one that built most recently.
+Besides `builds retire`, only the cleanup retires free worktrees, the least
+recently built first, when the volume is under the floor (DISK).
 
 A claim records who works in a side worktree, so that no other session takes
 it. A claim is no lock: an agent that ends without releasing leaves its claim,
@@ -347,7 +277,7 @@ item names is work left behind: the dashboard lists it under Leftover work, and 
 <repo> --resume <branch>` checks it out in a worktree.
 
 A claim may carry a one-line note that says what its work waits on ("waiting on
-Linux CI"), which `status` and the dashboard show, with a state:
+CI"), which `status` and the dashboard show, with a state:
 
   waiting-on-you  the work waits on a question or a step only the person can
                   take
@@ -508,144 +438,6 @@ Run cargo's update of Cargo.lock and cargo's subcommands that only read the
 workspace with cargo itself: `cargo update -p <package>` after you change a
 dependency's version or a git dependency's rev, and `cargo tree` or `cargo
 metadata` to read the workspace.
-
-
-THE TOKEN POOL
-
-Each build host runs one token pool, which hands the host's cores out to jobs
-as tokens, one token for each core unless `builds token-pool size <count>` set
-fewer on that host (`cores` goes back to one for each core), which starts the
-pool again with that count; jobs that hold more than the new count keep their
-tokens and get no more until they hold fewer. `builds install` starts it on this Mac and
-`builds host setup` on each other host, as a launchd job (a systemd unit on
-Linux) that starts the pool at login and again whenever it exits. The job
-runs a copy of builds in ~/.local/lib/builds-services/token-pool/<code>/,
-named for the pool's code, which no install writes over, so an install
-starts the pool again only when the pool's code or protocol changed, and only
-once no job of the old pool holds or waits for a token there: the install is
-pending until no app build of an earlier builds runs, then waits for the old
-pool's jobs (its waiter says so in pending-install.log) before it puts the new
-builds on PATH; a job that starts meanwhile waits for the install, then runs the
-installed builds. The cleanup
-service runs a copy named for builds' version in the same way.
-
-A job joins the pool of the host its commands run on with a named pipe of its
-own, in the pool's folder /Volumes/Builds/.token-pool/jobs, and its commands
-take their tokens from that pipe (TAKING A CORE TOKEN FOR A COMMAND). 50 times
-a second, and as soon as a process gives a token back into a pipe the pool
-left empty, the pool takes every token out of every pipe and hands the free
-tokens out again, to the jobs in the order they started, the oldest first.
-  - A job whose processes took every token the pool last put in its pipe gets
-    every free token, so no younger job gets a token while it waits.
-  - A job that left a token in its pipe gets one spare token. Once it has kept
-    spares for 100 ms, it waits twice as long for its next spare each time, up
-    to 1.6 s.
-  - The pool takes only tokens that no process has read.
-  - A request asks for a count of tokens, and the pool grants all of them at
-    once, never part of them. A request that needs more tokens than are free
-    stops the hand-out, so no younger job takes the tokens it waits for. The
-    pool refuses a request for more tokens than it has.
-  - A request of a process that a `builds token` started borrows that `builds
-    token`'s tokens first, since it only waits for its command (TAKING A CORE
-    TOKEN FOR A COMMAND), and waits only for the rest; the borrowed tokens
-    count once. A borrower that ends gives its borrowed tokens back to its
-    lender, which lends them to its next waiting borrower. A borrower whose
-    lender ends borrows what the lender borrowed from the lender's lender,
-    and keeps the rest; the pool refuses a waiting one that then needs more
-    tokens than the pool has.
-The pool hands out no token while macOS's memory pressure level
-(kern.memorystatus_vm_pressure_level) is not normal, and takes back each token
-that a process gives back meanwhile; a process that holds a token keeps it
-until it ends. On Linux the pool reads the level from the memory available, as
-builds' host probe does. When a job's builds process ends, however it ends, the
-pool counts every token it handed the job as free again.
-
-A job that may start on several hosts places itself in each of their pools
-before it joins any (`token-pool place` on another host). A placement stands
-in the pool's line at its job's start, and the pool grants it one token, in
-its answer when a token is free for it then, else when its turn comes. The
-job starts on one host and ends its other placements, which frees any token
-they were granted.
-
-A job whose pool starts again, as when `token-pool size` or a crash starts it, carries on: it joins the new pool with its pipe
-and its start and keeps its place in line, a process that holds a token tells
-the new pool that it holds it, and a request that waited asks the new pool
-again. The old pool hands the new one the tokens it handed each job, so the
-new pool counts the tokens the job's processes hold as the job's. A job that
-starts, or a request, fails only when no pool takes it for 30 seconds.
-
-The pool writes ~/Library/Logs/builds-token-pool.log (~/.cache/builds-token-pool.log
-on Linux): a line for each job that joins and each that ends, with the tokens
-its processes held on average, also while an older job was joined, the most
-they held at once when the pool looked and how long it waited for a token; a
-line each time the memory pressure leaves normal, with the tokens jobs'
-processes took in the 10 seconds before, net of those they gave back; and a
-line each minute that a job was joined, with the tokens jobs held on average
-and how long they waited, followed by a line for each joined job, the oldest
-first, with the tokens its processes held and how many of its requests waited,
-on average.
-
-  {token-pool serve}
-      Runs this host's pool until it is stopped. The pool's launchd job runs
-      it.
-  {token-pool join}
-      Joins this host's pool as the job <text> that started at <ms>
-      (milliseconds since 1970), ends the job's placement <name> there once it
-      has joined (--placed), runs the command with the job's pipe, and exits
-      with the command's status. builds runs it on a host for a job whose
-      commands run there.
-  {token-pool place}
-      Places the job <text> that started at <ms> in this host's pool as
-      <name>, prints `placed <free> <waiting>`, with ` granted` after it when
-      the pool granted the placement a token at once, else `granted` once it
-      does, and holds the placement until its stdin closes or the job's join
-      ends it. builds runs it on a host for a job that may start there.
-  {token-pool size}
-      With no word, says how many tokens this host's pool hands out and what
-      sets that. A count from 1 to the host's cores sets that many, and
-      `cores` sets one for each core. Either sets the count, then starts the
-      pool again with it; the pool's jobs carry on in the new pool.
-  {token-pool jobs}
-      Prints this host's pool's tokens, joined jobs and placements, the oldest
-      first, as one line of JSON: for each its words, its start, the tokens its
-      processes hold, whether it waits, how long it waited and whether it is a
-      placement. The dashboard runs it on the other hosts.
-
-
-TAKING A CORE TOKEN FOR A COMMAND
-
-A job's commands get the path of the job's named pipe in the environment
-variable BUILDS_TOKENS, and the path names the job to its pool. Every script and helper program
-takes its tokens with `builds token`, and nothing else of theirs reads or
-writes the pipe: only a make-style tool that a job's command runs itself takes
-a token by reading a byte from it (MAKEFLAGS).
-
-  {token}
-      Asks the job's token pool for N tokens (1 without --count) as one
-      request, waits until the pool grants them all at once, runs the command
-      with the same standard streams and environment, and holds the tokens
-      until the command ends. It exits with the command's exit code, or with
-      128 plus the signal that ended the command.
-
-`builds token` holds its tokens as an open connection to the pool, which the
-kernel closes when `builds token` ends, however it ends, SIGKILL included, so
-the pool counts them as free again at once. A byte read from the pipe by a
-process that is killed before it writes it back stays out until the job ends.
-
-While the command runs, `builds token` lends its tokens to the requests of
-the command's processes, which get the request's name in BUILDS_TOKEN_LENDER:
-a `builds token` inside it runs on the outer token first, so it starts at
-once in a full pool.
-
-A SIGINT, SIGTERM or SIGHUP that reaches `builds token` goes to the command
-first. A signal that arrives while `builds token` waits for tokens gives back
-the tokens it got so far, runs nothing, and exits with 128 plus the signal.
-With BUILDS_TOKENS unset or empty, `builds token` takes no token and runs the
-command in its own place; with no pool beside the pipe it says so and runs
-the command with no token. It starts before anything else of builds does.
-
-The comparison program that builds starts to compare a cached run's pictures
-again (`builds shots recheck`) runs under `builds token --` and holds one token.
 
 
 SHOTS
@@ -863,19 +655,8 @@ installed program and says so.
 
 CORES
 
-Each host's token pool hands out its cores (THE TOKEN POOL), and no job books
-cores or memory. Every tool's build and every `builds simulator run` joins the
-pool of the host its commands run on, and its tools run with every core of
-that host (`BUILDS_CORES`). The job's pipe, which its commands get in BUILDS_TOKENS, and as
-make's jobserver in MAKEFLAGS and CARGO_MAKEFLAGS, limits how many of their
-processes run at once. Bazel's actions take no token: NativeLink's workers
-run them (BAZEL).
-  - A tool's build inside a job joins nothing and reserves nothing:
-    it takes its tokens from the pipe of the job that started it. It fails,
-    naming the job's reservation and BUILDS_TOKENS, when it descends from a
-    reservation and a script between them dropped the variable.
-  - A job whose commands run on another host joins that host's pool there
-    (`builds token-pool join`), as the job it is, with its start.
+No job books cores or memory: NativeLink runs every Bazel action on
+whichever Mac has a free slot (NATIVELINK).
 
 builds keeps one record on this Mac for each host, of the things on it that
 one job at a time holds: each of its simulator devices by name and its
@@ -894,9 +675,7 @@ number of devices the live rule keeps booted (`devices-N`). It takes a device
 that is shut down, which boots it, and else waits for a device in use.
 When a job that ran in a device ends, builds ends the apps that still run in
 it and uninstalls each app that is not Apple's, so an idle device holds only
-the simulator's own processes and apps. builds finds a job's processes by its
-reservation, which the job's commands carry in `BUILDS_RESERVATION`. Every
-job runs 5 nice values below the process that started it, and the
+the simulator's own processes and apps. Every job runs 5 nice values below the process that started it, and the
 `launchd_sim` of each simulator device it boots too, so the control processes
 keep their CPU share; the person's job keeps its starter's nice value.
 
@@ -935,8 +714,7 @@ their words out of the file too.
 `builds bazel --person ...` marks one command as the person's until it ends.
 The job goes first in the line for each thing it uses and waits
 for the thing as any job does: builds never stops or pauses a running job for
-it. In the token pool it stands where it started, as every job does. The
-person's job runs while builds is paused (below).
+it. The person's job runs while builds is paused (below).
 
 While builds is paused, no job starts and none fails: each job waits before
 it reserves its place, on every host, and says each minute that
@@ -1114,10 +892,10 @@ worker job again when launchd has it loaded with no process.
 
 HOSTS
 
-builds runs jobs on other machines, its hosts: other Macs, and Linux machines
-that run Debian or Ubuntu. This Mac is always one, named local.
+builds sets up other Macs, its hosts, to run NativeLink's workers
+(NATIVELINK) and keep simulator devices. This Mac is always one, named local.
 
-To add a Linux host, give it a user that this Mac reaches over ssh by key and
+To add a Mac host, give it a user that this Mac reaches over ssh by key and
 that may run sudo, then run `builds host add <name> <user>@<address>` and,
 with a person at this terminal to type the sudo password, `builds host setup
 <name>`.
@@ -1129,9 +907,8 @@ answering, the connection ends within a minute, the commands waiting on it
 fail, and the next command opens a new one. A command that finds a hung
 connection waits ten seconds, then opens its own.
 
-A host refuses jobs when it answers but cannot start one, such as a Mac whose
-Xcode license is not accepted, so that git fails there. builds passes over it,
-and uses it again once a probe finds git working. Fix the cause on the host.
+`builds host list` says when git fails on a host, such as a Mac where nobody
+accepted the Xcode license. Fix the cause on the host.
 
 No Mac that builds uses sleeps while builds works on it or for it: each builds
 process that runs work holds macOS's power assertions, and `pmset -g
@@ -1163,54 +940,27 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
   {host list}
   {host remove}
   {host simulators}
-  {host clear-xcode}
-  {host cache-server}
   {host nativelink-server}
   {host alerts end}
       Manage the hosts. `add` records a host, asking it over ssh for its
-      cores. `setup` installs on the host what builds needs (on Linux the
-      packages, through sudo, and the `linux-package` lines' packages), puts
-      this Mac's builds there, and on a Mac installs its NativeLink relay and
-      workers (NATIVELINK),
-      turns on the UI test settings, turns off Spotlight on the build volume
+      cores. `setup` puts this Mac's builds on the host, installs its
+      NativeLink relay and workers (NATIVELINK), removes the services that
+      builds ran before Bazel (INSTALLING), turns on the UI test settings, turns off Spotlight on the build volume
       and leaves one iOS simulator runtime (above); `setup local` does the
       last three on this Mac. builds runs `setup-here` on a host itself,
       which stamps the host's state with this builds' format first.
-      `list` asks every host for its OS, load per core, cores, memory, free
-      disk, whether it answers and whether it refuses jobs, and says how
-      many jobs run there, what holds its things and which jobs wait for it
-      (CORES), then prints one line for each Mac's NativeLink worker
+      `list` asks every host for its processor, load per core, cores, memory,
+      free disk, whether it answers and whether git fails there, and says
+      how many jobs run there, what holds its things and which jobs wait for
+      it (CORES), then prints one line for each Mac's NativeLink worker
       (NATIVELINK). `remove` forgets the host. `simulators <name> none` records that the host keeps
       no simulator devices: the builds daemon shuts down each device on the
       host that no job holds; `keep` undoes it, and this Mac
-      always keeps them. `clear-xcode` says that the host's Xcode starts again
-      once the fix xcodebuild named has run there. `alerts end` ends every
+      always keeps them. `alerts end` ends every
       system alert on the host (UserNotificationCenter, SecurityAgent and
       CoreServicesUIAgent), first saying what each one is, and repeats until
       none runs; it ends an alert that asks the person for an answer, a
-      password prompt among them, without that answer. `cache-server <name>
-      <address>` records that the Mac <name> (`local` or a recorded host)
-      serves the compile cache that both Macs share, on <address>, the
-      address that the cable between the Macs gives it: builds then runs a
-      WebDAV server there (Apple's httpd) that stores the cache in the
-      host's build root under `caches/sccache-shared`, and gives each Mac's
-      sccache server that address as the second level of its cache, so a crate
-      that either Mac compiled is a hit on both. Each Mac runs a second
-      sccache server on port 4228 over the same disk cache, with no shared
-      level. At the start of each run that compiles through sccache, builds
-      sends the cache server one HTTP request with a limit
-      of 200 ms: the run compiles through the first server when it answers,
-      and through the second when it does not (server stopped, cable
-      unplugged), at the speed of the Mac's own cache, with no wait for the
-      shared one. The next run asks again, so the shared cache comes back
-      with the first run that starts after the server answers. A run that
-      loses the shared cache while it runs waits at most 1 second (sccache's
-      read timeout) for each compile that misses the disk cache. The cache
-      keeps each file until the floor deletes it with the rest of the
-      volume's build output (DISK). With no words, `cache-server` says which host serves and
-      how the cache is used: its size, its files, and the bytes last used over
-      1, 6 and 12 hours ago; `none` stops the sharing, and `--here` prints that
-      use for this host only, which builds runs on the host.
+      password prompt among them, without that answer.
       `nativelink-server <name>` records that the Mac <name> (`local` or a
       recorded Mac host) runs the NativeLink server, then installs the
       service on that Mac and on every other Mac (NATIVELINK); with no
@@ -1237,13 +987,7 @@ writer also deletes the store's least recently used units, to make room for
 what it writes (below). Whatever the free space, the cleanup also deletes
 what nothing references, such as the build roots and Bazel output bases of
 gone worktrees, and what no later build reads, such as temporary folders and
-the shots runs over their cap. sccache keeps its own disk cache under 30 GiB.
-
-The cleanup walks folders on its own threads and deletes them with `rm`, and
-none of these takes a core token, so while it runs it joins the host's token
-pool as the job `builds cleanup` and holds a token for each core its threads and processes kept busy over the last
-5 seconds. It starts at once, never waits for a token, and gives its tokens
-back when it ends.
+the shots runs over their cap.
 
 The shots runs and pictures have caps, which the cleanup holds them to. The
 review texts and the web pictures each stay under their cap as they grow:
@@ -1251,22 +995,12 @@ each add first deletes the store's least recently used units until it fits.
 The stored steps have no cap, and only the floor deletes their units. A command that needs a deleted review text
 (`builds review audit`, `propose`) says so and goes on.
 
-Files of the same bytes share disk blocks through the clone store
-(caches/clones): each file of at least 64 KiB that an app step wrote in its worktree's
-build folders when the step ends, except a file that a process holds open.
-The step prints how many files became clones. The store has no cap: a stored
-file that a build file is a clone of takes no room of its own, and the
-cleanup deletes each stored file that no other file is a clone of.
-
 The volume keeps a free-space floor of 30 GiB (BUILDS_FREE_FLOOR_GIB). Under
 it, the cleanup deletes build output, the least recently used first, until the
-floor plus 20 GiB (BUILDS_FLOOR_MARGIN_GIB) is free. It first deletes the
-clone store's files that no other file is a clone of, and does so again after
-each batch of deletions, so it reads what each deletion really freed. It
+floor plus 20 GiB (BUILDS_FLOOR_MARGIN_GIB) is free. It
 deletes the build roots of checkouts that are gone first. Then, among what no
 claim, agent or job holds, the least recently used first: DerivedData
-entries; the files of the shared compile cache; the keys of the stored
-steps; the shared
+entries; the keys of the stored steps; the shared
 caches' entries; and in the side and job worktrees, free
 ones included, cargo's build copies, the Xcode trees and SwiftPM builds
 inside a folder, and the folders that hold neither. Then the rest of those
@@ -1276,8 +1010,7 @@ worktrees, each retired whole, the least recently built first. Only then the sam
 steps in the worktrees that a claim, an agent or a job holds. A cache entry is
 a part of a cache that its tool fetches or makes again when it is missing,
 such as a Gradle module version or a Swift packages folder: builds never
-replaces a cache with an empty folder, and sccache keeps its own cache under
-its cap. The floor never deletes what something wrote or used in the last 30
+replaces a cache with an empty folder. The floor never deletes what something wrote or used in the last 30
 minutes, what a build or a process uses, a shared cache's entry while any
 build runs on the host, an entry of Gradle's cache while a Gradle daemon of
 builds runs there, or a main checkout's builds, which
@@ -1873,5 +1606,11 @@ INSTALLING
       install folder, and when it fails, `builds land` says INSTALL FAILED
       until an install succeeds. When a host cannot take the install, builds
       installs on every other host and fails naming that host.
+      On this Mac and on each host, the install unloads and deletes each
+      launchd job that builds ran before Bazel and NativeLink took over the
+      builds, when its job file exists: the token pool
+      (local.builds-token-pool), the sccache servers (local.sccache-server,
+      local.sccache-server-local) and the WebDAV server of the shared
+      compile cache (local.sccache-shared).
   {version}                   print `builds` and a hash of the sources this
                               program was built from

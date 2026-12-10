@@ -83,19 +83,15 @@ impl JobRun {
 /// The script a host runs. The run script removes a claim
 /// folder's run record when its command ends, but one that was killed leaves
 /// the record behind, naming a group that no longer runs, so the script
-/// prints only the groups that run. dash, Linux's sh, takes no `--` before a
-/// process group. A Mac also prints its display reading (host_display.rs).
+/// prints only the groups that run. The host also prints its display
+/// reading (host_display.rs).
 /// The script prints the records of the processes builds detached before it
 /// lists the processes, as `process::listing_script` asks; <volume> is this
 /// Mac's build volume.
 pub fn script(host: &Host, volume: &Path) -> String {
     format!(
         r#"{root}echo "uid=$(id -u)"
-case "$(uname -s)" in
-Darwin)
 {display}
-;;
-esac
 for claim in "$HOME"/dev/*-worktrees/*.job; do
   [ -f "$claim/{run_file}" ] || continue
   set -- $(cat "$claim/{run_file}" 2>/dev/null)
@@ -172,18 +168,13 @@ fn parse_elapsed(text: &str) -> Option<i64> {
     Some(days * 86_400 + seconds)
 }
 
-/// `[hh:]mm:ss.cc` (macOS) or `[dd-]hh:mm:ss` (Linux) as seconds; minutes may
-/// pass 59.
+/// `[hh:]mm:ss.cc` (macOS's ps) as seconds; minutes may pass 59.
 fn parse_cpu_time(text: &str) -> Option<f64> {
-    let (days, text) = match text.split_once('-') {
-        Some((days, clock)) => (days.parse::<f64>().ok()?, clock),
-        None => (0.0, text),
-    };
     let mut seconds = 0.0;
     for part in text.split(':') {
         seconds = seconds * 60.0 + part.parse::<f64>().ok()?;
     }
-    Some(days * 86_400.0 + seconds)
+    Some(seconds)
 }
 
 /// The rows of <text>, `ps`'s output for `PS_ARGS`. A line that does not read
@@ -429,11 +420,11 @@ pub fn checkout_label(path: &str) -> Option<String> {
 }
 
 /// The checkout (`repo/checkout`) that <parts>, the parts of a path, name under
-/// a builds root: `/Volumes/Builds`, or a folder named `REMOTE_ROOT` or
-/// `LINUX_ROOT`, which a remote host keeps in its home.
+/// a builds root: `/Volumes/Builds`, or a folder named `REMOTE_ROOT`, which
+/// a remote host with no build volume keeps in its home.
 fn under_builds_root(parts: &[&str]) -> Option<String> {
     let at = parts.iter().enumerate().find_map(|(at, part)| {
-        let root = [crate::host::REMOTE_ROOT, crate::host::LINUX_ROOT].contains(part)
+        let root = *part == crate::host::REMOTE_ROOT
             || (*part == "Builds" && at > 0 && parts[at - 1] == "Volumes");
         root.then_some(at)
     })?;

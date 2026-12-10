@@ -1,16 +1,14 @@
-//! `builds install`: puts `builds` on PATH and links `builds-linker` and `builds-rustc` to builds (see the
-//! `linker` and `rustc_wrapper` modules), creates the shared caches and the links to
-//! them, writes the sccache config, runs the sccache server under the OS's
-//! service manager (service_manager.rs),
-//! points Xcode's default DerivedData at the volume, and copies the program
-//! to every recorded host. `builds install` runs from a fresh build,
+//! `builds install`: puts `builds` on PATH, creates the shared caches and the
+//! links to them, runs the cleanup service and the NativeLink service under
+//! launchd, unloads the launchd jobs of the build machinery that Bazel
+//! replaced (retired_services.rs), points Xcode's default DerivedData at the
+//! volume, and copies the program to every recorded host. `builds install` runs from a fresh build,
 //! never from the installed binary (that fails: it would copy itself onto
 //! itself); it changes only what differs.
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
 
 use crate::checkout::absolute_link_target;
 use crate::fail;
@@ -18,61 +16,19 @@ use crate::fail::{Context, Result};
 use crate::manifest::SHARED_CACHES;
 use crate::output::note;
 use crate::places::Places;
-use crate::sccache::{Job, job_serves};
-use crate::service_manager::Manager;
 use crate::system::Program;
-use crate::text::{human, tilde};
+use crate::text::tilde;
 use crate::tool::Tool;
-
-/// The sccache config file on a host of OS <os>, relative to $HOME: where
-/// sccache reads it on every client and server start, whatever the caller's
-/// environment, so the cap holds for builds that never source a shell
-/// profile.
-pub fn sccache_config_file(os: crate::host_platform::Os) -> &'static str {
-    match os {
-        crate::host_platform::Os::Mac => "Library/Application Support/Mozilla.sccache/config",
-        crate::host_platform::Os::Linux => ".config/sccache/config",
-    }
-}
-
-/// The sccache config file in <home>, on this machine.
-pub fn sccache_config_path(home: &Path) -> PathBuf {
-    home.join(sccache_config_file(crate::host_platform::Os::here()))
-}
-
-/// The config `install` writes for a cap of <cap_kib>.
-fn sccache_config(cap_kib: u64) -> String {
-    format!(
-        "# Written by builds install.\n[cache.disk]\nsize = {}\n",
-        cap_kib * 1024
-    )
-}
 
 /// The lines of <text> that say something to the program reading it: not
 /// blank, not a comment (`#` in TOML, `<!-- -->` in a plist). A comment once
 /// named the tool's own path, and moving the tool must not count as a change
-/// of settings: rewriting the plist restarts the sccache server, which fails
-/// every compile in flight.
+/// of settings: rewriting a job's plist loads the job again.
 fn settings(text: &str) -> Vec<&str> {
     text.lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('#') && !line.starts_with("<!--"))
         .collect()
-}
-
-/// Does <text>, an sccache config, hold the cap <cap_kib>?
-pub fn sccache_config_text_holds(text: &str, cap_kib: u64) -> bool {
-    settings(text) == settings(&sccache_config(cap_kib))
-}
-
-/// Does the sccache config hold the cap <cap_kib>?
-pub fn sccache_config_holds(home: &Path, cap_kib: u64) -> Result<bool> {
-    let file = sccache_config_path(home);
-    match std::fs::read_to_string(&file) {
-        Ok(text) => Ok(sccache_config_text_holds(&text, cap_kib)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => fail!("reading {}: {error}", file.display()),
-    }
 }
 
 /// Writes <content> to <file> unless <file> already holds the same settings;
@@ -134,11 +90,6 @@ fn link_cache(dir: &Path, link: &Path, home: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The first executable named <name> on PATH.
-pub(crate) fn on_path(name: &str) -> Option<PathBuf> {
-    std::env::var_os("PATH").and_then(|path| on_path_in(name, &path))
-}
-
 /// The first executable named <name> in the folders of <path>.
 pub fn on_path_in(name: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
     std::env::split_paths(path)
@@ -189,215 +140,6 @@ fn put_on_path(places: &Places, builds: &Path, on_path: &Cell<bool>) -> Result<(
     on_path.set(true);
     #[cfg(target_os = "macos")]
     crate::daemon::restart::run(places)?;
-    Ok(())
-}
-
-/// builds' cap for the sccache cache, from the shared caches.
-pub fn sccache_cap_kib() -> u64 {
-    SHARED_CACHES
-        .iter()
-        .find_map(|cache| match (cache.name, cache.bound) {
-            ("sccache", crate::manifest::Bound::OwnCap(cap_kib)) => Some(cap_kib),
-            _ => None,
-        })
-        .expect("the shared caches give the sccache cache its own cap")
-}
-
-/// The last five lines of the file at <path> that hold text, read from its
-/// last 16 KiB, or what kept builds from reading it.
-pub(crate) fn last_lines(path: &Path) -> String {
-    match crate::text::file_end(path, 16 * 1024) {
-        Ok((text, _)) => {
-            let lines: Vec<&str> = text
-                .lines()
-                .filter(|line| !line.trim().is_empty())
-                .collect();
-            if lines.is_empty() {
-                return "nothing".to_string();
-            }
-            lines[lines.len().saturating_sub(5)..].join(" | ")
-        }
-        Err(error) => format!("nothing builds could read ({error})"),
-    }
-}
-
-/// Why <manager>'s job does not serve sccache's port, from what the manager
-/// says about the job, the pid listening on the port, and the end of the
-/// server's log. `confirm_serving` calls `not_serving` only once
-/// `job_serves` said no, so a pid listening on the port is never the job's.
-fn not_serving(
-    manager: Manager,
-    job: Option<&Job>,
-    listener: Option<u32>,
-    log: &str,
-    log_end: &str,
-) -> String {
-    let said = match job {
-        Some(job) => format!("{} says {}", manager.word(), job.text()),
-        None => format!("{} has not loaded the job", manager.word()),
-    };
-    let port = match listener {
-        None => format!("no process listens on port {}", crate::sccache::PORT),
-        Some(pid) => format!(
-            "pid {pid}, which {} does not run, listens on port {}",
-            manager.word(),
-            crate::sccache::PORT
-        ),
-    };
-    format!("{said}; {port}; {log} ends with: {log_end}")
-}
-
-/// Waits until <manager>'s job serves sccache's port, asking <look> for the
-/// job and the listening pid, and returns the job's pid. Fails after <limit>
-/// with what the manager says, which process holds the port, and the end of
-/// the server's log at <log>.
-fn confirm_serving(
-    manager: Manager,
-    mut look: impl FnMut() -> Result<(Option<Job>, Option<u32>)>,
-    limit: Duration,
-    log: &Path,
-    shown_log: &str,
-) -> Result<u32> {
-    let start = Instant::now();
-    loop {
-        let (job, listener) = look()?;
-        if job_serves(job.as_ref(), listener) {
-            return Ok(listener.expect("a serving job listens"));
-        }
-        if start.elapsed() >= limit {
-            fail!(
-                "{}'s sccache server does not serve sccache's port {} seconds after builds started it: {}",
-                manager.word(),
-                limit.as_secs(),
-                not_serving(manager, job.as_ref(), listener, shown_log, &last_lines(log))
-            );
-        }
-        std::thread::sleep(Duration::from_millis(250));
-    }
-}
-
-/// How long builds waits for the compiles of a server it is about to stop.
-const COMPILES_LIMIT: Duration = Duration::from_secs(10 * 60);
-
-/// How long the manager's server may take to listen after builds starts it.
-const START_LIMIT: Duration = Duration::from_secs(10);
-
-/// Writes the sccache config with builds' cap and runs the sccache server
-/// under this machine's service manager (service_manager.rs) for user <uid>,
-/// whose home is <home>. `builds install` calls this on this Mac, and `builds
-/// host setup` on each host. When the settings are unchanged and the
-/// manager's server is the one listening on sccache's port, with the cap the
-/// config holds, the function changes nothing. Otherwise it waits for the
-/// compiles of the listening server to finish, stops that server, whether the
-/// manager runs it or a client started it, starts the manager's, and checks
-/// that the manager's server is the one listening. It fails, with what the
-/// manager and the server's log say, when it is not.
-pub fn run_sccache_server(
-    places: &Places,
-    system: &crate::system::System,
-    shared: Option<&crate::shared_cache::Role>,
-) -> Result<()> {
-    run_main_sccache_server(places, system, shared)?;
-    crate::sccache_local::install(places, system, shared)
-}
-
-/// `run_sccache_server` for the main server, on sccache's default port.
-fn run_main_sccache_server(
-    places: &Places,
-    system: &crate::system::System,
-    shared: Option<&crate::shared_cache::Role>,
-) -> Result<()> {
-    let (home, uid) = (places.home.as_path(), places.uid);
-    let manager = Manager::here();
-    let sccache_cap = sccache_cap_kib();
-    let Some(sccache) = on_path("sccache") else {
-        fail!("sccache is not installed")
-    };
-    let config = sccache_config_path(home);
-    let job_path = crate::service_manager::job_path(home);
-    for file in [&config, &job_path] {
-        let dir = file.parent().expect("the file has a folder");
-        std::fs::create_dir_all(dir).context(|| format!("creating {}", dir.display()))?;
-    }
-    let mut changed = false;
-    if let Some(role) = shared.filter(|role| role.serves) {
-        crate::shared_cache::serve(places, system, role.address)?;
-    }
-    if write_if_changed(&config, &sccache_config(sccache_cap))? {
-        note(format!(
-            "wrote {} ({} cache)",
-            config.display(),
-            human(sccache_cap)
-        ));
-        changed = true;
-    }
-    if write_if_changed(
-        &job_path,
-        &manager.job_text(
-            &sccache,
-            home,
-            &places.sccache_tmp(),
-            shared.map(|role| role.endpoint()).as_deref(),
-        ),
-    )? {
-        note(format!("wrote {}", job_path.display()));
-        changed = true;
-    }
-    let job = manager.read_job(system, uid)?;
-    let listener = crate::sccache::listener(system)?;
-    let serving = job_serves(job.as_ref(), listener);
-    // A server reads its config when it starts, so one that started before
-    // the config held this cap still runs with the old one.
-    let running_cap = if serving {
-        Some(crate::sccache::running_max_cache_size()?)
-    } else {
-        None
-    };
-    let cap_bytes = sccache_cap * 1024;
-    if !changed && serving && running_cap == Some(cap_bytes) {
-        note(format!(
-            "the sccache server already runs under {} with these settings",
-            manager.word()
-        ));
-        return Ok(());
-    }
-    if let Some(running) = running_cap.filter(|running| *running != cap_bytes) {
-        note(format!(
-            "the sccache server runs with a cap of {}, not the config's {}, so builds starts it again",
-            crate::text::human_bytes(running),
-            human(sccache_cap)
-        ));
-    }
-    if let Some(pid) = listener {
-        crate::sccache::wait_for_compiles(system, pid, COMPILES_LIMIT)?;
-    }
-    if job.is_some() {
-        manager.stop(system, uid)?;
-    }
-    // A server that a client started holds sccache's port, and the
-    // manager's server could not listen there.
-    if crate::sccache::listening(system)? {
-        crate::sccache::stop(system, &sccache)?;
-    }
-    manager.start(system, uid, &job_path)?;
-    let log = home.join(manager.log_file());
-    let pid = confirm_serving(
-        manager,
-        || {
-            Ok((
-                manager.read_job(system, uid)?,
-                crate::sccache::listener(system)?,
-            ))
-        },
-        START_LIMIT,
-        &log,
-        &tilde(&log, home),
-    )?;
-    note(format!(
-        "started the sccache server under {} (pid {pid}, {})",
-        manager.word(),
-        job_path.display()
-    ));
     Ok(())
 }
 
@@ -554,12 +296,7 @@ enum Replaced {
 /// <app_builds>, the closed app builds gate that a waiter of a pending install
 /// holds once no app build of the earlier builds is left (install_pending.rs),
 /// since an app build reads the stores and the state from its start to its
-/// end; without it, the install is pending. An install that <replaces_pool>,
-/// since a pool of other code runs (token_pool_service.rs), is pending too: an
-/// app build of the earlier builds joins the pool for each of its steps, so
-/// the pool is replaced only once none is left. Its waiter then waits for the
-/// pool's other jobs before it puts its program on PATH
-/// (token_pool_service.rs `Replacing`). A waiter's install runs only
+/// end; without it, the install is pending. A waiter's install runs only
 /// while the pending install is this program's. Every install that puts its
 /// program on PATH clears the pending install. Gives <say> each line it has
 /// for the person.
@@ -569,7 +306,6 @@ fn replace_program(
         impl FnOnce() -> Result<()>,
         Option<crate::install_gate::AppBuildsEnded>,
     ),
-    replaces_pool: bool,
     say: &mut dyn FnMut(String),
 ) -> Result<Replaced> {
     let installing = crate::install_gate::begin(places, say)?;
@@ -580,10 +316,7 @@ fn replace_program(
     }
     let keeps_format = crate::install_gate::has_this_format(places)?;
     let moves = crate::migrate::stores_move(places)?;
-    if moves != crate::migrate::StoresMove::Changes
-        && keeps_format
-        && !(replaces_pool && app_builds.is_none())
-    {
+    if moves != crate::migrate::StoresMove::Changes && keeps_format {
         if moves == crate::migrate::StoresMove::Adds {
             // This program's schema only adds to each store's, so the
             // earlier builds reads and writes a moved store as it did (db.rs
@@ -648,7 +381,7 @@ pub fn cmd_install(tool: &Tool, after_app_builds: bool) -> Result<()> {
     let places = &tool.places;
     if !after_app_builds {
         let replaced = replace(tool, None, &Cell::new(false))?;
-        return finish(tool, replaced, None);
+        return finish(tool, replaced);
     }
     let _folder = crate::install_pending::adopt_folder_hold()?;
     let _waiter = crate::install_pending::take_waiter(places)?;
@@ -658,13 +391,8 @@ pub fn cmd_install(tool: &Tool, after_app_builds: bool) -> Result<()> {
         &crate::install_gate::wake_app_build,
         &mut |line| note(line),
     )
-    .and_then(|ended| {
-        // A job of the old pool compiles through the program on PATH, so the
-        // old pool's jobs end before this program goes there.
-        let replacing = crate::token_pool_service::Replacing::begin(places, &|line| note(line))?;
-        Ok((replace(tool, Some(ended), &on_path)?, replacing))
-    })
-    .and_then(|(replaced, replacing)| finish(tool, replaced, replacing));
+    .and_then(|ended| replace(tool, Some(ended), &on_path))
+    .and_then(|replaced| finish(tool, replaced));
     let Err(error) = installed else {
         return Ok(());
     };
@@ -690,7 +418,6 @@ fn replace(
     replace_program(
         places,
         (|| put_on_path(places, &tool.program, on_path), app_builds),
-        crate::token_pool_service::replaces_running_pool(places)?,
         &mut |line| note(line),
     )
 }
@@ -698,14 +425,10 @@ fn replace(
 /// The rest of the install once `replace` returned <replaced>: what an
 /// install does with its program on PATH, or the record and the waiter of
 /// a pending install.
-fn finish(
-    tool: &Tool,
-    replaced: Replaced,
-    replacing: Option<crate::token_pool_service::Replacing>,
-) -> Result<()> {
+fn finish(tool: &Tool, replaced: Replaced) -> Result<()> {
     let places = &tool.places;
     match replaced {
-        Replaced::Put => install_the_rest(tool, replacing)?,
+        Replaced::Put => install_the_rest(tool)?,
         Replaced::Pending(installing) => {
             let folder = match crate::programs::pin_this(&places.home)? {
                 crate::programs::Pin::Pinned(pinned) => pinned,
@@ -725,13 +448,11 @@ fn finish(
 }
 
 /// What `builds install` does once its program is on PATH: the caches, the
-/// sccache server, the cleanup service, the NativeLink service's server and
-/// worker (nativelink_service.rs), the token pool,
-/// Xcode's DerivedData, and the same builds on every host.
-fn install_the_rest(
-    tool: &Tool,
-    replacing: Option<crate::token_pool_service::Replacing>,
-) -> Result<()> {
+/// cleanup service, the NativeLink service's server and worker
+/// (nativelink_service.rs), the removal of the retired jobs
+/// (retired_services.rs), Xcode's DerivedData, and the same builds on every
+/// host.
+fn install_the_rest(tool: &Tool) -> Result<()> {
     let home = &tool.places.home;
     tool.places.require_volume()?;
     let caches = tool.places.caches();
@@ -748,18 +469,13 @@ fn install_the_rest(
             }
         }
     }
-    run_sccache_server(
-        &tool.places,
-        &tool.system,
-        this_mac_role(&tool.places)?.as_ref(),
-    )?;
     crate::cleanup_service::install(&tool.places, &tool.system)?;
     crate::nativelink_service::install(
         &tool.places,
         &tool.system,
         &crate::nativelink_service::Here::this_mac(&tool.places, &tool.system)?,
     )?;
-    crate::token_pool_service::install(&tool.places, &tool.system, replacing)?;
+    crate::retired_services::remove(home, &tool.system, tool.places.uid, &mut |line| note(line))?;
     crate::programs::remove_others(home, &[])?;
     // xcodebuild runs without -derivedDataPath, and the Xcode app, write
     // here.
@@ -800,28 +516,6 @@ fn install_the_rest(
     install_on_hosts(&tool.places, &tool.system, &tool.ssh(), &tool.program)
 }
 
-/// This Mac's role in the shared compile cache (shared_cache.rs).
-fn this_mac_role(places: &Places) -> Result<Option<crate::shared_cache::Role>> {
-    let record = crate::shared_cache::read(places)?;
-    Ok(crate::shared_cache::Role::of(
-        record.as_ref(),
-        crate::host::LOCAL,
-        crate::host_platform::Os::here(),
-    ))
-}
-
-/// Gives this Mac's sccache server and each host's the roles that the
-/// shared cache's record names, as `builds install` does: runs this Mac's
-/// server and puts this builds on every host, which runs theirs.
-pub fn set_up_sccache(tool: &Tool) -> Result<()> {
-    run_sccache_server(
-        &tool.places,
-        &tool.system,
-        this_mac_role(&tool.places)?.as_ref(),
-    )?;
-    install_on_hosts(&tool.places, &tool.system, &tool.ssh(), &tool.program)
-}
-
 /// Installs the NativeLink service on this Mac and on every host as the
 /// record of the server's Mac says (nativelink_server.rs), first on
 /// <server>, that Mac, so the server runs before the other Macs' relays
@@ -845,15 +539,12 @@ pub fn set_up_nativelink(tool: &Tool, server: &str) -> Result<()> {
 }
 
 /// Installs <builds>, this build, on every recorded host
-/// (`host_setup::install_on_host`): copies it there, so each host's jobs run
-/// the builds this Mac runs, and has it write the host's sccache config with
-/// builds' cap and run its sccache server under its service manager, so a
-/// change of the
-/// cap reaches every host when it lands. The function tries every host
-/// first, then fails and names each host it could not install on. `builds
-/// health` reports a host that runs a different builds, or whose sccache
-/// config does not hold builds' cap, until a later install or `builds host
-/// setup` fixes it.
+/// (`host_setup::install_on_host`): copies it there and has it set the host
+/// up (`builds host setup-here`), so a change of the host's services reaches
+/// it when it lands. The function tries every host first, then fails and
+/// names each host it could not install on. `builds health` reports a host
+/// that runs a different builds until a later install or `builds host setup`
+/// fixes it.
 fn install_on_hosts(
     places: &crate::places::Places,
     system: &crate::system::System,
@@ -866,11 +557,8 @@ fn install_on_hosts(
             .target
             .as_deref()
             .expect("a recorded host has a target");
-        let os = crate::host::read_probe(ssh, Some(target))
-            .map_err(crate::fail::Fail::Message)?
-            .platform
-            .os;
-        crate::host_setup::install_on_host(places, system, ssh, host, os, builds)
+        crate::host::read_probe(ssh, Some(target)).map_err(crate::fail::Fail::Message)?;
+        crate::host_setup::install_on_host(places, system, ssh, host, builds)
     });
     let mut failed = Vec::new();
     for (host, result) in hosts.iter().zip(installed) {
@@ -896,14 +584,13 @@ fn install_on_hosts(
 mod tests {
     use super::*;
 
-    use crate::sccache::parse_job;
-    use crate::sccache::tests::{RESPAWNING, RUNNING};
-
     #[test]
     fn a_comment_is_no_setting() {
-        let old = "# Written by builds install (/Users/x/dev/agent-instructions/scripts/builds/builds).\n[cache.disk]\nsize = 32212254720\n";
-        assert_eq!(settings(old), settings(&sccache_config(30 * 1024 * 1024)));
-        assert_ne!(settings(old), settings(&sccache_config(20 * 1024 * 1024)));
+        assert_eq!(
+            settings("# Written by builds install (/Users/x/builds).\n<key>A</key>\n"),
+            settings("<!-- Written by builds install. -->\n  <key>A</key>\n")
+        );
+        assert_ne!(settings("<key>A</key>\n"), settings("<key>B</key>\n"));
     }
 
     #[test]
@@ -929,67 +616,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Setup confirms launchd's server once it listens, and when it never
-    /// does, fails with what launchd says, which process holds the port, and
-    /// the end of the server's log.
-    #[test]
-    fn confirming_launchds_server_waits_for_it_and_fails_with_what_launchd_and_the_log_say() {
-        let scratch = crate::testing::Scratch::new("install-confirm");
-        let log = scratch.dir.join("sccache-server.log");
-        let mut looks = vec![
-            (Some(parse_job(RUNNING).unwrap()), Some(2914)),
-            (Some(parse_job(RUNNING).unwrap()), None),
-            (None, None),
-        ];
-        let launchd = Manager::sccache(crate::host_platform::Os::Mac);
-        let pid = confirm_serving(
-            launchd,
-            || Ok(looks.pop().unwrap()),
-            Duration::from_secs(10),
-            &log,
-            "the log",
-        )
-        .unwrap();
-        assert_eq!(pid, 2914);
-
-        let mut said = String::new();
-        for line in 0..20 {
-            said.push_str(&format!("line {line}\n"));
-        }
-        said.push_str("sccache: error: Address already in use (os error 48)\n\n");
-        std::fs::write(&log, said).unwrap();
-        let Err(crate::fail::Fail::Message(message)) = confirm_serving(
-            launchd,
-            || Ok((Some(parse_job(RESPAWNING).unwrap()), Some(77))),
-            Duration::from_millis(300),
-            &log,
-            "the log",
-        ) else {
-            panic!("expected a failure");
-        };
-        assert!(
-            message.contains("launchd says state = spawn scheduled, last exit code = 2"),
-            "{message}"
-        );
-        assert!(
-            message.contains("pid 77, which launchd does not run, listens on port 4226"),
-            "{message}"
-        );
-        assert!(
-            message.ends_with(
-                "the log ends with: line 16 | line 17 | line 18 | line 19 | sccache: error: Address already in use (os error 48)"
-            ),
-            "{message}"
-        );
-        assert!(
-            not_serving(launchd, None, None, "the log", "nothing")
-                .starts_with("launchd has not loaded the job; no process listens on port 4226")
-        );
-        assert!(
-            last_lines(&scratch.dir.join("missing.log")).starts_with("nothing builds could read")
-        );
-    }
-
     /// What a thread that runs `replace_program` tells the test.
     #[derive(Debug, PartialEq)]
     enum Event {
@@ -1004,7 +630,7 @@ mod tests {
 
     /// How long a test waits for an event that must come before it fails:
     /// the event, not this time, tells the test that something happened.
-    const PATIENCE: Duration = Duration::from_secs(30);
+    const PATIENCE: std::time::Duration = std::time::Duration::from_secs(30);
 
     /// Runs `replace_program` on a thread with no holder, and sends what it
     /// says, when it puts the program on PATH and when it returns. With
@@ -1012,7 +638,7 @@ mod tests {
     /// waits for the app builds first (`install_gate::wait_for_app_builds`).
     fn installing_as(
         places: &crate::places::Places,
-        (after_app_builds, replaces_pool): (bool, bool),
+        after_app_builds: bool,
     ) -> (
         std::thread::JoinHandle<()>,
         std::sync::mpsc::Receiver<Event>,
@@ -1033,7 +659,6 @@ mod tests {
                     },
                     app_builds,
                 ),
-                replaces_pool,
                 say,
             )
             .unwrap();
@@ -1048,15 +673,14 @@ mod tests {
         (install, received)
     }
 
-    /// `installing_as` for an install that no waiter runs, and whose program
-    /// leaves the running token pool alone.
+    /// `installing_as` for an install that no waiter runs.
     fn installing(
         places: &crate::places::Places,
     ) -> (
         std::thread::JoinHandle<()>,
         std::sync::mpsc::Receiver<Event>,
     ) {
-        installing_as(places, (false, false))
+        installing_as(places, false)
     }
 
     fn next(events: &std::sync::mpsc::Receiver<Event>) -> Event {
@@ -1131,7 +755,7 @@ mod tests {
         crate::install_gate::stamp_this_format(&places).unwrap();
         let held = hook_run(&places, 11);
         crate::install_pending::record(&places, env!("BUILDS_SOURCE")).unwrap();
-        let (install, events) = installing_as(&places, (true, false));
+        let (install, events) = installing_as(&places, true);
         assert_eq!(
             next(&events),
             Event::Said("waiting for process 11, builds checks run, since 10:00:00".to_string())
@@ -1233,7 +857,7 @@ mod tests {
         let (_scratch, places) = places_with_current_stores("install-format-superseded");
         std::fs::write(places.install_dir().join("format"), "0\n").unwrap();
         crate::install_pending::record(&places, "later").unwrap();
-        let (install, events) = installing_as(&places, (true, false));
+        let (install, events) = installing_as(&places, true);
         assert_eq!(next(&events), Event::Done("not pending"));
         install.join().unwrap();
         assert!(!crate::install_gate::has_this_format(&places).unwrap());
@@ -1283,7 +907,7 @@ mod tests {
         crate::install_gate::stamp_this_format(&places).unwrap();
         let held = hook_run(&places, 11);
         crate::install_pending::record(&places, env!("BUILDS_SOURCE")).unwrap();
-        let (install, events) = installing_as(&places, (true, false));
+        let (install, events) = installing_as(&places, true);
         assert_eq!(
             next(&events),
             Event::Said("waiting for process 11, builds checks run, since 10:00:00".to_string())
@@ -1295,8 +919,7 @@ mod tests {
     }
 
     /// Every host that answers gets this build and runs its `host
-    /// setup-here`, which writes the host's sccache config, so a change of
-    /// builds' cap reaches the host. The install fails with an error that
+    /// setup-here`. The install fails with an error that
     /// names each host that does not answer.
     #[test]
     fn install_copies_this_build_to_every_host_sets_it_up_and_names_the_ones_it_missed() {

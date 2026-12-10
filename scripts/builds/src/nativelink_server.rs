@@ -7,7 +7,6 @@ use std::path::PathBuf;
 
 use crate::fail;
 use crate::fail::{Context, Result};
-use crate::host_platform::Os;
 use crate::places::Places;
 use crate::tool::Tool;
 
@@ -55,13 +54,7 @@ pub fn cmd(tool: &Tool, args: &crate::args::Args) -> Result<()> {
         [name] => {
             let named = crate::host::named(places, name)?;
             if let Some(target) = &named.target {
-                let os = crate::host::read_probe(&tool.ssh(), Some(target))
-                    .map_err(fail::Fail::Message)?
-                    .platform
-                    .os;
-                if os != Os::Mac {
-                    fail!("host {name} runs {os:?}: only a Mac runs the NativeLink server");
-                }
+                crate::host::read_probe(&tool.ssh(), Some(target)).map_err(fail::Fail::Message)?;
                 crate::nativelink_service::host_address(&named)?;
             }
             record(places, name)?;

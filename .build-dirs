@@ -1,5 +1,5 @@
 # Build output paths and the size each may reach before the `builds` tool
-# deletes it whole for the next build to refill (cargo mostly from sccache).
+# deletes it whole for the next build to refill.
 # `builds new` links each path in a side worktree to
 # /Volumes/Builds/agent-instructions/<checkout>/<path>, which also puts the
 # worktree on `builds status` and the dashboard.

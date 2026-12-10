@@ -18,25 +18,6 @@ pub use history_dir::HistoryDir;
 
 pub struct Scratch {
     pub dir: PathBuf,
-    /// The folder of the token pool of `places` (`token_pool_dir`), named
-    /// when the scratch folder is made, since a test may point TMPDIR at a
-    /// folder it deletes before the scratch folder drops.
-    token_pool: PathBuf,
-    /// The token pool of `places`, once the test runs it (`run_token_pool`).
-    pool: std::sync::OnceLock<TokenPool>,
-}
-
-/// The folder of the token pool of the scratch folder <dir>: a folder named
-/// for it in the test run's temporary folder, since the pool's socket's path
-/// must be short (`test_dir`), which the scratch folder's is not.
-fn token_pool_dir(dir: &Path) -> PathBuf {
-    use std::hash::{Hash, Hasher};
-    let mut hash = std::collections::hash_map::DefaultHasher::new();
-    dir.hash(&mut hash);
-    std::env::temp_dir()
-        .canonicalize()
-        .expect("the temp dir resolves")
-        .join(format!("tp-{:08x}", hash.finish() as u32))
 }
 
 /// An lsof on a machine where no process holds a file the test made and none
@@ -76,18 +57,7 @@ impl Scratch {
             std::fs::remove_dir_all(&dir).expect("an old scratch folder is removable");
         }
         std::fs::create_dir_all(&dir).expect("the scratch folder is creatable");
-        Scratch {
-            token_pool: token_pool_dir(&dir),
-            dir,
-            pool: std::sync::OnceLock::new(),
-        }
-    }
-
-    /// Runs the token pool of `places`, with 4 tokens, until the scratch
-    /// folder drops, so that the jobs the test runs here join it.
-    pub fn run_token_pool(&self) {
-        self.pool
-            .get_or_init(|| TokenPool::start_at(self.token_pool(), 4));
+        Scratch { dir }
     }
 
     /// Where the main checkout of repo <name> is in this scratch folder, where
@@ -103,13 +73,6 @@ impl Scratch {
         for dir in [&root, &private_tmp] {
             std::fs::create_dir_all(dir).expect("creatable");
         }
-        // The test binary is no builds, so a test's builds program is a
-        // script that runs the command after `token --`, taking no token.
-        let builds = self.dir.join("token-builds");
-        executable(
-            &builds,
-            "#!/bin/sh\n[ \"$1 $2\" = 'token --' ] || { echo \"wrong arguments: $*\" >&2; exit 2; }\nshift 2\nexec \"$@\"\n",
-        );
         Places {
             root,
             home: self.dir.join("home"),
@@ -121,16 +84,7 @@ impl Scratch {
             uid: unsafe { libc::getuid() },
             lists: self.dir.join("lists"),
             fonts: None,
-            preparing: None,
-            token_pool: self.token_pool(),
-            builds,
         }
-    }
-
-    /// The folder of the token pool of this test's places
-    /// (`token_pool_dir`). The scratch folder's drop removes it.
-    fn token_pool(&self) -> PathBuf {
-        self.token_pool.clone()
     }
 
     /// The test's stand-in system (system.rs): the folder `system` in the
@@ -280,116 +234,11 @@ exit 0"#
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        drop(self.pool.take());
-        for dir in [self.dir.clone(), self.token_pool()] {
-            if dir.exists()
-                && let Err(error) = crate::owned_tree::remove(&dir)
-            {
-                eprintln!("leaving {}: {error}", dir.display());
-            }
+        if self.dir.exists()
+            && let Err(error) = crate::owned_tree::remove(&self.dir)
+        {
+            eprintln!("leaving {}: {error}", self.dir.display());
         }
-    }
-}
-
-/// A token pool that runs in a thread of the test, until the value drops,
-/// with the lines it would log kept for the test to read.
-pub struct TokenPool {
-    /// The pool's folder (`Places::token_pool`).
-    pub dir: PathBuf,
-    total: u32,
-    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    thread: Option<std::thread::JoinHandle<crate::fail::Result<()>>>,
-    lines: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
-}
-
-impl TokenPool {
-    /// A pool of <total> tokens in the folder <dir>, whose path is short
-    /// (`test_dir`).
-    pub fn start_at(dir: PathBuf, total: u32) -> TokenPool {
-        std::fs::create_dir_all(crate::token_pool::jobs_dir(&dir)).unwrap();
-        let mut pool = TokenPool {
-            dir,
-            total,
-            stop: Default::default(),
-            thread: None,
-            lines: Default::default(),
-        };
-        pool.start();
-        pool
-    }
-
-    /// Runs the pool's loop on a new listener in a thread of its own.
-    fn start(&mut self) {
-        let listener =
-            crate::token_pool_serve::listen(&crate::token_pool::socket(&self.dir)).unwrap();
-        self.stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let (dir, total, stop, lines) = (
-            self.dir.clone(),
-            self.total,
-            self.stop.clone(),
-            self.lines.clone(),
-        );
-        self.thread = Some(std::thread::spawn(move || {
-            crate::token_pool_serve::run(
-                &listener,
-                &dir,
-                total,
-                &mut |line| {
-                    lines.lock().unwrap().push(line.to_string());
-                    Ok(())
-                },
-                &|| Ok(crate::host_memory::Pressure::Normal),
-                &stop,
-            )
-        }));
-    }
-
-    /// Stops the pool, as the service manager does, and returns once it
-    /// ended and closed every connection.
-    fn stop(&mut self) {
-        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
-        if let Some(thread) = self.thread.take() {
-            thread.join().unwrap().unwrap();
-        }
-    }
-
-    /// Stops the pool and starts a new one in the same folder, as `builds
-    /// install` starts a pool of new code: the new pool logs into the same
-    /// lines.
-    pub fn restart(&mut self) {
-        self.stop();
-        self.start();
-    }
-
-    /// The lines the pool logged so far.
-    pub fn lines(&self) -> Vec<String> {
-        self.lines.lock().unwrap().clone()
-    }
-
-    /// The lines the pool logged once <done> holds of them, which the pool
-    /// reaches within 10 seconds or the test fails: the pool logs a job's
-    /// end once it reads that the job's connection closed, after the job's
-    /// thread has ended.
-    pub fn lines_once(&self, done: impl Fn(&[String]) -> bool) -> Vec<String> {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        loop {
-            let lines = self.lines();
-            if done(&lines) {
-                return lines;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the pool logged {lines:?}"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-    }
-}
-
-impl Drop for TokenPool {
-    fn drop(&mut self) {
-        self.stop();
-        std::fs::remove_dir_all(&self.dir).ok();
     }
 }
 
@@ -452,9 +301,8 @@ pub fn git_out(dir: &Path, args: &[&str]) -> String {
 
 /// Writes a host's `builds` into <home>'s ~/.local/bin, where host setup
 /// installs it: a shell script that says it keeps the host awake when a job's
-/// script asks it to, taking no assertion, runs the command of a `token-pool
-/// join` with a FIFO's name in `BUILDS_TOKENS`, joining no pool, and runs the
-/// lines <body> for every other command.
+/// script asks it to, taking no assertion, and runs the lines <body> for
+/// every other command.
 pub fn host_builds(home: &Path, body: &str) {
     use std::os::unix::fs::PermissionsExt;
     let bin = crate::links::bin(home);
@@ -465,11 +313,7 @@ pub fn host_builds(home: &Path, body: &str) {
         crate::awake::HOLD_COMMAND,
         crate::held_connection::HELD
     );
-    let join = format!(
-        "[ \"$1 $2\" != 'token-pool join' ] || {{ while [ \"$1\" != -- ]; do shift; done; shift; {}=/pool/jobs/1.0 exec \"$@\"; }}",
-        crate::token_pool_job::VARIABLE
-    );
-    std::fs::write(&program, format!("#!/bin/sh\n{hold}\n{join}\n{body}\n")).expect("writable");
+    std::fs::write(&program, format!("#!/bin/sh\n{hold}\n{body}\n")).expect("writable");
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
         .expect("the fake builds can be made runnable");
 }
@@ -679,23 +523,6 @@ pub fn no_ssh() -> crate::host::Ssh {
     no_system().ssh(Path::new("/nonexistent"))
 }
 
-/// The ssh of the stand-in system whose folder holds <program>, a stand-in
-/// named `ssh` (system.rs).
-pub fn ssh_at(program: &Path) -> crate::host::Ssh {
-    assert_eq!(
-        program.file_name(),
-        Some(std::ffi::OsStr::new("ssh")),
-        "a stand-in system names its ssh `ssh`"
-    );
-    crate::system::System::StandIn(
-        program
-            .parent()
-            .expect("a program is in a folder")
-            .to_path_buf(),
-    )
-    .ssh(program.parent().expect("a program is in a folder"))
-}
-
 /// Writes <text> to the file <path> and makes it runnable.
 pub fn executable(path: &Path, text: impl AsRef<[u8]>) {
     use std::os::unix::fs::PermissionsExt;
@@ -746,7 +573,6 @@ pub fn demo_with_a_side(scratch: &Scratch) -> (Tool, PathBuf) {
     git(&main, &["push", "-q", "origin", "main"]);
     crate::worktree::cmd_new(
         &tool,
-        &no_ssh(),
         &crate::args::Args::of(
             crate::command::Command::New,
             &[

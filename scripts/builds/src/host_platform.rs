@@ -1,101 +1,48 @@
-//! What a host runs: its OS and its processor, as `uname -s` and `uname -m`
-//! name them there. Every probe asks (host.rs), so builds sends a host only
-//! the work its OS can do: app builds and the settings UI tests need go only
-//! to Macs, a build of a tool copies only between hosts of one platform, and
-//! a cargo job that needs macOS stays on a Mac (cargo_place.rs).
+//! What a host runs: its processor, as `uname -m` names it there, on macOS,
+//! the one OS builds runs on. Every probe asks (host.rs), and a host whose
+//! `uname -s` is not Darwin fails the probe.
 
 use crate::fail;
 use crate::fail::Result;
 
-/// A host's OS.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Os {
-    Mac,
-    Linux,
-}
-
-impl Os {
-    /// The OS that `uname -s` names: Darwin or Linux. builds runs on no other.
-    pub fn parse(uname: &str) -> Result<Os> {
-        match uname {
-            "Darwin" => Ok(Os::Mac),
-            "Linux" => Ok(Os::Linux),
-            other => fail!("the host runs {other:?}, and builds runs only on macOS and Linux"),
-        }
-    }
-
-    /// The OS this program runs on.
-    pub fn here() -> Os {
-        if cfg!(target_os = "macos") {
-            Os::Mac
-        } else {
-            Os::Linux
-        }
-    }
-
-    /// `macOS` or `Linux`.
-    pub fn word(self) -> &'static str {
-        match self {
-            Os::Mac => "macOS",
-            Os::Linux => "Linux",
-        }
-    }
-}
-
-/// The Rust target triple of the machine this program runs on, such as
-/// `aarch64-apple-darwin`: what cargo builds for when no `--target` names
-/// another, and the name that elan's downloads go by.
-pub fn rust_target_here() -> String {
-    let system = match Os::here() {
-        Os::Mac => "apple-darwin",
-        Os::Linux => "unknown-linux-gnu",
-    };
-    format!("{}-{system}", std::env::consts::ARCH)
-}
-
-/// A host's OS and processor. A program built for one platform runs on every
-/// host of that platform and on no other.
+/// A host's processor. A program built for one platform runs on every host
+/// of that platform and on no other.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Platform {
-    pub os: Os,
-    /// The processor as `uname -m` names it: arm64 on an Apple silicon Mac,
-    /// aarch64 or x86_64 on Linux.
+    /// The processor as `uname -m` names it: arm64 on an Apple silicon Mac.
     pub arch: String,
 }
 
 impl Platform {
     /// The platform this program runs on, named as `uname -m` names it here.
+    #[cfg(test)]
     pub fn here() -> Platform {
-        let arch = match (Os::here(), std::env::consts::ARCH) {
-            (Os::Mac, "aarch64") => "arm64",
-            (_, arch) => arch,
+        let arch = match std::env::consts::ARCH {
+            "aarch64" => "arm64",
+            arch => arch,
         };
         Platform {
-            os: Os::here(),
             arch: arch.to_string(),
         }
     }
 
-    /// `Linux x86_64`.
-    pub fn text(&self) -> String {
-        format!("{} {}", self.os.word(), self.arch)
-    }
-
-    /// Reads the lines `SCRIPT` printed in <text>.
+    /// Reads the lines `SCRIPT` printed in <text>, and fails for a host that
+    /// does not run macOS.
     pub fn parse(text: &str) -> Result<Platform> {
         let value = |key: &str| match crate::host::answer_value(text, key) {
             Some(value) if !value.is_empty() => Ok(value),
             _ => fail!("the host's answer has no {key}: {text:?}"),
         };
-        Ok(Platform {
-            os: Os::parse(value("os")?)?,
-            arch: value("arch")?.to_string(),
-        })
+        match value("os")? {
+            "Darwin" => Ok(Platform {
+                arch: value("arch")?.to_string(),
+            }),
+            other => fail!("the host runs {other:?}, and builds runs only on macOS"),
+        }
     }
 }
 
-/// Prints the lines `Platform::parse` reads, and sets `os` to what `uname -s`
-/// says, for the lines after it to branch on.
+/// Prints the lines `Platform::parse` reads.
 pub const SCRIPT: &str = "os=$(uname -s)\necho \"os=$os\"\necho \"arch=$(uname -m)\"";
 
 #[cfg(test)]
@@ -103,15 +50,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_hosts_answer_names_its_platform_and_an_unknown_os_fails() {
+    fn a_hosts_answer_names_its_processor_and_a_host_that_is_no_mac_fails() {
         assert_eq!(
-            Platform::parse("os=Linux\narch=x86_64\n").unwrap(),
+            Platform::parse("os=Darwin\narch=arm64\n").unwrap(),
             Platform {
-                os: Os::Linux,
-                arch: "x86_64".to_string()
+                arch: "arm64".to_string()
             }
         );
-        assert!(Platform::parse("os=FreeBSD\narch=amd64\n").is_err());
+        assert!(Platform::parse("os=Linux\narch=x86_64\n").is_err());
         assert!(Platform::parse("os=Darwin\n").is_err());
     }
 

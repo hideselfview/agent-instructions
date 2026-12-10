@@ -728,7 +728,7 @@ function hostFigure(name, load, host, memory, volume, simulator) {
   if (memory) {
     const level = memory.pressure === "warning" ? "warn" : memory.pressure;
     pressure = h("span", {class: "vl"}, h("span", {class: level === "normal" ? "ok" : level === "warn" ? "warn" : "bad"}, level));
-    pressureTitle = "Memory pressure level on " + name + ": normal, warn or critical. The token pool hands out no token above normal.";
+    pressureTitle = "Memory pressure level on " + name + ": normal, warn or critical.";
     const total = Math.round(memory.total_bytes / 1073741824) + "G";
     if (memory.compressor_bytes !== null) {
       compressor = h("span", {class: "vl"}, gigabytes(memory.compressor_bytes), h("small", {class: "held"}, "/ " + total));

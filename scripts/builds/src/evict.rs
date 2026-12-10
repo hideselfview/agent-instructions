@@ -290,22 +290,6 @@ pub(crate) fn cargo_locks(folder: &Path) -> Result<Option<Vec<File>>> {
     Ok(Some(held))
 }
 
-/// Every .cargo-lock in <folder> and two levels below, each taken
-/// exclusively, waiting while a build holds it.
-pub(crate) fn wait_cargo_locks(folder: &Path) -> Result<Vec<File>> {
-    let mut held = Vec::new();
-    for path in cargo_lock_paths(folder)? {
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&path)
-            .context(|| format!("opening {}", path.display()))?;
-        crate::flock::lock(&file, libc::LOCK_EX, &path)?;
-        held.push(file);
-    }
-    Ok(held)
-}
-
 /// The .cargo-lock files in <folder> and two levels below, where cargo
 /// keeps one for each profile.
 fn cargo_lock_paths(folder: &Path) -> Result<Vec<PathBuf>> {

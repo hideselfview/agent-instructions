@@ -77,7 +77,7 @@ fn a_job_worktree_is_no_unclaimed_work() {
         ],
     );
     let job = crate::checkout::Checkout::find(&job.display().to_string()).unwrap();
-    crate::setup::setup(&tool, &crate::testing::no_ssh(), &job).unwrap();
+    crate::setup::setup(&tool, &job).unwrap();
     let roots = tool.roots().unwrap();
     let facts: HashMap<PathBuf, Facts> = roots
         .iter()

@@ -13,7 +13,7 @@
 //!   no host left has it off, and a Chrome that cannot start.
 //! - `MoveReason`: builds records the host and runs the lane on another
 //!   host: an Xcode that cannot start, and UI tests that time out turning on
-//!   automation mode (host.rs `Refused`).
+//!   automation mode.
 //!
 //! `builds web picture` reads the host once (`read`) and holds its drawing
 //! while the reading gives a reason (`hold`), as app builds held their window

@@ -73,7 +73,6 @@ use std::time::{Duration, Instant};
 
 use crate::fail;
 use crate::fail::{Context, Result};
-use crate::host_platform::Os;
 use crate::output::note;
 use crate::places::Places;
 use crate::service_manager::{Manager, run};
@@ -240,7 +239,6 @@ impl Role {
 
     fn manager(self) -> Manager {
         Manager {
-            os: Os::Mac,
             label: self.label(),
         }
     }
@@ -976,7 +974,10 @@ fn reload_worker(
         &role.folder(&root(places)).join("run/worker.hold"),
         libc::LOCK_EX,
     )?;
-    if let Some(pid) = job.as_ref().and_then(crate::sccache::Job::running_pid) {
+    if let Some(pid) = job
+        .as_ref()
+        .and_then(crate::service_manager::Job::running_pid)
+    {
         drain(places, system, here, role, pid)?;
     }
     if file_changed || job.is_none() {
@@ -1063,7 +1064,9 @@ fn wait_running(places: &Places, system: &System, role: Role, folder: &Path) -> 
     let manager = role.manager();
     loop {
         let job = manager.read_job(system, places.uid)?;
-        let pid = job.as_ref().and_then(crate::sccache::Job::running_pid);
+        let pid = job
+            .as_ref()
+            .and_then(crate::service_manager::Job::running_pid);
         if let Some(pid) = pid
             && (role == Role::Relay || runs_from(pid, folder)?)
         {
@@ -1094,7 +1097,10 @@ fn running_folder(
     programs_dir: &Path,
 ) -> Result<Option<PathBuf>> {
     let job = role.manager().read_job(system, places.uid)?;
-    let Some(pid) = job.as_ref().and_then(crate::sccache::Job::running_pid) else {
+    let Some(pid) = job
+        .as_ref()
+        .and_then(crate::service_manager::Job::running_pid)
+    else {
         return Ok(None);
     };
     let children = std::process::Command::new("pgrep")
@@ -1206,8 +1212,7 @@ pub fn revive(
 ) -> Vec<String> {
     let mut lines = Vec::new();
     for (host, probe) in hosts.iter().zip(probes) {
-        let Ok(probe) = probe else { continue };
-        if probe.platform.os != Os::Mac {
+        if probe.is_err() {
             continue;
         }
         let place = crate::host::place(&host.name);

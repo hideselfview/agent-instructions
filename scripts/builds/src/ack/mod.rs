@@ -664,7 +664,6 @@ impl Args {
             Status
             | Help
             | Setup
-            | Tool
             | New
             | Claim
             | Note
@@ -677,7 +676,6 @@ impl Args {
             | Pause
             | Resume
             | Simulator
-            | Toolchain
             | Prune
             | Cleanup
             | Du
@@ -688,7 +686,6 @@ impl Args {
             | Brief
             | Install
             | Version
-            | Token
             | WorkerAction
             | Next
             | Agent(
@@ -714,8 +711,6 @@ impl Args {
                 | host::SetupHere
                 | host::List
                 | host::Remove
-                | host::ClearXcode
-                | host::CacheServer
                 | host::NativelinkServer
                 | host::Simulators
                 | host::AlertsEnd
@@ -723,7 +718,6 @@ impl Args {
             )
             | Units(units::GitCheckouts)
             | Dashboard(dashboard::Stage | dashboard::Serve)
-            | TokenPool(pool::Serve | pool::Join | pool::Jobs | pool::Place | pool::Size)
             | Checks(checks::Changelog)
             | Review(
                 review::Run

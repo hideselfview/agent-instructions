@@ -1,14 +1,13 @@
 //! Processes whose caller is gone, on this Mac and on every host: nothing
 //! waits for what they print, yet they hold cores, locks and claims.
 //!
-//! - A development tool (cargo, a compiler, an sccache client, a test binary
+//! - A development tool (cargo, a compiler, a test binary
 //!   cargo built, git, xcodebuild, builds' own ssh to a host, or `builds`)
 //!   whose parent is launchd: the process that started it ended, and
 //!   launchd took it over. A process that builds detached, and what runs
 //!   under it, is none: its host has a record of it (process.rs). Nor are
-//!   git's daemons, the sccache server and the token pool
-//!   (token_pool_service.rs), which run that way on purpose and which builds
-//!   does not detach.
+//!   git's daemons, which run that way on purpose and which builds does not
+//!   detach.
 //! - A job's command on a host (host_scan.rs) whose `builds` process on this
 //!   Mac is gone, judged as job_claim.rs judges a claim.
 //!
@@ -136,12 +135,10 @@ fn judge(row: &Row, targets: &[&str]) -> Option<bool> {
     let words = arguments(row);
     match program(row) {
         "builds" => match Command::of(&words).map(|parsed| parsed.command.orphaned()) {
-            Some(Orphaned::Service) => None,
             Some(Orphaned::OnlyPrints) => Some(true),
             Some(Orphaned::Works) | None => Some(false),
         },
         "git" => (!words.iter().any(|word| word.ends_with("--daemon"))).then_some(true),
-        "sccache" => (!words.is_empty()).then_some(true),
         "ssh" => (words.contains(&"BatchMode=yes")
             && words.iter().any(|word| targets.contains(word)))
         .then_some(true),
@@ -219,9 +216,6 @@ pub enum Orphaned {
     OnlyPrints,
     /// It does its work to its end.
     Works,
-    /// The service manager runs it, under launchd on purpose, and it is no
-    /// orphan.
-    Service,
 }
 
 impl crate::command::Command {
@@ -231,15 +225,11 @@ impl crate::command::Command {
         use crate::command::Command::*;
         use crate::command::*;
         match self {
-            TokenPool(pool::Serve) => Orphaned::Service,
-            TokenPool(pool::Size) => Orphaned::Works,
-            TokenPool(pool::Join | pool::Jobs | pool::Place) => Orphaned::OnlyPrints,
             Bazel | Checks(checks::Run) | Web(web::Picture) => Orphaned::OnlyPrints,
             Help
             | Ack
             | RulesOnEdit
             | Setup
-            | Tool
             | New
             | Claim
             | Note
@@ -249,7 +239,6 @@ impl crate::command::Command {
             | Main(main_sync::Sync)
             | AppBuild(app_build::DropShots)
             | Simulator
-            | Toolchain
             | Prune
             | Cleanup
             | Du
@@ -263,7 +252,6 @@ impl crate::command::Command {
             | Units(units::GitCheckouts)
             | Install
             | Version
-            | Token
             | WorkerAction
             | Next
             | Pause
@@ -290,8 +278,6 @@ impl crate::command::Command {
                 | host::SetupHere
                 | host::List
                 | host::Remove
-                | host::ClearXcode
-                | host::CacheServer
                 | host::NativelinkServer
                 | host::Simulators
                 | host::AlertsEnd

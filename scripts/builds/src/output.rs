@@ -266,8 +266,7 @@ pub fn inherit() -> Stdio {
 }
 
 /// This process's stderr, to give a child as its stdout: a command whose
-/// stdout carries an answer (`builds tool` prints a folder) shows a child's
-/// output on stderr.
+/// stdout carries an answer shows a child's output on stderr.
 pub fn stderr_for_child() -> Result<Stdio> {
     use std::os::fd::AsFd;
     let fd = std::io::stderr()

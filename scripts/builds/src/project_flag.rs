@@ -145,12 +145,10 @@ impl Args {
             | Shots(shots::WarningCall) => true,
             Help
             | Setup
-            | Tool
             | Note
             | Release
             | Retire
             | Simulator
-            | Toolchain
             | Prune
             | Cleanup
             | Du
@@ -159,7 +157,6 @@ impl Args {
             | InstallHook
             | Install
             | Version
-            | Token
             | WorkerAction
             | Shots(
                 shots::Findings
@@ -175,8 +172,6 @@ impl Args {
                 | host::SetupHere
                 | host::List
                 | host::Remove
-                | host::ClearXcode
-                | host::CacheServer
                 | host::NativelinkServer
                 | host::Simulators
                 | host::AlertsEnd
@@ -184,7 +179,6 @@ impl Args {
             )
             | Units(units::GitCheckouts)
             | Dashboard(dashboard::Stage | dashboard::Serve)
-            | TokenPool(pool::Serve | pool::Join | pool::Jobs | pool::Place | pool::Size)
             | Checks(checks::Run | checks::Changelog) => false,
         }
     }

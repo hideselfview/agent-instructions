@@ -34,12 +34,10 @@
 //!
 //! A host with no iOS runtime, with more than one, whose runtime is not the
 //! build its Xcode chose, or whose runtime lacks the device type cannot take
-//! the runs (`Unusable`): builds records the host (host.rs
-//! `Refused::AppBuilds(crate::host::AppFault::Simulator)`). `builds host
-//! setup` (`set_up`) reads the runtime build that Apple's index of simulator
+//! the runs (`Unusable`). `builds host setup` (`set_up`) reads the runtime build that Apple's index of simulator
 //! runtimes names for the iOS SDK of the host's Xcode, installs that build
 //! when the host lacks it, sets it as the build its Xcode chooses, deletes
-//! every other iOS runtime and its devices, and then removes the record.
+//! every other iOS runtime and its devices.
 
 use serde::Deserialize;
 
@@ -618,26 +616,6 @@ pub fn ready_as_it_is(
     Ok(Ok(udid))
 }
 
-/// The command that lists a host's simulator devices as `DEVICES` does on a
-/// Mac, which fails as `DEVICES` does when Xcode's simulator does not run,
-/// and prints nothing on Linux, which has no simulator.
-const DEVICES_IF_ANY: &str =
-    "if [ \"$(uname -s)\" = Darwin ]; then xcrun simctl list devices --json; fi";
-
-/// The host's devices, with <run> as for `ready`, compared with the states
-/// that <log> last saw; None for a Linux host, which has no simulator.
-pub fn read_devices_if_any(
-    run: &mut dyn FnMut(&str, &str) -> Result<String>,
-    log: &Log,
-) -> Result<Option<Vec<Device>>> {
-    let read_at = std::time::SystemTime::now();
-    let said = run(DEVICES_IF_ANY, "reading the host's simulator devices")?;
-    if said.trim().is_empty() {
-        return Ok(None);
-    }
-    compared(log, &said, read_at).map(Some)
-}
-
 /// The host's devices, with <run> as for `ready`, compared with the states
 /// that <log> last saw (simulator_log.rs).
 pub fn read_devices(
@@ -1087,11 +1065,6 @@ pub fn set_up(
             crate::text::and_list(&held)
         );
     }
-    crate::host::clear_refusal(
-        places,
-        crate::host::Refused::AppBuilds(crate::host::AppFault::Simulator),
-        name,
-    )?;
     Ok(if did.is_empty() {
         format!("has one iOS simulator runtime, {build}, the build its Xcode chose")
     } else {

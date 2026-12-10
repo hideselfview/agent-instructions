@@ -13,8 +13,7 @@ use crate::claim::Claim;
 use crate::fail;
 use crate::fail::Result;
 use crate::host::{Host, Ssh};
-use crate::install::sccache_config_holds;
-use crate::manifest::{Bound, SHARED_CACHES, build_dirs, kept_builds};
+use crate::manifest::{SHARED_CACHES, build_dirs, kept_builds};
 use crate::places::{DiskSpace, FLOOR_IDLE_MINUTES, MACOS_ENTRIES, Places};
 use crate::prune::derived_data;
 use crate::temp_builds::temp_build_folders;
@@ -343,11 +342,7 @@ fn caches_lines(tool: &Tool, out: &mut Vec<String>) -> Result<()> {
     out.push("caches  (shared by every checkout)".to_string());
     for cache in SHARED_CACHES {
         let dir = caches.join(cache.name);
-        // A cache with its own cap shows it after its size.
-        let sized = |size: &str| match cache.bound {
-            Bound::OwnCap(cap_kib) => format!("{size:>8} / {:<6}", human(cap_kib)),
-            Bound::Entries(_) => format!("{size:>8}         "),
-        };
+        let sized = |size: &str| format!("{size:>8}         ");
         if !dir.is_dir() {
             out.push(format!(
                 "    {:<34} {}  (no folder: run agent-instructions' install.sh)",
@@ -356,16 +351,8 @@ fn caches_lines(tool: &Tool, out: &mut Vec<String>) -> Result<()> {
             ));
         } else {
             let measured = tool.measure(&dir)?;
-            let state = match cache.bound {
-                Bound::OwnCap(cap_kib) if !sccache_config_holds(home, cap_kib)? => format!(
-                    "CONFIG DIFFERS: {} does not hold this cap; run agent-instructions' install.sh",
-                    tilde(&crate::install::sccache_config_path(home), home)
-                ),
-                Bound::OwnCap(_) => "(sccache keeps it under its own cap)".to_string(),
-                Bound::Entries(_) => "(the floor deletes its entries)".to_string(),
-            };
             out.push(format!(
-                "    {:<34} {}  last write {}  {state}",
+                "    {:<34} {}  last write {}  (the floor deletes its entries)",
                 cache.name,
                 sized(&human(measured.kib)),
                 last_write(measured.newest)
@@ -394,13 +381,7 @@ fn caches_lines(tool: &Tool, out: &mut Vec<String>) -> Result<()> {
     }
     for name in glob_names(&caches)? {
         let name = name.to_string_lossy();
-        if name == crate::shared_cache::DIR {
-            if let Some(line) =
-                crate::shared_cache::usage_line(&tool.places, std::time::SystemTime::now())?
-            {
-                out.push(format!("    {line}"));
-            }
-        } else if !SHARED_CACHES.iter().any(|cache| cache.name == name) {
+        if !SHARED_CACHES.iter().any(|cache| cache.name == name) {
             out.push(unknown_line(tool, &caches.join(name.as_ref()))?);
         }
     }
@@ -440,34 +421,12 @@ fn capped_line(tool: &Tool, dir: &Path, what: &str, cap_kib: u64) -> Result<Stri
     ))
 }
 
-/// `sccache: ...` lines from a running server, or the line that says why
-/// <system>'s lsof could not tell whether one listens.
-fn sccache_lines(system: &crate::system::System, out: &mut Vec<String>) {
-    match crate::sccache::listening(system) {
-        Ok(true) => {}
-        Ok(false) => return,
-        Err(fail) => {
-            out.push(format!("sccache: {}", fail.text()));
-            return;
-        }
-    }
-    for line in crate::sccache::stats() {
-        if line.starts_with("Cache location")
-            || line.starts_with("Cache size")
-            || line.starts_with("Max cache size")
-        {
-            out.push(format!("sccache: {line}"));
-        }
-    }
-}
-
 /// The lines for the volume's DerivedData and caches folders when they are
 /// missing: <derived_data> and <caches> say whether each is there, and <host>
 /// whether this Mac is a host (`Places::is_host`). `builds install`, which
 /// install.sh runs, makes both on the Mac that sends jobs. A host gets its
 /// `builds` from that Mac's install and never runs install.sh: each tool there
-/// keeps its cache in its own folder, sccache in the cache location its line
-/// below gives.
+/// keeps its cache in its own folder.
 fn missing_folder_lines(derived_data: bool, caches: bool, host: bool) -> Vec<String> {
     let mut lines = Vec::new();
     if !derived_data {
@@ -479,7 +438,7 @@ fn missing_folder_lines(derived_data: bool, caches: bool, host: bool) -> Vec<Str
     }
     if !caches {
         lines.push(if host {
-            "caches  (none on a host: each tool keeps its cache in its own folder, and sccache in the cache location below)"
+            "caches  (none on a host: each tool keeps its cache in its own folder)"
         } else {
             "caches  (no folder: run agent-instructions' install.sh)"
         });
@@ -638,7 +597,6 @@ pub fn cmd_status(tool: &mut Tool, ssh: &Ssh, args: &crate::args::Args) -> Resul
         crate::spotlight::read(&tool.places, ssh, &Host::local()),
         is_host,
     ));
-    sccache_lines(&tool.system, &mut out);
     out.push(volume_line(&tool.places.root)?);
     for line in out {
         crate::output::answer_line(line);

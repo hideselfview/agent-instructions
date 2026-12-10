@@ -412,13 +412,11 @@ DISPATCH
 
 The coordinator's job is to keep work moving: while
 the queue holds work, every build host is busy, and each item goes from its
-start to its landing in its usual time. NativeLink runs every Bazel action
-on whichever Mac has room (`builds help`, BAZEL), and each host's token pool
-hands its cores to the jobs that run on it, the oldest job first, while its
-memory pressure is normal (`builds help`, CORES), and `builds host list` shows how many jobs run on each host and what waits
-for its simulator devices, windows or Gradle daemons; jobs waiting for one of
-those take it by priority (the person's builds, then items placed first, then
-the rest) and then by arrival, and no running job stops for another. It proposes an improvement only on evidence (ENDED AGENTS).
+start to its landing in its usual time. NativeLink runs every action on
+whichever Mac has a free slot, the person's first, then items placed first;
+the dashboard's actions table shows each worker and what waits (`builds
+help`, NATIVELINK). It proposes an improvement only on evidence (ENDED
+AGENTS).
 
 Each time an agent ends:
   - See what runs: `builds agent list` (each agent, its item, its context),

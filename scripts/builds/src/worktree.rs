@@ -42,7 +42,7 @@ fn run_checked(command: &mut std::process::Command, what: &str) -> Result<()> {
 /// back into a worktree this way. When a step after the claim fails, `new`
 /// undoes what it made (the claim, a worktree it added with its branch and
 /// build root, or the checkout of a free one) and fails with that step's error.
-pub fn cmd_new(tool: &Tool, ssh: &crate::host::Ssh, args: &crate::args::Args) -> Result<()> {
+pub fn cmd_new(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     let repo_path = args.positional().first().map_or(".", String::as_str);
     let who = args.value("for")?;
     if let Some(who) = who {
@@ -55,7 +55,7 @@ pub fn cmd_new(tool: &Tool, ssh: &crate::host::Ssh, args: &crate::args::Args) ->
         (None, None) => Start::Fresh(None),
     };
     let who = who.unwrap_or("builds new");
-    let handed = hand_out(tool, ssh, repo_path, start, who, args.value("project")?)?;
+    let handed = hand_out(tool, repo_path, start, who, args.value("project")?)?;
     crate::output::answer_line(handed.checkout.top.display());
     Ok(())
 }
@@ -95,7 +95,6 @@ impl Handed {
 /// undoes what it made and returns that step's error.
 pub(crate) fn hand_out(
     tool: &Tool,
-    ssh: &crate::host::Ssh,
     repo_path: &str,
     start: Start,
     who: &str,
@@ -130,7 +129,7 @@ pub(crate) fn hand_out(
                 .and_then(|()| reuse(&free, &start, &base))
                 .and_then(|()| {
                     switched = true;
-                    prepare(tool, ssh, &free)
+                    prepare(tool, &free)
                 });
             if let Err(error) = started {
                 return Err(undo(error, undo_reuse(&main, &free, &start, switched)));
@@ -142,7 +141,7 @@ pub(crate) fn hand_out(
             let started = Checkout::find(&dir.display().to_string()).and_then(|checkout| {
                 write_claim(&checkout, who, tool.now, Some(Note::Starting))?;
                 set_project(&tool.places, &checkout, project)?;
-                prepare(tool, ssh, &checkout)?;
+                prepare(tool, &checkout)?;
                 Ok(checkout)
             });
             match started {
@@ -335,9 +334,9 @@ fn reuse(free: &Checkout, start: &Start, base: &str) -> Result<()> {
 
 /// Links the worktree's build paths, installs the repo's hooks when it has
 /// `.checks`, and runs its own post-checkout.
-fn prepare(tool: &Tool, ssh: &crate::host::Ssh, checkout: &Checkout) -> Result<()> {
+fn prepare(tool: &Tool, checkout: &Checkout) -> Result<()> {
     let dir = &checkout.top;
-    setup(tool, ssh, checkout)?;
+    setup(tool, checkout)?;
     if dir.join(crate::checks::CONFIG).is_file() {
         crate::install_hook::install(dir)?;
     }

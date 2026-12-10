@@ -1,8 +1,6 @@
-//! Setting a host up to take jobs (`builds host setup`): putting builds
-//! there (a Mac gets this Mac's `builds` program; a Linux
-//! host first gets what its builds need and then builds builds from this
-//! program's sources, host_linux.rs), running the host's sccache server under
-//! its service manager, and on a Mac turning on the settings that UI tests need there
+//! Setting a Mac host up (`builds host setup`): putting this Mac's `builds`
+//! program there, which sets up the host's services (`builds host
+//! setup-here`), turning on the settings that UI tests need there
 //! (ui_test_settings.rs), turning off Spotlight's indexing of its build
 //! volume (spotlight.rs) and leaving it with the one iOS simulator runtime its
 //! Xcode builds for (simulator.rs).
@@ -13,40 +11,8 @@ use std::process::Stdio;
 use crate::fail;
 use crate::fail::{Context, Result};
 use crate::host::{self, Host, LOCAL, Ssh};
-use crate::host_platform::Os;
 use crate::places::Places;
 use crate::tool::Tool;
-
-/// What `setup_host` did on a host.
-pub struct SetUp {
-    /// The host's builds root.
-    pub root: String,
-    /// What `builds host setup-here` said there.
-    pub said: String,
-}
-
-/// Sets <host>, which runs <os>, up to take jobs: on Linux installs what
-/// its builds need first (`host_linux::prepare`, whose sudo steps need a
-/// person at this terminal, <at_terminal>), installs <builds>, this
-/// program, there (`install_on_host`).
-pub fn setup_host(
-    places: &Places,
-    system: &crate::system::System,
-    ssh: &Ssh,
-    host: &Host,
-    os: Os,
-    at_terminal: bool,
-    builds: &Path,
-) -> Result<SetUp> {
-    let mut said = Vec::new();
-    if os == Os::Linux {
-        said = crate::host_linux::prepare(places, ssh, host, at_terminal)?;
-    }
-    let (root, installed) = install_on_host(places, system, ssh, host, os, builds)?;
-    said.push(installed);
-    let said = said.join("\n");
-    Ok(SetUp { root, said })
-}
 
 /// Runs `~/.local/bin/builds <words>` on <host> with its builds root and
 /// PATH, and returns what it printed on stdout and stderr, in order. When it
@@ -83,42 +49,34 @@ pub fn ask_builds_there(
     crate::remote::Transport { places, ssh, host }.ask(&script, doing)
 }
 
-/// Installs builds on <host>, which runs <os>: <builds>, this Mac's, on a
-/// Mac (`install_program`), or a build of this program's sources on Linux
-/// (`host_linux::install_builds`). Then it has that builds run `builds host
-/// setup-here` there with the versions whose programs this Mac keeps, which
-/// removes the host's folder of each other version that no step holds
-/// (programs.rs), writes the sccache config with builds' cap,
-/// runs the host's sccache server under its service manager, as `builds
-/// install` does on this Mac, and on a Mac installs its NativeLink relay and
-/// worker (`setup_here_words`). Returns the host's builds root and what
-/// setup-here said. `builds install` runs this for every host, so a change of
-/// builds' sccache cap reaches each host when it lands.
+/// Installs <builds>, this Mac's, on <host> (`install_program`). Then it has
+/// that builds run `builds host setup-here` there with the versions whose
+/// programs this Mac keeps, which removes the host's folder of each other
+/// version that no step holds (programs.rs), installs the host's cleanup
+/// service and NativeLink jobs, and unloads the jobs of the build machinery
+/// that Bazel replaced (`setup_here_words`). Returns the host's builds root
+/// and what setup-here said. `builds install` runs this for every host, so a
+/// change of a host's services reaches each host when it lands.
 pub fn install_on_host(
     places: &Places,
     system: &crate::system::System,
     ssh: &Ssh,
     host: &Host,
-    os: Os,
     builds: &Path,
 ) -> Result<(String, String)> {
-    let root = match os {
-        Os::Mac => install_program(ssh, host, builds)?,
-        Os::Linux => crate::host_linux::install_builds(ssh, host)?,
-    };
+    let root = install_program(ssh, host, builds)?;
     let said = run_builds_there(
         places,
         ssh,
         host,
-        &setup_here_words(places, system, host, os)?,
+        &setup_here_words(places, system, host)?,
         "setting up",
     )?;
     Ok((root, said))
 }
 
-/// The words of `builds host setup-here` for <host>, which runs <os>: its
-/// role in the shared compile cache; on a Mac, what its NativeLink worker
-/// needs (nativelink_service.rs): its name, the simulator devices builds
+/// The words of `builds host setup-here` for <host>: what its NativeLink
+/// worker needs (nativelink_service.rs): its name, the simulator devices builds
 /// keeps booted there and its place in the service (`Place::of`); and the versions of the programs this Mac keeps. The host keeps the folder of each version of the programs that
 /// this Mac keeps, which a build here holds or install just installed
 /// (programs.rs), since a lane of that build may run a step there next.
@@ -126,22 +84,14 @@ pub fn setup_here_words(
     places: &Places,
     system: &crate::system::System,
     host: &Host,
-    os: Os,
 ) -> Result<String> {
-    let mut setup = "host setup-here".to_string();
-    let record = crate::shared_cache::read(places)?;
-    if let Some(role) = crate::shared_cache::Role::of(record.as_ref(), &host.name, os) {
-        setup.push_str(&role.words());
-    }
-    if os == Os::Mac {
-        let rule = crate::reservations::Rule::live(places)?;
-        let simulators = crate::simulator_devices::kept_on(places, &host.name, &rule)?;
-        setup.push_str(&format!(
-            " --worker {} --simulators {simulators}",
-            host::sh_quote(&host.name)
-        ));
-        setup.push_str(&crate::nativelink_service::Place::of(places, system, &host.name)?.words());
-    }
+    let rule = crate::reservations::Rule::live(places)?;
+    let simulators = crate::simulator_devices::kept_on(places, &host.name, &rule)?;
+    let mut setup = format!(
+        "host setup-here --worker {} --simulators {simulators}",
+        host::sh_quote(&host.name)
+    );
+    setup.push_str(&crate::nativelink_service::Place::of(places, system, &host.name)?.words());
     for version in crate::programs::versions(&places.home)? {
         setup.push(' ');
         setup.push_str(&version);
@@ -204,14 +154,14 @@ pub fn send(ssh: &Ssh, host: &Host, name: &str, bytes: &[u8], script: &str) -> R
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
-/// `builds host setup <name>`: runs `setup_host` on the OS a probe finds
-/// there, and on a Mac then turns on the settings that UI tests need
-/// (`ui_test_settings::set_up`) and turns off Spotlight's indexing of the
-/// build volume (`spotlight::set_up`) and of its file events
+/// `builds host setup <name>`: installs builds on the host
+/// (`install_on_host`), then turns on the settings that UI tests need
+/// (`ui_test_settings::set_up`), turns off Spotlight's indexing of the build
+/// volume (`spotlight::set_up`) and of its file events
 /// (`fsevents_log::set_up`), and leaves it with the one iOS simulator runtime
-/// its Xcode builds for (`simulator::set_up`). A sudo command runs only when a person
-/// is at this terminal. For this Mac (`local`), the command only does the
-/// sudo steps, because `builds install` sets up everything else.
+/// its Xcode builds for (`simulator::set_up`). A sudo command runs only when
+/// a person is at this terminal. For this Mac (`local`), the command only
+/// does the sudo steps, because `builds install` sets up everything else.
 pub fn cmd_setup(tool: &Tool, ssh: &Ssh, name: &str) -> Result<()> {
     use std::io::IsTerminal;
     let Some(host) = host::all(&tool.places)?
@@ -221,53 +171,38 @@ pub fn cmd_setup(tool: &Tool, ssh: &Ssh, name: &str) -> Result<()> {
         fail!("no host named {name} (`builds host list`)");
     };
     let at_terminal = std::io::stdin().is_terminal();
-    let os = match &host.target {
-        None => Os::here(),
-        Some(target) => match host::read_probe(ssh, Some(target)) {
-            Ok(probe) => probe.platform.os,
-            Err(error) => fail!("host {name} is not reachable: {error}"),
-        },
-    };
-    if host.target.is_some() {
-        let set_up = setup_host(
-            &tool.places,
-            &tool.system,
-            ssh,
-            &host,
-            os,
-            at_terminal,
-            &tool.program,
-        )?;
-        for line in set_up.said.lines() {
+    if let Some(target) = &host.target {
+        if let Err(error) = host::read_probe(ssh, Some(target)) {
+            fail!("host {name} is not reachable: {error}");
+        }
+        let (root, said) = install_on_host(&tool.places, &tool.system, ssh, &host, &tool.program)?;
+        for line in said.lines() {
             crate::output::answer_line(format!("host {name}: {line}"));
         }
         crate::output::say(format!(
-            "installed builds on host {name}, with its builds root in {}",
-            set_up.root
+            "installed builds on host {name}, with its builds root in {root}"
         ));
     }
-    if os == Os::Mac {
-        let said = crate::ui_test_settings::set_up(&tool.places, ssh, &host, at_terminal)?;
-        crate::output::say(format!("host {name}: {said}"));
-        let said = crate::spotlight::set_up(&tool.places, ssh, &host, at_terminal)?;
-        crate::output::say(format!("host {name}: {said}"));
-        let said = crate::fsevents_log::set_up(&tool.places, ssh, &host, at_terminal)?;
-        crate::output::say(format!("host {name}: {said}"));
-        let transport = crate::remote::Transport {
-            places: &tool.places,
-            ssh,
-            host: &host,
-        };
-        let said = crate::simulator::set_up(
-            &tool.places,
-            name,
-            at_terminal,
-            &crate::simulator::BuildsRoot::of(&tool.places, &host),
-            &mut |script, what| transport.capture(script, what),
-            &mut |script| host::run_at_terminal(ssh, &host, script),
-        )?;
-        crate::output::say(format!("host {name}: {said}"));
-    }
+    let said = crate::ui_test_settings::set_up(&tool.places, ssh, &host, at_terminal)?;
+    crate::output::say(format!("host {name}: {said}"));
+    let said = crate::spotlight::set_up(&tool.places, ssh, &host, at_terminal)?;
+    crate::output::say(format!("host {name}: {said}"));
+    let said = crate::fsevents_log::set_up(&tool.places, ssh, &host, at_terminal)?;
+    crate::output::say(format!("host {name}: {said}"));
+    let transport = crate::remote::Transport {
+        places: &tool.places,
+        ssh,
+        host: &host,
+    };
+    let said = crate::simulator::set_up(
+        &tool.places,
+        name,
+        at_terminal,
+        &crate::simulator::BuildsRoot::of(&tool.places, &host),
+        &mut |script, what| transport.capture(script, what),
+        &mut |script| host::run_at_terminal(ssh, &host, script),
+    )?;
+    crate::output::say(format!("host {name}: {said}"));
     Ok(())
 }
 

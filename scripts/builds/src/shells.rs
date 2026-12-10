@@ -648,8 +648,8 @@ struct Candidate {
     /// The shell runs a live Claude Code session (a `claude -p` it started):
     /// the session works under it, and its CPU is not the shell's.
     runs_session: bool,
-    /// A compiler runs under it: the compile may be in the sccache server's
-    /// tree, so the shell's own CPU says nothing.
+    /// A compiler runs under it: the shell works now, whatever CPU it used
+    /// on average since it started.
     compiling: bool,
     /// A `builds` command that builds runs in its tree (`runs_a_build`): one
     /// waiting for a lock or a host's cores uses next to no CPU and is
@@ -755,11 +755,9 @@ pub fn judge(
             building: members.iter().any(|e| {
                 e.argv.first().is_some_and(|a| basename(a) == "builds") && runs_a_build(&e.argv)
             }),
-            compiling: members.iter().any(|e| {
-                e.argv
-                    .first()
-                    .is_some_and(|a| matches!(basename(a), "sccache" | "rustc"))
-            }),
+            compiling: members
+                .iter()
+                .any(|e| e.argv.first().is_some_and(|a| basename(a) == "rustc")),
         });
     }
     let running = tops.len();

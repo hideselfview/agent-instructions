@@ -34,12 +34,7 @@ use crate::output::note;
 use crate::tool::Tool;
 
 /// `builds item`, with <ssh> for the commands that set a worktree up.
-pub fn cmd_item(
-    tool: &Tool,
-    ssh: &crate::host::Ssh,
-    command: Subcommand,
-    args: &Args,
-) -> Result<()> {
+pub fn cmd_item(tool: &Tool, command: Subcommand, args: &Args) -> Result<()> {
     let cwd = current_dir()?;
     match command {
         Subcommand::Add => add(tool, args, &cwd),
@@ -47,7 +42,7 @@ pub fn cmd_item(
         Subcommand::Note => note_item(tool, args, &cwd),
         Subcommand::Changes => changes(tool, args, &cwd),
         Subcommand::Wait => wait(tool, args, &cwd),
-        Subcommand::Take => take::take(tool, ssh, args, &cwd),
+        Subcommand::Take => take::take(tool, args, &cwd),
         Subcommand::CheckBrief => take::check(tool, args, &cwd),
         Subcommand::Handoff => handoff(tool, args, &cwd),
         Subcommand::Stop => stop(tool, args, &cwd),
@@ -66,12 +61,12 @@ pub fn cmd_item(
 
 /// `builds item <words>`, as a test runs it.
 #[cfg(test)]
-pub fn item_words(tool: &Tool, ssh: &crate::host::Ssh, words: &[String]) -> Result<()> {
+pub fn item_words(tool: &Tool, words: &[String]) -> Result<()> {
     let (crate::command::Command::Item(command), args) = crate::command::parse_line("item", words)?
     else {
         fail!("{words:?} is no item command");
     };
-    cmd_item(tool, ssh, command, &args)
+    cmd_item(tool, command, &args)
 }
 
 /// `builds next`.

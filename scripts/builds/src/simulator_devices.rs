@@ -125,15 +125,14 @@ pub fn figures(places: &Places, ledger: &crate::reservations::Ledger) -> Result<
 }
 
 /// How many of builds' devices are booted on <host> now, read with <run> as
-/// for `simulator::ready`; 0 on a host with no simulator.
+/// for `simulator::ready`.
 fn booted_now(
     places: &Places,
     host: &crate::host::Host,
     run: &mut dyn FnMut(&str, &str) -> Result<String>,
 ) -> Result<usize> {
     let log = crate::simulator_log::Log::new(places, &host.name, "builds simulator devices");
-    Ok(crate::simulator::read_devices_if_any(run, &log)?
-        .unwrap_or_default()
+    Ok(crate::simulator::read_devices(run, &log)?
         .iter()
         .filter(|device| device.booted && crate::simulator::device_number(&device.name).is_some())
         .count())
@@ -143,7 +142,7 @@ fn booted_now(
 /// booted there, as its `simulator` count: installs the service here again
 /// for this Mac, and runs `builds host setup-here` on a host, each of which
 /// rewrites the worker's config and reloads the worker once its running
-/// actions end (nativelink_service.rs). A Linux host runs no worker.
+/// actions end (nativelink_service.rs).
 fn set_worker_count(
     places: &Places,
     system: &crate::system::System,
@@ -157,14 +156,8 @@ fn set_worker_count(
             &crate::nativelink_service::Here::this_mac(places, system)?,
         );
     };
-    let os = crate::host::read_probe(ssh, Some(target))
-        .map_err(crate::fail::Fail::Message)?
-        .platform
-        .os;
-    if os != crate::host_platform::Os::Mac {
-        return Ok(());
-    }
-    let words = crate::host_setup::setup_here_words(places, system, host, os)?;
+    crate::host::read_probe(ssh, Some(target)).map_err(crate::fail::Fail::Message)?;
+    let words = crate::host_setup::setup_here_words(places, system, host)?;
     crate::host_setup::run_builds_there(
         places,
         ssh,

@@ -1,11 +1,10 @@
 //! The machine's processes: names, parents, start times, working
 //! directories, arguments, CPU time, memory and open files. One `Processes`
 //! is one pass over every process; what costs more than the name is read
-//! only for the processes a caller asks about. Each OS reads them its own
-//! way: macOS through libproc (procs_macos.rs), Linux through /proc
-//! (procs_linux.rs).
+//! only for the processes a caller asks about. macOS's libproc reads them
+//! (procs_macos.rs).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::fail::Result;
@@ -13,9 +12,6 @@ use crate::fail::Result;
 #[cfg(target_os = "macos")]
 #[path = "procs_macos.rs"]
 mod os;
-#[cfg(target_os = "linux")]
-#[path = "procs_linux.rs"]
-pub(crate) mod os;
 
 pub use os::{
     args, cwd, ended, environment, exit_after, open_files, output_paths, terminate_and_wait,
@@ -35,14 +31,13 @@ pub fn environment_value<'a>(
 }
 
 /// Names of the processes that build: compilers, linkers and build tools.
-pub const BUILD_NAMES: [&str; 19] = [
+pub const BUILD_NAMES: [&str; 18] = [
     "bazel",
     "bazelisk",
     "cargo",
     "rustc",
     "clippy-driver",
     "rustdoc",
-    "sccache",
     "cc",
     "clang",
     "ld",
@@ -96,30 +91,6 @@ impl Processes {
 
     pub fn get(&self, pid: i32) -> Option<&Process> {
         self.by_pid.get(&pid).map(|at| &self.list[*at])
-    }
-
-    /// The direct children of <pid>.
-    pub fn children(&self, pid: i32) -> impl Iterator<Item = &Process> {
-        self.list.iter().filter(move |p| p.ppid == pid)
-    }
-
-    /// The pids of <roots> and of every process below them, each process
-    /// after its parent (and after any root that is its ancestor, for roots
-    /// that are not each other's descendants).
-    pub fn descendants_parents_first(&self, roots: impl Iterator<Item = i32>) -> Vec<i32> {
-        let mut found: Vec<i32> = Vec::new();
-        let mut seen: HashSet<i32> = HashSet::new();
-        let mut level: Vec<i32> = roots.filter(|pid| seen.insert(*pid)).collect();
-        while !level.is_empty() {
-            let next: Vec<i32> = level
-                .iter()
-                .flat_map(|pid| self.children(*pid).map(|child| child.pid))
-                .filter(|pid| seen.insert(*pid))
-                .collect();
-            found.append(&mut level);
-            level = next;
-        }
-        found
     }
 
     /// <pid> and its ancestors, nearest first.
@@ -395,10 +366,9 @@ fn mentions(text: &str, path: &str) -> bool {
 
 /// The processes of <processes> named one of <names> (BUILD_NAMES) placed in
 /// <places>: by working
-/// directory, else by an argument naming a checkout or its build root
-/// (sccache's compilers run in the registry's source folder with
-/// `--out-dir <checkout>/target/...`), else by the nearest ancestor placed
-/// either way. sccache's own server belongs to no checkout; its compilers do.
+/// directory, else by an argument naming a checkout or its build root (a
+/// compiler that runs in the registry's source folder with `--out-dir
+/// <checkout>/target/...`), else by the nearest ancestor placed either way.
 pub fn build_processes(
     processes: &Processes,
     places: &[Place],
@@ -566,7 +536,7 @@ mod tests {
             },
         ];
         // A `sleep` in side-1's folder; a `bash` elsewhere naming main's
-        // build root, as sccache's rustc names its --out-dir. bash, not sh:
+        // build root, as a rustc names its --out-dir. bash, not sh:
         // macOS's /bin/sh execs the shell /private/var/select/sh names a
         // moment after it starts, which changes its name, and while it execs,
         // the kernel fails a read of its arguments.

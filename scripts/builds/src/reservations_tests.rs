@@ -104,9 +104,16 @@ fn normal() -> Standing {
     Standing::waits(Priority::Normal)
 }
 
-/// Jobs that use none of a host's things all start at once, however many
-/// there are for its cores: the host's token pool, not the ledger, shares
-/// out its cores.
+/// The standing of a job the person runs (`--person`).
+fn persons() -> Standing {
+    Standing {
+        priority: Priority::Person,
+        person: true,
+    }
+}
+
+/// Jobs that use none of a host's things all start at once, however few
+/// cores the host has.
 #[test]
 fn jobs_that_use_no_thing_all_start_at_once_on_one_host() {
     let scratch = Scratch::new("ledger-no-things");
@@ -117,20 +124,6 @@ fn jobs_that_use_no_thing_all_start_at_once_on_one_host() {
         .collect();
     assert_eq!(read(&places).unwrap().jobs_on()["mac"], 4);
     drop(jobs);
-}
-
-/// A job's tools run with every core of its host, which reach its commands
-/// in `BUILDS_CORES` with the id that marks its processes.
-#[test]
-fn a_jobs_tools_run_with_its_hosts_cores() {
-    let scratch = Scratch::new("ledger-cores");
-    let places = scratch.places();
-    let hosts = [capacity("mac", 14)];
-    let held = take_at_once(&places, &ask(Job::Cargo, &hosts, None));
-    assert_eq!(
-        held.variables(),
-        [(VARIABLE, "14".to_string()), (ID_VARIABLE, held.id()),]
-    );
 }
 
 /// A job starts on its preferred host when it can take it, else on the
@@ -504,13 +497,7 @@ fn a_person_job_runs_while_builds_is_paused() {
     let places = scratch.places();
     let hosts = [capacity("mac", 8)];
     crate::pause::set(&places, "grid-coordinator", "fix builds", 1_000).unwrap();
-    let person = take_at_once(
-        &places,
-        &standing(
-            ask(Job::Cargo, &hosts, None),
-            Standing::of(Priority::Normal, true),
-        ),
-    );
+    let person = take_at_once(&places, &standing(ask(Job::Cargo, &hosts, None), persons()));
     assert_eq!(person.host, "mac");
 }
 
@@ -527,12 +514,7 @@ fn a_person_job_waits_for_a_thing_and_starts_ahead_of_an_earlier_waiting_job() {
     }
     let running = take_at_once(&places, &windows(&hosts));
     let (normal_job, normal_started) = start_waiting(&places, &hosts, windows, normal());
-    let (person_job, person_started) = start_waiting(
-        &places,
-        &hosts,
-        windows,
-        Standing::of(Priority::Normal, true),
-    );
+    let (person_job, person_started) = start_waiting(&places, &hosts, windows, persons());
     let ledger = read(&places).unwrap();
     assert_eq!(
         ledger.reserved.len(),
@@ -608,37 +590,6 @@ fn an_upkeep_hold_holds_what_no_job_holds() {
     drop((stop, running));
 }
 
-/// A process that holds an upkeep hold for itself (the dashboard's shutdown
-/// of devices above the count) is no job: a run it started inherits nothing from the hold,
-/// and still inherits from the reservation of a job that started it.
-#[test]
-fn a_run_inherits_from_the_job_that_started_it_never_from_its_parents_upkeep() {
-    use crate::procs::{Process, Processes};
-    let scratch = Scratch::new("ledger-ancestor-upkeep");
-    let places = scratch.places();
-    let hosts = [capacity("mac", 14)];
-    let me = std::process::id() as i32;
-    let process = |pid, ppid| Process {
-        pid,
-        ppid,
-        uid: 0,
-        name: "builds".to_string(),
-        started: 0,
-    };
-    let listing = Processes::of(vec![process(4_000_000, me), process(me, 1)]);
-    let stop = hold_free(&places, "mac", "the stop", &[]).unwrap().hold;
-    assert_eq!(
-        held_by_ancestor(&places, &listing, 4_000_000).unwrap(),
-        None
-    );
-    let job = take_at_once(&places, &ask(Job::Xcodebuild, &hosts, None));
-    let found = held_by_ancestor(&places, &listing, 4_000_000)
-        .unwrap()
-        .expect("the job's reservation");
-    assert_eq!(found.id, job.id());
-    drop((stop, job));
-}
-
 /// The lines name, for each host, how many jobs run there, what holds its
 /// things, and who waits.
 #[test]
@@ -690,7 +641,7 @@ fn persons_record(places: &Places) -> (std::path::PathBuf, String) {
         .unwrap();
     let held = read(places).unwrap().reserved.remove(0);
     let person = Held {
-        standing: Standing::of(Priority::Normal, true),
+        standing: persons(),
         ..held
     };
     std::fs::write(&path, person.record()).unwrap();
@@ -711,7 +662,7 @@ fn fails_as_no_reservation(places: &Places, path: &Path, damaged: &str) {
 fn a_record_with_a_damaged_person_flag_fails_the_read() {
     let scratch = Scratch::new("ledger-person-flag");
     let places = scratch.places();
-    let _job = Reservation::in_ledger_for_test(&places, "mac", 4);
+    let _job = Reservation::in_ledger_for_test(&places, "mac");
     let (path, text) = persons_record(&places);
     let damaged = text.replace("\tperson\t1\t", "\tperson\tyes\t");
     assert_ne!(damaged, text);
@@ -724,31 +675,11 @@ fn a_record_with_a_damaged_person_flag_fails_the_read() {
 fn a_record_of_a_persons_job_at_another_priority_fails_the_read() {
     let scratch = Scratch::new("ledger-person-priority");
     let places = scratch.places();
-    let _job = Reservation::in_ledger_for_test(&places, "mac", 4);
+    let _job = Reservation::in_ledger_for_test(&places, "mac");
     let (path, text) = persons_record(&places);
     let damaged = text.replace("\tperson\t1\t", "\tnormal\t1\t");
     assert_ne!(damaged, text);
     fails_as_no_reservation(&places, &path, &damaged);
-}
-
-/// A `builds run` job reserves on this Mac at once and shows in the ledger
-/// under the kind that the ledger reads back.
-#[test]
-fn a_run_job_starts_at_once_and_reads_back_as_a_run() {
-    let scratch = Scratch::new("ledger-run-job");
-    let places = scratch.places();
-    let held = reserve_here_as(
-        (&places, Rule::named(Rule::DEFAULT_NAME).unwrap()),
-        Job::Run,
-        normal(),
-        ("builds run solver", None),
-        &|said| panic!("{said}"),
-    )
-    .unwrap();
-    let ledger = read(&places).unwrap();
-    assert_eq!(ledger.reserved[0].what, "builds run solver");
-    drop(held);
-    assert!(read(&places).unwrap().reserved.is_empty());
 }
 
 /// The default rule reads, a word of a setting builds no longer has fails,
@@ -763,7 +694,7 @@ fn the_move_to_format_16_takes_the_checkout_counts_out_of_the_live_rule() {
     );
     assert!(Rule::named("mem-50").is_err());
     assert!(Rule::named("checkouts-mac-2").is_err());
-    // Placement follows the token pools, so no word sets it.
+    // No word sets placement, which NativeLink does.
     for word in ["apps-local", "apps-anywhere", "cargo-m1", "cargo-anywhere"] {
         assert!(Rule::named(word).is_err(), "{word}");
     }

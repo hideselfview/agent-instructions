@@ -86,8 +86,8 @@ pub fn reconcile_in(stores: &[Store], reads: &[HostInstalled], now: i64) -> Resu
     };
     let mut readings = Vec::new();
     for read in reads {
-        if let Some(mac) = read.read.as_ref().ok().and_then(|read| read.mac.as_ref()) {
-            readings.push((read.host.as_str(), &mac.ui_tests));
+        if let Ok(installed) = &read.read {
+            readings.push((read.host.as_str(), &installed.ui_tests));
         }
     }
     let mut failed = Vec::new();

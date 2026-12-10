@@ -42,7 +42,6 @@ fn new(tool: &Tool, main: &Path, extra: &[&str]) {
     args.extend(extra.iter().map(|arg| arg.to_string()));
     cmd_new(
         tool,
-        &crate::testing::no_ssh(),
         &crate::args::Args::of(crate::command::Command::New, &args).unwrap(),
     )
     .unwrap();
@@ -548,7 +547,6 @@ fn two_concurrent_news_never_get_the_same_worktree() {
         let a = scope.spawn(|| {
             cmd_new(
                 &tool,
-                &crate::testing::no_ssh(),
                 &crate::args::Args::of(
                     crate::command::Command::New,
                     &[main.display().to_string(), "--for".into(), "A".into()],
@@ -559,7 +557,6 @@ fn two_concurrent_news_never_get_the_same_worktree() {
         let b = scope.spawn(|| {
             cmd_new(
                 &other,
-                &crate::testing::no_ssh(),
                 &crate::args::Args::of(
                     crate::command::Command::New,
                     &[main.display().to_string(), "--for".into(), "B".into()],
@@ -612,7 +609,7 @@ fn harness_worktree(tool: &Tool, main: &Path) -> std::path::PathBuf {
         ],
     );
     let checkout = Checkout::find(&top.display().to_string()).unwrap();
-    crate::setup::setup(tool, &crate::testing::no_ssh(), &checkout).unwrap();
+    crate::setup::setup(tool, &checkout).unwrap();
     top
 }
 
@@ -723,7 +720,6 @@ fn new_refuses_to_resume_a_missing_or_checked_out_branch() {
         args.extend(extra.iter().map(|arg| arg.to_string()));
         match cmd_new(
             &tool,
-            &crate::testing::no_ssh(),
             &crate::args::Args::of(crate::command::Command::New, &args).unwrap(),
         ) {
             Err(crate::fail::Fail::Message(message)) => message,
@@ -847,7 +843,6 @@ fn new_never_moves_a_branch_that_holds_work() {
 
     let result = cmd_new(
         &tool,
-        &crate::testing::no_ssh(),
         &crate::args::Args::of(
             crate::command::Command::New,
             &[

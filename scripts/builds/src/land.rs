@@ -158,7 +158,6 @@ pub fn cmd_land(tool: &crate::tool::Tool, args: &crate::args::Args) -> Result<()
     land_recorded(
         crate::checks::Machine {
             places: &tool.places,
-            system: &tool.system,
         },
         &tool.program,
         args,

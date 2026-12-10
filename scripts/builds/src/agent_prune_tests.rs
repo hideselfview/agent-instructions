@@ -73,7 +73,6 @@ fn demo_with_items(name: &str) -> Demo {
     for title in ["Do the first thing now", "Do the second thing now"] {
         crate::lists::item_words(
             &demo.tool,
-            &crate::testing::no_ssh(),
             &words(&[
                 "add",
                 "--title",

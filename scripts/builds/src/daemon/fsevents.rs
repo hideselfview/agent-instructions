@@ -20,9 +20,6 @@ use std::sync::{Arc, Condvar, Mutex};
 #[cfg(target_os = "macos")]
 #[path = "fsevents_macos.rs"]
 mod system;
-#[cfg(target_os = "linux")]
-#[path = "fsevents_linux.rs"]
-mod system;
 
 use system::Raw;
 

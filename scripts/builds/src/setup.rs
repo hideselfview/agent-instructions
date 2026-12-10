@@ -1,25 +1,19 @@
 //! `builds setup`: links a checkout's build paths into its build root,
-//! bounds what builds left behind and keeps the free-space floor, then
-//! installs the Rust toolchain the checkout pins (rust_toolchain.rs), runs
-//! the checkout's `prepare` programs, installs the Lean toolchains its Lean
-//! packages pin (lean.rs) and puts the builds of its tools in place
-//! (built_tools.rs).
+//! bounds what builds left behind and keeps the free-space floor.
 //!
 //! Each path the repo's `.build-dirs` lists is a symlink in the checkout to
 //! the same path under the checkout's build root (target ->
 //! /Volumes/Builds/bae/main/target). The path a tool sees never changes:
 //! cargo, xcodebuild, Gradle, dotnet and lake always write through
-//! <checkout>/<path>, so sccache keys and cargo fingerprints stay valid however
-//! often the folder behind the link is deleted and recreated. Two checkouts
+//! <checkout>/<path>, so cargo fingerprints stay valid however often the folder behind the link is deleted and recreated. Two checkouts
 //! never share a folder, so their builds never wait on each other's locks.
 //!
 //! Each link is a file of the checkout's working tree that git must never see
 //! as new. The repo's .gitignore lists the paths its own .build-dirs names,
 //! but a checkout that main set up keeps main's links when it moves to an
 //! older commit, whose .gitignore lacks the paths main added since: every
-//! check of a clean tree would then refuse it. So setup lists each path it
-//! links, the build folders and the tools' links, in the repo's shared
-//! info/exclude, which git reads in every worktree at every commit.
+//! check of a clean tree would then refuse it. So setup lists each build
+//! folder it links in the repo's shared info/exclude, which git reads in every worktree at every commit.
 
 use std::path::{Path, PathBuf};
 
@@ -27,10 +21,8 @@ use crate::checkout::{Checkout, Root, absolute_link_target, worktrees_of};
 use crate::evict::{Evicted, Recreate, Removal};
 use crate::fail;
 use crate::fail::{Context, Result};
-use crate::host::Ssh;
 use crate::manifest::{MANIFEST, build_dirs, has_manifest};
 use crate::output::note;
-use crate::places::Places;
 use crate::roots::delete;
 use crate::tool::Tool;
 
@@ -75,7 +67,7 @@ fn may_delete(tool: &Tool, folder: &Path, checkout: &Checkout) -> Result<bool> {
 /// it is this checkout's), or a real directory a tool left before the link
 /// existed — is deleted, never moved: Xcode's DerivedData records its own
 /// absolute path, so a moved one fails to find its packages. The next build
-/// refills <dest>, cargo mostly from sccache.
+/// refills <dest>.
 fn place(tool: &Tool, link: &Path, dest: &Path, checkout: &Checkout) -> Result<()> {
     let shown = link
         .strip_prefix(&checkout.top)
@@ -140,35 +132,14 @@ pub fn replace_link(dest: &Path, link: &Path) -> Result<()> {
     std::fs::rename(&staged, link).context(|| format!("linking {}", link.display()))
 }
 
-/// Whether setup prepares the checkout for its builds: runs its `prepare`
-/// programs, installs its Lean toolchains, puts its tools' builds in place
-/// and copies them to the hosts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Prepare {
-    Yes,
-    /// For a host's job that a pre-commit hook check started: a hook
-    /// installs, fetches and builds nothing.
-    No,
-}
-
-/// `builds setup [--no-prepare] [<checkout>]`.
-pub fn cmd_setup(tool: &Tool, ssh: &Ssh, args: &crate::args::Args) -> Result<()> {
-    let prepare = if args.switch("no-prepare") {
-        Prepare::No
-    } else {
-        Prepare::Yes
-    };
+/// `builds setup [<checkout>]`.
+pub fn cmd_setup(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     let arg = match args.positional() {
         [] => ".",
         [arg] => arg.as_str(),
         _ => fail!("{}", crate::command::Command::Setup.usage_text()),
     };
-    setup_with(tool, ssh, &Checkout::find(arg)?, prepare)
-}
-
-/// Sets <checkout> up and prepares it (`Prepare::Yes`).
-pub fn setup(tool: &Tool, ssh: &Ssh, checkout: &Checkout) -> Result<()> {
-    setup_with(tool, ssh, checkout, Prepare::Yes)
+    setup(tool, &Checkout::find(arg)?)
 }
 
 /// Links each path <checkout>'s manifest lists to the same path under <root>.
@@ -210,15 +181,10 @@ fn exclude_pattern(path: &str) -> String {
 /// one appending write, so two setups at once lose no line; one may write a
 /// line twice, which git reads as once.
 fn exclude_links(checkout: &Checkout) -> Result<()> {
-    let mut paths: Vec<String> = build_dirs(&checkout.top)?
+    let paths: Vec<String> = build_dirs(&checkout.top)?
         .into_iter()
         .map(|entry| entry.path)
         .collect();
-    paths.extend(
-        crate::manifest::built_tools(&checkout.top)?
-            .into_iter()
-            .map(|line| line.link),
-    );
     let file = PathBuf::from(
         crate::git::text(
             &checkout.top,
@@ -263,7 +229,9 @@ fn exclude_links(checkout: &Checkout) -> Result<()> {
         .context(|| format!("adding the checkout's build links to {}", file.display()))
 }
 
-pub fn setup_with(tool: &Tool, ssh: &Ssh, checkout: &Checkout, prepare: Prepare) -> Result<()> {
+/// Links <checkout>'s build folders into its build root and keeps the
+/// free-space floor.
+pub fn setup(tool: &Tool, checkout: &Checkout) -> Result<()> {
     if !has_manifest(&checkout.top) {
         note(format!(
             "{} has no {MANIFEST}; nothing to link",
@@ -276,64 +244,8 @@ pub fn setup_with(tool: &Tool, ssh: &Ssh, checkout: &Checkout, prepare: Prepare)
     let root = crate::roots::make(tool, checkout)?;
     exclude_links(checkout)?;
     link_build_dirs(tool, &root, checkout)?;
-    // A folder that is empty (new, or emptied by the cleanup) starts from a
-    // warm sibling's, as the next build there would otherwise compile every
-    // crate sccache cannot serve.
-    crate::warm::fill_empty(tool, checkout)?;
     // Setup deletes nothing: the cleanup service does (cleanup.rs).
-    crate::cleanup::require_room(tool)?;
-    if prepare == Prepare::No {
-        return Ok(());
-    }
-    // Last, so what they install or build lands after the floor is kept.
-    crate::rust_toolchain::ensure_in(&tool.places, ssh.system(), &checkout.top, &checkout.top)?;
-    self::prepare(&tool.places, &checkout.top)?;
-    crate::lean::ensure(&tool.places, &checkout.top)?;
-    let env = |name: &str| std::env::var_os(name);
-    crate::built_tools::ensure_all(
-        &tool.places,
-        ssh,
-        &checkout.top,
-        &crate::built_tools::Cores {
-            checkout,
-            env: &env,
-        },
-    )?;
-    crate::built_tools::send_to_hosts(&tool.places, ssh, &checkout.top)
-}
-
-/// Runs each program the `prepare` lines of <top>'s manifest name, in its
-/// top folder, its output on stderr: each puts in place what the checkout's
-/// builds need beyond their folders and finishes at once when that is in
-/// place. Each runs holding the pinned toolchain's prepare lock, since a
-/// program may add components to it (rust_toolchain.rs). Setup runs them,
-/// and so does an app build before its first step (`prepare_checkout`). The
-/// first that fails stops the rest and fails, naming it.
-pub fn prepare(places: &Places, top: &Path) -> Result<()> {
-    let programs = crate::manifest::prepare_programs(top)?;
-    if programs.is_empty() {
-        return Ok(());
-    }
-    let toolchain = crate::rust_toolchain::in_checkout(top, top)?;
-    let preparing = crate::rust_toolchain::preparing(places, toolchain.as_ref())?;
-    for program in programs {
-        let path = top.join(&program);
-        let mut command = std::process::Command::new(&path);
-        // A builds that a hook check runs has git's variables for the
-        // commit's index, which would point the program's git commands there.
-        crate::checkout::without_git_variables(&mut command)?;
-        preparing.pass_to(&mut command);
-        let status = command
-            .current_dir(top)
-            .stdin(std::process::Stdio::null())
-            .stdout(crate::output::stderr_for_child()?)
-            .status()
-            .context(|| format!("running {}", path.display()))?;
-        if !status.success() {
-            fail!("{program}, which {MANIFEST} names to prepare the checkout, failed ({status})");
-        }
-    }
-    Ok(())
+    crate::cleanup::require_room(tool)
 }
 
 #[cfg(test)]

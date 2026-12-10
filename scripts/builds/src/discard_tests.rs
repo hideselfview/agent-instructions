@@ -128,9 +128,7 @@ fn discard_refuses_an_items_work_no_why_and_no_work() {
     let no_why = Args::of(Command::Discard, &words(&[&side_arg])).unwrap_err();
     assert!(no_why.text().contains("--why is required"));
 
-    let item = |args: &[&str]| {
-        crate::lists::item_words(&demo.tool, &crate::testing::no_ssh(), &words(args)).unwrap()
-    };
+    let item = |args: &[&str]| crate::lists::item_words(&demo.tool, &words(args)).unwrap();
     let details = demo.brief("details.txt");
     let brief = demo.brief("b.md");
     item(&[

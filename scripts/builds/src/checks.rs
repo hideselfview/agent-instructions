@@ -24,7 +24,6 @@ use crate::fail;
 use crate::fail::{Context, Result};
 use crate::glob::{Question, segment_matches, segments_match};
 use crate::places::Places;
-use crate::system::System;
 
 pub const CONFIG: &str = ".checks";
 
@@ -189,11 +188,10 @@ impl Line {
     }
 }
 
-/// The machine the checks run on, which installs the toolchain they run.
+/// The machine the checks run on.
 #[derive(Clone, Copy)]
 pub struct Machine<'a> {
     pub places: &'a Places,
-    pub system: &'a System,
 }
 
 /// The lines of <kinds> that some of <files> match, each with its command
@@ -204,7 +202,6 @@ pub struct Machine<'a> {
 /// `Cargo.lock` hands `{crates}` the crates whose resolved dependencies
 /// changed since <base> (`lock_diff`), or every crate with no <base>.
 pub fn plan(
-    machine: Machine,
     top: &Path,
     lines: &[Line],
     kinds: &[Kind],
@@ -212,9 +209,6 @@ pub fn plan(
     every: bool,
     base: Option<&str>,
 ) -> Result<Vec<Planned>> {
-    // Planning asks cargo for the workspace's crates, and the lines the plan
-    // picks run cargo and rustc, for which rustup installs nothing.
-    crate::rust_toolchain::ensure_in(machine.places, machine.system, top, top)?;
     let mut metadata: Option<Vec<Crate>> = None;
     let mut lock: Option<Vec<String>> = None;
     let mut planned = Vec::new();

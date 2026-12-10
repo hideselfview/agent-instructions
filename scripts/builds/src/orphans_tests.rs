@@ -26,7 +26,6 @@ fn scan(ps: &str, jobs: Vec<JobRun>) -> std::result::Result<Scan, String> {
 const HERE: &str = "    1     0     0   0.0   1:00.00 9-00:00:00 S /sbin/launchd\n\
   300     1   501   0.0   0:01.00 2-07:16:47 S /usr/bin/git -C /tmp/builds-test-1/demo-worktrees/side-1 -c x commit\n\
   301   300   501   0.0   0:01.00 2-07:16:47 S /usr/bin/vim .git/COMMIT_EDITMSG\n\
-  304     1   501   0.0   0:01.00 1-06:22:49 S /Users/x/.cargo/bin/sccache\n\
   305     1   501   0.0   0:01.00 1-06:22:49 S git fsmonitor--daemon run\n\
   306     1   501   0.0   0:01.00    00:30 S cargo test\n\
   307     1   501   0.0   0:01.00    40:00 S builds land side-3\n\

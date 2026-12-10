@@ -85,16 +85,6 @@ pub struct Places {
     /// them draw mono text in: the Mac's Terminal.app ships them
     /// (`boards::fonts`).
     pub fonts: Option<PathBuf>,
-    /// The toolchain channel whose prepare lock the `builds` that started
-    /// this process holds (rust_toolchain.rs `PREPARING_VARIABLE`).
-    pub preparing: Option<String>,
-    /// The folder of the host's token pool (token_pool.rs): `.token-pool` in
-    /// the build root, whose name starts with a dot so that it is none of
-    /// the volume's repos.
-    pub token_pool: PathBuf,
-    /// The builds program that starts helper programs under `builds token`
-    /// (shots_check_program.rs): this program.
-    pub builds: PathBuf,
 }
 
 impl Places {
@@ -142,8 +132,6 @@ impl Places {
             ),
         };
         Ok(Places {
-            token_pool: root.join(".token-pool"),
-            builds: crate::this_program()?,
             root,
             home,
             cargo_home,
@@ -154,9 +142,6 @@ impl Places {
             uid: unsafe { libc::getuid() },
             lists,
             fonts: cfg!(target_os = "macos").then(|| PathBuf::from(boards::fonts::TERMINAL_FONTS)),
-            preparing: crate::rust_toolchain::held_channel(
-                std::env::var_os(crate::rust_toolchain::PREPARING_VARIABLE).as_deref(),
-            )?,
         })
     }
 
@@ -242,13 +227,6 @@ impl Places {
 
     pub fn caches(&self) -> PathBuf {
         self.root.join("caches")
-    }
-
-    /// The folder of the build volume that the sccache server uses as its
-    /// TMPDIR (service_manager.rs). Its name starts with a dot, so it is none
-    /// of the volume's repos (`is_reserved_name`).
-    pub fn sccache_tmp(&self) -> PathBuf {
-        self.root.join(".sccache-tmp")
     }
 
     /// The lock on <host>'s display, which every step that opens windows on
@@ -353,21 +331,6 @@ impl Places {
         Ok(())
     }
 
-    /// The names of the folders at the volume's root that may hold a repo's
-    /// builds: every folder but the volume's own (`is_reserved_name`).
-    pub fn repo_folder_names(&self) -> Result<Vec<String>> {
-        let what = || format!("reading {}", self.root.display());
-        let mut names = Vec::new();
-        for entry in std::fs::read_dir(&self.root).context(what)? {
-            let entry = entry.context(what)?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if !self.is_reserved_name(&name) && entry.path().is_dir() {
-                names.push(name);
-            }
-        }
-        Ok(names)
-    }
-
     /// Is <dir> one of the volume's own folders (DerivedData, caches, the
     /// trash), which a repo can't be named after?
     pub fn is_reserved_name(&self, name: &str) -> bool {
@@ -451,13 +414,6 @@ pub struct Rules {
 }
 
 impl Rules {
-    /// The free disk under which builds passes a Mac over for a job and asks
-    /// it for a cleanup: the floor. `builds fix` and app build placement both
-    /// read it here, so no Mac stays passed over at a level nothing cleans.
-    pub fn passed_over_kib(&self) -> u64 {
-        self.floor_kib
-    }
-
     /// The free space the floor's deletions bring the volume up to: the
     /// floor and its margin.
     pub fn floor_target_kib(&self) -> u64 {

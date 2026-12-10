@@ -11,20 +11,16 @@
 //! biggest folders, and the build goes on. Only under the hard floor does
 //! setup fail, rather than let the build run out of space halfway.
 //!
-//! The floor reads free space with the clone store's unreferenced files
-//! swept (clone_store.rs): a build file of 64 KiB or more is a clone of a
-//! stored file, so deleting it frees nothing until the stored file that no
-//! other file is a clone of goes too. It sweeps before its first reading and
-//! after each batch of deletions, so a deletion that frees nothing reads as
-//! freeing nothing, and the floor deletes no more than it must.
+//! The floor empties the trash before its first reading of the free space
+//! and after each batch of deletions, so the floor deletes no more than it
+//! must.
 //!
 //! What it deletes, in this order, each step only while the volume has less
 //! than the target free:
 //!   1. the build roots of checkouts that are gone, which nothing builds in;
 //!   2. among what no claim, agent or job holds, the least recently used
-//!      first, each on its own: a DerivedData entry; a file of the shared
-//!      compile cache or of a compile mirror (`StoreFile`); a key of the step
-//!      store or a record of the hit store; a shared cache's entry
+//!      first, each on its own: a DerivedData entry; a key of the step
+//!      store; a shared cache's entry
 //!      (cache_entries.rs); and, in each side or job worktree, the free ones
 //!      among them, each of cargo's build copies, each Xcode tree or SwiftPM
 //!      build inside a folder (trees.rs), and each build folder that holds
@@ -45,14 +41,14 @@
 //! (a build between two of its steps holds no file open), what a build or a
 //! process uses, a shared cache's entry while any build on the host holds its
 //! checkout's guard, an entry of Gradle's cache while a Gradle daemon of
-//! builds runs on the host, sccache's cache (which bounds itself), or a main checkout's
+//! builds runs on the host, or a main checkout's
 //! builds, which the person runs and tests: its build folders, and each
 //! DerivedData entry whose `info.plist` names a workspace in it.
 //!
 //! The target and the checkouts' sizes, measured on 2026-12-08 on this Mac's
 //! 460 GiB APFS container (the build volume shares it with the system and the
 //! person's data): the target is 30 GiB of floor plus 20 GiB of margin,
-//! beside the caches (sccache 31, xcode-cas 8, gradle 3 GiB). A side
+//! beside the caches (xcode-cas 8, gradle 3 GiB). A side
 //! worktree's folders take 5-17 GiB, and one that has built every app about
 //! 30 GiB; when everything left is in use the floor warns, so the person
 //! frees disk.
@@ -72,16 +68,6 @@ use crate::prune::{Run, delete_folder, derived_data};
 use crate::text::{counted, human, local_minute};
 use crate::tool::Tool;
 
-/// A file of a store that the floor may delete on its own, since its loss
-/// costs a later build only a compile: a file of the shared compile cache
-/// (shared_cache.rs).
-pub struct StoreFile {
-    pub path: PathBuf,
-    pub bytes: u64,
-    /// When a compile last used it.
-    pub used: std::time::SystemTime,
-}
-
 /// Something the floor may delete, with what it takes and when a build last
 /// used it, in seconds since 1970.
 struct Candidate {
@@ -98,9 +84,7 @@ impl Candidate {
         match &self.what {
             What::Free(checkout) => checkout.build_root(places),
             What::Copy { folder, paths } => paths.first().unwrap_or(folder).clone(),
-            What::Folder { path, .. } | What::Entry { path, .. } | What::File { path, .. } => {
-                path.clone()
-            }
+            What::Folder { path, .. } | What::Entry { path, .. } => path.clone(),
             What::Unit { folder, .. } => folder.path.clone(),
         }
     }
@@ -121,8 +105,6 @@ enum What {
     Folder { path: PathBuf, recreate: Recreate },
     /// An entry of the shared cache whose folder is <cache>.
     Entry { cache: PathBuf, path: PathBuf },
-    /// A file of the store <store> (`StoreFile`).
-    File { store: PathBuf, path: PathBuf },
     /// A unit of the step store <store>, which has no cap: a key of the step
     /// store (step_store.rs), deleted whole unless a reader holds it.
     Unit {
@@ -244,15 +226,13 @@ struct Free<'a> {
 
 impl Free<'_> {
     /// Reads the free space after deletions that took, or on a dry run would
-    /// take, <kib>: empties the trash, sweeps the clone store and reads the
-    /// volume, or on a dry run adds <kib> to the last reading.
+    /// take, <kib>: empties the trash and reads the volume, or on a dry run adds <kib> to the last reading.
     fn settle(&mut self, kib: u64) -> Result<()> {
         if self.run.dry() {
             self.kib += kib;
             return Ok(());
         }
         crate::trash::empty_now(&self.tool.places, &self.tool.deleted)?;
-        crate::clone_store::prune(self.tool, self.run)?;
         self.kib = self.tool.free_kib()?;
         Ok(())
     }
@@ -304,8 +284,7 @@ struct Batch<'a> {
     /// cache, with what they took.
     copies: BTreeMap<PathBuf, (usize, u64)>,
     entries: BTreeMap<PathBuf, (usize, u64)>,
-    /// The files and the units deleted in each store, with what they took.
-    files: BTreeMap<PathBuf, (usize, u64)>,
+    /// The units deleted in each store, with what they took.
     units: BTreeMap<PathBuf, (usize, u64)>,
     in_use: usize,
 }
@@ -398,19 +377,6 @@ fn delete(tool: &Tool, run: Run, batch: &mut Batch, candidate: &Candidate) -> Re
                 }
             }
         }
-        What::File { store, path } => {
-            if batch.held.holds(path) {
-                batch.in_use += 1;
-                return Ok(false);
-            }
-            if !run.dry() {
-                crate::whole_file::remove_if_present(path)?;
-            }
-            let counts = batch.files.entry(store.clone()).or_default();
-            counts.0 += 1;
-            counts.1 += candidate.kib;
-            Ok(true)
-        }
         What::Unit { store, folder } => {
             if batch.held.holds(&folder.path)
                 || !crate::capped_store::delete_unit(store, folder, run)?
@@ -444,15 +410,6 @@ fn say(run: Run, batch: &Batch) {
             counted(*count, "entry", "entries"),
             human(*kib),
             cache.display()
-        ));
-    }
-    for (store, (count, kib)) in &batch.files {
-        note(format!(
-            "{} {} ({}) of {}, the least recently used first",
-            run.deleted(),
-            counted(*count, "file", "files"),
-            human(*kib),
-            store.display()
         ));
     }
     for (store, (count, kib)) in &batch.units {
@@ -500,7 +457,6 @@ fn delete_lru(
             locks: HashMap::new(),
             copies: BTreeMap::new(),
             entries: BTreeMap::new(),
-            files: BTreeMap::new(),
             units: BTreeMap::new(),
             in_use: 0,
         };
@@ -557,22 +513,6 @@ fn unclaimed_parts(
             kib: entry.kib,
             used: entry.newest,
         });
-    }
-    let store = crate::shared_cache::data_dir(&tool.places.caches());
-    for file in crate::shared_cache::files(&tool.places.caches())? {
-        {
-            candidates.push(Candidate {
-                kib: file.bytes.div_ceil(1024),
-                used: file
-                    .used
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |since| since.as_secs() as i64),
-                what: What::File {
-                    store: store.clone(),
-                    path: file.path,
-                },
-            });
-        }
     }
     candidates.extend(store_units(tool)?);
     for entry in crate::cache_entries::all_entries(tool)? {
@@ -649,12 +589,9 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
         kib: 0,
         counted: BTreeMap::new(),
     };
-    // Every cleanup sweeps the store, whose unreferenced files are no one's
-    // build output, so the floor reads what deleting build output can free.
     if !run.dry() {
         crate::trash::empty_now(&tool.places, &tool.deleted)?;
     }
-    crate::clone_store::prune(tool, run)?;
     free.kib = tool.free_kib()?;
     let start = free.kib;
     if start >= floor {

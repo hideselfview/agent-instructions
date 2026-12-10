@@ -56,7 +56,6 @@ mod build_source;
 #[cfg(test)]
 #[path = "build_source_tests.rs"]
 mod build_source_tests;
-mod built_tools;
 mod cache_entries;
 mod capped_store;
 mod card_profile;
@@ -72,7 +71,6 @@ mod claude_sessions;
 mod cleanup;
 mod cleanup_service;
 mod clock;
-mod clone_store;
 mod command;
 mod comment_change;
 mod comments;
@@ -115,7 +113,6 @@ mod host_dialog;
 mod host_display;
 mod host_hold;
 mod host_installed;
-mod host_linux;
 mod host_lock;
 mod host_memory;
 mod host_platform;
@@ -123,7 +120,6 @@ mod host_sample;
 mod host_scan;
 mod host_setting_stack;
 mod host_setup;
-mod host_spare;
 mod inbox;
 mod install;
 mod install_gate;
@@ -137,7 +133,6 @@ mod land;
 mod land_run;
 mod land_turns;
 mod lane;
-mod lean;
 mod links;
 mod listener;
 mod lists;
@@ -172,21 +167,18 @@ mod remote;
 mod repo_lanes;
 mod reservations;
 mod restart_rebase;
+mod retired_services;
 mod review;
 mod roots;
 mod rules_on_edit;
 mod run_end;
 mod run_tmp;
 mod rust_stable;
-mod rust_toolchain;
-mod sccache;
-mod sccache_local;
 mod schema_adds;
 mod scratch_board;
 mod service_manager;
 mod service_program;
 mod setup;
-mod shared_cache;
 mod shells;
 mod shot_causes;
 mod shot_findings;
@@ -214,21 +206,12 @@ mod step_failure;
 mod step_meter;
 mod step_outcomes;
 mod step_store;
-mod step_tokens;
 mod store_room;
 mod system;
 mod temp_builds;
 #[cfg(test)]
 mod testing;
 mod text;
-mod token;
-mod token_place;
-mod token_pool;
-mod token_pool_job;
-mod token_pool_link;
-mod token_pool_serve;
-mod token_pool_service;
-mod token_request;
 mod tool;
 mod trash;
 mod trees;
@@ -237,11 +220,9 @@ mod units;
 mod unlanded;
 mod usage;
 mod waits;
-mod warm;
 mod web_picture;
 mod whole_file;
 mod window_lock;
-mod work_tokens;
 mod worker_action;
 mod worktree;
 mod worktree_movement;
@@ -263,15 +244,6 @@ fn main() -> ExitCode {
 
 fn run_program() -> ExitCode {
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
-    // A job's processes start `builds token` for each command, so nothing
-    // else of builds' start-up runs before it.
-    if let [word, rest @ ..] = args.as_slice()
-        && word == token::COMMAND
-    {
-        let code = token::run(rest);
-        output::finish();
-        std::process::exit(code);
-    }
     // A NativeLink worker starts `builds worker-action` for each action, whose
     // environment nothing of builds' start-up may add to (worker_action.rs).
     if let [word, rest @ ..] = args.as_slice()
@@ -279,12 +251,6 @@ fn run_program() -> ExitCode {
     {
         return ExitCode::from(worker_action::run(rest, system::System::from_env()));
     }
-    // builds installs each Rust toolchain itself, under a lock, so rustup
-    // installs none for this command or for anything it starts
-    // (rust_toolchain.rs).
-    // SAFETY: no other thread runs yet, so none reads the environment while
-    // set_var writes it.
-    unsafe { std::env::set_var(rust_toolchain::AUTO_INSTALL_VARIABLE, "0") };
     let system = system::System::from_env();
     // NativeLink runs `builds host can-show-windows` before every action a
     // display worker is offered, with no environment, so it reads the
@@ -573,10 +539,6 @@ fn enter_stores(command: Command, args: &[String]) -> Result<Held> {
     }
 }
 
-/// The sources this program is built from, as a tar archive (build.rs):
-/// `builds host setup` builds them on a Linux host.
-pub const SOURCE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/source.tar"));
-
 /// The path of this program.
 pub fn this_program() -> Result<std::path::PathBuf> {
     use fail::Context;
@@ -632,7 +594,6 @@ fn run(
         // These run in the caller's environment as it is, which cargo and
         // Bazel inherit; each asks git about its checkout without changing it.
         Bazel => bazel::cmd_bazel(args),
-        Token => unreachable!("main runs `builds token` before any other start-up"),
         WorkerAction => {
             unreachable!("main runs `builds worker-action` before any other start-up")
         }
@@ -640,26 +601,7 @@ fn run(
             output::answer_line(version());
             Ok(())
         }
-        TokenPool(pool::Serve) => {
-            let places = Places::from_env()?;
-            let log = places
-                .home
-                .join(token_pool::log_file(host_platform::Os::here()));
-            token_pool_serve::serve(&places, &log)
-        }
-        TokenPool(pool::Join) => token_pool_job::cmd_join(&Places::from_env()?, args),
-        TokenPool(pool::Jobs) => token_pool_serve::cmd_jobs(&Places::from_env()?),
-        TokenPool(pool::Size) => {
-            token_pool_service::cmd_size(&Places::from_env()?, system, args.positional())
-        }
-        TokenPool(pool::Place) => token_place::cmd_place(&Places::from_env()?, args),
-        Checks(checks::Run) => checks_run::cmd_run(
-            crate::checks::Machine {
-                places: &Places::from_env()?,
-                system,
-            },
-            args,
-        ),
+        Checks(checks::Run) => checks_run::cmd_run(args),
         Checks(checks::Changelog) => changelog_check::cmd(),
         Waits => waits::cmd_waits(args),
         InstallHook => install_hook::cmd_install_hook(args),
@@ -688,8 +630,8 @@ fn run(
             }
             Err(why) => fail!("{why}"),
         },
-        Setup => with_ssh(session, &|tool, ssh| setup::cmd_setup(tool, ssh, args)),
-        New => with_ssh(session, &|tool, ssh| worktree::cmd_new(tool, ssh, args)),
+        Setup => setup::cmd_setup(&tool(session)?, args),
+        New => worktree::cmd_new(&tool(session)?, args),
         Retire => worktree::cmd_retire(&tool(session)?, args),
         Discard => discard::cmd_discard(&tool(session)?, args, &cwd()?),
         Main(main_sync::Sync) => main_checkout::cmd_sync(&tool(session)?, args, &cwd()?),
@@ -728,9 +670,7 @@ fn run(
         Agent(agent::List) => agent_list::list(&tool(session)?, args, &cwd()?, out),
         Agent(agent::Record) => agent_command::record(&tool(session)?, args, &cwd()?),
         Agent(agent::Show) => agent_list::show(&tool(session)?, args, &cwd()?, out),
-        Item(command) => with_ssh(session, &|tool, ssh| {
-            crate::lists::cmd_item(tool, ssh, command, args)
-        }),
+        Item(command) => crate::lists::cmd_item(&tool(session)?, command, args),
         Next => crate::lists::cmd_next(&tool(session)?, args),
         Pause => pause::cmd_pause(&tool(session)?.places, args, &cwd()?),
         Resume => pause::cmd_resume(&tool(session)?.places, args, &cwd()?),
@@ -751,8 +691,6 @@ fn run(
         Host(host::List) => with_ssh(session, &|tool, ssh| crate::host::cmd_list(tool, ssh)),
         Host(host::Remove) => crate::host::cmd_remove(&tool(session)?, args),
         Host(host::Simulators) => crate::host::cmd_simulators(&tool(session)?, args),
-        Host(host::ClearXcode) => crate::host::cmd_clear_xcode(&tool(session)?, args),
-        Host(host::CacheServer) => crate::shared_cache::cmd_cache_server(&tool(session)?, args),
         Host(host::NativelinkServer) => crate::nativelink_server::cmd(&tool(session)?, args),
         Host(host::AlertsEnd) => {
             with_ssh(session, &|tool, ssh| host_alerts::cmd_end(tool, ssh, args))
@@ -760,9 +698,5 @@ fn run(
         Host(host::CanShowWindows) => {
             unreachable!("main runs `builds host can-show-windows` before any other start-up")
         }
-        Command::Tool => with_ssh(session, &|tool, ssh| {
-            built_tools::cmd_tool(&tool.places, ssh, args)
-        }),
-        Toolchain => rust_toolchain::cmd_toolchain(&Places::from_env()?, system, args),
     }
 }

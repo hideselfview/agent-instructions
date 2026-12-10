@@ -2,8 +2,7 @@
 //! repo's app build, such as the tests of builds' iOS shots harness, as an
 //! ios lane's test and shots runs did: leasing one of this Mac's
 //! simulator devices through this Mac's record (reservations.rs), with the
-//! device booted and its id in `BUILDS_SIMULATOR` (simulator.rs), and its
-//! processes taking their cores from this Mac's token pool (token_pool.rs).
+//! device booted and its id in `BUILDS_SIMULATOR` (simulator.rs).
 //!
 //! The device is of the type the `simulator` line of the `.app-build` of the
 //! repo at the current folder names. A repo whose `.app-build` names none,
@@ -84,18 +83,8 @@ pub fn cmd_simulator(
         "{command} runs in the simulator device {device} ({udid})"
     ));
     refuse_when_stopped(&format!("readied the simulator for {command}"))?;
-    // The command's processes take their cores from this Mac's token pool.
-    let tokens = crate::token_pool_job::Tokens::of_env(
-        &places.token_pool,
-        &|name| std::env::var_os(name),
-        crate::token_pool_job::now_ms(),
-        &what,
-    )?;
     let mut start = Command::new(command);
-    start
-        .args(rest)
-        .env(crate::simulator::VARIABLE, &udid)
-        .envs(tokens.variables());
+    start.args(rest).env(crate::simulator::VARIABLE, &udid);
     let ran = run_in_group(start, command);
     let ended = crate::simulator::end_apps(&mut run, &device, &udid);
     if let Err(error) = &ended {

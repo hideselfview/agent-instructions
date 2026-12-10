@@ -8,12 +8,6 @@ use crate::fail;
 use crate::fail::{Context, Result};
 use crate::host::sh_quote;
 
-/// Downloads the gzipped tar archive at <url> with curl and unpacks it into
-/// <dir>. A failure names <what> and says what curl or tar printed.
-pub fn unpack_tarball(url: &str, dir: &Path, what: &str) -> Result<()> {
-    unpack(url, dir, what, "")
-}
-
 /// Downloads the gzipped tar archive at <url> and puts only its file <member>
 /// in <dir>, under the member's own file name.
 pub fn unpack_member(url: &str, member: &str, dir: &Path, what: &str) -> Result<()> {

@@ -114,20 +114,8 @@ fn text(cached: &Run, program: &Run) -> String {
 
 /// Runs <program>, a builds program, as `builds shots recheck` over the
 /// report of <cached>, and returns the findings.json it prints.
-pub(crate) fn recheck(places: &Places, program: &Path, cached: &Cached) -> Result<String> {
-    // The comparison is a helper program: it holds a core token while it
-    // runs (token.rs), taken by this builds, since <program> may be older.
-    // With no pool in the environment `builds token` only runs its command,
-    // so then the program starts directly.
-    let pool = crate::token_request::job_fifo(&|name| std::env::var_os(name)).is_some();
-    let mut start = if pool {
-        let mut start = Command::new(&places.builds);
-        start.args(["token", "--"]).arg(program);
-        start
-    } else {
-        Command::new(program)
-    };
-    let ran = start
+pub(crate) fn recheck(program: &Path, cached: &Cached) -> Result<String> {
+    let ran = Command::new(program)
         .args(["shots", "recheck", "--report"])
         .arg(cached.report())
         .stdin(Stdio::null())
@@ -146,12 +134,12 @@ pub(crate) fn recheck(places: &Places, program: &Path, cached: &Cached) -> Resul
 
 /// The text that compares the findings of the cached run with those that
 /// <program> makes of the same pictures and element lists.
-fn compare(places: &Places, cached: &Cached, program: &Path) -> Result<String> {
+fn compare(cached: &Cached, program: &Path) -> Result<String> {
     let file = cached.findings_json();
     let before =
         std::fs::read_to_string(&file).context(|| format!("reading {}", file.display()))?;
     let before = serde_json::from_str(&before).context(|| format!("reading {}", file.display()))?;
-    let after = serde_json::from_str(&recheck(places, program, cached)?)
+    let after = serde_json::from_str(&recheck(program, cached)?)
         .context(|| "reading the findings the program printed".to_string())?;
     Ok(text(&before, &after))
 }
@@ -205,7 +193,7 @@ pub fn cmd(places: &Places, args: &crate::args::Args) -> Result<()> {
         );
     }
     let program = build(&top)?;
-    let report = compare(places, &cached, &program)?;
+    let report = compare(&cached, &program)?;
     note(format!(
         "{repo} {} {} {prefix}: findings of the cached run made in environment {} (shots program comparison version {}) beside those of the program built in {}",
         &cached.key.commit[..cached.key.commit.len().min(12)],

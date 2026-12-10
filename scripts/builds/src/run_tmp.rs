@@ -71,20 +71,6 @@ pub fn enter(places: &Places, command: Command) -> Result<Option<RunTmp>> {
         return Ok(None);
     }
     places.require_volume()?;
-    for (name, value) in crate::sccache::client_env() {
-        // SAFETY: the caller has started no other thread.
-        unsafe { std::env::set_var(name, value) };
-    }
-    // The run compiles through the server that has no shared level when the
-    // shared cache's server does not answer now. An outer run's choice
-    // stands for the runs inside it.
-    if std::env::var_os("SCCACHE_SERVER_PORT").is_none()
-        && let Some(port) =
-            crate::shared_cache::local_role(places)?.and_then(|role| role.run_port())
-    {
-        // SAFETY: as above.
-        unsafe { std::env::set_var("SCCACHE_SERVER_PORT", port.to_string()) };
-    }
     let parent = places.root.join(FOLDER);
     if places.tmpdir.as_ref().is_some_and(|tmp| {
         tmp.is_absolute()
@@ -204,7 +190,6 @@ impl crate::command::Command {
             | Ack
             | RulesOnEdit
             | Setup
-            | Tool
             | New
             | Claim
             | Note
@@ -212,7 +197,6 @@ impl crate::command::Command {
             | Retire
             | Discard
             | Main(main_sync::Sync)
-            | Toolchain
             | Prune
             | Cleanup
             | Du
@@ -224,7 +208,6 @@ impl crate::command::Command {
             | Brief
             | Install
             | Version
-            | Token
             | WorkerAction
             | Next
             | Pause
@@ -250,8 +233,6 @@ impl crate::command::Command {
                 | host::SetupHere
                 | host::List
                 | host::Remove
-                | host::ClearXcode
-                | host::CacheServer
                 | host::NativelinkServer
                 | host::Simulators
                 | host::AlertsEnd
@@ -259,7 +240,6 @@ impl crate::command::Command {
             )
             | Units(units::GitCheckouts)
             | Dashboard(dashboard::Stage | dashboard::Serve)
-            | TokenPool(pool::Serve | pool::Join | pool::Jobs | pool::Place | pool::Size)
             | Checks(checks::Run | checks::Changelog)
             | Review(
                 review::Run

@@ -10,7 +10,18 @@ use rusqlite::{Transaction, params};
 
 use crate::db::Sql;
 use crate::fail::Result;
-use crate::step_tokens::TokenTime;
+
+/// The token time of a step's job while the step ran, as the step's record
+/// keeps it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TokenTime {
+    /// The token-milliseconds the job's processes held, the hold's own
+    /// included, as the pool saw them.
+    pub held_ms: u64,
+    /// The token-milliseconds the hold held for the work that ran outside
+    /// the tokens.
+    pub taken_ms: u64,
+}
 
 /// Records that the job of the step at <position> of run <run_id> held
 /// <tokens>.

@@ -582,8 +582,8 @@ fn sizes_count_each_block_once_in_one_call_for_every_path() {
 }
 
 /// Prune deletes a side worktree's build folder whole when it is over its
-/// cap even while an agent claims the worktree: the next build refills it
-/// from sccache. The test runs prune with --dry-run, because a real prune
+/// cap even while an agent claims the worktree: the next build refills it.
+/// The test runs prune with --dry-run, because a real prune
 /// also deletes build output in the machine's real temporary folders.
 #[test]
 fn prune_deletes_a_claimed_folder_over_its_cap() {

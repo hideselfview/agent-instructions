@@ -23,7 +23,7 @@
 //! battery awake once its lid closes or through a maintenance wake.
 //!
 //! macOS releases a process's assertions when the process ends, however it
-//! ends. A Linux machine is only ever a host, and builds holds nothing there.
+//! ends.
 
 #[cfg(target_os = "macos")]
 use std::path::PathBuf;
@@ -115,11 +115,6 @@ pub fn hold_while(power: &Power, pid: i32, what: &str) -> Result<()> {
             .context(|| format!("Builds could not wait for process {pid} to end"))?;
         Ok(())
     }
-    #[cfg(target_os = "linux")]
-    {
-        let _ = (power, pid, what);
-        crate::fail!("builds keeps only a Mac awake, and this machine runs Linux")
-    }
 }
 
 /// One assertion this process holds; dropping it releases it.
@@ -136,7 +131,7 @@ enum Assertion {
 }
 
 impl Assertion {
-    /// Takes an assertion of <kind> named for <what>; none on Linux.
+    /// Takes an assertion of <kind> named for <what>.
     fn on_a_mac(power: &Power, kind: &str, what: &str) -> Result<Option<Assertion>> {
         let name = format!("builds: {what}");
         #[cfg(target_os = "macos")]
@@ -157,11 +152,6 @@ impl Assertion {
                     }
                 }
             }))
-        }
-        #[cfg(target_os = "linux")]
-        {
-            let _ = (power, kind, name);
-            Ok(None)
         }
     }
 }
@@ -274,8 +264,6 @@ impl crate::command::Command {
             | Prune
             | Cleanup
             | Install
-            | Tool
-            | Toolchain
             | Web(web::Picture)
             | Agent(agent::Run | agent::Resume)
             | Simulator
@@ -296,8 +284,6 @@ impl crate::command::Command {
                 | host::SetupHere
                 | host::List
                 | host::Remove
-                | host::ClearXcode
-                | host::CacheServer
                 | host::NativelinkServer
                 | host::Simulators
                 | host::AlertsEnd,
@@ -318,7 +304,6 @@ impl crate::command::Command {
             | Waits
             | Brief
             | Version
-            | Token
             | WorkerAction
             | Host(host::CanShowWindows)
             | Next
@@ -335,7 +320,6 @@ impl crate::command::Command {
             )
             | Units(units::GitCheckouts)
             | Dashboard(dashboard::Stage | dashboard::Serve)
-            | TokenPool(pool::Serve | pool::Join | pool::Jobs | pool::Place | pool::Size)
             | Checks(checks::Changelog)
             | Review(
                 review::Settle

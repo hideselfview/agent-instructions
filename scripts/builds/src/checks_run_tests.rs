@@ -1,16 +1,6 @@
 use super::*;
 use crate::testing::{Scratch, git};
 
-/// The scratch folder's machine, which the checks run on.
-macro_rules! machine {
-    ($scratch:expr) => {
-        Machine {
-            places: &$scratch.places(),
-            system: &$scratch.system(),
-        }
-    };
-}
-
 /// A repo with <files> committed, a `.checks` of <checks> (committed too), and
 /// stub programs in tools/ that append their arguments to `log`.
 fn repo(scratch: &Scratch, checks: &str) -> std::path::PathBuf {
@@ -74,7 +64,7 @@ fn a_run_with_nothing_matching_runs_nothing_and_succeeds() {
     let scratch = Scratch::new("run-none");
     let top = repo(&scratch, "check sh *.sh tools/ok.sh {files}\n");
     stage(&top, "notes.md", "x");
-    run_staged(machine!(scratch), &top).unwrap();
+    run_staged(&top).unwrap();
     assert_eq!(log(&top), "");
 }
 
@@ -87,7 +77,7 @@ fn a_check_gets_the_staged_files_it_matches() {
     );
     stage(&top, "a.sh", "x");
     stage(&top, "b.md", "x");
-    run_staged(machine!(scratch), &top).unwrap();
+    run_staged(&top).unwrap();
     // The checks run at the same time, so either may log first.
     let mut logged: Vec<String> = log(&top).lines().map(str::to_string).collect();
     logged.sort();
@@ -102,7 +92,7 @@ fn a_failing_check_still_lets_the_rest_run_and_the_run_fails() {
         "check bad *.sh tools/fail.sh\ncheck good *.sh tools/second.sh\n",
     );
     stage(&top, "a.sh", "x");
-    let error = run_staged(machine!(scratch), &top).unwrap_err().text();
+    let error = run_staged(&top).unwrap_err().text();
     // The checks run at the same time, so either may log first.
     let mut logged: Vec<String> = log(&top).lines().map(str::to_string).collect();
     logged.sort();
@@ -136,7 +126,7 @@ echo "$1 read $(cat "$3")" >> "$top/log"
     git(&top, &["add", "tools/meet.sh"]);
     git(&top, &["commit", "-q", "-m", "Add meet"]);
     stage(&top, "a.txt", "ugly\n");
-    run_staged(machine!(scratch), &top).unwrap();
+    run_staged(&top).unwrap();
     let mut logged: Vec<String> = log(&top).lines().map(str::to_string).collect();
     logged.sort();
     assert_eq!(logged, ["one read formatted", "two read formatted"]);
@@ -147,7 +137,7 @@ fn a_fix_stages_again_the_files_it_changed() {
     let scratch = Scratch::new("run-fix");
     let top = repo(&scratch, "fix fmt *.txt tools/format.sh {files}\n");
     stage(&top, "a.txt", "ugly");
-    run_staged(machine!(scratch), &top).unwrap();
+    run_staged(&top).unwrap();
     assert_eq!(staged_content(&top, "a.txt"), "formatted\n");
     let out = std::process::Command::new("git")
         .arg("-C")
@@ -168,7 +158,7 @@ fn a_partly_staged_file_is_refused_by_name_before_any_check_runs() {
     stage(&top, "a.txt", "staged");
     stage(&top, "b.txt", "other");
     std::fs::write(top.join("a.txt"), "staged\nmore, not staged").unwrap();
-    let error = run_staged(machine!(scratch), &top).unwrap_err().text();
+    let error = run_staged(&top).unwrap_err().text();
     assert!(
         error.contains("a.txt") && !error.contains("b.txt"),
         "{error}"
@@ -189,7 +179,7 @@ fn every_partly_staged_file_is_named() {
     stage(&top, "b.txt", "2");
     std::fs::write(top.join("a.txt"), "1+").unwrap();
     std::fs::write(top.join("b.txt"), "2+").unwrap();
-    let error = run_staged(machine!(scratch), &top).unwrap_err().text();
+    let error = run_staged(&top).unwrap_err().text();
     assert!(
         error.contains("a.txt") && error.contains("b.txt"),
         "{error}"
@@ -207,7 +197,7 @@ fn an_unstaged_file_beside_a_staged_one_is_allowed() {
     )
     .unwrap();
     std::fs::write(top.join("untracked.txt"), "x").unwrap();
-    run_staged(machine!(scratch), &top).unwrap();
+    run_staged(&top).unwrap();
     assert_eq!(log(&top), "ok a.txt\n");
 }
 
@@ -216,28 +206,8 @@ fn a_fully_staged_file_is_allowed() {
     let scratch = Scratch::new("run-fully-staged");
     let top = repo(&scratch, "check ok *.txt tools/ok.sh {files}\n");
     stage(&top, "a.txt", "staged");
-    run_staged(machine!(scratch), &top).unwrap();
+    run_staged(&top).unwrap();
     assert_eq!(log(&top), "ok a.txt\n");
-}
-
-/// Each check of a hook run sets BUILDS_HOOK_CHECK, so a `builds tool` it
-/// runs builds no tool.
-#[test]
-fn a_hook_check_marks_itself_to_the_programs_it_runs() {
-    let scratch = Scratch::new("run-hook-check");
-    let top = repo(
-        &scratch,
-        "check first *.sh tools/ok.sh\ncheck named *.sh tools/named.sh\n",
-    );
-    stub(
-        &top,
-        "named.sh",
-        "echo \"named $BUILDS_HOOK_CHECK\" >> \"$(git rev-parse --show-toplevel)/log\"\n",
-    );
-    stage(&top, "a.sh", "x\n");
-    git(&top, &["add", "tools/named.sh"]);
-    run_staged(machine!(scratch), &top).unwrap();
-    assert!(log(&top).contains("named 1\n"), "{}", log(&top));
 }
 
 /// `builds checks run` takes the worktree it names, else the current folder,

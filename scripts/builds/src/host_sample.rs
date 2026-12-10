@@ -94,7 +94,7 @@ pub fn record(db: &mut Connection, at: i64, samples: &[Sample]) -> Result<()> {
 pub fn sample_once(places: &Places, ssh: &Ssh, at: i64) -> Result<Vec<Sample>> {
     let stores = crate::lists::store::stores(places)?;
     let hosts = crate::host::all(places)?;
-    let samples = samples_of(&crate::host::probe_all(places, ssh, hosts));
+    let samples = samples_of(&crate::host::probe_all(ssh, hosts));
     for store in stores {
         let written = crate::db::open(&store.database(), crate::db::Make::Never)
             .and_then(|mut db| record(&mut db, at, &samples));

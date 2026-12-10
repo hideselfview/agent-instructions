@@ -77,7 +77,7 @@ fn a_changed_program_shows_what_it_clears_and_adds_beside_a_cached_run() {
         ]),
     );
     assert_eq!(
-        compare(&scratch.places(), &cached, &program).unwrap(),
+        compare(&cached, &program).unwrap(),
         "mac.a\n\
          \x20 clears warning: Title moved 4 pt down in the shot\n\
          mac.b\n\
@@ -93,7 +93,7 @@ fn a_program_that_changes_nothing_says_so() {
     let same = std::fs::read_to_string(cached.findings_json()).unwrap();
     let program = changed_program(&scratch, &cached, &same);
     assert_eq!(
-        compare(&scratch.places(), &cached, &program).unwrap(),
+        compare(&cached, &program).unwrap(),
         "0 cleared and 0 added, in 0 scenes of the 2 scenes the run checked\n"
     );
 }
@@ -107,8 +107,6 @@ fn a_program_that_fails_is_reported_with_what_it_printed() {
         &program,
         "#!/bin/sh\necho 'the report holds no list' >&2\nexit 1\n",
     );
-    let error = compare(&scratch.places(), &cached, &program)
-        .unwrap_err()
-        .text();
+    let error = compare(&cached, &program).unwrap_err().text();
     assert!(error.contains("the report holds no list"), "{error}");
 }

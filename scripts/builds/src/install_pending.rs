@@ -1,12 +1,9 @@
-//! An install that moves a store to another schema (migrate.rs), changes
-//! the format of the stored state (install_gate.rs `FORMAT`) or replaces the
-//! running token pool of another code or protocol
-//! (token_pool_service.rs), pending until no app build of the earlier builds
-//! runs or waits.
+//! An install that moves a store to another schema (migrate.rs) or changes
+//! the format of the stored state (install_gate.rs `FORMAT`), pending until
+//! no app build of the earlier builds runs or waits.
 //!
 //! `builds install` of a program whose schemas differ from the stored ones by
-//! more than additions (schema_adds.rs), whose format differs, or that
-//! replaces the token pool, moves
+//! more than additions (schema_adds.rs) or whose format differs moves
 //! nothing and returns at once: every command goes on with the earlier
 //! builds on PATH, and every app build that ran or queued when its waiter
 //! started ends on it. The install copies its program into its version's
@@ -193,7 +190,7 @@ pub fn start_waiter(places: &Places, version: &str, folder_hold: std::fs::File) 
         .spawn()
         .context(|| format!("starting {} install --after-app-builds", program.display()))?;
     crate::output::note(format!(
-        "builds install of version {version} installs once no app build of the earlier builds runs or waits (moving the stores and the stored state to its schemas and format, and replacing the token pool of other code once that pool has no job); until then every command but an app build that starts after the waiter does runs the earlier builds, and that app build waits for the install and then runs the installed builds. {} says how the wait goes",
+        "builds install of version {version} installs once no app build of the earlier builds runs or waits (moving the stores and the stored state to its schemas and format); until then every command but an app build that starts after the waiter does runs the earlier builds, and that app build waits for the install and then runs the installed builds. {} says how the wait goes",
         log.display()
     ));
     Ok(())

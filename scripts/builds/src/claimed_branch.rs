@@ -150,7 +150,6 @@ impl crate::command::Command {
             | Ack
             | RulesOnEdit
             | Setup
-            | Tool
             | New
             | Claim
             | Note
@@ -159,7 +158,6 @@ impl crate::command::Command {
             | Discard
             | Main(main_sync::Sync)
             | Simulator
-            | Toolchain
             | Prune
             | Cleanup
             | Du
@@ -170,7 +168,6 @@ impl crate::command::Command {
             | Brief
             | Install
             | Version
-            | Token
             | WorkerAction
             | Next
             | Pause
@@ -198,8 +195,6 @@ impl crate::command::Command {
                 | host::SetupHere
                 | host::List
                 | host::Remove
-                | host::ClearXcode
-                | host::CacheServer
                 | host::NativelinkServer
                 | host::Simulators
                 | host::AlertsEnd
@@ -207,7 +202,6 @@ impl crate::command::Command {
             )
             | Units(units::GitCheckouts)
             | Dashboard(dashboard::Stage | dashboard::Serve)
-            | TokenPool(pool::Serve | pool::Join | pool::Jobs | pool::Place | pool::Size)
             | Judge(judge::Listen)
             | Coordinator(coordinator::Listen)
             | Question(

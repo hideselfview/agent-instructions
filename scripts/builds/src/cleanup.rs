@@ -1,12 +1,10 @@
 //! The cleanup: the one process on a host that deletes build output from the
 //! build volume, and only while the volume is under the floor (floor.rs),
 //! besides what nothing references, such as the build roots and Bazel output
-//! bases of gone checkouts (bazel_outputs.rs) and the clone store's files
-//! that no other file is a clone of.
+//! bases of gone checkouts (bazel_outputs.rs).
 //! A capped store's writer deletes too, to make room for what it writes: it
 //! deletes the store's least recently used units (store_room.rs).
-//! The service manager (launchd or systemd, cleanup_service.rs) runs `builds
-//! cleanup` every CLEANUP_HOURS hours and when a command asks it to (`ask`).
+//! launchd (cleanup_service.rs) runs `builds cleanup` every CLEANUP_HOURS hours and when a command asks it to (`ask`).
 //! The cleanup renames each folder it deletes into the trash and removes the
 //! trash (evict.rs, trash.rs).
 //!
@@ -25,7 +23,7 @@
 use std::fs::File;
 use std::time::Instant;
 
-use crate::cleanup_service::{kickstart, manager_here};
+use crate::cleanup_service::{MANAGER, kickstart};
 use crate::fail;
 use crate::fail::{Context, Result};
 use crate::output::note;
@@ -155,30 +153,23 @@ pub fn ask(tool: &Tool) -> Result<Asked> {
     if is_running(&tool.places)? {
         return Ok(Asked::AlreadyRunning);
     }
-    let manager = manager_here();
-    if manager.read_job(&tool.system, tool.places.uid)?.is_none() {
+    if MANAGER.read_job(&tool.system, tool.places.uid)?.is_none() {
         fail!(
-            "the cleanup service is not installed under {}; `builds install` installs it, and `builds host setup <name>` installs it on a host",
-            manager.word()
+            "the cleanup service is not installed under launchd; `builds install` installs it, and `builds host setup <name>` installs it on a host"
         );
     }
-    kickstart(manager, &tool.system, tool.places.uid)?;
+    kickstart(&tool.system, tool.places.uid)?;
     Ok(Asked::Started)
 }
 
 /// What the service is doing and did last, for a message.
 pub fn state(tool: &Tool) -> String {
-    let manager = manager_here();
-    let job = match manager.read_job(&tool.system, tool.places.uid) {
-        Ok(Some(job)) => format!(
-            "the cleanup service ({}) has {}",
-            manager.word(),
-            job.text()
-        ),
-        Ok(None) => format!(
-            "the cleanup service is not installed under {}; `builds install` installs it",
-            manager.word()
-        ),
+    let job = match MANAGER.read_job(&tool.system, tool.places.uid) {
+        Ok(Some(job)) => format!("the cleanup service (launchd) has {}", job.text()),
+        Ok(None) => {
+            "the cleanup service is not installed under launchd; `builds install` installs it"
+                .to_string()
+        }
         Err(error) => format!("the cleanup service's state is unknown: {}", error.text()),
     };
     let last = match last(&tool.places) {
@@ -246,8 +237,7 @@ pub fn require_room(tool: &Tool) -> Result<()> {
 }
 
 /// `builds cleanup`: the service's run. Takes the cleanup lock, cleans
-/// (prune.rs `clean`) while it holds tokens of the host's pool for the cores
-/// it uses (work_tokens.rs), and records what it did.
+/// (prune.rs `clean`) and records what it did.
 /// It takes the lock without waiting: another run on this host does what this
 /// one would, so this one exits.
 pub fn cmd_cleanup(tool: &Tool, args: &crate::args::Args) -> Result<()> {
@@ -261,17 +251,7 @@ pub fn cmd_cleanup(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     };
     let started = Instant::now();
     let free_before_kib = tool.free_kib()?;
-    let tokens = crate::work_tokens::Hold::start(
-        tool.places.token_pool.clone(),
-        crate::token_pool_job::now_ms(),
-        "builds cleanup".to_string(),
-        crate::work_tokens::this_process(tool.places.token_pool.clone()),
-    );
-    let cleaned = crate::prune::clean(tool, Run::Real);
-    for why in tokens.finish() {
-        note(why);
-    }
-    let cleaned = cleaned?;
+    let cleaned = crate::prune::clean(tool, Run::Real)?;
     record_left_alone(&tool.places, &cleaned.left_alone)?;
     record(
         &tool.places,

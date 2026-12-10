@@ -8,7 +8,7 @@ fn root_with_folders(scratch: &Scratch) -> (Places, PathBuf) {
     let main = scratch.dir.join("demo");
     crate::testing::repo(&main, "target 1G\nnode_modules 1G\n");
     let checkout = crate::checkout::Checkout::find(&main.display().to_string()).unwrap();
-    crate::setup::setup(&tool, &crate::testing::no_ssh(), &checkout).unwrap();
+    crate::setup::setup(&tool, &checkout).unwrap();
     let root = checkout.build_root(&tool.places);
     std::fs::create_dir_all(root.join("target")).unwrap();
     std::fs::write(root.join("target/file"), vec![0u8; 20_000]).unwrap();

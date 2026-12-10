@@ -8,7 +8,7 @@ fn links_each_path() {
     let top = scratch.dir.join("demo");
     repo(&top, "target 1M\nnested/out 1M\n");
     let checkout = Checkout::find(&top.display().to_string()).unwrap();
-    setup(&tool, &crate::testing::no_ssh(), &checkout).unwrap();
+    setup(&tool, &checkout).unwrap();
     let root = tool.places.root.join("demo/main");
     assert_eq!(
         std::fs::read_link(top.join("target")).unwrap(),
@@ -32,7 +32,7 @@ fn a_real_directory_becomes_a_link() {
     repo(&top, "target 1G\n");
     fill(&top.join("target/old"), 10);
     let checkout = Checkout::find(&top.display().to_string()).unwrap();
-    setup(&tool, &crate::testing::no_ssh(), &checkout).unwrap();
+    setup(&tool, &checkout).unwrap();
     assert!(top.join("target").is_symlink());
     assert!(!top.join("target/old").exists());
 }
@@ -44,7 +44,7 @@ fn a_repo_cannot_take_a_volume_folder_name() {
     let top = scratch.dir.join("caches");
     repo(&top, "target 1G\n");
     let checkout = Checkout::find(&top.display().to_string()).unwrap();
-    match setup(&tool, &crate::testing::no_ssh(), &checkout) {
+    match setup(&tool, &checkout) {
         Err(crate::fail::Fail::Message(message)) => {
             assert!(message.contains("which builds keeps for something else"))
         }
@@ -59,20 +59,9 @@ fn a_branch_from_before_a_build_folder_sees_its_link_as_ignored() {
     let main = scratch.dir.join("demo");
     repo(&main, "target 1M\n");
     let old = crate::testing::git_out(&main, &["rev-parse", "HEAD"]);
-    std::fs::write(
-        main.join(".build-dirs"),
-        "target 1M\nnewer/out 1M\ntool lints tools/lints.sh tools/lints/built\n",
-    )
-    .unwrap();
-    std::fs::write(
-        main.join(".gitignore"),
-        "target\nnewer/out\ntools/lints/built\n",
-    )
-    .unwrap();
-    git(
-        &main,
-        &["commit", "-q", "-am", "Add a build folder and a tool"],
-    );
+    std::fs::write(main.join(".build-dirs"), "target 1M\nnewer/out 1M\n").unwrap();
+    std::fs::write(main.join(".gitignore"), "target\nnewer/out\n").unwrap();
+    git(&main, &["commit", "-q", "-am", "Add a build folder"]);
     let side = scratch.dir.join("demo-worktrees/app-1");
     git(
         &main,
@@ -85,10 +74,8 @@ fn a_branch_from_before_a_build_folder_sees_its_link_as_ignored() {
         ],
     );
     let checkout = Checkout::find(&side.display().to_string()).unwrap();
-    setup_with(&tool, &crate::testing::no_ssh(), &checkout, Prepare::No).unwrap();
+    setup(&tool, &checkout).unwrap();
     assert!(side.join("newer/out").is_symlink());
-    // The tool's link stands for one a build points later.
-    crate::built_tools::point(&side.join("tools/lints/built"), &side.join("newer")).unwrap();
 
     git(&side, &["checkout", "-q", "--detach", &old]);
     assert_eq!(

@@ -36,9 +36,6 @@ pub mod scratch_view;
 pub mod stage;
 #[cfg(target_os = "macos")]
 pub mod vnode;
-#[cfg(target_os = "linux")]
-#[path = "vnode_linux.rs"]
-pub mod vnode;
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};

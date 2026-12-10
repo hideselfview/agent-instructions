@@ -111,13 +111,10 @@ pub fn keep_devices(
 ) -> Result<()> {
     let log = crate::simulator_log::Log::new(places, &host.name, "the builds daemon");
     let builds_devices: Vec<crate::simulator::Device> =
-        match crate::simulator::read_devices_if_any(&mut run, &log)? {
-            Some(devices) => devices
-                .into_iter()
-                .filter(|device| crate::simulator::device_number(&device.name).is_some())
-                .collect(),
-            None => Vec::new(),
-        };
+        crate::simulator::read_devices(&mut run, &log)?
+            .into_iter()
+            .filter(|device| crate::simulator::device_number(&device.name).is_some())
+            .collect();
     let booted: Vec<usize> = builds_devices
         .iter()
         .filter(|device| device.booted)

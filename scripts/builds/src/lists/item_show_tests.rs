@@ -14,7 +14,7 @@ fn add(demo: &crate::lists::item_fixtures::Demo, title: &str, area: &str, extra:
         &details,
     ];
     args.extend_from_slice(extra);
-    item_words(&demo.tool, &crate::testing::no_ssh(), &words(&args)).unwrap();
+    item_words(&demo.tool, &words(&args)).unwrap();
 }
 
 #[test]
@@ -40,12 +40,7 @@ fn render_item_shows_an_open_and_a_closed_item() {
             && two.contains("waits on item #1 \"Do the first thing now\" (not met)"),
         "{two}"
     );
-    item_words(
-        &demo.tool,
-        &crate::testing::no_ssh(),
-        &words(&["drop", "2", "--why", "gone"]),
-    )
-    .unwrap();
+    item_words(&demo.tool, &words(&["drop", "2", "--why", "gone"])).unwrap();
     let closed = render_item(&demo.store.load().unwrap(), Id(2), 0).unwrap();
     assert!(
         closed.contains("[closed, dropped: gone by tester"),
@@ -139,7 +134,6 @@ fn list_running_prints_the_marker_with_the_agent_from_the_claim() {
     let brief = demo.brief("b.md");
     item_words(
         &demo.tool,
-        &crate::testing::no_ssh(),
         &words(&[
             "take",
             "1",
@@ -160,13 +154,11 @@ fn list_running_prints_the_marker_with_the_agent_from_the_claim() {
     );
     item_words(
         &demo.tool,
-        &crate::testing::no_ssh(),
         &crate::lists::item_fixtures::read_words(&["list", "--running"]),
     )
     .unwrap();
     item_words(
         &demo.tool,
-        &crate::testing::no_ssh(),
         &crate::lists::item_fixtures::read_words(&[
             "list",
             "--ready",
@@ -180,7 +172,6 @@ fn list_running_prints_the_marker_with_the_agent_from_the_claim() {
     assert!(
         refusal(item_words(
             &demo.tool,
-            &crate::testing::no_ssh(),
             &crate::lists::item_fixtures::read_words(&["list", "--area", "Nope"])
         ))
         .contains("does not exist")
@@ -195,7 +186,6 @@ fn a_running_item_shows_the_tier_of_the_model_it_takes() {
     let brief = demo.brief("b.md");
     item_words(
         &demo.tool,
-        &crate::testing::no_ssh(),
         &words(&[
             "take",
             "1",
@@ -394,7 +384,6 @@ fn next_without_a_project_lists_the_ready_items_of_every_project() {
     let details = demo.brief("details.txt");
     item_words(
         &demo.tool,
-        &crate::testing::no_ssh(),
         &plain(&[
             "add",
             "--project",

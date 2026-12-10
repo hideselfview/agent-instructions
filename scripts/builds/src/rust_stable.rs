@@ -176,17 +176,57 @@ fn pinned_version(text: &str) -> std::result::Result<Option<Pinned>, String> {
 /// rustup, `rust-toolchain` comes before `rust-toolchain.toml`. A file that
 /// can't be read is an error that names it.
 pub fn pin(clone: &Path) -> Result<Option<Pin>> {
-    let Some((file, text)) = crate::rust_toolchain::file_at(clone, "origin/main")? else {
+    let Some((file, text)) = file_at(clone, "origin/main")? else {
         return Ok(None);
     };
-    let toolchain = crate::rust_toolchain::parse(file, &text)
-        .map_err(|error| Fail::Message(format!("{file}: {error}")))?;
-    let version = match toolchain.map(|toolchain| pinned_version(&toolchain.channel)) {
+    let channel =
+        channel(file, &text).map_err(|error| Fail::Message(format!("{file}: {error}")))?;
+    let version = match channel.as_deref().map(pinned_version) {
         Some(Ok(version)) => version,
         Some(Err(error)) => fail!("{file}: {error}"),
         None => None,
     };
     Ok(version.map(|version| Pin { file, version }))
+}
+
+/// The toolchain files rustup reads in a folder, the one that wins first.
+const FILES: [&str; 2] = ["rust-toolchain", "rust-toolchain.toml"];
+
+/// The toolchain file at the top of <revision> in the repo at <repo>, with
+/// its name; None when the commit has none.
+fn file_at(repo: &Path, revision: &str) -> Result<Option<(&'static str, String)>> {
+    for file in FILES {
+        let listed = crate::app_config::run_git(repo, &["ls-tree", "--name-only", revision, file])?;
+        if !listed.trim().is_empty() {
+            let text = crate::app_config::run_git(repo, &["show", &format!("{revision}:{file}")])?;
+            return Ok(Some((file, text)));
+        }
+    }
+    Ok(None)
+}
+
+/// The channel that <text>, which toolchain file <file> holds, names, read as
+/// rustup reads it. None when it names no channel, such as a file that names
+/// a toolchain by its path.
+fn channel(file: &str, text: &str) -> std::result::Result<Option<String>, String> {
+    // The older `rust-toolchain` file may hold only the channel's name.
+    if file == "rust-toolchain" && !text.contains(['[', '=']) && text.trim().lines().count() <= 1 {
+        return Ok(Some(text.trim().to_string()));
+    }
+    let table = text
+        .parse::<toml::Table>()
+        .map_err(|error| format!("is not TOML: {error}"))?;
+    let Some(section) = table.get("toolchain") else {
+        return Ok(None);
+    };
+    let section = section.as_table().ok_or("toolchain is not a table")?;
+    match section.get("channel") {
+        None => Ok(None),
+        Some(channel) => match channel.as_str() {
+            Some(channel) => Ok(Some(channel.to_string())),
+            None => Err("channel is not a name".to_string()),
+        },
+    }
 }
 
 /// The repos of a project that pin a version older than <stable>, with their pins.

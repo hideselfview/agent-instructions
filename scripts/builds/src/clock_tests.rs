@@ -1,7 +1,7 @@
 use super::*;
 
 /// When the machine booted, in seconds since 1970, as the system records it:
-/// macOS's kern.boottime, Linux's btime line in /proc/stat.
+/// macOS's kern.boottime.
 fn boot_epoch() -> i64 {
     #[cfg(target_os = "macos")]
     {
@@ -17,10 +17,6 @@ fn boot_epoch() -> i64 {
             .and_then(|rest| rest.split(',').next())
             .expect("kern.boottime names its seconds");
         seconds.trim().parse().expect("the seconds are a number")
-    }
-    #[cfg(target_os = "linux")]
-    {
-        crate::procs::os::boot_time().expect("/proc/stat names the boot time")
     }
 }
 

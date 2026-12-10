@@ -1,11 +1,7 @@
-//! Names the sources this program is built from and keeps a copy of them:
-//! `BUILDS_SOURCE` is a hash of every file cargo builds it from, here, in the
-//! boards library and in the shots checker beside it; `$OUT_DIR/source.tar`
-//! holds those files, which the program carries (`SOURCE`, main.rs). Two
-//! builds of the same sources print the same name with `builds version`, on
-//! macOS and on Linux, and `builds host setup` sends a Linux host the copy to
-//! build there, so the host runs the builds this Mac runs, though each OS
-//! builds a program of its own. `BOARDS_SOURCE`, a `CAPTURE_<platform>_SOURCE`
+//! Names the sources this program is built from: `BUILDS_SOURCE` is a hash
+//! of every file cargo builds it from, here, in the boards library and in the
+//! shots checker beside it. Two builds of the same sources print the same
+//! name with `builds version`. `BOARDS_SOURCE`, a `CAPTURE_<platform>_SOURCE`
 //! for each platform and `COMPARISON_SOURCE` are the versions of the shots
 //! checker (`shots_version`): the files that draw a board, those with the
 //! files that take the platform's shots, and the files that compare them. They
@@ -27,16 +23,9 @@ fn main() {
     }
     let files = build_source::files(&roots);
     let mut hash = Sha256::new();
-    let mut tar = Vec::new();
     for (shown, path) in &files {
-        let bytes = read(path);
-        hash_file(&mut hash, shown, &bytes);
-        add_to_tar(&mut tar, shown, &bytes);
+        hash_file(&mut hash, shown, &read(path));
     }
-    // Two empty blocks end a tar archive.
-    tar.extend([0u8; 1024]);
-    let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets it"));
-    std::fs::write(out.join("source.tar"), tar).expect("writing source.tar");
     println!("cargo:rustc-env=BUILDS_SOURCE={}", hex8(hash));
     let lock = here.join("Cargo.lock");
     use build_source::{Side, Taker};
@@ -146,31 +135,4 @@ fn hex8(hash: Sha256) -> String {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
-}
-
-/// Appends <bytes> to <tar> as the file <name>, in the ustar format: a
-/// 512-byte header, then the bytes padded to a multiple of 512. The file's
-/// time is 0: the host compares the files by their contents.
-fn add_to_tar(tar: &mut Vec<u8>, name: &str, bytes: &[u8]) {
-    assert!(
-        name.len() <= 100,
-        "{name} is longer than a tar header holds"
-    );
-    let mut header = [0u8; 512];
-    let mut put = |at: usize, text: &[u8]| header[at..at + text.len()].copy_from_slice(text);
-    put(0, name.as_bytes());
-    put(100, b"0000644\0");
-    put(108, b"0000000\0");
-    put(116, b"0000000\0");
-    put(124, format!("{:011o}\0", bytes.len()).as_bytes());
-    put(136, b"00000000000\0");
-    put(148, b"        ");
-    put(156, b"0");
-    put(257, b"ustar\0");
-    put(263, b"00");
-    let sum: u32 = header.iter().map(|b| u32::from(*b)).sum();
-    header[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
-    tar.extend_from_slice(&header);
-    tar.extend_from_slice(bytes);
-    tar.resize(tar.len().div_ceil(512) * 512, 0);
 }

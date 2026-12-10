@@ -41,15 +41,14 @@ use std::path::Path;
 #[test]
 fn reads_what_a_host_prints() {
     let probe = parse_probe(
-        "os=Linux\narch=x86_64\ncores=10\nload=1.50 1.20 1.10 \ncpu_used_percent=10\nfree_kib=447000000\nmemory_free_percent=61\nmemory_bytes=16000000000\nswap_used_mib=12.50\nprocs=300\nmax_procs=8000\n",
+        "os=Darwin\narch=arm64\ncores=10\nload=1.50 1.20 1.10 \ncpu_used_percent=10\nfree_kib=447000000\nmemory_free_percent=61\nmemory_bytes=16000000000\nswap_used_mib=12.50\nmemory_pressure_level=1\nprocs=300\nmax_procs=8000\n",
     )
     .unwrap();
     assert_eq!(
         probe,
         Probe {
             platform: crate::host_platform::Platform {
-                os: crate::host_platform::Os::Linux,
-                arch: "x86_64".to_string(),
+                arch: "arm64".to_string(),
             },
             cores: 10,
             load: [1.5, 1.2, 1.1],
@@ -83,41 +82,6 @@ fn reads_what_a_host_prints() {
 }
 
 #[test]
-fn a_host_whose_git_fails_is_passed_over_saying_what_git_said() {
-    let refusing = || {
-        Ok(Probe {
-            platform: crate::host_platform::Platform::here(),
-            memory: crate::host_memory::Memory::at_rest(),
-            cores: 10,
-            load: [0.0; 3],
-            free_kib: 100,
-            git_fails: Some("no license".to_string()),
-            cpu_used_percent: Some(10),
-            processes: crate::proc_limit::ProcessUse {
-                count: 100,
-                limit: 10_000,
-            },
-        })
-    };
-    let why = passed_over(&host("m1"), &refusing(), 50)
-        .expect("a host whose git fails is passed over")
-        .to_string();
-    assert!(
-        why.contains("m1 refuses jobs (git fails there: no license)"),
-        "{why}"
-    );
-    assert!(passed_over(&host("local"), &probe_with(8, 6.0, 100), 50).is_none());
-}
-
-fn host(name: &str) -> Host {
-    Host {
-        name: name.to_string(),
-        target: Some(format!("u@{name}")),
-        cores: 10,
-    }
-}
-
-#[test]
 fn adds_lists_and_removes_a_host() {
     let scratch = Scratch::new("host-add");
     let places = scratch.places();
@@ -127,7 +91,7 @@ fn adds_lists_and_removes_a_host() {
     assert!(added.cores >= 1);
     assert_eq!(read_remote(&places).unwrap(), vec![added.clone()]);
     assert_eq!(all(&places).unwrap().len(), 2);
-    let listed = probe_all(&places, &ssh, all(&places).unwrap());
+    let listed = probe_all(&ssh, all(&places).unwrap());
     assert_eq!(listed[0].0.name, "local");
     assert!(listed.iter().all(|(_, probe)| probe.is_ok()));
     assert!(list_line(&listed[1].0, &listed[1].1).contains("m1  dmitry@example.local"));
@@ -154,22 +118,6 @@ fn an_unreachable_host_is_not_added() {
     assert!(message.contains("host gone is not reachable"), "{message}");
     assert!(message.contains("Connection refused"), "{message}");
     assert!(read_remote(&places).unwrap().is_empty());
-}
-
-fn probe_with(cores: u32, load: f64, free_kib: u64) -> std::result::Result<Probe, String> {
-    Ok(Probe {
-        platform: crate::host_platform::Platform::here(),
-        memory: crate::host_memory::Memory::at_rest(),
-        cores,
-        load: [load, load, load],
-        free_kib,
-        git_fails: None,
-        cpu_used_percent: Some(10),
-        processes: crate::proc_limit::ProcessUse {
-            count: 100,
-            limit: 10_000,
-        },
-    })
 }
 
 /// The hosts file has one `<name> <target> <cores>` line for each recorded

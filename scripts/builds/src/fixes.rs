@@ -11,7 +11,7 @@
 
 use crate::claim::Claim;
 use crate::fail::Result;
-use crate::host::{Host, PassedOver, Probe};
+use crate::host::{Host, Probe};
 use crate::lists::store::Store;
 use crate::text::human;
 use crate::tool::Tool;
@@ -27,9 +27,9 @@ pub struct Fixes<'a> {
     pub prune: &'a dyn Fn() -> std::result::Result<(), String>,
 }
 
-/// Fixes each host of <hosts> that `host::passed_over` passes over for a
-/// reason builds can fix, with <fixes>. <probes> holds each host's probe, in
-/// the order of <hosts>. A host under the floor gets a prune started, which
+/// Fixes each host of <hosts> whose free disk is under <floor_kib>, with
+/// <fixes>. <probes> holds each host's probe, in the order of <hosts>. A
+/// host under the floor gets a prune started, which
 /// runs on after health ends (`cleanup::ask`). Returns one line for each fix
 /// and each fix that failed.
 pub fn fix_hosts(hosts: &[Host], probes: &[Probed], floor_kib: u64, fixes: &Fixes) -> Vec<String> {
@@ -39,10 +39,10 @@ pub fn fix_hosts(hosts: &[Host], probes: &[Probed], floor_kib: u64, fixes: &Fixe
     for (host, probe) in hosts.iter().zip(probes) {
         let name = host.name.clone();
         let place = crate::host::place(&name);
-        if let Some(PassedOver::UnderFloor { free_kib, .. }) =
-            crate::host::passed_over(host, probe, floor_kib)
+        if let Ok(Probe { free_kib, .. }) = probe
+            && *free_kib < floor_kib
         {
-            let had = human(free_kib);
+            let had = human(*free_kib);
             match prune.get_or_insert_with(|| (fixes.prune)()) {
                 Ok(()) => lines.push(format!(
                     "asked for a cleanup for {place}, which has {had} free, under the floor of {}",
@@ -147,11 +147,7 @@ pub fn release_idle_claims(tool: &Tool) -> Result<(Vec<String>, Vec<String>)> {
 /// makes (`kept::read`), read again here. A worktree with such work keeps its
 /// claim and its finding. Returns one line for each item it stopped and each
 /// claim it released.
-pub fn release_stalled_claims(
-    tool: &Tool,
-    ssh: &crate::host::Ssh,
-    health: &crate::health::Health,
-) -> Result<Vec<String>> {
+pub fn release_stalled_claims(tool: &Tool, health: &crate::health::Health) -> Result<Vec<String>> {
     let release_minutes = tool.rules.idle_claim_hours.saturating_mul(60);
     let every = crate::lists::store::every_lists(&tool.places)?;
     let commits = crate::procs::git_commits(&crate::procs::Processes::read()?);
@@ -191,7 +187,7 @@ pub fn release_stalled_claims(
                     "fix".to_string(),
                 ],
             )?;
-            let said = crate::lists::cmd_item(tool, ssh, crate::command::item::Stop, &words);
+            let said = crate::lists::cmd_item(tool, crate::command::item::Stop, &words);
             match said {
                 Ok(()) => lines.push(format!(
                     "stopped item {id}, marked running in {top}, which holds nothing origin/main lacks and had no change for {}",

@@ -107,12 +107,7 @@ fn pruning_deletes_an_installed_version_once_no_checkout_names_it() {
         ],
     );
     for top in [&main, &side] {
-        crate::setup::setup(
-            &tool,
-            &crate::testing::no_ssh(),
-            &Checkout::find(&top.display().to_string()).unwrap(),
-        )
-        .unwrap();
+        crate::setup::setup(&tool, &Checkout::find(&top.display().to_string()).unwrap()).unwrap();
     }
     std::fs::write(side.join(".build-dirs"), "target 1G\n").unwrap();
     for (top, version) in [(&main, "aaa111"), (&side, "ddd444")] {
@@ -169,12 +164,7 @@ fn pruning_deletes_nothing_in_a_folder_it_cannot_list() {
     let tool = scratch.tool(0);
     let main = scratch.dir.join("demo");
     crate::testing::repo(&main, "target 1G\ninstalled checker scripts/checker.sh\n");
-    crate::setup::setup(
-        &tool,
-        &crate::testing::no_ssh(),
-        &Checkout::find(&main.display().to_string()).unwrap(),
-    )
-    .unwrap();
+    crate::setup::setup(&tool, &Checkout::find(&main.display().to_string()).unwrap()).unwrap();
     std::fs::create_dir_all(main.join("scripts")).unwrap();
     std::fs::write(
         main.join("scripts/checker.sh"),

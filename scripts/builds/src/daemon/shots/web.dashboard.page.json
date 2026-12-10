@@ -1236,10 +1236,6 @@
     "free_kib": 50960794,
     "floor_kib": 31457280,
     "hard_floor_kib": 10485760,
-    "sccache": {
-     "server": "Silent",
-     "waiting": []
-    },
     "shells": {
      "running": 0,
      "junk": [],

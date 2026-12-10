@@ -56,17 +56,6 @@ fn patterns_name_the_entries_of_a_cache() {
             "wrapper/dists/gradle-8.10.2-bin/hash",
         ]
     );
-    let sccache = SHARED_CACHES
-        .iter()
-        .find(|cache| cache.name == "sccache")
-        .unwrap();
-    fill(&scratch.dir.join("sccache/a/b/c"), 1);
-    assert!(
-        entries_of(sccache, &scratch.dir.join("sccache"))
-            .unwrap()
-            .is_empty(),
-        "sccache's cache has entries the floor deletes"
-    );
 }
 
 /// A Swift packages folder with a file inside and its lock file beside it.
