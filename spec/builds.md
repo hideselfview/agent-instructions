@@ -1775,8 +1775,10 @@ The spec uses these words:
   that its tool fetches or makes again when it finds it missing, and the rest of
   each cache, such as its settings, databases, journals and lock files, stays.
   An entry that a process holds a file in, whose lock a writer holds, or that
-  something wrote in the last 30 minutes stays. sccache keeps its own cache
-  under its cap of 30 GiB, and the floor deletes none of it.
+  something wrote in the last 30 minutes stays, and so does every entry while
+  any build runs on the host, since a build may read in a later step what an
+  earlier step fetched. sccache keeps its own cache under its cap of 30 GiB, and
+  the floor deletes none of it.
 - The step store, the hit store, the review texts and the web pictures each stay
   under their cap as they grow, with no cleanup: before a writer puts a unit in
   the store, it deletes the store's least recently used units until the store

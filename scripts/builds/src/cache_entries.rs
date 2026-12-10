@@ -9,7 +9,10 @@
 //! times, so a Gradle module that every build reads counts as used when Gradle
 //! downloaded it. An entry that a process holds a file in, or whose
 //! `<entry>.lock` beside it a writer holds (a Swift packages folder while a
-//! script resolves into it), stays.
+//! script resolves into it), stays. While any build holds its checkout's
+//! guard (units.rs `GUARD`), every entry stays: an app build that resolved its
+//! packages in one step reads them in a later one, and holds no file of them
+//! open between the two (floor.rs `Batch`).
 
 use std::path::{Path, PathBuf};
 

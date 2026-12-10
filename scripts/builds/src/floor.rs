@@ -35,7 +35,8 @@
 //!
 //! It never deletes what was written or used in the last FLOOR_IDLE_MINUTES
 //! (a build between two of its steps holds no file open), what a build or a
-//! process uses, sccache's cache (which bounds itself), or a main checkout's
+//! process uses, a shared cache's entry while any build on the host holds its
+//! checkout's guard, sccache's cache (which bounds itself), or a main checkout's
 //! builds, which the person runs and tests: its build folders, and each
 //! DerivedData entry whose `info.plist` names a workspace in it.
 //!
@@ -212,8 +213,11 @@ impl Free<'_> {
 
 /// What one batch of deletions holds while it deletes: the processes' open
 /// files, and for each build folder it deletes copies in, its checkout's
-/// guard and cargo's locks, or None while a build uses the folder.
-struct Batch {
+/// guard and cargo's locks, or None while a build uses the folder. Before it
+/// deletes a shared cache's entry it holds the guard of every build root of
+/// the host, <roots>, since any build may read any cache.
+struct Batch<'a> {
+    roots: &'a [PathBuf],
     held: HeldPaths,
     /// Each build root's guard, taken once for the batch.
     guards: HashMap<PathBuf, Option<crate::units::Guard>>,
@@ -226,19 +230,36 @@ struct Batch {
     in_use: usize,
 }
 
-impl Batch {
-    /// Does no build use <folder>? Holds what keeps builds out of it, its
-    /// checkout's guard and cargo's locks, until the batch ends.
-    fn holds(&mut self, folder: &Path) -> Result<bool> {
-        let root = crate::checkout::Root::holding(folder)?.unwrap_or_else(|| folder.to_path_buf());
-        if !self.guards.contains_key(&root) {
+impl Batch<'_> {
+    /// Does no build hold the guard of the build root <root>, which <folder>
+    /// is in? Holds the guard until the batch ends.
+    fn holds_guard(&mut self, root: &Path, folder: &Path) -> Result<bool> {
+        if !self.guards.contains_key(root) {
             let guard = match crate::units::lock_guard_creating(folder)? {
                 crate::units::Guard::Busy => None,
                 guard => Some(guard),
             };
-            self.guards.insert(root.clone(), guard);
+            self.guards.insert(root.to_path_buf(), guard);
         }
-        if self.guards[&root].is_none() {
+        Ok(self.guards[root].is_some())
+    }
+
+    /// Does no build run on this host? Holds the guard of each build root
+    /// until the batch ends, so no build starts meanwhile.
+    fn holds_every_root(&mut self) -> Result<bool> {
+        for root in self.roots {
+            if !self.holds_guard(root, root)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Does no build use <folder>? Holds what keeps builds out of it, its
+    /// checkout's guard and cargo's locks, until the batch ends.
+    fn holds(&mut self, folder: &Path) -> Result<bool> {
+        let root = crate::checkout::Root::holding(folder)?.unwrap_or_else(|| folder.to_path_buf());
+        if !self.holds_guard(&root, folder)? {
             return Ok(false);
         }
         if !self.locks.contains_key(folder) {
@@ -286,6 +307,10 @@ fn delete(
             "",
         ),
         What::Entry { cache, path } => {
+            if !batch.holds_every_root()? {
+                batch.in_use += 1;
+                return Ok(false);
+            }
             match crate::cache_entries::delete(path, &batch.held, run)? {
                 Trimmed::Deleted => {
                     let counts = batch.entries.entry(cache.clone()).or_default();
@@ -340,7 +365,7 @@ fn say(run: Run, batch: &Batch) {
 /// and reads the free space again after each (`Free::settle`).
 fn delete_lru(
     tool: &Tool,
-    retiring: &Retiring,
+    (retiring, roots): (&Retiring, &[PathBuf]),
     free: &mut Free,
     target: u64,
     mut candidates: Vec<Candidate>,
@@ -352,6 +377,7 @@ fn delete_lru(
     while free.kib < target && left.peek().is_some() {
         let lacks = target - free.kib;
         let mut batch = Batch {
+            roots,
             held: HeldPaths::read(&tool.system)?,
             guards: HashMap::new(),
             locks: HashMap::new(),
@@ -366,10 +392,12 @@ fn delete_lru(
             takes += candidate.kib;
             chosen.push(candidate);
         }
-        // The copies last: a whole folder's or a worktree's deletion takes
-        // the guard of its checkout, which the batch holds once it deletes a
-        // copy there.
-        chosen.sort_by_key(|candidate| matches!(candidate.what, What::Copy { .. }));
+        // The copies and the cache entries last: a whole folder's or a
+        // worktree's deletion takes the guard of its checkout, which the batch
+        // holds once it deletes a copy there or any cache entry.
+        chosen.sort_by_key(|candidate| {
+            matches!(candidate.what, What::Copy { .. } | What::Entry { .. })
+        });
         let mut deleted = 0;
         for candidate in &chosen {
             if delete(tool, retiring, free.run, &mut batch, candidate)? {
@@ -476,6 +504,7 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
         }
     }
     let retiring = Retiring::read(tool, roots)?;
+    let build_roots: Vec<PathBuf> = roots.iter().map(|root| root.path.clone()).collect();
     let free_worktrees = retiring.free_worktrees(tool, roots)?;
     let free_tops: Vec<PathBuf> = free_worktrees
         .iter()
@@ -490,19 +519,19 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
         .collect();
     if free.kib < target {
         let parts = unclaimed_parts(tool, free_worktrees, &worktrees, &mains)?;
-        delete_lru(tool, &retiring, &mut free, target, parts)?;
+        delete_lru(tool, (&retiring, &build_roots), &mut free, target, parts)?;
     }
     if free.kib < target {
         let whole = folders_whole(tool, &worktrees.unclaimed, Recreate::Yes)?;
-        delete_lru(tool, &retiring, &mut free, target, whole)?;
+        delete_lru(tool, (&retiring, &build_roots), &mut free, target, whole)?;
     }
     if free.kib < target {
         let parts = parts_of(tool, &worktrees.claimed)?;
-        delete_lru(tool, &retiring, &mut free, target, parts)?;
+        delete_lru(tool, (&retiring, &build_roots), &mut free, target, parts)?;
     }
     if free.kib < target {
         let whole = folders_whole(tool, &worktrees.claimed, Recreate::Yes)?;
-        delete_lru(tool, &retiring, &mut free, target, whole)?;
+        delete_lru(tool, (&retiring, &build_roots), &mut free, target, whole)?;
     }
     let free = free.kib;
     note(format!(

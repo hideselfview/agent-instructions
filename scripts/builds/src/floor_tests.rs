@@ -206,7 +206,7 @@ fn the_least_recently_used_goes_first_and_the_floor_stops_at_the_target() {
         run: Run::Real,
         kib: 0,
     };
-    delete_lru(&tool, &retiring, &mut free, 2048, candidates).unwrap();
+    delete_lru(&tool, (&retiring, &[]), &mut free, 2048, candidates).unwrap();
     assert!(!oldest.exists(), "the least recently used folder was kept");
     assert!(older.exists(), "the floor deleted past its target");
     assert!(recent.exists());
@@ -328,5 +328,39 @@ fn main_checkouts_derived_data_stays() {
     assert!(
         !side.exists(),
         "the floor kept a side worktree's idle DerivedData"
+    );
+}
+
+/// Under the floor, an idle shared cache entry stays while any build on the
+/// host holds its checkout's guard, since the build may read it in a later
+/// step, and goes once no build does.
+#[test]
+fn cache_entries_stay_while_a_build_runs() {
+    let scratch = Scratch::new("floor-entry-guard");
+    let tool = scratch.tool(0);
+    let main = scratch.dir.join("demo");
+    repo(&main, "target 1G\n");
+    let checkout = Checkout::find(&main.display().to_string()).unwrap();
+    crate::setup::setup(&tool, &crate::testing::no_ssh(), &checkout).unwrap();
+    let module = tool
+        .places
+        .caches()
+        .join("gradle/caches/modules-2/files-2.1/g/m/1.0/sha");
+    fill(&module.join("m.jar"), 2048);
+    age_all(&module, 2);
+    let tool = scratch.tool(1 << 30);
+    let roots = all_roots(&tool.places).unwrap();
+    let guard = crate::units::hold_guard(&tool.places, Some(&checkout)).unwrap();
+    assert!(guard.is_some());
+    keep_floor(&tool, &roots, Run::Real).unwrap();
+    assert!(
+        module.exists(),
+        "the floor deleted an entry while a build ran"
+    );
+    drop(guard);
+    keep_floor(&tool, &roots, Run::Real).unwrap();
+    assert!(
+        !module.exists(),
+        "the floor kept an idle entry once no build ran"
     );
 }
