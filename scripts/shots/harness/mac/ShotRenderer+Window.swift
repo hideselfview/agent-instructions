@@ -275,7 +275,7 @@ extension ShotRenderer {
     /// marks it, and counts as shown.
     static func shownOnScreen(
         _ windows: [NSWindow],
-        over: [ObjectIdentifier: [NSWindow]] = [:],
+        over: [ObjectIdentifier: [NSWindow]],
         scene: ShotScene
     ) async throws {
         let changes = windows.map {
@@ -365,7 +365,9 @@ extension ShotRenderer {
                         (ObjectIdentifier($0), entry.under)
                     }
                 },
-                uniquingKeysWith: { first, _ in first }
+                uniquingKeysWith: { _, _ in
+                    fatalError("a window is drawn under two sheets")
+                }
             )
             try await shownOnScreen(
                 [window] + drawn + overlays,
