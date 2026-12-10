@@ -48,15 +48,15 @@
 //! program's or one that its program only adds to, and the state its format,
 //! moves the stores and puts the program on PATH with every gate open.
 //! Otherwise the install is pending and returns, and its waiter
-//! (install_pending.rs) runs it once no app build of the earlier builds is
+//! (install_pending.rs) runs it once no app build that ran when it started is
 //! left (`wait_for_app_builds`), since an app build reads the stores and the
 //! state from its start to its end.
 //!
 //! Each kind of use has a gate: a file that a use holds a shared lock on
 //! while it starts and that install locks exclusively. The waiter of an
 //! install that moves a store, or that finds no store with a schema, closes
-//! the app builds gate and waits for every app build, then closes the
-//! commands gate, waits for every command use, then closes the connections
+//! the app builds gate when it starts and waits for every app build that holds a
+//! use, then closes the commands gate, waits for every command use, then closes the connections
 //! gate and waits
 //! for every connection use, then counts one more install in the generation
 //! file, moves the stores, puts its program on PATH and opens the gates. So
@@ -70,10 +70,12 @@
 //! builds on PATH: a waiter of its own (install_pending.rs) closes the app
 //! builds gate alone and waits for every app build's use
 //! (`wait_for_app_builds`), since an app build can run for an hour.
-//! Meanwhile every command, a new app build included, starts and runs on the
-//! earlier builds, stores and format, and every app build that started
-//! before ends on them; the waiter waits for a new app build too, and closes
-//! the app builds gate only once it finds none left. An app build that holds
+//! Meanwhile every command but an app build runs on the earlier builds,
+//! stores and format, and every app build that started before ends on them;
+//! the waiter closes the app builds gate when it starts, so an app build that
+//! starts after waits at it, says since when the install is pending, and runs
+//! the installed builds once it ends, and the waiter waits for no app build
+//! but those that ran when it started. An app build that holds
 //! a step because its host cannot show windows waits for a person, not for
 //! its own work: the waiter wakes each app build (`APPS_WAKE`) and says that
 //! it waits (`waits_for_app_builds`), and a held build then ends (app_job.rs
@@ -332,7 +334,7 @@ fn remove_use_file(file: &File, path: &Path) -> Result<()> {
 
 /// Passes <kind>'s gate: returns its file, holding a shared lock, and
 /// whether the gate was open. When it is closed, gives <say> the line
-/// <waiting> and waits until it opens.
+/// <waiting> gives and waits until it opens.
 fn pass(
     places: &Places,
     kind: Kind,
@@ -340,8 +342,9 @@ fn pass(
     waiting: &str,
     say: &mut dyn FnMut(&str),
 ) -> Result<(File, bool)> {
+    let waiting = || Ok(waiting.to_string());
     let Ok(passed) =
-        pass_unless_covered::<Infallible>(places, kind, pid, (waiting, say), || Ok(None))?;
+        pass_unless_covered::<Infallible>(places, kind, pid, &waiting, say, || Ok(None))?;
     Ok(passed)
 }
 
@@ -352,7 +355,8 @@ fn pass_unless_covered<C>(
     places: &Places,
     kind: Kind,
     pid: u32,
-    (waiting, say): (&str, &mut dyn FnMut(&str)),
+    waiting: &dyn Fn() -> Result<String>,
+    say: &mut dyn FnMut(&str),
     covered: impl FnOnce() -> Result<Option<C>>,
 ) -> Result<std::result::Result<(File, bool), C>> {
     let path = kind.gate(places);
@@ -362,7 +366,7 @@ fn pass_unless_covered<C>(
             return Ok(Err(cover));
         }
         let waiter = locked_use(kind.waiters(places), pid)?;
-        say(waiting);
+        say(&waiting()?);
         Ok(Ok(waiter))
     })?;
     Ok(passed.map(|was_open| (gate, was_open)))
@@ -496,11 +500,17 @@ pub fn enter_state(
     say: &mut dyn FnMut(&str),
 ) -> Result<Entered<StateEntry>> {
     let covered = || ancestor_state_use(places, pid);
-    let (gate, was_open) =
-        match pass_unless_covered(places, Kind::State, pid, (WAITS_FOR_STATE, say), covered)? {
-            Ok(passed) => passed,
-            Err(holder) => return Ok(Entered::Start(StateEntry::Covered(holder))),
-        };
+    let (gate, was_open) = match pass_unless_covered(
+        places,
+        Kind::State,
+        pid,
+        &|| Ok(WAITS_FOR_STATE.to_string()),
+        say,
+        covered,
+    )? {
+        Ok(passed) => passed,
+        Err(holder) => return Ok(Entered::Start(StateEntry::Covered(holder))),
+    };
     let found = format_of(places)?;
     if !was_open && found != FORMAT {
         return Ok(Entered::RunAgain);
@@ -561,7 +571,8 @@ pub fn enter_app_build(
         places,
         Kind::Lane,
         pid,
-        (RUNS_AGAIN, &mut |line| crate::output::note(line)),
+        &|| waits_for_pending_install(places),
+        &mut |line| crate::output::note(line),
         covered,
     )?;
     match passed {
@@ -880,19 +891,36 @@ pub fn hand_to_installed(
 }
 
 /// Whether an install that moves a store or the state waits for the app
-/// builds of the earlier builds (`wait_for_app_builds`): its waiter waits, or
-/// has closed the app builds gate to move them. An app build that holds a
+/// builds of the earlier builds (`wait_for_app_builds`): its waiter has closed
+/// the app builds gate, from the start of its wait. An app build that holds a
 /// step for windows ends when it does (app_job.rs `AppJob::hold_display`):
 /// only the person ends that hold, and the install must not wait for the
 /// person.
 pub fn waits_for_app_builds(places: &Places) -> Result<bool> {
-    Ok(gate_closed(&Kind::Lane.gate(places))? || gate_closed(&app_builds_waited_for(places))?)
+    gate_closed(&Kind::Lane.gate(places))
 }
 
-/// The file whose exclusive lock says that an install waits for the app
-/// builds (`wait_for_app_builds`).
+/// The file whose exclusive lock the waiter of a pending install holds from
+/// before it closes the app builds gate until it releases the gate, and that
+/// says since when it waits (`wait_for_app_builds`): one waiter at a time.
 fn app_builds_waited_for(places: &Places) -> PathBuf {
     places.install_dir().join("lanes-awaited")
+}
+
+/// The line an app build says when it finds the app builds gate closed: the
+/// pending install, which the waiter closed the gate for, and since when.
+fn waits_for_pending_install(places: &Places) -> Result<String> {
+    let path = app_builds_waited_for(places);
+    let since = std::fs::read_to_string(&path).context(|| {
+        format!(
+            "reading since when the install waits from {}",
+            path.display()
+        )
+    })?;
+    Ok(format!(
+        "a builds install is pending since {}: this app build waits until it finishes, then runs the installed builds",
+        since.trim()
+    ))
 }
 
 /// The signal an install that moves a store or the state sends each app build that
@@ -917,13 +945,16 @@ pub fn wake_app_build(pid: i32) {
     }
 }
 
-/// The app builds gate, closed by an install that moves a store or the state
-/// once no app build of the earlier builds runs or waits
-/// (`wait_for_app_builds`): each app build that starts from then on waits at
-/// the gate, and the install closes the other gates (`Installing::close`) and
-/// moves the stores and the state before it opens this one.
+/// The app builds gate, closed by the waiter of an install that moves a store
+/// or the state when it starts to wait (`wait_for_app_builds`): each app build
+/// that starts from then on waits at the gate, and the install closes the other
+/// gates (`Installing::close`) and moves the stores and the state before it
+/// opens this one.
 pub struct AppBuildsEnded {
     gate: File,
+    // Released after the gate, so the next waiter writes its time once the
+    // gate is open (`Installing::close` keeps it in that order).
+    _waiting: File,
 }
 
 /// The app builds gate, closed with no app build to wait for, for a test of
@@ -936,38 +967,43 @@ pub fn no_app_builds(places: &Places) -> AppBuildsEnded {
     .unwrap()
 }
 
-/// Waits for every app build's use, gives <wake> the pid of each app build
-/// that holds a use, and tells <say> each use it waits on, with every gate
-/// open: hook runs, reviews, landings and every other command start and run
-/// on the earlier builds, and so does an app build that starts meanwhile,
-/// which the install then waits for too (an app build that starts is the
-/// earlier builds' own work, which they can run as they could before the
-/// install). Once none is left, it closes the app builds gate and looks
-/// again, since an app build may have started between its last look and the
-/// close; an app build that did is waited for in turn. From then on a new app
-/// build waits at the gate, so a lane that holds a step for windows reads
-/// `waits_for_app_builds` while this waits, and ends. The caller holds no
-/// install lock, so a second install meanwhile records itself as pending and
-/// returns (install_pending.rs); one waiter at a time calls this.
+/// Closes the app builds gate, writing the time since which the install
+/// waits first, so that each app build that starts from then on waits for the
+/// install and runs the installed builds; then gives <wake> the pid of each
+/// app build whose use the gate found, and tells <say> each use it waits on
+/// until every one has ended, with every other gate open: hook runs, reviews,
+/// landings and every other command start and run on the earlier builds. The
+/// app builds that held a use when the gate closed are the only ones the
+/// install waits for, so a stream of new app builds cannot hold it off. An app
+/// build under the use of an ancestor (a nested one) starts without waiting.
+/// A lane that holds a step for windows reads `waits_for_app_builds` and
+/// ends. The caller holds no install lock, so a second install meanwhile
+/// records itself as pending and returns (install_pending.rs); one waiter at a
+/// time calls this.
 pub fn wait_for_app_builds(
     places: &Places,
     wake: &dyn Fn(i32),
     say: &mut dyn FnMut(String),
 ) -> Result<AppBuildsEnded> {
     let awaited = app_builds_waited_for(places);
-    let waiting = open(&awaited)?;
+    let mut waiting = open(&awaited)?;
     lock(&waiting, libc::LOCK_EX, &awaited)?;
-    loop {
-        for pid in held_pids(&Kind::Lane.uses(places))? {
-            wake(pid);
-        }
-        wait_for_uses(places, Kind::Lane, say)?;
-        let gate = close_gate(places, Kind::Lane)?;
-        if held_pids(&Kind::Lane.uses(places))?.is_empty() {
-            return Ok(AppBuildsEnded { gate });
-        }
-        drop(gate);
+    waiting
+        .set_len(0)
+        .and_then(|()| waiting.write_all(format!("{}\n", crate::text::clock()).as_bytes()))
+        .context(|| format!("writing {}", awaited.display()))?;
+    // An app build that passed the gate holds a shared lock until its use
+    // exists, so every app build that started before the gate closed holds
+    // its use once this returns, and none starts after.
+    let gate = close_gate(places, Kind::Lane)?;
+    for pid in held_pids(&Kind::Lane.uses(places))? {
+        wake(pid);
     }
+    wait_for_uses(places, Kind::Lane, say)?;
+    Ok(AppBuildsEnded {
+        gate,
+        _waiting: waiting,
+    })
 }
 
 /// Whether some process holds the lock of the gate or lock file at <path>
@@ -1060,7 +1096,7 @@ impl Installing {
         changes_format: bool,
         say: &mut dyn FnMut(String),
     ) -> Result<Closed> {
-        let mut gates = vec![app_builds.gate];
+        let mut gates = vec![app_builds.gate, app_builds._waiting];
         gates.push(close_gate(&self.places, Kind::Command)?);
         wait_for_uses(&self.places, Kind::Command, say)?;
         if changes_format {

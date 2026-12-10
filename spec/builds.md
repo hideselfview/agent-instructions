@@ -1736,17 +1736,18 @@ The spec uses these words:
 - An install that moves the stored state, or changes a store in another way (it
   renames, drops or retypes what the earlier builds reads or writes), returns at
   once and leaves the earlier builds on PATH, so a landing never waits for it.
-  Its waiter waits until no app build or `builds build-app` of the earlier
-  builds runs; meanwhile an app build that starts runs on the earlier builds,
-  the waiter waits for it too, and every hook run, review, landing and other
-  command starts and runs on the earlier builds. Once no app build is left, the
-  waiter closes the app builds gate, so that an app build that starts waits for
-  the install, then runs the installed builds; it waits for the hook runs,
-  reviews and landings that would write the lists with the earlier version, and
-  those that start meanwhile wait for the install. A later install that moves a
-  store or the state replaces the earlier one, and its waiter runs once the
-  earlier waiter ends. When the waiter fails, `builds land` says so until an
-  install succeeds.
+  Its waiter closes the app builds gate when it starts and waits until no app
+  build or `builds build-app` of the earlier builds that ran then is left; an
+  app build that starts after that waits for the install, prints one line that
+  says it waits for the pending install and since when, and then runs the
+  installed builds, so the waiter never waits for it. Every hook run, review,
+  landing and other command starts and runs on the earlier builds meanwhile.
+  Once no app build is left, the waiter waits for the hook runs, reviews and
+  landings that would write the lists with the earlier version, and those that
+  start meanwhile wait for the install. A later install that moves a store or
+  the state replaces the earlier one, and its waiter runs once the earlier
+  waiter ends. When the waiter fails, `builds land` says so until an install
+  succeeds.
 - An app build that holds a step because its host cannot show windows waits for
   a person, not for its own work, so an install never waits for it: the waiter
   wakes the app build, which ends at once and says to run it again once the host

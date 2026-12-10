@@ -2341,10 +2341,14 @@ INSTALLING
       restarts an app build: it returns at once, leaves the earlier builds
       on PATH, and starts a waiter, `builds install --after-app-builds`,
       which waits until no app build or `builds build-app` of the earlier
-      builds runs or waits for its turn. Each of those ends on the
-      builds it started with, and so does an app build that starts
-      meanwhile, which the waiter waits for too; hook runs, reviews,
-      landings and every other command go on with the earlier builds. An
+      builds runs or waits for its turn when the waiter starts. Each of
+      those ends on the builds it started with. An app build or `builds
+      build-app` that starts after the waiter started waits for the
+      install, says in one line that it waits for the pending install and
+      since when, and then runs the installed builds, so the waiter never
+      waits for it and a stream of new app builds cannot hold the install
+      off; hook runs, reviews, landings and every other command go on with
+      the earlier builds. An
       app build that holds a step because its host cannot show windows waits
       for you, not for its work: the waiter wakes it, and it ends at once,
       lets its tree go and asks you to run `builds app-build` again once the

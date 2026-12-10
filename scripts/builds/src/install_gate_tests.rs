@@ -505,15 +505,15 @@ fn a_command_under_an_app_build_runs_at_a_closed_state_gate() {
     drop(gate);
 }
 
-/// An install that changes the format waits for an app build with every gate
-/// open: a hook run, a landing's use, a command that reads the state and an
-/// app build start meanwhile and wait for nothing, and the install waits for
-/// that app build too. Once no app build is left, the install closes the app
-/// builds gate, and an app build that starts waits. Then the install waits
-/// for the other uses, and a command that reads the state and starts meanwhile
-/// waits. Once the install has moved the state, the app build and the
-/// command that waited run the installed builds in their place: neither did
-/// anything yet.
+/// An install that changes the format closes the app builds gate when it
+/// starts to wait and waits only for the app builds that run then: a hook run,
+/// a landing's use and a command that reads the state start meanwhile and wait
+/// for nothing, and an app build that starts waits at the gate, which the
+/// install does not wait for. Once no app build of the earlier builds is left,
+/// the install waits for the other uses, and a command that reads the state
+/// and starts meanwhile waits. Once the install has moved the state, the app
+/// build and the command that waited run the installed builds in their place:
+/// neither did anything yet.
 #[test]
 fn a_format_install_holds_no_command_and_no_app_build_while_one_runs() {
     let scratch = Scratch::new("install-gate-app-builds-first");
@@ -549,30 +549,39 @@ fn a_format_install_holds_no_command_and_no_app_build_while_one_runs() {
         Entered::Start(StateEntry::Use(held)) => held,
         _ => panic!("the state gate is open and no process covers the command"),
     };
-    // An app build that starts now runs on the earlier builds, and the
-    // install waits for it too.
-    let started = app_build_use(&places, 55, "app-build demo next");
+    // An app build that starts now waits at the app builds gate, says since
+    // when the install is pending, and the install does not wait for it.
+    let app_build = {
+        let places = places.clone();
+        let (said, told) = channel();
+        let waiter = std::thread::spawn(move || {
+            let pending = pass_unless_covered::<Infallible>(
+                &places,
+                Kind::Lane,
+                55,
+                &|| waits_for_pending_install(&places),
+                &mut |line| said.send(line.to_string()).unwrap(),
+                || Ok(None),
+            )
+            .unwrap();
+            matches!(pending, Ok((_, false)))
+        });
+        let line = told
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap();
+        assert!(
+            line.starts_with("a builds install is pending since ")
+                && line.contains(':')
+                && line.ends_with("then runs the installed builds"),
+            "{line}"
+        );
+        waiter
+    };
     drop(running);
-    assert_eq!(
-        next(&heard),
-        said("waiting for process 55, builds app-build demo next, since 10:00:00")
-    );
-    drop(started);
     assert_eq!(
         next(&heard),
         said("waiting for process 52, builds checks run, since 10:01:00")
     );
-    // An app build that starts once no app build is left waits at the app
-    // builds gate.
-    let app_build = {
-        let places = places.clone();
-        std::thread::spawn(move || {
-            matches!(
-                enter_app_build(&places, 57, "app-build demo last", "10:01:05").unwrap(),
-                Entered::RunAgain
-            )
-        })
-    };
     drop(hook_run);
     assert_eq!(
         next(&heard),
@@ -606,11 +615,11 @@ fn a_format_install_holds_no_command_and_no_app_build_while_one_runs() {
     );
 }
 
-/// While the waiter of a pending install waits for an app build, with every
-/// gate open, a lane that holds a step for windows reads that the install
-/// waits, and an app build that starts runs at once.
+/// While the waiter of a pending install waits for an app build, a lane that
+/// holds a step for windows reads that the install waits, and an app build
+/// that starts waits at the closed gate and never holds the waiter.
 #[test]
-fn the_waiter_says_it_waits_while_an_app_build_that_starts_runs_at_once() {
+fn the_waiter_closes_the_gate_at_once_and_waits_only_for_the_app_builds_that_ran() {
     let scratch = Scratch::new("install-gate-waits-says");
     let places = scratch.places();
     std::fs::create_dir_all(places.install_dir()).unwrap();
@@ -632,10 +641,22 @@ fn the_waiter_says_it_waits_while_an_app_build_that_starts_runs_at_once() {
         said("waiting for process 81, builds app-build demo main, since 10:00:00")
     );
     assert!(waits_for_app_builds(&places).unwrap());
-    drop(app_build_use(&places, 82, "app-build demo next"));
+    let started = {
+        let places = places.clone();
+        std::thread::spawn(move || {
+            matches!(
+                enter_app_build(&places, 82, "app-build demo next", "10:00:05").unwrap(),
+                Entered::RunAgain
+            )
+        })
+    };
     drop(running);
     let ended = install.join().unwrap();
     assert!(waits_for_app_builds(&places).unwrap());
     drop(ended);
     assert!(!waits_for_app_builds(&places).unwrap());
+    assert!(
+        started.join().unwrap(),
+        "the app build that started meanwhile ran the installed builds"
+    );
 }

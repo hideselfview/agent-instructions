@@ -8,8 +8,8 @@
 //! more than additions (schema_adds.rs), whose format differs, or that
 //! replaces the token pool, moves
 //! nothing and returns at once: every command goes on with the earlier
-//! builds on PATH, and every app build that started on it, running, queued or
-//! started meanwhile, ends on it. The install copies its program into its version's
+//! builds on PATH, and every app build that ran or queued when its waiter
+//! started ends on it. The install copies its program into its version's
 //! folder (programs.rs), records the version in the install folder's
 //! `pending-install` under the install lock (`record`), and starts a waiter:
 //! that version's `builds install --after-app-builds`, in a process group of
@@ -19,9 +19,10 @@
 //!
 //! One waiter runs at a time: it holds the lock of `pending-install.waiter`,
 //! and the waiters of later installs wait for it in turn (`take_waiter`).
-//! The waiter that holds it waits for every app build, one that starts while
-//! it waits included, then closes the app builds gate, so that a new app
-//! build waits (install_gate.rs `wait_for_app_builds`). Then it takes the install lock and reads the
+//! The waiter that holds it closes the app builds gate and waits for the app
+//! builds that ran when it closed it, so that a new app build waits for the
+//! install and never holds the waiter off (install_gate.rs
+//! `wait_for_app_builds`). Then it takes the install lock and reads the
 //! record: when it names this version, the waiter runs the install, which
 //! clears the record; otherwise it ends, since the record names a later
 //! install, whose waiter waits for the lock, or none, when an install that
@@ -192,7 +193,7 @@ pub fn start_waiter(places: &Places, version: &str, folder_hold: std::fs::File) 
         .spawn()
         .context(|| format!("starting {} install --after-app-builds", program.display()))?;
     crate::output::note(format!(
-        "builds install of version {version} installs once no app build of the earlier builds runs or waits (moving the stores and the stored state to its schemas and format, and replacing the token pool of other code once that pool has no job); until then every command, a new app build included, runs the earlier builds. {} says how the wait goes",
+        "builds install of version {version} installs once no app build of the earlier builds runs or waits (moving the stores and the stored state to its schemas and format, and replacing the token pool of other code once that pool has no job); until then every command but an app build that starts after the waiter does runs the earlier builds, and that app build waits for the install and then runs the installed builds. {} says how the wait goes",
         log.display()
     ));
     Ok(())
