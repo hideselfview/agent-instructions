@@ -1,6 +1,6 @@
 # What agent-instructions' app builds run (builds help, APP BUILDS). Its one
 # app is the builds dashboard, whose boards are design/mocks.
-step web dashboard builds cargo build --manifest-path scripts/builds/Cargo.toml
+step web dashboard cargo build --manifest-path scripts/builds/Cargo.toml
 on scripts/builds/src/daemon/ dashboard
 needs web dashboard
 shots web builds shots run --app web --select {select}

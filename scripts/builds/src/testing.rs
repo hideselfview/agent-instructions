@@ -67,7 +67,7 @@ impl Scratch {
         // test in a process of its own and sets NEXTEST.
         assert!(
             std::env::var_os("NEXTEST").is_some(),
-            "builds' tests run one process each: use `builds cargo nextest run --bin builds -E 'test(/^<module>::/)'`, not `cargo test`"
+            "builds' tests run one process each: use `cargo nextest run --bin builds -E 'test(/^<module>::/)'`, not `cargo test`"
         );
         crate::db::learn_not_installed();
         let prefix = scratch_prefix().display().to_string();

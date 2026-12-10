@@ -156,17 +156,17 @@ fn compare(places: &Places, cached: &Cached, program: &Path) -> Result<String> {
     Ok(text(&before, &after))
 }
 
-/// Builds the builds program of the checkout <top> in release mode, through
-/// `builds cargo`, and returns its path. It installs nothing.
+/// Builds the builds program of the checkout <top> in release mode with
+/// plain cargo, until builds' own crate builds under Bazel, and returns its
+/// path. It installs nothing.
 fn build(top: &Path) -> Result<PathBuf> {
-    let me = std::env::current_exe().context(|| "finding this program".to_string())?;
-    let built = Command::new(me)
-        .args(["cargo", "build", "--release"])
+    let built = Command::new("cargo")
+        .args(["build", "--release"])
         .current_dir(top.join(PROGRAM_CRATE))
         .stdin(Stdio::null())
         .stdout(crate::output::stderr_for_child()?)
         .status()
-        .context(|| "running builds cargo build".to_string())?;
+        .context(|| "running cargo build".to_string())?;
     if !built.success() {
         fail!(
             "building the shots program in {} failed ({built})",

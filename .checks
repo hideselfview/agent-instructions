@@ -12,9 +12,8 @@
 # Markdown; width and the other options come from .mdformat.toml
 fix mdformat *.md mdformat {files}
 
-# The clippy lines run scripts/clippy.sh, which lints through `builds cargo` so
-# a loaded Mac does not make a commit wait: the run goes to the host with the
-# most free cores.
+# The clippy lines run scripts/clippy.sh, which lints with plain cargo until
+# this repo builds under Bazel.
 #
 # builds' Rust and the libraries it is built with, the boards library and the
 # shots checker; the edition is the crates' (rustfmt alone assumes 2015).
