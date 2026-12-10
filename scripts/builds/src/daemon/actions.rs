@@ -59,7 +59,8 @@ pub struct WorkerRow {
     pub held: Vec<String>,
 }
 
-/// An action that waits in the scheduler's queue.
+/// The actions that wait in the scheduler's queue with one request: the same
+/// properties at the same priority.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct WaitingRow {
     /// The counted resources and the pool it asks for: `1 core, pool main`.
@@ -69,6 +70,9 @@ pub struct WaitingRow {
     /// The word of the priority its invocation passed (`Priority::word`),
     /// or the number when it is none of builds'.
     pub priority: String,
+    /// How many actions wait with the request.
+    pub count: usize,
+    /// How long the oldest of them has waited.
     pub waited_ms: u64,
 }
 
@@ -89,7 +93,8 @@ pub struct InvocationRow {
 pub struct ActionsPage {
     /// In name order, so this Mac's workers (`local`) come first.
     pub workers: Vec<WorkerRow>,
-    /// In the scheduler's order: highest priority first, then oldest.
+    /// One row for each request, in the scheduler's order of each request's
+    /// first action: highest priority first, then oldest.
     pub waiting: Vec<WaitingRow>,
     /// By project, then worktree, then command.
     pub invocations: Vec<InvocationRow>,
@@ -110,10 +115,18 @@ pub fn page(reading: &Reading, now_ms: u64) -> ActionsPage {
     }
     match &reading.queued {
         Ok(queued) => {
-            page.waiting = queued
-                .iter()
-                .map(|action| waiting_row(action, now_ms))
-                .collect();
+            for action in queued {
+                let row = waiting_row(action, now_ms);
+                match page.waiting.iter_mut().find(|kept| {
+                    (&kept.properties, &kept.priority) == (&row.properties, &row.priority)
+                }) {
+                    Some(kept) => {
+                        kept.count += 1;
+                        kept.waited_ms = kept.waited_ms.max(row.waited_ms);
+                    }
+                    None => page.waiting.push(row),
+                }
+            }
         }
         Err(error) => page.errors.push(format!("NativeLink's queue: {error}")),
     }
@@ -180,6 +193,7 @@ fn waiting_row(action: &Queued, now_ms: u64) -> WaitingRow {
                 || action.priority.to_string(),
                 |priority| priority.word().to_string(),
             ),
+        count: 1,
         waited_ms: now_ms.saturating_sub(action.queued_since_ms),
     }
 }

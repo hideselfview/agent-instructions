@@ -58,17 +58,20 @@ fn the_recorded_answers_read_as_each_workers_slots_and_the_queue() {
             properties: "OSFamily=macos, cpu_arch=arm64, cpu_count=1, pool=main, xcode_build=27B52"
                 .to_string(),
             priority: "normal".to_string(),
+            count: 1,
             waited_ms: 2_500,
         }]
     );
     assert!(page.invocations.is_empty() && page.errors.is_empty());
 }
 
-/// The queue recorded while a display action waited names the person's
-/// priority, the display it asks for, and an action that asks for nothing
-/// counted; a priority builds never passes shows as its number.
+/// The queue recorded while a display action waited reads as one row for
+/// each request: the person's two actions that ask for one core together,
+/// with the longer wait, then the display action, then an action that asks
+/// for nothing counted at a priority builds never passes, which shows as its
+/// number.
 #[test]
-fn a_queued_action_says_its_priority_and_what_it_asks_for() {
+fn the_queue_reads_as_one_row_for_each_request() {
     let mut queued =
         crate::nativelink_queue::parse(crate::nativelink_queue::tests::ANSWER).unwrap();
     queued[3].priority = 100;
@@ -76,19 +79,25 @@ fn a_queued_action_says_its_priority_and_what_it_asks_for() {
         queued: Ok(queued),
         ..reading()
     };
-    let rows: Vec<(String, String)> = page(&reading, NOW_MS)
+    let rows: Vec<(String, String, usize, u64)> = page(&reading, NOW_MS)
         .waiting
         .into_iter()
-        .map(|row| (row.priority, row.asks))
+        .map(|row| (row.priority, row.asks, row.count, row.waited_ms))
         .collect();
-    let row = |priority: &str, asks: &str| (priority.to_string(), asks.to_string());
+    let row = |priority: &str, asks: &str, count, queued_since_ms: u64| {
+        (
+            priority.to_string(),
+            asks.to_string(),
+            count,
+            NOW_MS - queued_since_ms,
+        )
+    };
     assert_eq!(
         rows,
         vec![
-            row("person", "1 core"),
-            row("person", "1 core"),
-            row("normal", "1 core, 1 display"),
-            row("100", ""),
+            row("person", "1 core", 2, 1_796_930_055_855),
+            row("normal", "1 core, 1 display", 1, 1_796_930_064_469),
+            row("100", "", 1, 1_796_930_062_648),
         ]
     );
 }

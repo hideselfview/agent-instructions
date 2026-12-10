@@ -1364,8 +1364,9 @@ STATUS, FIXES AND THE DASHBOARD
       and each held or kept worktree); the Actions table: a group for each
       NativeLink worker with one cell per slot, filled for each action that
       runs there, and the cores, simulators and display its actions hold;
-      then the actions that wait in NativeLink's queue, each with what it
-      asks for, its priority and how long it has waited; then the Bazel
+      then the actions that wait in NativeLink's queue, one row for each
+      request, with what it asks for, how many actions make it, its priority
+      and how long the oldest has waited; then the Bazel
       invocations that builds runs, each with its project, worktree and
       command. NativeLink does not say which invocation an action is part
       of, so the table names no action's project or worktree. The daemon

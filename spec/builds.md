@@ -1013,19 +1013,20 @@ The spec uses these words:
   a group for each NativeLink worker, in name order, whose header draws the
   worker's slots, one cell per slot, filled for each action that runs there, and
   the cores, simulators and display its actions hold; then a group of the
-  actions that wait in the scheduler's queue, highest priority first and then
-  oldest, each with what it asks for, its priority and how long it has waited;
-  then a group of the Bazel invocations that builds runs, each with its project,
-  worktree and command. A row shows the project, the agent (the worktree) and
-  the action. NativeLink's admin answers do not say which invocation an action
-  is part of, so an action's project and agent read unknown. The dashboard reads
-  the scheduler every 5 seconds while a page is open and every minute otherwise.
-  The action's text wraps within its column, so the table keeps the width of its
-  panel at any text length. A waiting job's record in the ledger carries, for
-  each of its hosts, the reason its latest look found (as for the reasons
-  above); the job rewrites the record when one of these changes, and leaves it
-  as it is after a look that changes none. The dashboard's buttons that change
-  state work only from this Mac.
+  actions that wait in the scheduler's queue, one row for each request (the
+  properties an action asks for and its priority), highest priority first, each
+  with what it asks for, how many actions make it, its priority and how long the
+  oldest of them has waited; then a group of the Bazel invocations that builds
+  runs, each with its project, worktree and command. A row shows the project,
+  the agent (the worktree) and the action. NativeLink's admin answers do not say
+  which invocation an action is part of, so an action's project and agent read
+  unknown. The dashboard reads the scheduler every 5 seconds while a page is
+  open and every minute otherwise. The action's text wraps within its column, so
+  the table keeps the width of its panel at any text length. A waiting job's
+  record in the ledger carries, for each of its hosts, the reason its latest
+  look found (as for the reasons above); the job rewrites the record when one of
+  these changes, and leaves it as it is after a look that changes none. The
+  dashboard's buttons that change state work only from this Mac.
 
 ## Shared compile cache
 

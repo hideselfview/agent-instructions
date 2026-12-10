@@ -2818,18 +2818,21 @@
       "asks": "1 core, pool main",
       "properties": "OSFamily=macos, cpu_arch=arm64, cpu_count=1, pool=main, xcode_build=27B52",
       "priority": "person",
-      "waited_ms": 4000
+      "count": 37,
+      "waited_ms": 16000
      },
      {
       "asks": "4 cores, pool main",
       "properties": "OSFamily=macos, cpu_arch=arm64, cpu_count=4, pool=main, xcode_build=27B52",
       "priority": "normal",
+      "count": 4,
       "waited_ms": 52000
      },
      {
       "asks": "1 core, 1 display, pool display",
       "properties": "OSFamily=macos, cpu_arch=arm64, cpu_count=1, display=1, pool=display, xcode_build=27B52",
       "priority": "normal",
+      "count": 1,
       "waited_ms": 100000
      }
     ],

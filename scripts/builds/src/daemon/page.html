@@ -537,8 +537,9 @@ function worktreeCard(c) {
 // The actions table (state.actions): a group for each NativeLink worker, its
 // header drawing its slots, one cell per slot, filled for each slot an action
 // takes, and the counted resources its actions hold; then the actions that
-// wait in the scheduler's queue, each with what it asks for, its priority and
-// how long it has waited; then the Bazel invocations that builds runs.
+// wait in the scheduler's queue, one row for each request with how many
+// actions make it, its priority and how long the oldest has waited; then the
+// Bazel invocations that builds runs.
 // NativeLink names no invocation of an action, so an action's project and
 // agent read unknown.
 function waitedWords(ms) {
@@ -551,7 +552,7 @@ function actionsView() {
     box.replaceChildren();
     return;
   }
-  const group = (...kids) => h("tr", {class: "actions-group"}, h("td", {colspan: 5}, h("div", {class: "head"}, ...kids)));
+  const group = (...kids) => h("tr", {class: "actions-group"}, h("td", {colspan: 6}, h("div", {class: "head"}, ...kids)));
   const unknown = () => h("td", {class: "unknown", title: "NativeLink does not say which Bazel invocation an action is part of"}, "unknown");
   const workers = actions.workers.map(w => group(
     h("span", {class: "name"}, w.name),
@@ -559,22 +560,24 @@ function actionsView() {
       ...Array.from({length: w.slots}, (_, at) => h("span", {class: "cell" + (at < w.running ? " taken" : "")}))),
     h("span", {class: "n"}, w.running + " / " + w.slots),
     h("span", {class: "held"}, [...w.held, ...(w.draining ? ["draining"] : [])].join(" \u00b7 "))));
+  const queued = actions.waiting.reduce((sum, a) => sum + a.count, 0);
   const waiting = actions.waiting.length === 0 ? [] : [
-    group(h("span", {class: "name"}, "waiting"), h("span", {class: "n"}, String(actions.waiting.length))),
+    group(h("span", {class: "name"}, "waiting"), h("span", {class: "n"}, String(queued))),
     ...actions.waiting.map(a => h("tr", {}, unknown(), unknown(),
       h("td", {class: "action", title: a.properties}, a.asks),
+      h("td", {class: "num", title: "How many actions wait with this request"}, String(a.count)),
       h("td", {class: "priority"}, a.priority),
-      h("td", {class: "num", title: "How long the action has waited"}, waitedWords(a.waited_ms))))];
+      h("td", {class: "num", title: "How long the oldest of them has waited"}, waitedWords(a.waited_ms))))];
   const invocations = actions.invocations.length === 0 ? [] : [
     group(h("span", {class: "name"}, "Bazel runs"), h("span", {class: "n"}, String(actions.invocations.length))),
     ...actions.invocations.map(i => h("tr", {},
       i.project === null ? h("td", {class: "unknown", title: "builds could not tell the project of " + i.checkout}, "unknown") : h("td", {class: "project"}, i.project),
       h("td", {class: "agent"}, i.agent),
       h("td", {class: "action", title: i.checkout}, "bazel " + i.command),
-      h("td", {}), h("td", {})))];
+      h("td", {}), h("td", {}), h("td", {})))];
   const rows = [...workers, ...waiting, ...invocations];
   const table = rows.length ? h("div", {class: "actions-card"}, h("table", {class: "actions"},
-    h("tr", {}, h("th", {}, "project"), h("th", {}, "agent"), h("th", {}, "action"), h("th", {}, "priority"), h("th", {class: "num"}, "waiting")),
+    h("tr", {}, h("th", {}, "project"), h("th", {}, "agent"), h("th", {}, "action"), h("th", {class: "num"}, "count"), h("th", {}, "priority"), h("th", {class: "num"}, "waiting")),
     ...rows)) : null;
   box.replaceChildren(h("h2", {}, "Actions"), ...actions.errors.map(e => h("div", {class: "error"}, e)), table);
 }
