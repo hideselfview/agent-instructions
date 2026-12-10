@@ -1733,7 +1733,8 @@ The spec uses these words:
   than its floor of 30 GiB free. Then the cleanup's floor deletes build output,
   the least recently used first, until the volume has the floor plus a margin of
   20 GiB free. Under the hard floor of 10 GiB, builds refuses to start a build
-  rather than let it run out of space halfway.
+  rather than let it run out of space halfway. The last bullets of this section
+  name what else the cleanup deletes.
 - Before the floor reads the free space, and after each batch of its deletions,
   it deletes the clone store's files that no other file is a clone of, so a
   deletion that frees nothing reads as freeing nothing, and the floor deletes no
@@ -1808,10 +1809,21 @@ The spec uses these words:
   as its base's, by path while it holds the folder's lock shared for the whole
   step, so a run is safe to delete only while no step holds that lock, which a
   step that adds a run never sees.
-- Besides those, the cleanup deletes the build roots of worktrees that are gone,
-  what the floor needs, what a writer left half made, and the clone store's
-  files that no other file is a clone of. It deletes no build output for its age
-  or its size.
+- Besides the floor's deletions, the cleanup deletes, whatever the volume's free
+  space, only what nothing references and what no later build reads:
+  - what nothing references: the build roots of worktrees that are gone, cargo's
+    git checkouts that no `Cargo.lock` pins, the installed tool versions that no
+    checkout names, the clone store's files that no other file is a clone of,
+    and what a writer left half made;
+  - what no later build reads: build output in the temporary folders that
+    nothing wrote to for 30 minutes, the temporary folders of tests and Swift
+    tools older than a day, the scratch entries of ended Claude Code sessions,
+    the lock files that no run took for a day, and the shots runs and pictures,
+    review texts and web pictures over their caps (above).
+- Two caches of build output keep a cap whatever the volume's free space:
+  sccache keeps its own cache under 30 GiB, and the cleanup keeps the shared
+  compile cache under the 100 GiB that the person chose (Shared compile cache).
+  The cleanup deletes no other build output for its age or its size.
 - Disk is never a question for the person: under the floor, the coordinator
   starts no new work until builds frees room.
 

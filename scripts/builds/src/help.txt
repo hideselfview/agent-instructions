@@ -1752,7 +1752,11 @@ and stays warm, and deletes build output only when the volume is under the
 floor (below). One cleanup service on each host runs every 6 hours and
 whenever a builds command finds the volume under the floor. A capped store's
 writer also deletes the store's least recently used units, to make room for
-what it writes (below).
+what it writes (below). Whatever the free space, the cleanup also deletes
+what nothing references, such as the build roots of gone worktrees, and what
+no later build reads, such as temporary folders and the shots runs over their
+cap, and keeps the shared compile cache under 100 GiB and sccache's cache
+under 30 GiB.
 
 The cleanup walks folders on its own threads and deletes them with `rm`, and
 none of these takes a core token, so while it runs it joins the host's token
