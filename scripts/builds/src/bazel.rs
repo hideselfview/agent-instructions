@@ -10,10 +10,11 @@
 //! Bazel starts. Before it starts, it waits while builds is paused, unless it
 //! is the person's (pause.rs); an invocation that has started finishes. It
 //! passes the run's priority (`--remote_execution_priority`), which orders
-//! NativeLink's queue and is no part of an action's cache key, and an
-//! invocation id. It downloads only each test's log and report, unless the
-//! caller asks for more (`Download`). Bazel prints the rest: each failed
-//! test's log and the test times.
+//! NativeLink's queue and is no part of an action's cache key: the person's
+//! first, then the checks a commit waits on (`Queue::Commit`), then items
+//! placed first, then the rest. It passes an invocation id. It downloads only
+//! each test's log and report, unless the caller asks for more (`Download`).
+//! Bazel prints the rest: each failed test's log and the test times.
 //!
 //! While Bazel runs, a folder in `Places::invocations` named for the
 //! invocation id holds a file that names who runs it (`Owner`) and Bazel's
@@ -123,6 +124,17 @@ pub enum Download {
     TopLevel,
 }
 
+/// Where an invocation's actions wait in NativeLink's queue, beside its
+/// priority.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Queue {
+    /// In turn: behind every action of a higher priority.
+    InTurn,
+    /// The checks a commit waits on: their few short actions go before every
+    /// agent's other actions, and after the person's.
+    Commit,
+}
+
 /// One invocation of Bazel.
 #[derive(Clone, Debug)]
 pub struct Invocation {
@@ -133,19 +145,21 @@ pub struct Invocation {
     /// The words after the verb, as the caller gave them.
     pub args: Vec<String>,
     pub priority: Priority,
+    pub queue: Queue,
     pub download: Download,
     /// The project the command's --project names, which the invocation's
     /// owner file names when the checkout's claim names none.
     pub project: Option<String>,
 }
 
-/// The number NativeLink orders its queue by for <priority>: a higher one
-/// runs first.
-pub fn priority_number(priority: Priority) -> u8 {
-    match priority {
-        Priority::Person => 2,
-        Priority::First => 1,
-        Priority::Normal => 0,
+/// The number NativeLink orders its queue by for <priority> in <queue>: a
+/// higher one runs first (CLIENT.md, The person's builds).
+pub fn priority_number(priority: Priority, queue: Queue) -> u8 {
+    match (priority, queue) {
+        (Priority::Person, _) => 3,
+        (_, Queue::Commit) => 2,
+        (Priority::First, Queue::InTurn) => 1,
+        (Priority::Normal, Queue::InTurn) => 0,
     }
 }
 
@@ -174,7 +188,7 @@ pub fn words(invocation: &Invocation, id: &str, folder: &Path) -> Vec<String> {
     if invocation.verb.executes() {
         words.push(format!(
             "--remote_execution_priority={}",
-            priority_number(invocation.priority)
+            priority_number(invocation.priority, invocation.queue)
         ));
         if invocation.download == Download::Reports {
             words.push("--remote_download_minimal".to_string());
@@ -580,6 +594,7 @@ pub fn cmd_bazel(args: &crate::args::Args) -> Result<()> {
         verb,
         args: rest,
         priority,
+        queue: Queue::InTurn,
         download: if args.switch("download") {
             Download::TopLevel
         } else {

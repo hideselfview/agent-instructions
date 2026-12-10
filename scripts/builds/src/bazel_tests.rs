@@ -6,6 +6,7 @@ fn invocation(verb: Verb, args: &[&str], priority: Priority, download: Download)
         verb,
         args: args.iter().map(|arg| arg.to_string()).collect(),
         priority,
+        queue: Queue::InTurn,
         download,
         project: None,
     }
@@ -56,13 +57,28 @@ fn the_person_s_build_goes_first_and_a_download_keeps_bazel_s_default() {
         words,
         [
             "build",
-            "--remote_execution_priority=2",
+            "--remote_execution_priority=3",
             "--invocation_id=id-2",
             "--build_event_json_file=/v/.invocations/id-2/events.json",
             "//:app",
         ]
     );
-    assert_eq!(priority_number(Priority::Normal), 0);
+    assert_eq!(priority_number(Priority::Normal, Queue::InTurn), 0);
+}
+
+/// NativeLink runs a higher number first: the person's actions, then the
+/// checks a commit waits on, then items placed first, then the rest.
+#[test]
+fn a_commit_s_checks_go_after_the_person_s_and_before_every_agent_s() {
+    let order = [
+        priority_number(Priority::Person, Queue::InTurn),
+        priority_number(Priority::Normal, Queue::Commit),
+        priority_number(Priority::First, Queue::InTurn),
+        priority_number(Priority::Normal, Queue::InTurn),
+    ];
+    assert_eq!(order, [3, 2, 1, 0]);
+    assert_eq!(priority_number(Priority::Person, Queue::Commit), 3);
+    assert_eq!(priority_number(Priority::First, Queue::Commit), 2);
 }
 
 /// A verb that reads Bazel's graph or its server gets none of what an

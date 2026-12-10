@@ -19,6 +19,9 @@
 //! 5. runs `bazel test --config=check --keep_going` over them, with Bazel's
 //!    output passed through and its result the hook's.
 //!
+//! The hook's Bazel actions go before every agent's other actions in
+//! NativeLink's queue (`Queue::Commit`), since a commit waits on them.
+//!
 //! Then the hook runs the checkout's own `scripts/hooks/pre-commit`, when it
 //! is executable, for a check that no Bazel target can be, such as one that
 //! compares the index with HEAD.
@@ -30,7 +33,7 @@
 use std::path::Path;
 use std::process::Stdio;
 
-use crate::bazel::{Download, Invocation, Verb};
+use crate::bazel::{Download, Invocation, Queue, Verb};
 use crate::checkout::Checkout;
 use crate::fail;
 use crate::fail::{Context, Fail, Result};
@@ -221,6 +224,7 @@ fn format(top: &Path, staged: &[String], priority: Priority) -> Result<()> {
         verb: Verb::Run,
         args,
         priority,
+        queue: Queue::Commit,
         download: Download::TopLevel,
         project: None,
     })?;
@@ -275,6 +279,7 @@ fn check_staged(top: &Path, staged: &[String], priority: Priority) -> Result<()>
         verb: Verb::Test,
         args: check_words(&picked),
         priority,
+        queue: Queue::Commit,
         download: Download::Reports,
         project: None,
     })?;
@@ -338,6 +343,7 @@ pub fn landing(
         verb: Verb::Test,
         args: check_words(&found.targets),
         priority: priority(top)?,
+        queue: Queue::InTurn,
         download: Download::Reports,
         project: None,
     })?;

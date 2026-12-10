@@ -177,6 +177,7 @@ pub fn query(
             expression.to_string(),
         ],
         priority: Priority::Normal,
+        queue: crate::bazel::Queue::InTurn,
         download: Download::Reports,
         project: project.map(str::to_string),
     };
