@@ -69,7 +69,7 @@ fn the_server_listens_only_on_the_cables_address() {
 }
 
 #[test]
-fn the_prune_deletes_what_a_day_idle_then_the_least_recently_used_over_the_cap() {
+fn the_prune_deletes_the_least_recently_used_over_the_cap_and_keeps_old_files_under_it() {
     let scratch = Scratch::new("shared-cache-prune");
     let dir = scratch.dir.join("data");
     let now = SystemTime::now();
@@ -77,10 +77,10 @@ fn the_prune_deletes_what_a_day_idle_then_the_least_recently_used_over_the_cap()
     file(&dir, "b/older-of-the-rest", 100, 5 * HOUR, now);
     file(&dir, "c/newer", 100, 2 * HOUR, now);
     file(&dir, "d/newest", 100, HOUR, now);
-    let pruned = prune_dir(&dir, 200, 24 * HOUR, now, Run::Dry).unwrap();
+    let pruned = prune_dir(&dir, 200, Run::Dry).unwrap();
     assert_eq!((pruned.files, pruned.bytes), (2, 200));
     assert!(dir.join("a/old").exists(), "a dry run deletes nothing");
-    let pruned = prune_dir(&dir, 200, 24 * HOUR, now, Run::Real).unwrap();
+    let pruned = prune_dir(&dir, 200, Run::Real).unwrap();
     assert_eq!((pruned.files, pruned.bytes), (2, 200));
     assert!(!dir.join("a/old").exists());
     assert!(!dir.join("b/older-of-the-rest").exists());
@@ -90,6 +90,10 @@ fn the_prune_deletes_what_a_day_idle_then_the_least_recently_used_over_the_cap()
         epoch(now - 5 * HOUR) / 60,
         "the newest deleted file was used 5 hours ago"
     );
+    file(&dir, "e/idle-for-days", 100, 72 * HOUR, now);
+    let pruned = prune_dir(&dir, 300, Run::Real).unwrap();
+    assert_eq!(pruned.files, 0, "the prune deleted a file under the cap");
+    assert!(dir.join("e/idle-for-days").exists());
 }
 
 #[test]

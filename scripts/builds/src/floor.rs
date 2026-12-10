@@ -22,7 +22,8 @@
 //! than the target free:
 //!   1. the build roots of checkouts that are gone, which nothing builds in;
 //!   2. among what no claim, agent or job holds, the least recently used
-//!      first, each on its own: a DerivedData entry; a shared cache's entry
+//!      first, each on its own: a DerivedData entry; a file of the shared
+//!      compile cache (shared_cache.rs); a shared cache's entry
 //!      (cache_entries.rs); and, in each side or job worktree, the free ones
 //!      among them, each of cargo's build copies, each Xcode tree or SwiftPM
 //!      build inside a folder (trees.rs), and each build folder that holds
@@ -91,6 +92,9 @@ enum What {
     Folder { path: PathBuf, recreate: Recreate },
     /// An entry of the shared cache whose folder is <cache>.
     Entry { cache: PathBuf, path: PathBuf },
+    /// A file of the store <store> whose loss costs a later build only a
+    /// compile: a file of the shared compile cache (shared_cache.rs).
+    File { store: PathBuf, path: PathBuf },
 }
 
 /// The build folders of the side and job worktrees among <roots>, which the
@@ -246,6 +250,8 @@ struct Batch<'a> {
     /// cache, with what they took.
     copies: BTreeMap<PathBuf, (usize, u64)>,
     entries: BTreeMap<PathBuf, (usize, u64)>,
+    /// The files deleted in each store, with what they took.
+    files: BTreeMap<PathBuf, (usize, u64)>,
     in_use: usize,
 }
 
@@ -348,6 +354,19 @@ fn delete(tool: &Tool, run: Run, batch: &mut Batch, candidate: &Candidate) -> Re
                 }
             }
         }
+        What::File { store, path } => {
+            if batch.held.holds(path) {
+                batch.in_use += 1;
+                return Ok(false);
+            }
+            if !run.dry() {
+                crate::whole_file::remove_if_present(path)?;
+            }
+            let counts = batch.files.entry(store.clone()).or_default();
+            counts.0 += 1;
+            counts.1 += candidate.kib;
+            Ok(true)
+        }
     }
 }
 
@@ -371,13 +390,22 @@ fn say(run: Run, batch: &Batch) {
             cache.display()
         ));
     }
+    for (store, (count, kib)) in &batch.files {
+        note(format!(
+            "{} {} ({}) of {}, the least recently used first",
+            run.deleted(),
+            counted(*count, "file", "files"),
+            human(*kib),
+            store.display()
+        ));
+    }
     if batch.in_use > 0 {
         note(format!(
             "kept {} that a build, a process or a writer's lock uses",
             counted(
                 batch.in_use,
-                "build copy or cache entry",
-                "build copies and cache entries"
+                "build copy, cache entry or file",
+                "build copies, cache entries and files"
             )
         ));
     }
@@ -408,6 +436,7 @@ fn delete_lru(
             locks: HashMap::new(),
             copies: BTreeMap::new(),
             entries: BTreeMap::new(),
+            files: BTreeMap::new(),
             in_use: 0,
         };
         let mut chosen = Vec::new();
@@ -438,8 +467,9 @@ fn delete_lru(
 
 /// The candidates of the floor's step that no claim, agent or job holds
 /// (module doc, step 2): DerivedData's entries but those of a workspace in
-/// one of the main checkouts <mains>, the shared caches' entries and the
-/// parts of <worktrees>' unclaimed build folders.
+/// one of the main checkouts <mains>, the shared compile cache's files, the
+/// shared caches' entries and the parts of <worktrees>' unclaimed build
+/// folders.
 fn unclaimed_parts(
     tool: &Tool,
     worktrees: &Worktrees,
@@ -460,6 +490,20 @@ fn unclaimed_parts(
             },
             kib: entry.kib,
             used: entry.newest,
+        });
+    }
+    let store = crate::shared_cache::data_dir(&tool.places.caches());
+    for file in crate::shared_cache::files(&tool.places.caches())? {
+        candidates.push(Candidate {
+            kib: file.bytes.div_ceil(1024),
+            used: file
+                .used
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_secs() as i64),
+            what: What::File {
+                store: store.clone(),
+                path: file.path,
+            },
         });
     }
     for entry in crate::cache_entries::all_entries(tool)? {

@@ -431,3 +431,42 @@ fn gradle_entries_stay_while_a_gradle_daemon_of_builds_runs() {
         "the floor kept another cache's idle entry"
     );
 }
+
+/// Sets the access and modification times of the file <path> <hours> back.
+fn used_hours_ago(path: &std::path::Path, hours: u64) {
+    let when = std::time::SystemTime::now() - std::time::Duration::from_secs(hours * 3600);
+    let times = std::fs::FileTimes::new()
+        .set_accessed(when)
+        .set_modified(when);
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_times(times)
+        .unwrap();
+}
+
+/// Under the floor, the shared compile cache loses its files that no
+/// compile used lately, and keeps one used lately.
+#[test]
+fn under_the_floor_idle_files_of_the_shared_compile_cache_go() {
+    let scratch = Scratch::new("floor-shared-cache");
+    let tool = scratch.tool(0);
+    repo(&scratch.dir.join("demo"), "target 1G\n");
+    let dir = crate::shared_cache::data_dir(&tool.places.caches());
+    let (old, new) = (dir.join("a/b/old"), dir.join("a/c/new"));
+    fill(&old, 2048);
+    fill(&new, 64);
+    used_hours_ago(&old, 2);
+    let tool = scratch.tool(1 << 30);
+    let roots = all_roots(&tool.places).unwrap();
+    keep_floor_with(&tool, &roots, Run::Real, &|| Ok(false)).unwrap();
+    assert!(
+        !old.exists(),
+        "the floor kept an idle file of the shared cache"
+    );
+    assert!(
+        new.exists(),
+        "the floor deleted a file a compile used lately"
+    );
+}

@@ -1716,10 +1716,11 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
       shared one. The next run asks again, so the shared cache comes back
       with the first run that starts after the server answers. A run that
       loses the shared cache while it runs waits at most 1 second (sccache's
-      read timeout) for each compile that misses the disk cache. `prune` deletes each cache file that no compile used for 24
-      hours, then the least recently used ones while the cache is over 100
-      GiB, and says how many it deleted and when a compile last used the
-      newest of them. With no words, `cache-server` says which host serves and
+      read timeout) for each compile that misses the disk cache. The cache
+      keeps each file until the floor deletes it with the rest of the
+      volume's build output (DISK), and `prune` deletes the least recently
+      used files while the cache is over 100 GiB and says how many it
+      deleted and when a compile last used the newest of them. With no words, `cache-server` says which host serves and
       how the cache is used: its size, its files, and the bytes last used over
       1, 6 and 12 hours ago; `none` stops the sharing, and `--here` prints that
       use for this host only, which builds runs on the host.
@@ -1779,7 +1780,7 @@ clone store's files that no other file is a clone of, and does so again after
 each batch of deletions, so it reads what each deletion really freed. It
 deletes the build roots of checkouts that are gone first. Then, among what no
 claim, agent or job holds, the least recently used first: DerivedData
-entries; the shared caches' entries; and in the side and job worktrees, free
+entries; the shared compile cache's files; the shared caches' entries; and in the side and job worktrees, free
 ones included, cargo's build copies, the Xcode trees and SwiftPM builds
 inside a folder, and the folders that hold neither. Then the rest of those
 worktrees' folders, each whole. Then the free side worktrees, each retired

@@ -1708,13 +1708,15 @@ The spec uses these words:
 - A host at an IPv4 address that accepts no connection on ssh's port within 1
   second counts as down at once, for placement, instead of after ssh's 10
   seconds.
-- `builds prune` and the cleanup job on the host that serves the cache delete
-  each file that no compile read or wrote for 24 hours, then the files that
-  compiles read least recently until the cache is under 100 GiB, and say how
-  many files they deleted and when a compile last used the newest of them. A
-  file's access time says when a compile last read it. `builds status` on that
-  host and `builds host cache-server` show the cache's size, its number of files
-  and the bytes last used over 1, 6 and 12 hours ago.
+- The cache keeps each file until the host's build volume is under its floor;
+  then the floor deletes the cache's files with the rest of the volume's build
+  output, the least recently used first (Disk). `builds prune` and the cleanup
+  job on the host that serves the cache also delete the files that compiles read
+  least recently while the cache is over its cap of 100 GiB, and say how many
+  files they deleted and when a compile last used the newest of them. A file's
+  access time says when a compile last read it. `builds status` on that host and
+  `builds host cache-server` show the cache's size, its number of files and the
+  bytes last used over 1, 6 and 12 hours ago.
 - builds reaches a host at the target recorded with `builds host add`; for the
   host that the cable joins, the target holds the cable's address. A Linux host
   takes no part in the shared cache.
@@ -1735,10 +1737,10 @@ The spec uses these words:
   the floor plus its margin free:
   - the build roots of checkouts that are gone;
   - among what no claim, agent or job holds, the least recently used first: each
-    DerivedData entry; each shared cache's entry; and in each side or job
-    worktree, free side worktrees included, each of cargo's build copies, each
-    Xcode tree or SwiftPM build inside a build folder, and each build folder
-    that holds neither;
+    DerivedData entry; each file of the shared compile cache; each shared
+    cache's entry; and in each side or job worktree, free side worktrees
+    included, each of cargo's build copies, each Xcode tree or SwiftPM build
+    inside a build folder, and each build folder that holds neither;
   - what is left of those worktrees' build folders, each folder whole, the least
     recently written first;
   - each free side worktree, retired whole with what is left of its build root,
