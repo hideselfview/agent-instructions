@@ -523,6 +523,30 @@ fn resolve_takes_project_flag_else_the_repo_of_the_directory() {
 }
 
 #[test]
+fn the_store_of_a_repo_is_a_project_that_holds_it_wherever_the_command_runs() {
+    let scratch = Scratch::new("lists-of-repo");
+    let places = scratch.places();
+    fresh(&scratch);
+    let other = scratch.dir.join("web");
+    repo(&other, "target 1\n");
+    let none = edit(&[]);
+    assert_eq!(
+        Store::of_repo(&places, "bae", &none, &other)
+            .unwrap()
+            .project,
+        "demo"
+    );
+    assert!(
+        message(Store::of_repo(&places, "web", &none, &other))
+            .contains("repo web is in no project")
+    );
+    let wrong = edit(&["--project".into(), "nope".into()]);
+    assert!(
+        message(Store::of_repo(&places, "bae", &wrong, &other)).contains("does not hold repo bae")
+    );
+}
+
+#[test]
 fn who_wrote_is_by_else_the_claim_else_refused() {
     let scratch = Scratch::new("lists-by");
     let repo_dir = scratch.dir.join("bae");

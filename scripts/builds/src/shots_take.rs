@@ -688,7 +688,7 @@ pub fn cmd(tool: &Tool, args: &crate::args::Args) -> Result<()> {
         fresh: args.switch("fresh"),
         for_picture: false,
     };
-    let store = Store::resolve(&tool.places, args, &tool.dir)?;
+    let store = Store::of_repo(&tool.places, repo, args, &tool.dir)?;
     let stamp = Stamp::resolve(tool.now, args, &tool.dir)?;
     let done = take(tool, repo, git_ref, &asked)?;
     store.write(&stamp, &format!("take shots of {git_ref}"), |db| {

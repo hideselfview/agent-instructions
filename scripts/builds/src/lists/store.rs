@@ -73,6 +73,26 @@ impl Store {
         }
     }
 
+    /// The store that records work on <repo>, which a command names, when
+    /// the command runs in <cwd>: in a checkout of <repo>, its project
+    /// (`project_of`); elsewhere, the project `--project` names, else the one
+    /// project that holds <repo>.
+    pub fn of_repo(places: &Places, repo: &str, args: &Args, cwd: &Path) -> Result<Store> {
+        let flag = args.value("project")?;
+        let project = match Checkout::at(cwd)? {
+            Some(checkout) if checkout.repo() == repo => project_of(places, &checkout, flag)?,
+            _ => choose_project(
+                repo,
+                flag.map(|project| (project, "--project")),
+                projects_holding(places, repo)?,
+            )?,
+        };
+        match project {
+            Some(project) => Store::named(places, &project),
+            None => fail!("repo {repo} is in no project; `builds lists add-repo` puts it in one"),
+        }
+    }
+
     pub fn database(&self) -> PathBuf {
         self.dir.join(DATABASE)
     }

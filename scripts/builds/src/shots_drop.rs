@@ -23,7 +23,7 @@ use crate::tool::Tool;
 /// worktree.
 pub fn drop(tool: &Tool, args: &Args, (repo, branch): (&str, &str), prefix: &str) -> Result<()> {
     let why = args.why()?;
-    let store = Store::resolve(&tool.places, args, &tool.dir)?;
+    let store = Store::of_repo(&tool.places, repo, args, &tool.dir)?;
     let stamp = Stamp::resolve(tool.now, args, &tool.dir)?;
     let Some(checkout) = crate::checkout::Checkout::at(&tool.dir)? else {
         fail!("{} is in no git checkout", tool.dir.display());
