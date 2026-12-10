@@ -444,8 +444,10 @@ pub fn cmd_cargo(builds: &crate::tool::Tool, args: &[String], person: bool) -> R
                 let picked = pick()?;
                 // A run that stays here starts any empty build folder of its
                 // checkout from a warm sibling's, holding the folder's lock.
+                // It waits for a busy source only for `target`, the folder
+                // cargo builds into (help: never set CARGO_TARGET_DIR).
                 if matches!(picked.0, Choice::Here(_)) {
-                    crate::warm::fill(builds, checkout)?;
+                    crate::warm::fill(builds, checkout, crate::warm::Waits::For("target"))?;
                 }
                 Ok(picked)
             })?

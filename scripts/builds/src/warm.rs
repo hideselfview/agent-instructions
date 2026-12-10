@@ -52,11 +52,17 @@
 //! while cargo runs and an app build's job holds for its whole run) and every
 //! `.cargo-lock` of its folders, exclusively, so the clone is a state its
 //! build left and no build starts in the source meanwhile.
-//! A source a build holds is passed over for the next; when every candidate is
-//! building, the call waits on the best one's guard and cargo locks, which
-//! each build drops when it ends (no time limit, no retry), so a new folder
-//! starts warm rather than cold. A source whose folder no longer holds a build
-//! when the wait ends (a cleanup deleted it meanwhile) gives way to the next.
+//! A source a build holds is passed over for the next. When every candidate is
+//! building, only a `builds cargo` run waits, and only for the folder it builds
+//! (`Waits`): it waits on the best one's guard and cargo locks, which each build
+//! drops when it ends (no time limit, no retry), so its folder starts warm
+//! rather than cold. A source whose folder no longer holds a build when the
+//! wait ends (a cleanup deleted it meanwhile) gives way to the next. `builds
+//! new` and `builds setup` never wait: `builds new` holds the repo's picking
+//! lock, and an app build's job worktree runs `builds setup` while the app
+//! build may hold the guard of the very checkout that would be the source.
+//! They leave the folder empty, and the first `builds cargo` run there clones
+//! it.
 //!
 //! Cargo calls a source file changed when its mtime is newer than the build's
 //! record, and a fresh checkout stamps every file with the checkout's time, so
@@ -265,15 +271,18 @@ fn clone_into_place(from: &Path, to: &Path, others: &OtherCheckouts) -> Result<(
     Ok(())
 }
 
-/// Takes the best candidate no build holds; when a build holds every one,
-/// waits for the best one's build to end and takes it. None when there is no
-/// candidate, or when each one's folder was deleted before its wait ended:
-/// the caller's first build is cold.
-pub fn acquire(ranked: &[Candidate]) -> Result<Option<Held>> {
+/// Takes the best candidate no build holds; when a build holds every one and
+/// <wait> says so, waits for the best one's build to end and takes it. None
+/// when there is no candidate, when a build holds every one and <wait> is
+/// false, or when each one's folder was deleted before its wait ended.
+pub fn acquire(ranked: &[Candidate], wait: bool) -> Result<Option<Held>> {
     for candidate in ranked {
         if let Some(held) = try_hold(candidate)? {
             return Ok(Some(held));
         }
+    }
+    if !wait {
+        return Ok(None);
     }
     for candidate in ranked {
         note(format!(
@@ -617,7 +626,8 @@ fn refresh_index(top: &Path) -> Result<()> {
 /// `fill` for a caller that holds no lock of the build folder (`builds
 /// setup`): it fills only when a folder is empty, and only while it takes the
 /// lock a `builds cargo` run takes, without waiting. A run that holds the lock
-/// is building in the folder, so the folder is no longer empty.
+/// is building in the folder, so the folder is no longer empty. It waits for
+/// no busy source (`Waits::Never`).
 pub fn fill_unlocked_run(tool: &Tool, checkout: &Checkout) -> Result<()> {
     let root = checkout.build_root(&tool.places);
     let mut any_empty = false;
@@ -629,9 +639,19 @@ pub fn fill_unlocked_run(tool: &Tool, checkout: &Checkout) -> Result<()> {
         return Ok(());
     }
     match crate::build_folder::try_hold(&root)? {
-        Some(_lock) => fill(tool, checkout),
+        Some(_lock) => fill(tool, checkout, Waits::Never),
         None => Ok(()),
     }
+}
+
+/// Which empty folder's clone may wait for a busy source (`acquire`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Waits<'a> {
+    /// None: a folder whose every source is busy stays empty.
+    Never,
+    /// The build folder that the caller's `builds cargo` run builds into
+    /// (`target`), by its manifest path; every other folder waits for none.
+    For(&'a str),
 }
 
 /// Fills each empty cargo and Gradle build folder of <checkout> from a warm
@@ -648,8 +668,9 @@ pub fn fill_unlocked_run(tool: &Tool, checkout: &Checkout) -> Result<()> {
 /// one: Gradle reads files by content, not by time. The caller holds the
 /// checkout's build folder lock (`build_folder`), so no build writes a folder
 /// between the check that it is empty and the clone. Only macOS has
-/// `clonefile`, and only a Mac hands out worktrees that need a seed.
-pub fn fill(tool: &Tool, checkout: &Checkout) -> Result<()> {
+/// `clonefile`, and only a Mac hands out worktrees that need a seed. Only the
+/// folder <waits> names waits for a busy source.
+pub fn fill(tool: &Tool, checkout: &Checkout, waits: Waits) -> Result<()> {
     if !cfg!(target_os = "macos") {
         return Ok(());
     }
@@ -690,7 +711,8 @@ pub fn fill(tool: &Tool, checkout: &Checkout) -> Result<()> {
             continue;
         };
         ranked.retain(|candidate| from.as_ref().is_none_or(|top| *top == candidate.top));
-        let Some(held) = take(&mut ranked, &entry.path, checkout)? else {
+        let wait = waits == Waits::For(&entry.path);
+        let Some(held) = take(&mut ranked, &entry.path, checkout, wait)? else {
             continue;
         };
         let source = held.candidate.root.join(&entry.path);
@@ -715,7 +737,7 @@ pub fn fill(tool: &Tool, checkout: &Checkout) -> Result<()> {
     for (project, entries) in gradle {
         let mut ranked = gradle_candidates(tool, checkout, &entries, &roots)?;
         let what = format!("Gradle build of {}", project.display());
-        let Some(held) = take(&mut ranked, &what, checkout)? else {
+        let Some(held) = take(&mut ranked, &what, checkout, false)? else {
             continue;
         };
         for folder in &held.candidate.folders {
@@ -737,9 +759,15 @@ pub fn fill(tool: &Tool, checkout: &Checkout) -> Result<()> {
     Ok(())
 }
 
-/// Ranks <candidates> and takes the best one (`acquire`), saying why when
-/// there is none: <what> names what the clone would fill.
-fn take(candidates: &mut [Candidate], what: &str, checkout: &Checkout) -> Result<Option<Held>> {
+/// Ranks <candidates> and takes the best one (`acquire`, waiting when <wait>
+/// says so), saying why when there is none: <what> names what the clone would
+/// fill.
+fn take(
+    candidates: &mut [Candidate],
+    what: &str,
+    checkout: &Checkout,
+    wait: bool,
+) -> Result<Option<Held>> {
     if candidates.is_empty() {
         note(format!(
             "no warm {what} of {} to clone; its first build is cold",
@@ -748,8 +776,13 @@ fn take(candidates: &mut [Candidate], what: &str, checkout: &Checkout) -> Result
         return Ok(None);
     }
     rank(candidates);
-    let held = acquire(candidates)?;
-    if held.is_none() {
+    let held = acquire(candidates, wait)?;
+    if held.is_none() && !wait {
+        note(format!(
+            "a build uses every warm {what} of {}, so this leaves it empty",
+            checkout.repo()
+        ));
+    } else if held.is_none() {
         note(format!(
             "every warm {what} of {} was deleted while this waited; its first build is cold",
             checkout.repo()

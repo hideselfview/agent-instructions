@@ -104,8 +104,13 @@ The spec uses these words:
     record their files by absolute path, so a build in a clone at a new path
     compiles every file again. builds knows no such rule for the other writers,
     such as dotnet, Lake or a script's output folder.
-  - When a build uses every warm checkout, builds says so, waits for the build
-    in the best one to end, and clones that one. It starts cold only when the
+  - When a build uses every warm checkout, a `builds cargo` run says so, waits
+    for the build in the best one to end, and clones that one into `target`, the
+    folder it builds; it waits for no other folder. `builds new` and
+    `builds setup` wait for no build: `builds new` holds the repo's picking
+    lock, and an app build that holds its own worktree runs `builds setup` in a
+    job worktree that may clone from it. They say so and leave the folder empty
+    for the first build there. A `builds cargo` run starts cold only when the
     repo has no warm checkout, or when a cleanup deletes each one's folder while
     it waits.
   - This covers a new worktree, a host's job worktree that an app build claims,

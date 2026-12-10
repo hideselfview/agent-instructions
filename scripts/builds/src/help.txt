@@ -362,10 +362,11 @@ free one that built most recently. Besides `builds retire`, only the cleanup
 retires free worktrees, the least recently built first, when the volume is
 under the floor (DISK). A new worktree starts from a clone of a warm
 checkout's cargo folders and Gradle project folders that no build uses, so its
-first build compiles little; when every warm checkout is building, builds
-waits for the best one's build to end and clones that one. builds clones no
-Xcode or SwiftPM .build folder, because a build at a new path compiles every
-file in it again.
+first build compiles little. When every warm checkout is building, `builds
+new` and `builds setup` leave the folder empty, and the first `builds cargo`
+run there waits for the best one's build to end and clones that one into
+`target`. builds clones no Xcode or SwiftPM .build folder, because a build at
+a new path compiles every file in it again.
 
 A claim records who works in a side worktree, so that no other session takes
 it. A claim is no lock: an agent that ends without releasing leaves its claim,

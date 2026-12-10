@@ -304,11 +304,25 @@ fn a_source_a_build_holds_is_passed_over_for_an_idle_one() {
     // `builds cargo` holds the guard shared while cargo runs.
     let build = lock_creating(&root.join(GUARD), libc::LOCK_SH).unwrap();
     let ranked = [busy.clone(), idle.clone()];
-    let held = acquire(&ranked).unwrap().expect("one is idle");
+    let held = acquire(&ranked, false).unwrap().expect("one is idle");
     assert_eq!(held.candidate, idle, "the build's checkout was passed over");
     drop(held);
     drop(build);
-    assert!(acquire(&[]).unwrap().is_none());
+    assert!(acquire(&[], true).unwrap().is_none());
+}
+
+/// `builds new` and `builds setup` wait for no build: an app build that
+/// holds its own worktree's guard runs `builds setup` in a job worktree,
+/// which would otherwise wait on that guard forever.
+#[test]
+fn with_every_source_building_a_caller_that_waits_for_none_takes_none() {
+    let scratch = Scratch::new("warm-no-wait");
+    let tool = scratch.tool(0);
+    let (_, source) = warm_main(&scratch, &tool);
+    let root = source.parent().unwrap().to_path_buf();
+    let build = lock_creating(&root.join(GUARD), libc::LOCK_SH).unwrap();
+    assert!(acquire(&[candidate_at(&root)], false).unwrap().is_none());
+    drop(build);
 }
 
 /// With every candidate building, the clone waits for the best one's build
@@ -335,7 +349,7 @@ fn with_every_source_building_the_clone_waits_for_the_best_one() {
         std::thread::sleep(std::time::Duration::from_millis(held));
         drop(best_build);
     });
-    let taken = acquire(&[best.clone(), next])
+    let taken = acquire(&[best.clone(), next], true)
         .unwrap()
         .expect("the wait ends");
     assert_eq!(taken.candidate, best, "the wait is on the best candidate");
@@ -371,7 +385,7 @@ fn a_source_emptied_during_the_wait_gives_way_to_the_next() {
         std::thread::sleep(std::time::Duration::from_millis(200));
         drop(next_build);
     });
-    let taken = acquire(&[best, next.clone()])
+    let taken = acquire(&[best, next.clone()], true)
         .unwrap()
         .expect("the next one is built");
     assert_eq!(taken.candidate, next);
@@ -840,8 +854,13 @@ fn a_target_the_cleanup_emptied_after_the_hand_out_is_filled_when_a_build_starts
     std::fs::remove_dir_all(&target).unwrap();
     std::fs::create_dir(&target).unwrap();
 
-    // What a run of `builds cargo` and a `builds setup` both call.
-    fill(&tool, &Checkout::find(&side.display().to_string()).unwrap()).unwrap();
+    // What a run of `builds cargo` calls.
+    fill(
+        &tool,
+        &Checkout::find(&side.display().to_string()).unwrap(),
+        Waits::For("target"),
+    )
+    .unwrap();
     assert!(target.join("debug/deps/libdep-1.rlib").is_file());
     assert!(
         target
@@ -881,7 +900,12 @@ fn a_filled_target_keeps_the_file_times_when_another_folder_holds_a_build() {
         .set_modified(own)
         .unwrap();
 
-    fill(&tool, &Checkout::find(&side.display().to_string()).unwrap()).unwrap();
+    fill(
+        &tool,
+        &Checkout::find(&side.display().to_string()).unwrap(),
+        Waits::For("target"),
+    )
+    .unwrap();
     assert!(target.join("debug/deps/libdep-1.rlib").is_file());
     assert_eq!(
         std::fs::metadata(side.join("mac/App.swift"))
@@ -891,6 +915,23 @@ fn a_filled_target_keeps_the_file_times_when_another_folder_holds_a_build() {
         own,
         "the Swift build's file took the source's time"
     );
+}
+
+/// `builds new` holds the repo's picking lock, and an app build that holds
+/// its own worktree's guard runs `builds setup` in a job worktree: neither
+/// waits for a busy source, so the folder stays empty for the first `builds
+/// cargo` run there.
+#[test]
+fn new_leaves_the_target_empty_while_every_source_builds() {
+    let scratch = Scratch::new("warm-new-busy");
+    let tool = scratch.tool(0);
+    let (main, source) = warm_main(&scratch, &tool);
+    let root = source.parent().unwrap().to_path_buf();
+    let build = lock_creating(&root.join(GUARD), libc::LOCK_EX).unwrap();
+    new_worktree(&scratch, &tool, &main);
+    let target = tool.places.root.join("demo/side-1/target");
+    assert!(is_empty_dir(&target).unwrap());
+    drop(build);
 }
 
 #[test]
