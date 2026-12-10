@@ -9,8 +9,8 @@ Dropbox, OneDrive or iCloud.
 
 - Never edit, build, commit or cherry-pick in `~/dev/bae` or `~/dev/coven`, the
   person's checkouts (Building and testing, Checkouts).
-- Run every cargo command through `scripts/cargo.sh` (Building and testing, Rust
-  builds).
+- Build and test only through `builds bazel` (Building and testing, Builds and
+  tests).
 - Never write to the person's keychain from a test, bench or probe, and never
   read it unless the person asks (Making a change, Checking a change).
 - Never write a list id or a mention of the lists in a commit, a repo file or
@@ -219,32 +219,34 @@ The `builds` tool manages checkouts, build folders and app builds
 `~/dev/bae` and `~/dev/coven` are the person's main checkouts, where no agent
 works (`builds help workflow WORKTREES`).
 
-### Rust builds
+### Builds and tests
 
-Run every cargo command through `scripts/cargo.sh`, which runs `builds cargo`.
-`builds help CARGO` says which subcommands builds refuses, which host runs each
-command, and how to keep a test on this Mac.
-
-### App builds
-
-A change to Swift, Kotlin, C# or a bridge shape the apps compile against needs
-an app build. Commit on your branch, then run this as a background task:
+Every build and test runs through Bazel, and NativeLink runs each of its actions
+on whichever Mac has room (`builds help`, BAZEL). Run each as a background task:
 
 ```sh
-builds app-build bae <branch> [--test <Class>]... [--shots <prefix>]...
+builds bazel build //bae-macos/bae:bae
+builds bazel test //bae-store:unit_tests --test_arg=<test name>
+builds bazel test //bae-macos/bae:baeTests
+builds bazel test --affected
 ```
 
-Name with `--shots` the screens the change touches, such as `mac.welcome.`.
-`builds help APP BUILDS` says which prefixes builds refuses and how it picks
-what to build and where, and `builds help workflow BUILDS` says who runs every
-shot of a platform. CI takes no shots: only app builds run them.
+- A crate's targets are in its BUILD.bazel, which tools/bazel-gen writes from
+  its Cargo.toml: `:unit_tests` for its own tests and `:test_<file>` for a file
+  of its tests/ folder. Each app's targets are in its folder's BUILD.bazel.
+- `--affected` builds and tests every target that depends on what the branch
+  changed. Name single targets and tests instead while you work.
+- Tests that open windows run only on a Mac whose screen is free, and iOS tests
+  only where the simulator is free; NativeLink queues them until then.
+- `scripts/cargo.sh` runs only cargo's commands that build nothing, such as
+  `update`.
 
 The Mac shots take each window in an area of 1600 by 1200 points at two pixels
 per point, and the renderer fails a scene whose window is larger
 (agent-instructions' `scripts/shots/harness/mac/ShotDisplay.swift`).
 
-The `ci-only` line of `.app-build` names the whole test suites
-(`macos-tests-run`, `macos-tests-all`, `android-tests`), which only CI runs.
+Targets tagged `ci-only` are the whole test suites that only CI runs, and
+`builds bazel test` leaves them out.
 
 Notarized macOS releases come only from `main`, and `scripts/release-macos.sh`
 builds them on CI.
@@ -304,7 +306,17 @@ the pin once, after the series.
 
 To move the pin, change `rev` in `Cargo.toml` and run
 `scripts/cargo.sh update -p coven`, which rewrites the `Cargo.lock` entries of
-every coven crate. Commit both files.
+every coven crate. Then bring Bazel's files up to date with them, and commit
+them all together:
+
+1. `builds bazel run //tools/bazel-gen:gen` rewrites the crates' BUILD files,
+   the bridge crates' `Cargo.toml` and `Cargo.lock`, and
+   `bazel/crates.MODULE.bazel`.
+2. `CARGO_BAZEL_REPIN=true builds bazel build --nobuild //...` rewrites both
+   crate locks, `cargo-bazel-lock.json` and
+   `bazel/bridge-crates/cargo-bazel-lock.json`.
+3. `builds bazel test //tools/bazel-gen:bazel_files` checks that every generated
+   file is current.
 
 ### File size
 
@@ -318,12 +330,9 @@ types to make a split compile.
 
 Check only what the change touches: the pre-commit hook and the tests of the
 changed code (`builds help workflow WHAT AN IMPLEMENTING AGENT DOES`, step 5).
-Test a crate with the features the hook builds it with, so the test reuses the
-hook's build instead of compiling every crate again:
-`scripts/cargo.sh test -p <crate> --features test-utils <filter>` for a crate
-that declares `test-utils`, no features for one that doesn't, and
-`--features oauth-providers,cloudkit,cast,test-keyring,dev-reset` for
-bae-bridge. Use another feature set only to check that feature set.
+The hook formats the staged files and runs, through Bazel, the checks of the
+targets they reach. Run the changed code's tests by name, such as
+`builds bazel test //<crate>:unit_tests --test_arg=<name>`.
 
 Tests, benches and probes never write to the person's keychain: use an in-memory
 keychain (`Coven::in_memory`) or a temporary one. An entry in the synced iCloud
@@ -362,13 +371,6 @@ the main checkout (git ignores `plans/`).
 - The macOS app logs to the unified log under subsystem `fm.bae.desktop`, and
   Debug builds keep every level.
 
-- xcodebuild fails with "Couldn't check out revision" or "file not found" on
-  Sparkle when the SwiftPM cache is corrupt. `builds help` (DISK) gives the
-  steps that repair the cache.
-
-- bae-audio finds FFmpeg through `FFMPEG_DIR` and its tests find FFmpeg's
-  libraries through `DYLD_LIBRARY_PATH`, which `.cargo/config.toml` sets, and
-  `scripts/prepare-ffmpeg.sh` says how each checkout gets its FFmpeg. Don't
-  export `FFMPEG_DIR` or `DYLD_LIBRARY_PATH`: macOS drops `DYLD_*` whenever a
-  shell script starts, so an export before `scripts/cargo.sh` never reaches the
-  tests.
+- FFmpeg and libvips come from Bazel repositories pinned in
+  `bazel/deps/dists.bzl`, the same on both Macs; nothing in the shell sets where
+  they are.
