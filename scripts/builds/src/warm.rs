@@ -593,11 +593,13 @@ pub(crate) fn match_times(source_top: &Path, dest_top: &Path) -> Result<()> {
 
 /// Records in <top>'s git index the times of its files whose content the
 /// index already has. A file whose content changed is left for git to show as
-/// changed; a failure to write the index, such as another git command holding
-/// its lock, fails.
+/// changed, and an unmerged file is left as it is (`--unmerged`, which git
+/// applies only to the `--refresh` after it), so a worktree with an unresolved
+/// conflict refreshes too; a failure to write the
+/// index, such as another git command holding its lock, fails.
 fn refresh_index(top: &Path) -> Result<()> {
     let refreshed = git_in(top)?
-        .args(["update-index", "-q", "--refresh"])
+        .args(["update-index", "-q", "--unmerged", "--refresh"])
         .stdin(Stdio::null())
         .output()
         .context(|| format!("refreshing the git index of {}", top.display()))?;

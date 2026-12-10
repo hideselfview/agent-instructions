@@ -504,6 +504,29 @@ fn a_forced_checkout_after_the_times_are_matched_keeps_the_unchanged_files() {
     );
 }
 
+/// A worktree with an unresolved conflict still has its index refreshed.
+#[test]
+fn the_index_refreshes_in_a_worktree_with_an_unmerged_file() {
+    let scratch = Scratch::new("warm-refresh-unmerged");
+    let top = scratch.dir.join("demo");
+    repo(&top, "target 1G\n");
+    std::fs::write(top.join("both.rs"), "// base\n").unwrap();
+    git(&top, &["add", "both.rs"]);
+    git(&top, &["commit", "-q", "-m", "Base"]);
+    git(&top, &["checkout", "-q", "-b", "other"]);
+    std::fs::write(top.join("both.rs"), "// other\n").unwrap();
+    git(&top, &["commit", "-q", "-a", "-m", "Other"]);
+    git(&top, &["checkout", "-q", "main"]);
+    std::fs::write(top.join("both.rs"), "// main\n").unwrap();
+    git(&top, &["commit", "-q", "-a", "-m", "Main"]);
+    let merged = boards::git(&top)
+        .args(["merge", "-q", "other"])
+        .output()
+        .unwrap();
+    assert!(!merged.status.success(), "the merge conflicts");
+    refresh_index(&top).unwrap();
+}
+
 /// Writes the run of a build script that printed <printed>, in the shared
 /// folders layout (build/<package>-<hash>/) when <shared> is set, else in the
 /// unit folders layout (build/<package>/<hash>/).

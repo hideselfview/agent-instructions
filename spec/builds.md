@@ -121,8 +121,9 @@ The spec uses these words:
     the cloned builds as fresh. builds then records those times in the
     worktree's git index, so a later forced checkout, such as a job worktree's
     next claim or an app build's switch, rewrites only the files its commit
-    changes. When any cargo folder of the worktree already holds a build, the
-    file times stay as they are.
+    changes. builds records them while a merge leaves files unresolved too, and
+    leaves those files as they are. When any cargo folder of the worktree
+    already holds a build, the file times stay as they are.
   - Each Gradle project's folders come from one checkout: the one that holds the
     most of them, then the one whose folders changed last. Gradle reads files by
     content, so that checkout need not be the cargo folders' one.
