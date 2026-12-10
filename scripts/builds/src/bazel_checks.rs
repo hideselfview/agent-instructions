@@ -275,15 +275,7 @@ fn check_staged(top: &Path, staged: &[String], priority: Priority) -> Result<()>
             differ.join("\n  ")
         );
     }
-    let code = crate::bazel::run(&Invocation {
-        checkout: top.to_path_buf(),
-        verb: Verb::Test,
-        args: check_words(&picked),
-        priority,
-        queue: Queue::Blocking,
-        download: Download::Reports,
-        project: None,
-    })?;
+    let code = crate::bazel::run(&test_invocation(top, &picked, priority, None))?;
     match code {
         0 | NO_TESTS => Ok(()),
         code => {
@@ -341,7 +333,7 @@ pub fn landing(
         "checking the {} targets that the landing's changes reach",
         found.targets.len()
     ));
-    let (code, kept) = crate::bazel::output(&landing_invocation(
+    let (code, kept) = crate::bazel::output(&test_invocation(
         top,
         &found.targets,
         priority(top)?,
@@ -357,8 +349,9 @@ pub fn landing(
     })
 }
 
-/// The Bazel run of a landing's check of <targets>.
-fn landing_invocation(
+/// The Bazel run of the check tests of <targets>, for a commit's hook or a
+/// landing.
+fn test_invocation(
     top: &Path,
     targets: &[String],
     priority: Priority,

@@ -103,21 +103,34 @@ fn the_refusal_names_each_input_that_differs_from_the_index() {
     assert!(differing(&sources, &strings(&["notes.md"])).is_empty());
 }
 
+/// The priority words of a landing's or a hook's check at <priority>.
+fn check_priority(priority: Priority) -> Vec<String> {
+    let invocation = test_invocation(
+        Path::new("/side-1"),
+        &strings(&["//a:a_test"]),
+        priority,
+        None,
+    );
+    crate::bazel::words(&invocation, "id", Path::new("/invocations/id"))
+        .into_iter()
+        .filter(|word| word.starts_with("--remote_execution_priority="))
+        .collect()
+}
+
 /// The branch cannot land until the check ends, so its actions do not wait
 /// behind agents' builds.
 #[test]
-fn a_landing_s_check_goes_before_every_agent_s_build() {
-    for priority in [Priority::Normal, Priority::First] {
-        let invocation = landing_invocation(
-            Path::new("/side-1"),
-            &strings(&["//a:a_test"]),
-            priority,
-            None,
-        );
-        let words = crate::bazel::words(&invocation, "id", Path::new("/invocations/id"));
-        assert!(
-            words.contains(&"--remote_execution_priority=2".to_string()),
-            "{words:?}"
-        );
-    }
+fn a_check_goes_before_agents_builds() {
+    assert_eq!(
+        check_priority(Priority::Normal),
+        ["--remote_execution_priority=2"]
+    );
+}
+
+#[test]
+fn a_check_goes_before_builds_of_items_placed_first() {
+    assert_eq!(
+        check_priority(Priority::First),
+        ["--remote_execution_priority=2"]
+    );
 }
