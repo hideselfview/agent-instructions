@@ -169,12 +169,12 @@ fn settle_asks_the_person_once_and_moves_what_it_can() {
         at: 1,
         by: "fix".to_string(),
     };
-    let lines = settle(&b.tool.places, Some("demo"), &b.main, Ok(&stamp)).lines;
+    let lines = settle(&b.tool.places, Some("demo"), &b.main, Some(&stamp)).lines;
     assert!(
         lines.len() == 1 && lines[0].contains("asked the person on the stack"),
         "{lines:?}"
     );
-    let again = settle(&b.tool.places, Some("demo"), &b.main, Ok(&stamp)).lines;
+    let again = settle(&b.tool.places, Some("demo"), &b.main, Some(&stamp)).lines;
     assert!(again[0].contains("already on the stack"), "{again:?}");
     let asked = open_questions(&b.tool);
     assert_eq!(asked.len(), 1, "{asked:?}");
@@ -186,7 +186,7 @@ fn settle_asks_the_person_once_and_moves_what_it_can() {
     assert!(asked[0].details.contains("has 1 commit on main"));
 
     let clean = behind("settle-clean");
-    let lines = settle(&clean.tool.places, Some("demo"), &clean.main, Ok(&stamp)).lines;
+    let lines = settle(&clean.tool.places, Some("demo"), &clean.main, Some(&stamp)).lines;
     assert!(
         lines[0].contains("fast-forwarded the main checkout"),
         "{lines:?}"
@@ -237,6 +237,17 @@ fn main_sync_needs_a_writer_only_to_ask_the_person() {
     };
 
     let clean = two_projects("main-sync-two-projects");
+    let mut empty = words("--project second --by");
+    empty.push(String::new());
+    let empty = crate::args::Args::of(
+        crate::command::Command::Main(crate::command::main_sync::Sync),
+        &empty,
+    )
+    .unwrap();
+    let refused = cmd_sync(&clean.tool, &empty, &clean.scratch.dir)
+        .unwrap_err()
+        .text();
+    assert!(refused.contains("--by is empty"), "{refused}");
     sync(&clean, "--project second").unwrap();
     assert!(clean.main.join("landed.txt").is_file());
 

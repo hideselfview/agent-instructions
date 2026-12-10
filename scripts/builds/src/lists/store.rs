@@ -762,19 +762,32 @@ fn choose_project(
 /// Who writes: `--by` when given, else the claim of the worktree <cwd> is in.
 /// Neither is refused.
 pub fn resolve_by(args: &Args, cwd: &Path) -> Result<String> {
+    match given_by(args, cwd)? {
+        Some(by) => Ok(by),
+        None => fail!("{NO_WRITER}"),
+    }
+}
+
+/// Why a command that writes refuses when nothing names its writer.
+pub const NO_WRITER: &str = "say who you are with --by (this directory is in no claimed worktree)";
+
+/// The name <args>' `--by` or the claim at <cwd> gives the writer, or None
+/// when neither names one. Fails on an empty `--by` and on a claim that
+/// cannot be read.
+pub fn given_by(args: &Args, cwd: &Path) -> Result<Option<String>> {
     if let Some(by) = args.value("by")? {
         if by.trim().is_empty() {
             fail!("--by is empty");
         }
-        return Ok(by.to_string());
+        return Ok(Some(by.to_string()));
     }
     if let Some(checkout) = Checkout::at(cwd)?
         && let Some(claim) = Claim::read(&checkout.claim_file())?
         && !claim.who.is_empty()
     {
-        return Ok(claim.who);
+        return Ok(Some(claim.who));
     }
-    fail!("say who you are with --by (this directory is in no claimed worktree)")
+    Ok(None)
 }
 
 impl Stamp {

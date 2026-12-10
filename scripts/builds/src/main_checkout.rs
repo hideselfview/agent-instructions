@@ -148,14 +148,14 @@ fn step_title(main: &Path) -> String {
 /// Puts a your-step question on the stack of <project>, for the person's own
 /// work in the main checkout at <main> that stops the fast-forward, unless
 /// that question is already open. Returns its id when it asked. <writer> is
-/// the stamp of the question, or why there is none, which fails the call only
-/// when there is a question to write.
+/// the stamp of the question; None, when nothing names a writer, fails the
+/// call only when there is a question to write.
 pub fn stack_person_step(
     places: &crate::places::Places,
     project: &str,
     main: &Path,
     cause: &str,
-    writer: Result<&crate::lists::Stamp, &str>,
+    writer: Option<&crate::lists::Stamp>,
 ) -> crate::fail::Result<Option<crate::lists::Id>> {
     use crate::lists::question::{Effect, NewQuestion, QuestionKind};
     let title = step_title(main);
@@ -169,7 +169,9 @@ pub fn stack_person_step(
     if open(&store.load()?) {
         return Ok(None);
     }
-    let stamp = writer.map_err(|why| crate::fail::Fail::Message(why.to_string()))?;
+    let Some(stamp) = writer else {
+        crate::fail!("{}", crate::lists::store::NO_WRITER);
+    };
     store.write(stamp, "ask the person to clear the main checkout", |db| {
         let lists = crate::lists::store::read(db)?;
         if open(&lists) {
@@ -214,7 +216,7 @@ pub fn settle(
     places: &crate::places::Places,
     project: Option<&str>,
     main: &Path,
-    writer: Result<&crate::lists::Stamp, &str>,
+    writer: Option<&crate::lists::Stamp>,
 ) -> Settled {
     let mut unasked = None;
     let lines = match bring_forward(main) {
@@ -264,7 +266,7 @@ pub fn settle(
 pub fn settle_all(
     places: &crate::places::Places,
     only: Option<&str>,
-    writer: Result<&crate::lists::Stamp, &str>,
+    writer: Option<&crate::lists::Stamp>,
 ) -> crate::fail::Result<Settled> {
     let mut by_repo: std::collections::BTreeMap<String, String> = Default::default();
     for store in crate::lists::store::stores(places)? {
@@ -369,9 +371,10 @@ pub fn cmd_sync(
     cwd: &Path,
 ) -> crate::fail::Result<()> {
     args.exactly(0)?;
-    let writer = crate::lists::Stamp::resolve(tool.now, args, cwd).map_err(crate::fail::Fail::text);
-    let writer = writer.as_ref().map_err(String::as_str);
-    let Settled { lines, unasked } = settle_all(&tool.places, args.value("project")?, writer)?;
+    let writer = crate::lists::store::given_by(args, cwd)?
+        .map(|by| crate::lists::Stamp { at: tool.now, by });
+    let Settled { lines, unasked } =
+        settle_all(&tool.places, args.value("project")?, writer.as_ref())?;
     if lines.is_empty() {
         crate::output::say("every main checkout that exists is current");
     }

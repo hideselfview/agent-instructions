@@ -297,7 +297,7 @@ pub fn forward_main_checkouts(tool: &Tool) -> Result<Vec<String>> {
         at: tool.now,
         by: "fix".to_string(),
     };
-    Ok(crate::main_checkout::settle_all(&tool.places, None, Ok(&stamp))?.lines)
+    Ok(crate::main_checkout::settle_all(&tool.places, None, Some(&stamp))?.lines)
 }
 
 /// Ends each review landing that has nothing left to land (review/ended.rs):

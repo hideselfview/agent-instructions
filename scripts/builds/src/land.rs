@@ -959,7 +959,7 @@ fn forward_main_checkout(places: &crate::places::Places, pushed: &Pushed, out: &
         None => (None, "land".to_string()),
     };
     let stamp = crate::lists::Stamp { at: pushed.at, by };
-    for line in crate::main_checkout::settle(places, project, &pushed.main, Ok(&stamp)).lines {
+    for line in crate::main_checkout::settle(places, project, &pushed.main, Some(&stamp)).lines {
         out.say(line);
     }
     report_failed_install(places, &pushed.main, out);
