@@ -1390,7 +1390,7 @@ fn nativelink_of_args(args: &crate::args::Args) -> Result<Option<crate::nativeli
     let connection = std::env::var("SSH_CONNECTION").unwrap_or_default();
     Ok(Some(crate::nativelink_service::Here {
         host: name.to_string(),
-        slots: crate::nativelink_service::slots(crate::nativelink_service::cores()),
+        cores: crate::nativelink_service::cores(),
         simulators: simulators
             .parse()
             .context(|| format!("--simulators needs a count, not {simulators}"))?,
@@ -1498,7 +1498,11 @@ pub fn cmd_list(tool: &Tool, ssh: &Ssh) -> Result<()> {
     ) {
         Ok(workers) => {
             for (host, _) in &probed {
-                crate::output::answer_line(crate::nativelink_workers::line(&host.name, &workers));
+                for role in crate::nativelink_service::Role::WORKERS {
+                    crate::output::answer_line(crate::nativelink_workers::line(
+                        role, &host.name, &workers,
+                    ));
+                }
             }
         }
         Err(error) => crate::output::answer_line(format!(

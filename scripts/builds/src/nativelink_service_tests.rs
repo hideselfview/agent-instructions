@@ -3,36 +3,42 @@ use super::*;
 fn here(place: Place) -> Here {
     Here {
         host: "m1".to_string(),
-        slots: 10,
+        cores: 10,
         simulators: 0,
         signing: false,
         place,
     }
 }
 
+const BUILDS: &str = "/h/.local/bin/builds";
+
 /// The worker's config gives its slots as its action limit and its
 /// `cpu_count`, the devices builds keeps booted as its `simulator` count, no
-/// display, the entrypoint of its program folder, what the entrypoint needs
+/// display, the main pool, the entrypoint of its program folder, what the entrypoint needs
 /// to hold an action to its cores and log it, and its stores under the
-/// service's folder, with no placeholder left.
+/// service's folder, with no placeholder left and no precondition.
 #[test]
 fn the_worker_config_counts_cores_and_devices() {
     let mut mac = here(Place::Server { relay: None });
     mac.host = "local".to_string();
-    mac.slots = 14;
+    mac.cores = 14;
     mac.simulators = 1;
     mac.signing = true;
     let text = worker_config(
+        Role::Worker,
         Path::new("/Volumes/Builds/nativelink"),
         Path::new("/h/.local/lib/builds-services/nativelink/1.9.4-abc"),
         &mac,
+        Path::new(BUILDS),
     );
     assert!(!text.contains('@'), "{text}");
+    assert!(!text.contains("experimental_precondition_script"), "{text}");
     assert!(text.contains("name: \"local-\""));
-    assert!(text.contains("max_inflight_tasks: 14,"));
-    assert!(text.contains("cpu_count: { values: [\"14\"] }"));
+    assert!(text.contains("max_inflight_tasks: 10,"));
+    assert!(text.contains("cpu_count: { values: [\"10\"] }"));
     assert!(text.contains("simulator: { values: [\"1\"] }"));
     assert!(text.contains("display: { values: [\"0\"] }"));
+    assert!(text.contains("pool: { values: [\"main\"] }"));
     assert!(text.contains("signing: { values: [\"1\"] }"));
     assert!(text.contains(
         "entrypoint: \"/h/.local/lib/builds-services/nativelink/1.9.4-abc/action-entry.sh\""
@@ -43,6 +49,70 @@ fn the_worker_config_counts_cores_and_devices() {
     assert!(text.contains("NL_CPU_COUNT: { property: \"cpu_count\" }"));
     assert!(text.contains("NL_ACTION_DIR: \"action_directory\""));
     assert!(text.contains("NL_LOGS: { value: \"/Volumes/Builds/nativelink/logs\" }"));
+}
+
+/// The display worker's config gives it one slot, the cores the Mac's
+/// worker leaves, no simulator, a display and the display pool, its stores and work folder in
+/// its own folder, the same log of actions, and a precondition that runs
+/// `builds host can-show-windows` through can-show-windows.sh, logging to
+/// its own log.
+#[test]
+fn the_display_worker_takes_one_action_while_the_mac_can_show_windows() {
+    let mut mac = here(Place::Server { relay: None });
+    mac.host = "local".to_string();
+    mac.cores = 14;
+    mac.simulators = 1;
+    mac.signing = true;
+    let root = Path::new("/Volumes/Builds/nativelink");
+    let programs = Path::new("/h/.local/lib/builds-services/nativelink/1.9.4-abc");
+    let text = worker_config(Role::DisplayWorker, root, programs, &mac, Path::new(BUILDS));
+    assert!(!text.contains('@'), "{text}");
+    assert!(text.contains("name: \"local-display-\""));
+    assert!(text.contains("max_inflight_tasks: 1,"));
+    assert!(text.contains("cpu_count: { values: [\"4\"] }"));
+    assert!(text.contains("simulator: { values: [\"0\"] }"));
+    assert!(text.contains("display: { values: [\"1\"] }"));
+    assert!(text.contains("signing: { values: [\"1\"] }"));
+    assert!(text.contains("pool: { values: [\"display\"] }"));
+    assert!(text.contains("content_path: \"/Volumes/Builds/nativelink/display/worker/cas\""));
+    assert!(text.contains("work_directory: \"/Volumes/Builds/nativelink/display/worker/work\""));
+    assert!(text.contains("NL_LOGS: { value: \"/Volumes/Builds/nativelink/logs\" }"));
+    assert!(text.contains(
+        "experimental_precondition_script: \"/h/.local/lib/builds-services/nativelink/1.9.4-abc/can-show-windows.sh /h/.local/bin/builds /Volumes/Builds/nativelink/display/logs/worker.log\","
+    ));
+    assert_eq!(display_cores(10), 3);
+    assert_eq!(display_cores(1), 1);
+    let (_, script, executable) = SCRIPTS
+        .iter()
+        .find(|(name, _, _)| *name == "can-show-windows.sh")
+        .unwrap();
+    assert!(executable);
+    assert!(script.contains("\"$builds\" host can-show-windows"));
+}
+
+/// The display worker's job runs run.sh's worker in the display worker's
+/// folder, so its config, log and lock are its own.
+#[test]
+fn the_display_worker_runs_as_a_worker_in_its_own_folder() {
+    let link = Path::new("/h/.local/lib/builds-services/nativelink/current");
+    let root = Path::new("/Volumes/Builds/nativelink");
+    let text = job_text(Role::DisplayWorker, &[], link, root);
+    assert!(text.contains("<string>local.nativelink-display-worker</string>"));
+    assert!(text.contains(
+        "    <string>/Volumes/Builds/nativelink/display</string>\n    <string>worker</string>\n  </array>"
+    ));
+    assert!(
+        text.contains(
+            "<string>/Volumes/Builds/nativelink/display/logs/worker.launchd.log</string>"
+        )
+    );
+    assert_eq!(
+        Role::DisplayWorker.log(root),
+        Path::new("/Volumes/Builds/nativelink/display/logs/worker.log")
+    );
+    assert_eq!(Role::Worker.log(root), root.join("logs/worker.log"));
+    assert_eq!(Role::DisplayWorker.worker_name("m1"), "m1-display");
+    assert!(REVIVE_SCRIPT.contains("for role in server worker display-worker; do"));
 }
 
 /// A worker offers 70% of its Mac's cores, rounded, and at least one.
@@ -117,11 +187,12 @@ fn a_device_count_changes_only_the_simulator_count() {
     let root = Path::new("/Volumes/Builds/nativelink");
     let programs = Path::new("/p");
     let mut mac = here(Place::Server { relay: None });
-    let before = worker_config(root, programs, &mac);
+    let builds = Path::new(BUILDS);
+    let before = worker_config(Role::Worker, root, programs, &mac, builds);
     // A host's worker states that it cannot sign.
     assert!(before.contains("signing: { values: [\"0\"] }"));
     mac.simulators = 2;
-    let after = worker_config(root, programs, &mac);
+    let after = worker_config(Role::Worker, root, programs, &mac, builds);
     let changed: Vec<(&str, &str)> = before
         .lines()
         .zip(after.lines())
@@ -170,7 +241,7 @@ fn the_job_runs_bash_on_the_current_link() {
     let jobs = host.jobs();
     assert_eq!(
         jobs.iter().map(|(role, _)| *role).collect::<Vec<_>>(),
-        [Role::Relay, Role::Worker]
+        [Role::Relay, Role::Worker, Role::DisplayWorker]
     );
     let text = job_text(Role::Relay, &jobs[0].1, link, root);
     assert!(text.contains("<string>local.nativelink-relay</string>"));
@@ -196,7 +267,7 @@ fn this_mac_runs_a_relay_only_with_hosts() {
             .iter()
             .map(|(role, _)| *role)
             .collect::<Vec<_>>(),
-        [Role::Server, Role::Worker]
+        [Role::Server, Role::Worker, Role::DisplayWorker]
     );
     let joined = here(Place::Server {
         relay: Some(Ipv4Addr::new(10, 77, 0, 1)),
@@ -204,7 +275,7 @@ fn this_mac_runs_a_relay_only_with_hosts() {
     let jobs = joined.jobs();
     assert_eq!(
         jobs.iter().map(|(role, _)| *role).collect::<Vec<_>>(),
-        [Role::Server, Role::Relay, Role::Worker]
+        [Role::Server, Role::Relay, Role::Worker, Role::DisplayWorker]
     );
     assert_eq!(jobs[1].1, ["10.77.0.1", "127.0.0.1"]);
 }
@@ -282,6 +353,9 @@ fn ready_holds_the_remote_config() {
     assert!(text.contains("build:remote --remote_local_fallback=false\n"));
     // Every action asks for one core unless its target asks for more.
     assert!(text.contains("build:remote --remote_default_exec_properties=cpu_count=1\n"));
+    // Every action asks for the Mac's worker unless its target asks for the
+    // display worker.
+    assert!(text.contains("build:remote --remote_default_exec_properties=pool=main\n"));
     assert!(
         text.lines()
             .all(|line| line.starts_with("build:remote --") || line.starts_with('#'))
@@ -446,10 +520,14 @@ fn a_worker_script_change_restarts_only_the_worker() {
             "relay.py",
             "action-entry.sh",
             "action-footprint.py",
+            "can-show-windows.sh",
         ] {
             std::fs::write(dir.join(name), name).unwrap();
         }
     }
+    std::fs::write(new.join("can-show-windows.sh"), "changed").unwrap();
+    assert!(runs_the_same(Role::Worker, &old, &new).unwrap());
+    assert!(!runs_the_same(Role::DisplayWorker, &old, &new).unwrap());
     std::fs::write(new.join("action-entry.sh"), "changed").unwrap();
     assert!(runs_the_same(Role::Server, &old, &new).unwrap());
     assert!(runs_the_same(Role::Relay, &old, &new).unwrap());
@@ -459,4 +537,54 @@ fn a_worker_script_change_restarts_only_the_worker() {
     std::fs::remove_file(old.join("relay.py")).unwrap();
     std::fs::write(new.join("run.sh"), "run.sh").unwrap();
     assert!(!runs_the_same(Role::Relay, &old, &new).unwrap());
+}
+
+/// The display worker's precondition runs `builds host can-show-windows`
+/// with a PATH that has the system's programs and a HOME although NativeLink
+/// gives it no environment, exits with builds' status, and logs what builds
+/// said when it refuses.
+#[test]
+fn the_precondition_runs_builds_and_logs_its_refusal() {
+    let scratch = crate::testing::Scratch::new("nativelink-precondition");
+    let (_, script, _) = SCRIPTS
+        .iter()
+        .find(|(name, _, _)| *name == "can-show-windows.sh")
+        .unwrap();
+    let precondition = scratch.dir.join("can-show-windows.sh");
+    crate::whole_file::write_executable(&precondition, script).unwrap();
+    let ran = scratch.dir.join("ran");
+    let fake = |name: &str, status: u8| {
+        let builds = scratch.dir.join(name);
+        crate::whole_file::write_executable(
+            &builds,
+            format!(
+                "#!/bin/sh\necho \"$*\" >> '{}'\ncase \"$PATH\" in *:/usr/sbin:*) ;; *) exit 9 ;; esac\n[ -e \"$HOME\" ] || exit 8\n[ {status} = 0 ] || echo 'builds: this Mac cannot show windows: its screen is locked' >&2\nexit {status}\n",
+                ran.display()
+            ),
+        )
+        .unwrap();
+        builds
+    };
+    let log = scratch.dir.join("worker.log");
+    let run = |builds: &Path| {
+        std::process::Command::new(&precondition)
+            .env_clear()
+            .arg(builds)
+            .arg(&log)
+            .status()
+            .unwrap()
+            .code()
+    };
+    assert_eq!(run(&fake("can", 0)), Some(0));
+    assert!(!log.exists());
+    assert_eq!(run(&fake("cannot", 1)), Some(1));
+    assert_eq!(
+        std::fs::read_to_string(&ran).unwrap(),
+        "host can-show-windows\nhost can-show-windows\n"
+    );
+    let logged = std::fs::read_to_string(&log).unwrap();
+    assert!(
+        logged.ends_with(" builds: this Mac cannot show windows: its screen is locked\n"),
+        "{logged}"
+    );
 }

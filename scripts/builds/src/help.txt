@@ -1644,6 +1644,14 @@ service runs as a LaunchAgent in the logged-in desktop session of its Mac:
     MAKEFLAGS and CARGO_MAKEFLAGS name, gives rustc, cargo build scripts and
     make one token for each core beyond the first, and RUST_TEST_THREADS is
     the same count.
+  - Every Mac also runs a display worker (local.nativelink-display-worker),
+    which runs the actions that ask for a display, one at a time, through
+    the same action-entry.sh. Before it takes an action, NativeLink runs
+    its precondition, can-show-windows.sh, and the worker takes the action
+    only when `builds host can-show-windows` (HOSTS) says the Mac can show
+    windows now. Otherwise the scheduler queues the action again, and the
+    worker's log, display/logs/worker.log, says why the Mac cannot show
+    windows. While no Mac can show windows, the action waits in the queue.
   - Each Mac runs a relay (local.nativelink-relay) that carries a host's
     connections over the cable: on this Mac from the cable's address to
     127.0.0.1, on a host from 127.0.0.1 to this Mac.
@@ -1652,7 +1660,13 @@ The scheduler runs an action only on a worker whose properties satisfy the
 action's. OSFamily (macos), cpu_arch (arm64), xcode_build (the build of the
 Xcode that xcode-select names on the worker) and signing (1 on this Mac,
 whose keychain holds the person's signing identity, and 0 on every host)
-must match, so an action that asks for `signing` 1 runs only on this Mac. Three properties
+must match, so an action that asks for `signing` 1 runs only on this Mac.
+pool must match too: it is `main` on each Mac's worker and `display` on its
+display worker, READY's lines make every action ask for `main`
+(`--remote_default_exec_properties=pool=main`), and an action that shows
+windows asks for `display`, so the display worker runs no other action. The
+scheduler declares neither signing nor pool, so it compares them only on
+workers that state them, and every worker states both. Three properties
 are counted: an action that asks for N takes N of the worker's count while it
 runs, and waits in the scheduler's queue while no worker has N left.
 
@@ -1663,7 +1677,13 @@ runs, and waits in the scheduler's queue while no worker has N left.
   - simulator: the simulator devices builds keeps booted on the Mac (`builds
     simulator devices`), or 0 on a Mac that keeps none (`builds host
     simulators`).
-  - display: 0 on every Mac for now, so no action that needs a window runs.
+  - display: 1 on each Mac's display worker and 0 on its worker, so an
+    action that asks for `display` 1 (a test that opens windows or drives
+    the UI) runs only on a display worker, one at a time on each Mac. A
+    target that shows windows asks for the display and the display pool,
+    `exec_properties = {"display": "1", "pool": "display"}`. The display
+    worker offers the cores the Mac's worker leaves as its cpu_count (4 of
+    14, 3 of 10) and no simulator.
 
 A BUILD file asks for a counted property with `exec_properties`, such as
 `exec_properties = {"simulator": "1"}`. READY's lines make every action ask
@@ -1674,9 +1694,10 @@ of the action's cache key.
 The stores evict the least recently used first: the server's CAS keeps at
 most 50 GiB, its action cache 2 GiB, and each worker's copy of the actions'
 inputs 10 GiB. The stores, the workers' folders, the configs and the logs are
-in /Volumes/Builds/nativelink on each Mac. Each process logs to
-logs/<role>.log there, and launchd writes what a process prints before its
-log opens to logs/<role>.launchd.log.
+in /Volumes/Builds/nativelink on each Mac, and the display worker's in its
+display folder there. Each process logs to logs/<role>.log there, and
+launchd writes what a process prints before its log opens to
+logs/<role>.launchd.log.
 
 action-entry.sh appends a line for each action to logs/actions.log: its tool
 and what it makes, the cpu_count it asked for, the memory pressure at its
@@ -1690,8 +1711,8 @@ kind used and its largest footprint, run
 
 (--tools sums by tool alone; --top N prints N rows).
 
-`builds install` installs the server, this Mac's relay and its worker, and
-`builds host setup` a host's relay and worker; each reloads a job only when
+`builds install` installs the server, this Mac's relay and its workers, and
+`builds host setup` a host's relay and workers; each reloads a job only when
 its config, its job file or the files its process runs changed, so a change
 to the worker's scripts restarts no server or relay. An install never stops a
 worker that runs an action: it tells the worker to take no new action, says
@@ -1700,8 +1721,8 @@ they end.
 Then it writes /Volumes/Builds/nativelink/READY, which holds the .bazelrc
 lines of the `remote` config. `builds simulator devices <count>` gives each
 worker its new simulator count the same way. `builds host list` prints a line
-for each worker: whether it is connected to the scheduler, how many of its
-slots run actions, and its counted properties. `builds fix` loads a server or
+for each worker and display worker: whether it is connected to the
+scheduler, how many of its slots run actions, and its counted properties. `builds fix` loads a server or
 worker job again when launchd has it loaded with no process.
 
 
@@ -1767,7 +1788,7 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
       cores. `setup` installs on the host what builds needs (on Linux the
       packages, through sudo, and the `linux-package` lines' packages), puts
       this Mac's builds there, and on a Mac installs its NativeLink relay and
-      worker (NATIVELINK),
+      workers (NATIVELINK),
       turns on the UI test settings, turns off Spotlight on the build volume
       and leaves one iOS simulator runtime (above); `setup local` does the
       last three on this Mac. builds runs `setup-here` on a host itself,

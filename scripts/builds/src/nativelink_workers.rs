@@ -2,7 +2,7 @@
 //! lists them. The 1.9.4 binary serves the list on the workers' port at
 //! `/admin/scheduler/<scheduler>/workers`, as JSON: one object per connected
 //! worker, with its id, its running actions, its slots and its properties.
-//! `builds host list` shows one line for each Mac's worker, and an install
+//! `builds host list` shows one line for each worker of each Mac, and an install
 //! reads how many actions a worker runs before it drains it
 //! (nativelink_service.rs).
 
@@ -97,12 +97,19 @@ fn body(answer: &str) -> Result<String> {
     Ok(body.to_string())
 }
 
-/// What `builds host list` says of the worker of builds' host <host> among
-/// <workers>: whether it is connected, its slots and running actions, and
-/// its counted properties.
-pub fn line(host: &str, workers: &[Worker]) -> String {
-    let Some(worker) = workers.iter().find(|worker| worker.is_of(host)) else {
-        return format!("worker {host}: not connected to the scheduler");
+/// What `builds host list` says of the worker of <role> of builds' host
+/// <host> among <workers>: whether it is connected, its slots and running
+/// actions, and its counted properties.
+pub fn line(role: crate::nativelink_service::Role, host: &str, workers: &[Worker]) -> String {
+    let what = match role {
+        crate::nativelink_service::Role::DisplayWorker => format!("display worker {host}"),
+        _ => format!("worker {host}"),
+    };
+    let Some(worker) = workers
+        .iter()
+        .find(|worker| worker.is_of(&role.worker_name(host)))
+    else {
+        return format!("{what}: not connected to the scheduler");
     };
     let counted: Vec<String> = COUNTED
         .iter()
@@ -117,7 +124,7 @@ pub fn line(host: &str, workers: &[Worker]) -> String {
         })
         .collect();
     format!(
-        "worker {host}: connected, {} of {} slots running{}, {}",
+        "{what}: connected, {} of {} slots running{}, {}",
         worker.running_actions,
         worker.max_inflight_tasks,
         if worker.is_draining { ", draining" } else { "" },

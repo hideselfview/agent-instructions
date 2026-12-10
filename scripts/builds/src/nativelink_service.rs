@@ -1,7 +1,12 @@
 //! The NativeLink service that runs every Bazel action: on this Mac the
-//! server (the CAS, the action cache and the scheduler), and on every Mac one
-//! worker, each a LaunchAgent in the logged-in desktop session (gui/<uid>),
-//! so a worker's actions reach the window server and the simulators. A host
+//! server (the CAS, the action cache and the scheduler), and on every Mac two
+//! workers, each a LaunchAgent in the logged-in desktop session (gui/<uid>),
+//! so a worker's actions reach the window server and the simulators: the
+//! Mac's worker, and its display worker, which runs one action at a time
+//! that asks for `display` and takes one only while the Mac can show windows
+//! (`builds host can-show-windows`, host_display.rs, which NativeLink runs as
+//! the worker's precondition through can-show-windows.sh). While no display
+//! worker takes it, such an action waits in the scheduler's queue. A host
 //! reaches the server over the cable: each Mac runs a relay (relay.py), on
 //! this Mac from the cable's address to 127.0.0.1, on a host from 127.0.0.1
 //! to this Mac's cable address, so the server listens on 127.0.0.1 alone and
@@ -28,13 +33,17 @@
 //!
 //! The configs (`server_config`, `worker_config`) are in the service's
 //! folder on the build volume (`root`), with the stores, the work folders and
-//! the logs. A worker's config gives it a slot for each core of its Mac, the
+//! the logs; the display worker has a folder of its own there
+//! (`Role::folder`), so run.sh runs it as it runs the Mac's worker. The
+//! Mac's worker gets a slot for each core it offers ([`slots`]), the
 //! `simulator` count that builds keeps booted there (simulator_devices.rs)
-//! and a `display` count of 0. An install restarts a job only when its job
-//! file, its config, the folder `current` names or, for the worker, the
-//! installed Xcodes changed. It never stops a worker that runs an action: it
-//! holds the worker's lock (`run/worker.hold`), which run.sh waits for before
-//! it starts a worker, sends the worker SIGINT, on which NativeLink takes no
+//! and a `display` count of 0; the display worker one slot, the Mac's other
+//! cores as its `cpu_count`, no simulator and a `display` count of 1. An
+//! install restarts a job only when its job file, its config, the folder
+//! `current` names or, for a worker, the installed Xcodes changed. It never
+//! stops a worker that runs an action: it holds the worker's lock
+//! (`run/worker.hold` in its folder), which run.sh waits for before it
+//! starts a worker, sends the worker SIGINT, on which NativeLink takes no
 //! new action and exits once its running ones end, waits for it to exit, and
 //! loads the new job before it lets the lock go. No worker starts without
 //! the entrypoint, action-entry.sh: its config names it, and a worker that
@@ -82,9 +91,8 @@ const AC_MAX_BYTES: u64 = 2 * GIB;
 const WORKER_CAS_MAX_BYTES: u64 = 10 * GIB;
 const WORKER_CAS_EVICT_BYTES: u64 = GIB;
 
-/// The `display` count every worker offers until a worker that runs only
-/// while its Mac can show windows takes the window actions.
-const DISPLAY: usize = 0;
+/// The folder of the display worker under the service's folder.
+const DISPLAY_FOLDER: &str = "display";
 
 /// The name of the service's programs' folder (service_program.rs).
 const SERVICE: &str = "nativelink";
@@ -97,9 +105,14 @@ const ACTION_ENTRY: &str = include_str!("../nativelink/action-entry.sh");
 
 /// The scripts of the program folder: each one's name, text and whether it
 /// is executable.
-const SCRIPTS: [(&str, &str, bool); 5] = [
+const SCRIPTS: [(&str, &str, bool); 6] = [
     ("run.sh", RUN, true),
     ("action-entry.sh", ACTION_ENTRY, true),
+    (
+        "can-show-windows.sh",
+        include_str!("../nativelink/can-show-windows.sh"),
+        true,
+    ),
     (
         "action-footprint.py",
         include_str!("../nativelink/action-footprint.py"),
@@ -140,17 +153,22 @@ pub fn ready_file(places: &Places) -> PathBuf {
 pub enum Role {
     Server,
     Relay,
+    /// The Mac's worker, which takes every action that asks for no display.
     Worker,
+    /// The worker that takes the actions that show windows, one at a time,
+    /// only while the Mac can show them.
+    DisplayWorker,
 }
 
 impl Role {
-    pub const ALL: [Role; 3] = [Role::Server, Role::Relay, Role::Worker];
+    pub const ALL: [Role; 4] = [Role::Server, Role::Relay, Role::Worker, Role::DisplayWorker];
 
     pub fn word(self) -> &'static str {
         match self {
             Role::Server => "server",
             Role::Relay => "relay",
             Role::Worker => "worker",
+            Role::DisplayWorker => "display-worker",
         }
     }
 
@@ -160,6 +178,44 @@ impl Role {
             Role::Server => "local.nativelink-server",
             Role::Relay => "local.nativelink-relay",
             Role::Worker => "local.nativelink-worker",
+            Role::DisplayWorker => "local.nativelink-display-worker",
+        }
+    }
+
+    /// The roles that run actions.
+    pub const WORKERS: [Role; 2] = [Role::Worker, Role::DisplayWorker];
+
+    /// The folder of the role's process in the service's folder <root>: its
+    /// config, its logs and its lock, and a worker's stores and work folder.
+    /// The display worker has one of its own.
+    pub fn folder(self, root: &Path) -> PathBuf {
+        match self {
+            Role::DisplayWorker => root.join(DISPLAY_FOLDER),
+            _ => root.to_path_buf(),
+        }
+    }
+
+    /// What run.sh runs for the role: the display worker is a worker in a
+    /// folder of its own.
+    fn process(self) -> &'static str {
+        match self {
+            Role::DisplayWorker => Role::Worker.word(),
+            role => role.word(),
+        }
+    }
+
+    /// The role's log, which run.sh writes, in <root>.
+    pub fn log(self, root: &Path) -> PathBuf {
+        self.folder(root)
+            .join(format!("logs/{}.log", self.process()))
+    }
+
+    /// The name of <host>'s worker of this role, which the scheduler's id of
+    /// the worker starts with (nativelink_workers.rs `Worker::is_of`).
+    pub fn worker_name(self, host: &str) -> String {
+        match self {
+            Role::DisplayWorker => format!("{host}-display"),
+            _ => host.to_string(),
         }
     }
 
@@ -189,6 +245,13 @@ impl Role {
                 "action-entry.sh",
                 "action-footprint.py",
             ],
+            Role::DisplayWorker => &[
+                "nativelink",
+                "run.sh",
+                "action-entry.sh",
+                "action-footprint.py",
+                "can-show-windows.sh",
+            ],
         }
     }
 }
@@ -197,10 +260,10 @@ impl Role {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Here {
     /// builds' name of this Mac: `local`, or the host's name in `builds host
-    /// list`. The worker's id starts with it.
+    /// list`. The workers' ids start with it.
     pub host: String,
-    /// The worker's slots: the cores it offers ([`slots`]).
-    pub slots: usize,
+    /// The Mac's cores, which its workers offer ([`slots`]).
+    pub cores: usize,
     /// The simulator devices the worker's actions may use at once.
     pub simulators: usize,
     /// Whether the Mac's keychain holds the person's signing identity, so
@@ -228,7 +291,7 @@ impl Here {
         let rule = crate::reservations::Rule::live(places)?;
         Ok(Here {
             host: crate::host::LOCAL.to_string(),
-            slots: slots(cores()),
+            cores: cores(),
             simulators: crate::simulator_devices::kept_on(places, crate::host::LOCAL, &rule)?,
             signing: true,
             place: Place::Server {
@@ -257,6 +320,7 @@ impl Here {
             )),
         }
         jobs.push((Role::Worker, Vec::new()));
+        jobs.push((Role::DisplayWorker, Vec::new()));
         jobs
     }
 }
@@ -277,6 +341,12 @@ pub fn slots(cores: usize) -> usize {
     ((cores * SHARE_PERCENT + 50) / 100).max(1)
 }
 
+/// The cores the display worker of a Mac with <cores> cores offers to its
+/// one action: those the Mac's worker leaves, 4 of 14, 3 of 10.
+pub fn display_cores(cores: usize) -> usize {
+    cores.saturating_sub(slots(cores)).max(1)
+}
+
 /// The key of the program folder: the release and a hash of the scripts it
 /// holds, so the folder's name changes exactly when what it holds does.
 pub fn program_key() -> String {
@@ -290,15 +360,18 @@ pub fn program_key() -> String {
     format!("{VERSION}-{}", &hex[..12])
 }
 
-/// The job file of <role>, which runs `<link>/run.sh <root> <role> <words>`
-/// through Apple's bash and logs what it prints before run.sh opens its log.
+/// The job file of <role>, which runs `<link>/run.sh <folder> <process>
+/// <words>` through Apple's bash, with the role's folder in the service's
+/// folder <root> and what run.sh runs for it (`Role::folder`,
+/// `Role::process`), and logs what it prints before run.sh opens its log.
 pub fn job_text(role: Role, words: &[String], link: &Path, root: &Path) -> String {
+    let folder = role.folder(root);
     let arguments: String = [
         "/bin/bash".to_string(),
         link.join("run.sh").display().to_string(),
     ]
     .into_iter()
-    .chain([root.display().to_string(), role.word().to_string()])
+    .chain([folder.display().to_string(), role.process().to_string()])
     .chain(words.iter().cloned())
     .map(|word| format!("    <string>{}</string>\n", xml_text(&word)))
     .collect();
@@ -307,8 +380,8 @@ pub fn job_text(role: Role, words: &[String], link: &Path, root: &Path) -> Strin
         .replace(
             "@LOG@",
             &xml_text(
-                &root
-                    .join(format!("logs/{}.launchd.log", role.word()))
+                &folder
+                    .join(format!("logs/{}.launchd.log", role.process()))
                     .display()
                     .to_string(),
             ),
@@ -330,16 +403,62 @@ pub fn server_config(root: &Path) -> String {
         .replace("@AC_MAX_BYTES@", &AC_MAX_BYTES.to_string())
 }
 
-/// The worker's config for <here>, its folders under <root> and its
-/// entrypoint in the program folder <programs>.
-pub fn worker_config(root: &Path, programs: &Path, here: &Here) -> String {
+/// The `pool` of the Mac's worker, which every action asks for through the
+/// remote config's defaults (`ready_text`) unless its target asks for the
+/// display worker's.
+pub const MAIN_POOL: &str = "main";
+
+/// The `pool` of the display worker, which a target that shows windows asks
+/// for with `display` 1.
+pub const DISPLAY_POOL: &str = "display";
+
+/// The config of <here>'s worker of <role>, its folders in its folder in the
+/// service's folder <root> (`Role::folder`), its log of actions in <root>,
+/// and its entrypoint in the program folder <programs>. The display
+/// worker's precondition runs <builds> (`builds host can-show-windows`).
+pub fn worker_config(
+    role: Role,
+    root: &Path,
+    programs: &Path,
+    here: &Here,
+    builds: &Path,
+) -> String {
+    let folder = role.folder(root);
+    let (slots, cpu_count, simulators, display, pool, precondition) = match role {
+        Role::DisplayWorker => (
+            1,
+            display_cores(here.cores),
+            0,
+            1,
+            DISPLAY_POOL,
+            format!(
+                "        // Takes an action only while the Mac can show windows.\n        experimental_precondition_script: \"{} {} {}\",\n",
+                programs.join("can-show-windows.sh").display(),
+                builds.display(),
+                role.log(root).display()
+            ),
+        ),
+        _ => (
+            slots(here.cores),
+            slots(here.cores),
+            here.simulators,
+            0,
+            MAIN_POOL,
+            String::new(),
+        ),
+    };
     WORKER
-        .replace("@ROOT@", &root.display().to_string())
+        .replace("@ROOT@", &folder.display().to_string())
+        .replace("@LOGS@", &root.join("logs").display().to_string())
         .replace("@PROGRAMS@", &programs.display().to_string())
+        .replace("@PRECONDITION@", &precondition)
+        .replace("@NAME@", &role.worker_name(&here.host))
         .replace("@HOST@", &here.host)
-        .replace("@SLOTS@", &here.slots.to_string())
-        .replace("@SIMULATORS@", &here.simulators.to_string())
-        .replace("@DISPLAY@", &DISPLAY.to_string())
+        .replace("@SLOTS@", &slots.to_string())
+        .replace("@CPU_COUNT@", &cpu_count.to_string())
+        .replace("@SIMULATORS@", &simulators.to_string())
+        .replace("@DISPLAY@", &display.to_string())
+        .replace("@POOL@", pool)
         .replace("@SIGNING@", if here.signing { "1" } else { "0" })
         .replace("@WORKER_CAS_MAX_BYTES@", &WORKER_CAS_MAX_BYTES.to_string())
         .replace(
@@ -360,6 +479,7 @@ pub fn ready_text(xcode_build: &str) -> String {
          build:remote --remote_default_exec_properties=cpu_arch=arm64\n\
          build:remote --remote_default_exec_properties=xcode_build={xcode_build}\n\
          build:remote --remote_default_exec_properties=cpu_count=1\n\
+         build:remote --remote_default_exec_properties=pool={MAIN_POOL}\n\
          build:remote --remote_timeout=3600\n\
          build:remote --jobs=64\n\
          build:remote --remote_local_fallback=false\n\
@@ -487,12 +607,12 @@ fn output(system: &System, program: Program, args: &[&str]) -> Result<String> {
 /// and loaded again only when it changed. On this Mac it then writes `READY`.
 pub fn install(places: &Places, system: &System, here: &Here) -> Result<()> {
     let root = root(places);
-    let mut dirs = vec![
-        root.join("conf"),
-        root.join("logs"),
-        root.join("run"),
-        root.join("worker"),
-    ];
+    let mut dirs = Vec::new();
+    for role in Role::WORKERS {
+        for dir in ["conf", "logs", "run", "worker"] {
+            dirs.push(role.folder(&root).join(dir));
+        }
+    }
     if matches!(here.place, Place::Server { .. }) {
         dirs.push(root.join("server"));
     }
@@ -516,12 +636,19 @@ pub fn install(places: &Places, system: &System, here: &Here) -> Result<()> {
         Place::Host { .. } => false,
     };
     let inputs = worker_inputs(&folder, &root)?;
-    let started = std::fs::read_to_string(root.join("run/worker.started")).unwrap_or_default();
-    let xcodes_changed = started.trim() != inputs.trim();
-    let worker_changed = write(
-        &root.join("conf/worker.json5"),
-        &worker_config(&root, &folder, here),
-    )?;
+    let builds = home.join(".local/bin/builds");
+    // For each worker: whether its config changed, and whether the installed
+    // Xcodes differ from those it read when it started.
+    let mut workers = Vec::new();
+    for role in Role::WORKERS {
+        let own = role.folder(&root);
+        let started = std::fs::read_to_string(own.join("run/worker.started")).unwrap_or_default();
+        let config = write(
+            &own.join("conf/worker.json5"),
+            &worker_config(role, &root, &folder, here, &builds),
+        )?;
+        workers.push((role, config, started.trim() != inputs.trim()));
+    }
     let jobs = here.jobs();
     for role in Role::ALL {
         if !jobs.iter().any(|(wanted, _)| *wanted == role) {
@@ -529,7 +656,7 @@ pub fn install(places: &Places, system: &System, here: &Here) -> Result<()> {
         }
     }
     let programs_dir = crate::service_program::programs_dir(home, SERVICE);
-    let mut changed = switched || server_changed || worker_changed;
+    let mut changed = switched || server_changed || workers.iter().any(|(_, config, _)| *config);
     // The folders of the jobs that keep running, which stay on disk.
     let mut kept = vec![key.clone()];
     // The worker first: it finishes its running actions before it reloads,
@@ -546,15 +673,16 @@ pub fn install(places: &Places, system: &System, here: &Here) -> Result<()> {
             Some(old) => !runs_the_same(*role, old, &folder)?,
             None => true,
         };
-        let reloaded = match role {
-            Role::Worker => {
-                let restart = program_changed || worker_changed || xcodes_changed;
-                if xcodes_changed && !worker_changed && !program_changed {
-                    note(
-                        "the installed Xcodes differ from those the NativeLink worker read when it started",
-                    );
+        let reloaded = match workers.iter().find(|(worker, _, _)| worker == role) {
+            Some(&(_, config_changed, xcodes_changed)) => {
+                let restart = program_changed || config_changed || xcodes_changed;
+                if xcodes_changed && !config_changed && !program_changed {
+                    note(format!(
+                        "the installed Xcodes differ from those {} read when it started",
+                        role.label()
+                    ));
                 }
-                reload_worker(places, system, here, &path, file_changed, restart)?
+                reload_worker(places, system, here, *role, &path, file_changed, restart)?
             }
             _ => {
                 let restart = program_changed || (*role == Role::Server && server_changed);
@@ -698,75 +826,79 @@ fn load(
     Ok(false)
 }
 
-/// Loads the worker's job from <path> when the file changed or launchd has
-/// not loaded it, or restarts the worker when <restart>, never stopping an
-/// action: holds the worker's lock, drains the running worker and waits for
-/// it to exit, loads the job, and lets the lock go, so the next worker
-/// starts. Returns whether it loaded or restarted the worker.
+/// Loads the job of the worker of <role> from <path> when the file changed
+/// or launchd has not loaded it, or restarts the worker when <restart>,
+/// never stopping an action: holds the worker's lock, drains the running
+/// worker and waits for it to exit, loads the job, and lets the lock go, so
+/// the next worker starts. Returns whether it loaded or restarted the
+/// worker.
 fn reload_worker(
     places: &Places,
     system: &System,
     here: &Here,
+    role: Role,
     path: &Path,
     file_changed: bool,
     restart: bool,
 ) -> Result<bool> {
-    let manager = Role::Worker.manager();
+    let manager = role.manager();
     let job = manager.read_job(system, places.uid)?;
     if !(file_changed || restart || job.is_none()) {
         return Ok(false);
     }
-    let hold = crate::flock::lock_creating(&root(places).join("run/worker.hold"), libc::LOCK_EX)?;
+    let hold = crate::flock::lock_creating(
+        &role.folder(&root(places)).join("run/worker.hold"),
+        libc::LOCK_EX,
+    )?;
     if let Some(pid) = job.as_ref().and_then(crate::sccache::Job::running_pid) {
-        drain(places, system, here, pid)?;
+        drain(places, system, here, role, pid)?;
     }
     if file_changed || job.is_none() {
         if manager.read_job(system, places.uid)?.is_some() {
             manager.stop(system, places.uid)?;
         }
         manager.start(system, places.uid, path)?;
-        note(format!("loaded {}", Role::Worker.label()));
+        note(format!("loaded {}", role.label()));
     } else {
-        note(format!("restarted {}", Role::Worker.label()));
+        note(format!("restarted {}", role.label()));
     }
     drop(hold);
     Ok(true)
 }
 
-/// Sends the worker with <pid> SIGINT, on which it takes no new action and
-/// exits once its running actions end, and waits for it to exit. Says how
-/// many actions it waits for.
-fn drain(places: &Places, system: &System, here: &Here, pid: u32) -> Result<()> {
+/// Sends <here>'s worker of <role>, with <pid>, SIGINT, on which it takes
+/// no new action and exits once its running actions end, and waits for it
+/// to exit. Says how many actions it waits for.
+fn drain(places: &Places, system: &System, here: &Here, role: Role, pid: u32) -> Result<()> {
     let running = crate::nativelink_workers::read(Ipv4Addr::LOCALHOST, WORKER_PORT)
         .ok()
         .and_then(|workers| {
             workers
                 .into_iter()
-                .find(|worker| worker.is_of(&here.host))
+                .find(|worker| worker.is_of(&role.worker_name(&here.host)))
                 .map(|worker| worker.running_actions)
         });
+    let label = role.label();
     note(match running {
         Some(count) => format!(
-            "waiting for the NativeLink worker to finish its {}, then loading its new job",
+            "waiting for {label} to finish its {}, then loading its new job",
             crate::text::counted(count as usize, "running action", "running actions")
         ),
-        None => "waiting for the NativeLink worker to finish its running actions, then loading its new job".to_string(),
+        None => {
+            format!("waiting for {label} to finish its running actions, then loading its new job")
+        }
     });
     run(
         system,
         Program::Launchctl,
-        &[
-            "kill",
-            "SIGINT",
-            &format!("gui/{}/{}", places.uid, Role::Worker.label()),
-        ],
+        &["kill", "SIGINT", &format!("gui/{}/{label}", places.uid)],
     )?;
     let start = Instant::now();
     let mut said = start;
     while alive(pid) {
         if said.elapsed() >= Duration::from_secs(300) {
             note(format!(
-                "still waiting for the NativeLink worker (pid {pid}) to finish its running actions, for {} minutes",
+                "still waiting for {label} (pid {pid}) to finish its running actions, for {} minutes",
                 start.elapsed().as_secs() / 60
             ));
             said = Instant::now();
@@ -818,9 +950,7 @@ fn wait_running(places: &Places, system: &System, role: Role, folder: &Path) -> 
                 folder.display(),
                 START_LIMIT.as_secs(),
                 job.map_or("not loaded".to_string(), |job| job.text()),
-                root(places)
-                    .join(format!("logs/{}.log", role.word()))
-                    .display()
+                role.log(&root(places)).display()
             );
         }
         std::thread::sleep(Duration::from_millis(200));
@@ -915,12 +1045,12 @@ fn wait_for_port(port: u16) -> Result<()> {
 }
 
 /// The script that `builds fix` runs on each Mac: for the server's and the
-/// worker's job, each that launchd has loaded from its file in
+/// workers' jobs, each that launchd has loaded from its file in
 /// ~/Library/LaunchAgents but that runs no process, as when launchd stopped
 /// starting it again, it unloads the job and loads it again, and prints one
 /// line. It prints nothing when every job runs.
 pub const REVIVE_SCRIPT: &str = r#"uid=$(id -u)
-for role in server worker; do
+for role in server worker display-worker; do
   label=local.nativelink-$role
   plist="$HOME/Library/LaunchAgents/$label.plist"
   [ -f "$plist" ] || continue

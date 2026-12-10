@@ -1,4 +1,5 @@
 use super::*;
+use crate::nativelink_service::Role;
 
 /// What the 1.9.4 scheduler's admin endpoint answered on 2026-12-10, with the
 /// workers of this Mac and m1 connected (their old names, `this-mac-`).
@@ -16,11 +17,11 @@ fn reads_the_recorded_answer() {
     assert!(!m1.is_draining);
     assert_eq!(m1.platform_properties["simulator"], "0");
     assert_eq!(
-        line("m1", &workers),
+        line(Role::Worker, "m1", &workers),
         "worker m1: connected, 0 of 9 slots running, cpu_count 9, simulator 0, display 0"
     );
     assert_eq!(
-        line("this-mac", &workers),
+        line(Role::Worker, "this-mac", &workers),
         "worker this-mac: connected, 0 of 12 slots running, cpu_count 12, simulator 1, display 1"
     );
 }
@@ -31,7 +32,7 @@ fn reads_the_recorded_answer() {
 fn a_worker_belongs_to_the_host_its_id_names() {
     let workers = parse(ANSWER).unwrap();
     assert_eq!(
-        line("local", &workers),
+        line(Role::Worker, "local", &workers),
         "worker local: not connected to the scheduler"
     );
     let worker = |id: &str| Worker {
@@ -55,7 +56,7 @@ fn a_draining_worker_says_so() {
     worker.running_actions = 3;
     worker.platform_properties.remove("display");
     assert_eq!(
-        line("m1", &[worker]),
+        line(Role::Worker, "m1", &[worker]),
         "worker m1: connected, 3 of 9 slots running, draining, cpu_count 9, simulator 0, display none"
     );
 }
@@ -72,4 +73,40 @@ fn reads_only_a_whole_answer() {
         .text();
     assert!(missing.contains("No scheduler named 'main'"), "{missing}");
     assert!(body("HTTP/1.1 200 OK\r\n").is_err());
+}
+
+/// A Mac's display worker is the one named `<host>-display-`, which is not
+/// the Mac's worker, and its line says so.
+#[test]
+fn the_display_worker_has_a_line_of_its_own() {
+    let worker = |id: &str, display: &str| Worker {
+        id: id.to_string(),
+        running_actions: 0,
+        max_inflight_tasks: 1,
+        is_draining: false,
+        platform_properties: BTreeMap::from([
+            ("cpu_count".to_string(), "4".to_string()),
+            ("simulator".to_string(), "0".to_string()),
+            ("display".to_string(), display.to_string()),
+        ]),
+    };
+    let display = worker("m1-display-1f1f4bd9-1256-65e8-9064-1ab3111e5356", "1");
+    assert!(!display.is_of("m1"));
+    assert!(display.is_of("m1-display"));
+    let workers = [
+        worker("m1-1f1f4bd9-1256-65e8-9064-1ab3111e5357", "0"),
+        display,
+    ];
+    assert_eq!(
+        line(Role::DisplayWorker, "m1", &workers),
+        "display worker m1: connected, 0 of 1 slots running, cpu_count 4, simulator 0, display 1"
+    );
+    assert_eq!(
+        line(Role::Worker, "m1", &workers),
+        "worker m1: connected, 0 of 1 slots running, cpu_count 4, simulator 0, display 0"
+    );
+    assert_eq!(
+        line(Role::DisplayWorker, "local", &workers),
+        "display worker local: not connected to the scheduler"
+    );
 }

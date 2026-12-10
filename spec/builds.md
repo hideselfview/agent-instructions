@@ -1204,10 +1204,10 @@ The spec uses these words:
   cores it asks for, and the worker holds it to them, or to one core when it
   names none: rustc, cargo build scripts, make and Rust's test harness use no
   more cores at once than the action asked for. A worker also offers counted
-  resources: the simulator devices its Mac keeps booted, and a display, which no
-  worker offers yet. Each action names what it needs, and the scheduler runs it
-  only on a worker where that is free, the oldest action first. The other
-  actions wait in the scheduler's queue.
+  resources: the simulator devices its Mac keeps booted, and a display, which
+  each Mac's display worker offers (App builds and shots). Each action names
+  what it needs, and the scheduler runs it only on a worker where that is free,
+  the oldest action first. The other actions wait in the scheduler's queue.
 - Only this Mac's keychain holds the person's signing identity, so an action
   that signs with it asks for signing, and only this Mac's worker offers it.
 - A worker starts no action while its Mac's memory pressure is above normal, so
@@ -1363,6 +1363,14 @@ The spec uses these words:
   goes on to the next scene.
 - A build may run tests that open windows on this Mac, where they show on the
   person's screen (decision #485 of project builds).
+- An action that opens windows or drives the UI (XCTest UI tests, shots shown in
+  a window) asks for a display. Each Mac runs a display worker beside its
+  worker, which runs such actions one at a time and no other action, and takes
+  one only while the Mac's screen is not locked, no system alert or loginwindow
+  dialog covers it, Automation Mode asks for no password, and its lid is open or
+  it has another display. Otherwise the action waits in the scheduler's queue
+  until a Mac can show windows, and the display worker's log says why its Mac
+  cannot.
 - A build never runs a step that opens windows or drives the UI (XCTest UI
   tests, shots shown in a window) on a host whose Automation Mode asks for a
   password, because macOS then shows a password prompt on that Mac's screen and

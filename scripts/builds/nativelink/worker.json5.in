@@ -1,6 +1,8 @@
-// NativeLink worker of one Mac. builds writes it to @ROOT@/conf/worker.json5
-// (nativelink_service.rs), and run.sh starts it with these variables, which it
-// reads at start:
+// A NativeLink worker of one Mac: the Mac's worker, or its display worker,
+// which takes one action at a time that shows windows, and only while the Mac
+// can show them. builds writes it to @ROOT@/conf/worker.json5, the worker's
+// own folder (nativelink_service.rs), and run.sh starts it with these
+// variables, which it reads at start:
 //   NL_XCODE_BUILD the build of the Xcode that xcode-select names
 //   NL_XCODES      one line per installed Xcode: build, version, Developer dir
 {
@@ -41,7 +43,7 @@
   workers: [
     {
       local: {
-        name: "@HOST@-",
+        name: "@NAME@-",
         worker_api_endpoint: { uri: "grpc://127.0.0.1:50061" },
         max_inflight_tasks: @SLOTS@,
         // Bazel's longest test timeout ("eternal").
@@ -51,13 +53,19 @@
         work_directory: "@ROOT@/worker/work",
         // Gives each action its Xcode and its nice level; see action-entry.sh.
         entrypoint: "@PROGRAMS@/action-entry.sh",
-        platform_properties: {
+@PRECONDITION@        platform_properties: {
           OSFamily: { values: ["macos"] },
           cpu_arch: { values: ["arm64"] },
           xcode_build: { values: ["${NL_XCODE_BUILD}"] },
-          cpu_count: { values: ["@SLOTS@"] },
+          cpu_count: { values: ["@CPU_COUNT@"] },
           simulator: { values: ["@SIMULATORS@"] },
           display: { values: ["@DISPLAY@"] },
+          // The kind of worker: "main" on the Mac's worker, "display" on its
+          // display worker. Every action asks for one of them, "main" through
+          // the remote config's defaults, so the display worker takes no
+          // other action. The scheduler does not declare it, as with
+          // signing below, and every worker states it.
+          pool: { values: ["@POOL@"] },
           // 1 on the Mac whose keychain holds the person's signing identity.
           // The scheduler does not declare it, so a worker without the key
           // would take a signing action; every worker states it, 0 or 1.
@@ -70,7 +78,7 @@
           // asked for and to log what it used.
           NL_CPU_COUNT: { property: "cpu_count" },
           NL_ACTION_DIR: "action_directory",
-          NL_LOGS: { value: "@ROOT@/logs" },
+          NL_LOGS: { value: "@LOGS@" },
         },
       },
     },
