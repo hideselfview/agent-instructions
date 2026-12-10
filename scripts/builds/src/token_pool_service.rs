@@ -4,6 +4,16 @@
 //! runs `install` on this Mac and `builds host setup-here` on each host. The
 //! job runs a copy of builds named for the pool's code (`key`), so an
 //! install that keeps the pool's code leaves the pool running.
+//!
+//! An install that changes the pool's code or protocol never stops a pool
+//! that has jobs: a job speaks one protocol for its life, and the pool that
+//! speaks another refuses it. The install is pending until no app build of
+//! the earlier builds runs (install.rs `replace_program`), then takes the
+//! pool's replacing lock and waits until the running pool has no job or
+//! placement (`Replacing`), puts its program on PATH, and only then stops the
+//! pool and starts the new one. A job that finds the lock held waits for it
+//! and runs the installed builds in its place (token_pool_job.rs
+//! `Joined::open`).
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -26,6 +36,90 @@ const START_LIMIT: Duration = Duration::from_secs(10);
 /// for, with room to spare. A job or a request that reaches no pool tries
 /// again for this long (token_pool_job.rs, token_request.rs).
 pub const AWAY_LIMIT: Duration = Duration::from_secs(30);
+
+/// How often the install asks the pool that it replaces whether a job is
+/// left.
+const JOBS_EVERY: Duration = Duration::from_millis(250);
+
+/// How often the install says that it still waits for those jobs.
+const SAY_EVERY: Duration = Duration::from_secs(60);
+
+/// Whether <hello> says the pool speaks this builds' protocol and runs its
+/// code.
+fn is_current(hello: &crate::token_pool_serve::Hello) -> bool {
+    hello.code == crate::token_pool::CODE && hello.protocol == crate::token_pool::PROTOCOL
+}
+
+/// What the pool at <socket> says of itself when it runs another code or
+/// protocol than this builds', None when none runs there or it is this
+/// builds'.
+pub fn running_other_pool(socket: &Path) -> Result<Option<crate::token_pool_serve::Hello>> {
+    Ok(crate::token_pool_serve::hello(socket)?.filter(|hello| !is_current(hello)))
+}
+
+/// Whether the pool of <places>' host runs another code or protocol than this
+/// builds', so that installing this builds replaces it.
+pub fn replaces_running_pool(places: &crate::places::Places) -> Result<bool> {
+    Ok(running_other_pool(&crate::token_pool::socket(&places.token_pool))?.is_some())
+}
+
+/// An install's hold on replacing the token pool: an exclusive lock on the
+/// pool folder's `replacing` file (token_pool.rs `replacing_file`), taken once
+/// the pool that runs has another code or protocol than this builds', and
+/// kept until the value drops, which the install does once the new pool runs.
+/// A job of any builds that finds the lock held waits for it, then runs the
+/// installed builds in its place (token_pool_job.rs `Joined::open`), so the
+/// old pool gets no new job and ends the ones it has.
+pub struct Replacing {
+    _lock: std::fs::File,
+}
+
+impl Replacing {
+    /// Takes the lock when the pool that runs is not this builds', then waits
+    /// until that pool has no job or placement (`wait_for_jobs_to_end`),
+    /// giving <say> each line it has for the person. None when no pool of
+    /// other code runs. The caller puts no new program on PATH before this
+    /// returns: a job of the old pool compiles through the program on PATH.
+    pub fn begin(
+        places: &crate::places::Places,
+        say: &dyn Fn(String),
+    ) -> Result<Option<Replacing>> {
+        let socket = crate::token_pool::socket(&places.token_pool);
+        if running_other_pool(&socket)?.is_none() {
+            return Ok(None);
+        }
+        let path = crate::token_pool::replacing_file(&places.token_pool);
+        let lock = crate::flock::lock_creating(&path, libc::LOCK_EX)?;
+        wait_for_jobs_to_end(&socket, say)?;
+        Ok(Some(Replacing { _lock: lock }))
+    }
+}
+
+/// Returns once the pool at <socket> has no job or placement, or no pool
+/// listens there, giving <say> a line when it first finds a job and each
+/// `SAY_EVERY` after. The pool counts a waiting request among its job's. The
+/// pool says to no one when its last job ends, and the pool being replaced is
+/// the earlier builds' code, so the wait asks it every `JOBS_EVERY`.
+fn wait_for_jobs_to_end(socket: &Path, say: &dyn Fn(String)) -> Result<()> {
+    let mut said: Option<Instant> = None;
+    loop {
+        let jobs = match crate::token_pool_serve::jobs(socket)? {
+            Some(now) => now.jobs.len(),
+            None => 0,
+        };
+        if jobs == 0 {
+            return Ok(());
+        }
+        if said.is_none_or(|at| at.elapsed() >= SAY_EVERY) {
+            say(format!(
+                "the token pool of earlier builds still has {}: builds replaces it once they end, and every new job waits for the new pool",
+                crate::text::counted(jobs, "job", "jobs")
+            ));
+            said = Some(Instant::now());
+        }
+        std::thread::sleep(JOBS_EVERY);
+    }
+}
 
 /// The pool's job under the manager of OS <os>.
 pub fn manager(os: Os) -> Manager {
@@ -119,8 +213,19 @@ fn key() -> String {
 /// does not run. A pool whose code differs (token_pool.rs `CODE`) stops,
 /// and its jobs join the new one (token_pool_job.rs). Removes the copies of
 /// other codes once the job runs this one.
-pub fn install(places: &crate::places::Places, system: &System) -> Result<()> {
+pub fn install(
+    places: &crate::places::Places,
+    system: &System,
+    replacing: Option<Replacing>,
+) -> Result<()> {
     places.require_volume()?;
+    let socket = crate::token_pool::socket(&places.token_pool);
+    // The install that began replacing the pool before it put its program on
+    // PATH passes its hold; any other waits for the old pool's jobs here.
+    let _replacing = match replacing {
+        Some(held) => Some(held),
+        None => Replacing::begin(places, &|line| crate::output::note(line))?,
+    };
     let os = Os::here();
     let manager = manager(os);
     let home = places.home.as_path();
@@ -132,14 +237,10 @@ pub fn install(places: &crate::places::Places, system: &System) -> Result<()> {
         std::fs::create_dir_all(dir).context(|| format!("creating {}", dir.display()))?;
     }
     let changed = crate::install::write_if_changed(&path, &job_text(os, &builds, home))?;
-    let socket = crate::token_pool::socket(&places.token_pool);
-    let current = |hello: &crate::token_pool_serve::Hello| {
-        hello.code == crate::token_pool::CODE && hello.protocol == crate::token_pool::PROTOCOL
-    };
     let loaded = manager.read_job(system, places.uid)?.is_some();
     if !changed
         && loaded
-        && crate::token_pool_serve::hello(&socket)?.is_some_and(|hello| current(&hello))
+        && crate::token_pool_serve::hello(&socket)?.is_some_and(|hello| is_current(&hello))
     {
         crate::output::note(format!(
             "the token pool already runs under {} with this code",
@@ -154,7 +255,7 @@ pub fn install(places: &crate::places::Places, system: &System) -> Result<()> {
     let start = Instant::now();
     loop {
         match crate::token_pool_serve::hello(&socket)? {
-            Some(hello) if current(&hello) => {
+            Some(hello) if is_current(&hello) => {
                 crate::output::note(format!(
                     "started the token pool of {} tokens under {} ({})",
                     hello.tokens,
@@ -221,12 +322,85 @@ pub fn cmd_size(places: &crate::places::Places, system: &System, args: &[String]
     if manager.read_job(system, places.uid)?.is_some() {
         manager.stop(system, places.uid)?;
     }
-    install(places, system)
+    install(places, system, None)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An install that replaces a pool waits while a job holds its place in
+    /// it, and goes on once the job ends: the job keeps the tokens it holds
+    /// on the pool it started with.
+    #[test]
+    fn the_install_waits_for_the_jobs_of_the_pool_it_replaces() {
+        let pool = crate::testing::TokenPool::start_at(crate::testing::test_dir("svc-wait"), 2);
+        let socket = crate::token_pool::socket(&pool.dir);
+        let job = crate::token_pool_job::Joined::join(&pool.dir, 1_000, "running").unwrap();
+        let (events, heard) = std::sync::mpsc::channel();
+        let waiter = {
+            let (events, socket) = (events.clone(), socket.clone());
+            std::thread::spawn(move || {
+                wait_for_jobs_to_end(&socket, &|line| events.send(Some(line)).unwrap()).unwrap();
+                events.send(None).unwrap();
+            })
+        };
+        let patience = Duration::from_secs(30);
+        let said = heard.recv_timeout(patience).unwrap().expect("a line first");
+        assert!(said.contains("still has 1 job"), "{said}");
+        assert!(
+            heard.try_recv().is_err(),
+            "the wait ended while a job held its place"
+        );
+        drop(job);
+        assert_eq!(heard.recv_timeout(patience).unwrap(), None);
+        waiter.join().unwrap();
+    }
+
+    /// The install holds the replacing lock while the pool it replaces has a
+    /// job, so no job joins that pool meanwhile, and releases it when the
+    /// install has replaced the pool.
+    #[test]
+    fn the_install_holds_the_replacing_lock_until_it_drops() {
+        let places = crate::testing::Scratch::new("svc-lock").places();
+        let lock = crate::token_pool::replacing_file(&places.token_pool);
+        std::fs::create_dir_all(&places.token_pool).unwrap();
+        assert!(!crate::flock::is_held(&lock).unwrap());
+        let held = Replacing {
+            _lock: crate::flock::lock_creating(&lock, libc::LOCK_EX).unwrap(),
+        };
+        assert!(crate::flock::is_held(&lock).unwrap());
+        drop(held);
+        assert!(!crate::flock::is_held(&lock).unwrap());
+        assert!(
+            Replacing::begin(&places, &|_| ()).unwrap().is_none(),
+            "no pool runs, so no pool is replaced"
+        );
+    }
+
+    /// A pool of this builds' code and protocol is not replaced, and one
+    /// that speaks another protocol is.
+    #[test]
+    fn a_pool_of_another_protocol_is_the_one_to_replace() {
+        let hello = |protocol, code| crate::token_pool_serve::Hello {
+            protocol,
+            code,
+            pid: 1,
+            tokens: 2,
+        };
+        assert!(is_current(&hello(
+            crate::token_pool::PROTOCOL,
+            crate::token_pool::CODE
+        )));
+        assert!(!is_current(&hello(
+            crate::token_pool::PROTOCOL + 1,
+            crate::token_pool::CODE
+        )));
+        assert!(!is_current(&hello(
+            crate::token_pool::PROTOCOL,
+            crate::token_pool::CODE ^ 1
+        )));
+    }
 
     /// The job runs the pool of the copy of builds for the pool's code, and
     /// starts it again when it exits, on either manager.

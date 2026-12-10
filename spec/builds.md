@@ -777,8 +777,9 @@ The spec uses these words:
   tokens and get no more until they hold fewer. `builds install` starts it on
   this Mac and `builds host setup` on each other host, as a launchd job (a
   systemd unit on Linux) that starts the pool at login and again whenever it
-  exits; an install starts the pool again only when the pool's code changed, and
-  the jobs that were joined join the new pool at their old places in line. A job
+  exits; an install starts the pool again only when the pool's code or protocol
+  changed, and only once no job of the old pool holds or waits for a token
+  there, so every running job ends on the pool it started with (below). A job
   joins the pool of the host its commands run on with a named pipe of its own in
   the pool's folder (`.token-pool/jobs` on the build volume), over the pool's
   socket, and stays joined while its builds process runs: when that process
@@ -875,27 +876,40 @@ The spec uses these words:
       the borrower borrows from the lender's own lender the tokens the lender
       borrowed, and keeps the rest as its own until it ends. A waiting borrower
       that then needs more tokens than the pool has is refused.
-  - A job whose pool starts again, as when `builds install` starts a pool of new
-    code, carries on and fails nothing. The old pool, which the service manager
-    stops with SIGTERM, writes the tokens it handed each joined job (in its pipe
-    or read from it by its processes) to `.token-pool/handed.json`, and the new
-    pool reads the file when it starts. Each job joins the new pool again with
-    its pipe and its start, keeps its place in line, and the new pool counts
-    those tokens as the job's, and each part joins it again with its pipe and
-    keeps the tokens the old pool handed through it. A compile that holds a
-    granted token tells the new pool with a `keep`, which the pool grants at
-    once and counts as the job's, and so does a `builds token` that holds its
-    tokens; a keep says how many it borrowed and from which lender, and the new
-    pool counts them once, as the lender's, whichever of the two keeps first.
-    The handoff file also names each lender whose loans moved to its own lender
-    when it ended, so a keep that names it borrows from that lender. A request
-    that waited asks the new pool again. A joined job joins again for as long as
-    it runs; a job that starts while no pool answers, and a request, try again
-    for 30 seconds from the moment a pool last had them, and only then fail. A
-    pool that crashes writes no file, and the tokens its jobs' processes held
-    then are no job's in the new pool until they come back. The pool binds its
-    socket beside its path and renames it onto the path, so a socket is there at
-    every moment.
+  - An install that changes the pool's code or protocol never stops a pool with
+    a job or a placement: the job speaks one protocol, and the new pool would
+    refuse it. The install is pending until no app build of the earlier builds
+    runs (Installing, below), since an app build joins the pool for each of its
+    steps. Its waiter then takes an exclusive lock on the pool folder's
+    `replacing` file and waits until the old pool has no job or placement,
+    saying so in `pending-install.log`; only then does it put the new builds on
+    PATH, stop the old pool, start the new one and release the lock. The jobs
+    that run meanwhile compile through the earlier builds' programs. A job that
+    finds the lock held waits for it, then runs the installed builds in its
+    place, which join the new pool; a placement in a pool whose lock is held
+    ends, so the job starts on another host, or on the first, where it waits. No
+    pool or job speaks two protocols.
+  - A job whose pool starts again, as when `builds token-pool size` starts the
+    pool with another count or the pool crashes, carries on and fails nothing.
+    The old pool, which the service manager stops with SIGTERM, writes the
+    tokens it handed each joined job (in its pipe or read from it by its
+    processes) to `.token-pool/handed.json`, and the new pool reads the file
+    when it starts. Each job joins the new pool again with its pipe and its
+    start, keeps its place in line, and the new pool counts those tokens as the
+    job's, and each part joins it again with its pipe and keeps the tokens the
+    old pool handed through it. A compile that holds a granted token tells the
+    new pool with a `keep`, which the pool grants at once and counts as the
+    job's, and so does a `builds token` that holds its tokens; a keep says how
+    many it borrowed and from which lender, and the new pool counts them once,
+    as the lender's, whichever of the two keeps first. The handoff file also
+    names each lender whose loans moved to its own lender when it ended, so a
+    keep that names it borrows from that lender. A request that waited asks the
+    new pool again. A joined job joins again for as long as it runs; a job that
+    starts while no pool answers, and a request, try again for 30 seconds from
+    the moment a pool last had them, and only then fail. A pool that crashes
+    writes no file, and the tokens its jobs' processes held then are no job's in
+    the new pool until they come back. The pool binds its socket beside its path
+    and renames it onto the path, so a socket is there at every moment.
   - The pool hands out no token while macOS's memory pressure level
     (`kern.memorystatus_vm_pressure_level`) is not normal (1), and takes back
     each token that a process gives back meanwhile; a process that holds a token
@@ -1641,7 +1655,10 @@ The spec uses these words:
   no pool of its code answers), and removes the copies of the service's other
   folders once the job runs the new one.
 - An install that keeps every store's schema and the format of the stored state
-  moves nothing and waits for no builds command.
+  moves nothing and waits for no builds command, unless it replaces the token
+  pool because the pool's code or protocol changed and a pool runs: it is then
+  pending like an install that moves a store, and its waiter waits for the old
+  pool's jobs too (the token pool section above).
 - An install whose schemas only add to the stores' moves the stores at once,
   waits for no builds command and starts no waiter. A schema only adds when
   every table, column, index, foreign key, `CHECK`, view and trigger of the

@@ -1366,7 +1366,7 @@ pub fn cmd_setup_here(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     crate::gradle_tokens::install(&tool.places.home)?;
     crate::install::run_sccache_server(&tool.places, &tool.system, role.as_ref())?;
     crate::cleanup_service::install(&tool.places, &tool.system)?;
-    crate::token_pool_service::install(&tool.places, &tool.system)
+    crate::token_pool_service::install(&tool.places, &tool.system, None)
 }
 
 /// `builds host clear-xcode`.

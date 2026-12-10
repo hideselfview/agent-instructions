@@ -149,6 +149,11 @@ pub enum Again {
     /// The pool is away, or not ready for the client yet, for this reason:
     /// try again.
     NotYet(String),
+    /// An install holds the pool folder's replacing lock: it waits for the
+    /// jobs of the pool of earlier builds, then replaces that pool
+    /// (token_pool_service.rs `Replacing`). Wait for the lock, then run the
+    /// installed builds in this process's place.
+    Replacing(String),
 }
 
 /// Since when no pool has taken a request or a placement, while none has.
@@ -269,7 +274,7 @@ fn keep(
             }
             let why = match again(socket) {
                 Ok(Again::Kept(stream)) => break stream,
-                Ok(Again::NotYet(why)) => why,
+                Ok(Again::NotYet(why) | Again::Replacing(why)) => why,
                 Err(error) => error.text(),
             };
             if !said {

@@ -223,6 +223,26 @@ fn on_socket(
         )));
         return;
     }
+    // `builds install` replaces the pool once its jobs end, and the new pool
+    // takes no placement of the earlier builds: this host takes none, and the
+    // job starts where one does, or on the first host, where it joins the new
+    // pool once it runs.
+    match crate::flock::is_held(&crate::token_pool::replacing_file(
+        socket.parent().expect("the socket has a folder"),
+    )) {
+        Ok(false) => {}
+        Ok(true) => {
+            tell(Heard::Gone(format!(
+                "`builds install` replaces the token pool at {} once its jobs end",
+                socket.display()
+            )));
+            return;
+        }
+        Err(error) => {
+            tell(Heard::Gone(error.text()));
+            return;
+        }
+    }
     let mut away = crate::token_pool_link::Away::default();
     loop {
         if ending.load(Ordering::SeqCst) {

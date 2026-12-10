@@ -636,8 +636,12 @@ tokens and get no more until they hold fewer. `builds install` starts it on this
 Linux) that starts the pool at login and again whenever it exits. The job
 runs a copy of builds in ~/.local/lib/builds-services/token-pool/<code>/,
 named for the pool's code, which no install writes over, so an install
-starts the pool again only when the pool's code changed; the jobs that were
-joined then join the new pool at their old places in line. The cleanup
+starts the pool again only when the pool's code or protocol changed, and only
+once no job of the old pool holds or waits for a token there: the install is
+pending until no app build of the earlier builds runs, then waits for the old
+pool's jobs (its waiter says so in pending-install.log) before it puts the new
+builds on PATH; a job that starts meanwhile waits for the install, then runs the
+installed builds. The cleanup
 service runs a copy named for builds' version in the same way.
 
 A job joins the pool of the host its commands run on with a named pipe of its
@@ -712,7 +716,7 @@ placements of a job as one row that waits on every host it names (under a host
 group named for them, such as "local or m1"), then as the row of the host that
 granted it a token, which starts.
 
-A job whose pool starts again carries on: it joins the new pool with its pipe
+A job whose pool starts again, as when `token-pool size` or a crash starts it, carries on: it joins the new pool with its pipe
 and its start and keeps its place in line, a compile that holds a token tells
 the new pool that it holds it, and a request that waited asks the new pool
 again. The old pool hands the new one the tokens it handed each job, so the

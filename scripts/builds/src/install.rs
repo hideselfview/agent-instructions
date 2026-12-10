@@ -552,7 +552,12 @@ enum Replaced {
 /// <app_builds>, the closed app builds gate that a waiter of a pending install
 /// holds once no app build of the earlier builds is left (install_pending.rs),
 /// since an app build reads the stores and the state from its start to its
-/// end; without it, the install is pending. A waiter's install runs only
+/// end; without it, the install is pending. An install that <replaces_pool>,
+/// since a pool of other code runs (token_pool_service.rs), is pending too: an
+/// app build of the earlier builds joins the pool for each of its steps, so
+/// the pool is replaced only once none is left. Its waiter then waits for the
+/// pool's other jobs before it puts its program on PATH
+/// (token_pool_service.rs `Replacing`). A waiter's install runs only
 /// while the pending install is this program's. Every install that puts its
 /// program on PATH clears the pending install. Gives <say> each line it has
 /// for the person.
@@ -562,6 +567,7 @@ fn replace_program(
         impl FnOnce() -> Result<()>,
         Option<crate::install_gate::AppBuildsEnded>,
     ),
+    replaces_pool: bool,
     say: &mut dyn FnMut(String),
 ) -> Result<Replaced> {
     let installing = crate::install_gate::begin(places, say)?;
@@ -572,7 +578,10 @@ fn replace_program(
     }
     let keeps_format = crate::install_gate::has_this_format(places)?;
     let moves = crate::migrate::stores_move(places)?;
-    if moves != crate::migrate::StoresMove::Changes && keeps_format {
+    if moves != crate::migrate::StoresMove::Changes
+        && keeps_format
+        && !(replaces_pool && app_builds.is_none())
+    {
         if moves == crate::migrate::StoresMove::Adds {
             // This program's schema only adds to each store's, so the
             // earlier builds reads and writes a moved store as it did (db.rs
@@ -633,7 +642,7 @@ pub fn cmd_install(tool: &Tool, after_app_builds: bool) -> Result<()> {
     let places = &tool.places;
     if !after_app_builds {
         let replaced = replace(tool, None, &Cell::new(false))?;
-        return finish(tool, replaced);
+        return finish(tool, replaced, None);
     }
     let _folder = crate::install_pending::adopt_folder_hold()?;
     let _waiter = crate::install_pending::take_waiter(places)?;
@@ -643,8 +652,13 @@ pub fn cmd_install(tool: &Tool, after_app_builds: bool) -> Result<()> {
         &crate::install_gate::wake_app_build,
         &mut |line| note(line),
     )
-    .and_then(|ended| replace(tool, Some(ended), &on_path))
-    .and_then(|replaced| finish(tool, replaced));
+    .and_then(|ended| {
+        // A job of the old pool compiles through the program on PATH, so the
+        // old pool's jobs end before this program goes there.
+        let replacing = crate::token_pool_service::Replacing::begin(places, &|line| note(line))?;
+        Ok((replace(tool, Some(ended), &on_path)?, replacing))
+    })
+    .and_then(|(replaced, replacing)| finish(tool, replaced, replacing));
     let Err(error) = installed else {
         return Ok(());
     };
@@ -670,6 +684,7 @@ fn replace(
     replace_program(
         places,
         (|| put_on_path(places, &tool.program, on_path), app_builds),
+        crate::token_pool_service::replaces_running_pool(places)?,
         &mut |line| note(line),
     )
 }
@@ -677,10 +692,14 @@ fn replace(
 /// The rest of the install once `replace` returned <replaced>: what an
 /// install does with its program on PATH, or the record and the waiter of
 /// a pending install.
-fn finish(tool: &Tool, replaced: Replaced) -> Result<()> {
+fn finish(
+    tool: &Tool,
+    replaced: Replaced,
+    replacing: Option<crate::token_pool_service::Replacing>,
+) -> Result<()> {
     let places = &tool.places;
     match replaced {
-        Replaced::Put => install_the_rest(tool)?,
+        Replaced::Put => install_the_rest(tool, replacing)?,
         Replaced::Pending(installing) => {
             let folder = match crate::programs::pin_this(&places.home)? {
                 crate::programs::Pin::Pinned(pinned) => pinned,
@@ -702,7 +721,10 @@ fn finish(tool: &Tool, replaced: Replaced) -> Result<()> {
 /// What `builds install` does once its program is on PATH: the caches, the
 /// cargo programs, the sccache server, the cleanup service, the token pool,
 /// Xcode's DerivedData, and the same builds on every host.
-fn install_the_rest(tool: &Tool) -> Result<()> {
+fn install_the_rest(
+    tool: &Tool,
+    replacing: Option<crate::token_pool_service::Replacing>,
+) -> Result<()> {
     let home = &tool.places.home;
     tool.places.require_volume()?;
     let caches = tool.places.caches();
@@ -727,7 +749,7 @@ fn install_the_rest(tool: &Tool) -> Result<()> {
         this_mac_role(&tool.places)?.as_ref(),
     )?;
     crate::cleanup_service::install(&tool.places, &tool.system)?;
-    crate::token_pool_service::install(&tool.places, &tool.system)?;
+    crate::token_pool_service::install(&tool.places, &tool.system, replacing)?;
     crate::programs::remove_others(home, &[])?;
     // xcodebuild runs without -derivedDataPath, and the Xcode app, write
     // here.
@@ -957,7 +979,7 @@ mod tests {
     /// waits for the app builds first (`install_gate::wait_for_app_builds`).
     fn installing_as(
         places: &crate::places::Places,
-        after_app_builds: bool,
+        (after_app_builds, replaces_pool): (bool, bool),
     ) -> (
         std::thread::JoinHandle<()>,
         std::sync::mpsc::Receiver<Event>,
@@ -978,6 +1000,7 @@ mod tests {
                     },
                     app_builds,
                 ),
+                replaces_pool,
                 say,
             )
             .unwrap();
@@ -992,14 +1015,15 @@ mod tests {
         (install, received)
     }
 
-    /// `installing_as` for an install that no waiter runs.
+    /// `installing_as` for an install that no waiter runs, and whose program
+    /// leaves the running token pool alone.
     fn installing(
         places: &crate::places::Places,
     ) -> (
         std::thread::JoinHandle<()>,
         std::sync::mpsc::Receiver<Event>,
     ) {
-        installing_as(places, false)
+        installing_as(places, (false, false))
     }
 
     fn next(events: &std::sync::mpsc::Receiver<Event>) -> Event {
@@ -1074,7 +1098,7 @@ mod tests {
         crate::install_gate::stamp_this_format(&places).unwrap();
         let held = hook_run(&places, 11);
         crate::install_pending::record(&places, env!("BUILDS_SOURCE")).unwrap();
-        let (install, events) = installing_as(&places, true);
+        let (install, events) = installing_as(&places, (true, false));
         assert_eq!(
             next(&events),
             Event::Said("waiting for process 11, builds checks run, since 10:00:00".to_string())
@@ -1174,7 +1198,7 @@ mod tests {
         let held = app_build(&places, 21);
         std::fs::write(places.install_dir().join("format"), "0\n").unwrap();
         crate::install_pending::record(&places, env!("BUILDS_SOURCE")).unwrap();
-        let (install, events) = installing_as(&places, true);
+        let (install, events) = installing_as(&places, (true, false));
         assert_eq!(
             next(&events),
             Event::Said(
@@ -1189,6 +1213,34 @@ mod tests {
         assert_eq!(crate::install_pending::pending(&places).unwrap(), None);
     }
 
+    /// An install whose program replaces the running token pool, with every
+    /// store at its schema and the state at its format, puts nothing on PATH
+    /// while an app build of the earlier builds runs, since that build joins
+    /// the pool again for each of its steps: it is pending, and its waiter
+    /// puts the program on PATH once no app build is left.
+    #[test]
+    fn an_install_that_replaces_the_token_pool_is_pending_while_an_app_build_runs() {
+        let (_scratch, places) = places_with_current_stores("install-pool-pending");
+        let held = app_build(&places, 21);
+        let (install, events) = installing_as(&places, (false, true));
+        assert_eq!(next(&events), Event::Done("pending"));
+        install.join().unwrap();
+        crate::install_pending::record(&places, env!("BUILDS_SOURCE")).unwrap();
+        let (waiter, events) = installing_as(&places, (true, true));
+        assert_eq!(
+            next(&events),
+            Event::Said(
+                "waiting for process 21, builds app-build demo, since 10:00:00".to_string()
+            )
+        );
+        drop(held);
+        assert!(matches!(next(&events), Event::Said(_)));
+        assert_eq!(next(&events), Event::Put);
+        assert_eq!(next(&events), Event::Done("put"));
+        waiter.join().unwrap();
+        assert_eq!(crate::install_pending::pending(&places).unwrap(), None);
+    }
+
     /// A waiter whose version the record does not name installs nothing: a
     /// later install's waiter runs that one.
     #[test]
@@ -1196,7 +1248,7 @@ mod tests {
         let (_scratch, places) = places_with_current_stores("install-format-superseded");
         std::fs::write(places.install_dir().join("format"), "0\n").unwrap();
         crate::install_pending::record(&places, "later").unwrap();
-        let (install, events) = installing_as(&places, true);
+        let (install, events) = installing_as(&places, (true, false));
         assert_eq!(next(&events), Event::Done("not pending"));
         install.join().unwrap();
         assert!(!crate::install_gate::has_this_format(&places).unwrap());
@@ -1322,7 +1374,7 @@ mod tests {
         crate::install_gate::stamp_this_format(&places).unwrap();
         let held = hook_run(&places, 11);
         crate::install_pending::record(&places, env!("BUILDS_SOURCE")).unwrap();
-        let (install, events) = installing_as(&places, true);
+        let (install, events) = installing_as(&places, (true, false));
         assert_eq!(
             next(&events),
             Event::Said("waiting for process 11, builds checks run, since 10:00:00".to_string())

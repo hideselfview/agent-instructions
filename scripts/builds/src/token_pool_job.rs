@@ -11,11 +11,14 @@
 //! job's FIFO and joins nothing (`Tokens::of_env`).
 //!
 //! When the pool's connection closes while the job runs, as when `builds
-//! install` starts a pool of new code, a thread of the job joins the new
-//! pool with the same FIFO and start (token_pool_link.rs `Kept`), so the job
-//! keeps its place in line. The old pool hands the new one the tokens it
-//! handed each job (token_pool_serve.rs), so the new pool counts the
-//! tokens the job's processes hold as the job's.
+//! token-pool size` starts the pool with another count, a thread of the job
+//! joins the new pool with the same FIFO and start (token_pool_link.rs
+//! `Kept`), so the job keeps its place in line. The old pool hands the new
+//! one the tokens it handed each job (token_pool_serve.rs), so the new pool
+//! counts the tokens the job's processes hold as the job's. `builds install`
+//! never starts a pool of another code or protocol while a job is joined
+//! (token_pool_service.rs), and a job that finds its lock held waits for the
+//! install to end, then runs the installed builds (`Joined::open`).
 //!
 //! A job whose commands run on a host other than this Mac joins that host's
 //! pool: it runs them there under `builds token-pool join` with its start
@@ -174,6 +177,23 @@ impl Joined {
             let stream = loop {
                 match try_once(&socket, &line)? {
                     Again::Kept(stream) => break stream,
+                    Again::Replacing(why) => {
+                        // The pool of earlier builds ends its jobs first, which
+                        // takes as long as they run: wait for the install's lock
+                        // to end, then run the installed builds, which join the
+                        // new pool.
+                        note(format!("{what} waits: {why}"));
+                        let lock = crate::token_pool::replacing_file(
+                            socket.parent().expect("the socket has a folder"),
+                        );
+                        crate::flock::wait_for(
+                            &lock,
+                            libc::LOCK_SH,
+                            "replaces the token pool",
+                            &|line| note(line),
+                        )?;
+                        return Err(crate::install_gate::run_again());
+                    }
                     Again::NotYet(_) if Instant::now() < deadline => {
                         std::thread::sleep(crate::token_pool_link::TRY_EVERY)
                     }
@@ -264,8 +284,17 @@ fn make_fifo(path: &Path) -> Result<()> {
 }
 
 /// Joins the pool at <socket> with <line>; `NotYet` when no pool answers
-/// there, as while the pool starts again. Fails when the pool refuses.
+/// there, as while the pool starts again, and `Replacing` while `builds
+/// install` holds the replacing lock beside the socket. Fails when the pool
+/// refuses.
 fn try_join(socket: &Path, line: &str) -> Result<Again> {
+    let lock = crate::token_pool::replacing_file(socket.parent().expect("the socket has a folder"));
+    if crate::flock::is_held(&lock)? {
+        return Ok(Again::Replacing(format!(
+            "`builds install` replaces the token pool at {} once its jobs end",
+            socket.display()
+        )));
+    }
     let (stream, answer) = match crate::token_pool_link::ask(socket, line, Some(ANSWER_WITHIN))? {
         Answer::Answered(stream, answer) => (stream, answer),
         Answer::Unreached(why) | Answer::Ended(why) => return Ok(Again::NotYet(why)),

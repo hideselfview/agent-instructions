@@ -209,6 +209,14 @@ pub fn socket(dir: &Path) -> PathBuf {
     dir.join("pool.sock")
 }
 
+/// The file in the pool folder <dir> that `builds install` holds an exclusive
+/// lock on while it replaces the pool of another code or protocol: from the
+/// moment it waits for the old pool's jobs until the new pool runs
+/// (token_pool_service.rs `Replacing`). No lock is held at any other time.
+pub fn replacing_file(dir: &Path) -> PathBuf {
+    dir.join("replacing")
+}
+
 /// The file in the pool folder <dir> that sets how many tokens the pool of
 /// this host hands out (`builds token-pool size`). Without it the pool has
 /// one token per core.
