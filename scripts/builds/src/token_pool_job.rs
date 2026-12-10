@@ -166,6 +166,8 @@ impl Joined {
             MADE.fetch_add(1, Ordering::SeqCst)
         ));
         make_fifo(&fifo)?;
+        let lock =
+            crate::token_pool::replacing_file(socket.parent().expect("the socket has a folder"));
         let joined = (|| {
             let own = std::fs::OpenOptions::new()
                 .read(true)
@@ -177,23 +179,7 @@ impl Joined {
             let stream = loop {
                 match try_once(&socket, &line)? {
                     Again::Kept(stream) => break stream,
-                    Again::Replacing(why) => {
-                        // The pool of earlier builds ends its jobs first, which
-                        // takes as long as they run: wait for the install's lock
-                        // to end, then run the installed builds, which join the
-                        // new pool.
-                        note(format!("{what} waits: {why}"));
-                        let lock = crate::token_pool::replacing_file(
-                            socket.parent().expect("the socket has a folder"),
-                        );
-                        crate::flock::wait_for(
-                            &lock,
-                            libc::LOCK_SH,
-                            "replaces the token pool",
-                            &|line| note(line),
-                        )?;
-                        return Err(crate::install_gate::run_again());
-                    }
+                    Again::Replacing(why) => return Ok(Err(why)),
                     Again::NotYet(_) if Instant::now() < deadline => {
                         std::thread::sleep(crate::token_pool_link::TRY_EVERY)
                     }
@@ -201,14 +187,26 @@ impl Joined {
                 }
             };
             let kept = Kept::new(stream, socket, what, move |socket| try_once(socket, &line))?;
-            Ok((own, kept))
+            Ok(Ok((own, kept)))
         })();
         match joined {
-            Ok((own, kept)) => Ok(Joined {
+            Ok(Ok((own, kept))) => Ok(Joined {
                 fifo,
                 _own: own,
                 _kept: kept,
             }),
+            Ok(Err(why)) => {
+                // The pool of earlier builds ends its jobs first, which takes as
+                // long as they run: delete the FIFO, which the exec would leave
+                // behind, wait for the install's lock to end, then run the
+                // installed builds, which join the new pool.
+                crate::whole_file::remove_if_present(&fifo)?;
+                note(format!("{what} waits: {why}"));
+                crate::flock::wait_for(&lock, libc::LOCK_SH, "replaces the token pool", &|line| {
+                    note(line)
+                })?;
+                Err(crate::install_gate::run_again())
+            }
             Err(error) => {
                 crate::whole_file::remove_if_present(&fifo)?;
                 Err(error)
