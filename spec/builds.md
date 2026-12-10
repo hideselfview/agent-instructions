@@ -1205,20 +1205,23 @@ The spec uses these words:
 - `builds install` installs this Mac's NativeLink jobs, and `builds host setup`
   a host's: the server on the Mac that the record names, and on every Mac a
   relay and the workers. An install on a Mac that does not run the server
-  removes the server's config and stores there. The NativeLink release and its
-  scripts go in one folder,
+  removes the server's config and stores there. The NativeLink binary goes in a
+  folder of its release,
+  `~/.local/lib/builds-services/nativelink-release/<release>/`, so its path
+  changes only with the release: macOS's Developer Tools grant and its malware
+  scans know the binary by its path. The scripts go in one folder,
   `~/.local/lib/builds-services/nativelink/<release>-<the scripts' hash>/`,
-  which an install writes once and never writes over. Each job runs Apple's bash
-  on the scripts through a link beside the folders, which names the folder of
-  the installed builds, so a job's file never changes with the folder. An
-  install restarts a job only when its job file, its config, the files of the
-  folder that its process runs (the release and run.sh for the server; run.sh
-  and the relay script for a relay; the release, run.sh and the action scripts
-  for a worker) or, for a worker, the Mac's installed Xcodes changed, and an
-  install that changes none of them reloads nothing. A change to the worker's
-  scripts drains and restarts the workers alone, so the server and the actions
-  it tracks keep running. An install removes each other folder once no job runs
-  from it.
+  whose `nativelink` links to the release's binary. An install writes each
+  folder once and never writes over it. Each job runs Apple's bash on the
+  scripts through a link beside the folders, which names the folder of the
+  installed builds, so a job's file never changes with the folder. An install
+  restarts a job only when its job file, its config, the files of the folder
+  that its process runs (the release and run.sh for the server; run.sh and the
+  relay script for a relay; the release, run.sh and the action scripts for a
+  worker) or, for a worker, the Mac's installed Xcodes changed, and an install
+  that changes none of them reloads nothing. A change to the worker's scripts
+  drains and restarts the workers alone, so the server and the actions it tracks
+  keep running. An install removes each other folder once no job runs from it.
 - An install never stops a worker that runs an action. It tells the worker to
   take no new action, says that it waits for the worker's running actions, and
   loads the new worker once they end; no other worker starts on that Mac

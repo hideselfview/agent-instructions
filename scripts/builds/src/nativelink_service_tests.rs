@@ -650,3 +650,23 @@ fn the_precondition_runs_builds_and_logs_its_refusal() {
         "{logged}"
     );
 }
+
+/// A program folder's `nativelink` links to the release's binary in the
+/// releases' folder, so the binary's path changes only with the release.
+#[test]
+fn the_binary_is_in_a_folder_of_its_release() {
+    let scratch = crate::testing::Scratch::new("nativelink-release");
+    let services = scratch.dir.join("builds-services");
+    let release = services.join(RELEASES).join(VERSION);
+    std::fs::create_dir_all(&release).unwrap();
+    std::fs::write(release.join("nativelink"), "binary").unwrap();
+    let programs = services.join(SERVICE);
+    let folder = programs.join(program_key());
+    std::fs::create_dir_all(&folder).unwrap();
+    fill(&folder).unwrap();
+    assert_eq!(
+        std::fs::canonicalize(folder.join("nativelink")).unwrap(),
+        std::fs::canonicalize(release.join("nativelink")).unwrap()
+    );
+    assert!(folder.join("run.sh").is_file());
+}

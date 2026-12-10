@@ -26,13 +26,18 @@
 //! are scripts/builds/nativelink/: the scripts, the configs' and the job's
 //! templates, which builds holds in its program.
 //!
-//! The programs: the NativeLink release (`VERSION`) and the scripts go in one
-//! folder of the services' folders (service_program.rs),
+//! The programs: the NativeLink release's binary (`VERSION`) goes in a
+//! folder of its own, `~/.local/lib/builds-services/nativelink-release/<version>/`
+//! (`RELEASES`), so its path changes only with the release, since macOS's
+//! Developer Tools grant and its malware scans know the binary by its path.
+//! The scripts go in one folder of the services' folders
+//! (service_program.rs),
 //! `~/.local/lib/builds-services/nativelink/<version>-<scripts' hash>/`,
-//! which an install writes once and never writes over. Each job runs Apple's
-//! bash on `run.sh` through the link `current` beside the folders, which
-//! names the folder of this builds, and run.sh runs the binary of the folder
-//! it is in. launchd keeps a code requirement for a job's program, which
+//! whose `nativelink` links to the release's binary (`release_link`). An
+//! install writes each folder once and never writes over it. Each job runs
+//! Apple's bash on `run.sh` through the link `current` beside the folders,
+//! which names the folder of this builds, and run.sh runs the binary that
+//! the folder it is in links to. launchd keeps a code requirement for a job's program, which
 //! goes stale when the program's file is replaced; bash's file never is, so
 //! the job's file never changes with the folder, and a new folder takes
 //! effect at each process's next start. Once every job runs the new folder,
@@ -107,6 +112,13 @@ const DISPLAY_FOLDER: &str = "display";
 
 /// The name of the service's programs' folder (service_program.rs).
 const SERVICE: &str = "nativelink";
+
+/// The name of the folder of the NativeLink releases, beside the programs'
+/// folder: one folder for each release, named for it, which holds its
+/// binary. macOS's privacy settings and its malware scans know a program by
+/// its path, so the binary's path changes only with the release, never with
+/// the scripts.
+const RELEASES: &str = "nativelink-release";
 
 /// The link beside the program folders that names this builds' folder.
 const CURRENT: &str = "current";
@@ -414,8 +426,15 @@ pub fn display_cores(cores: usize) -> usize {
     cores.saturating_sub(slots(cores)).max(1)
 }
 
-/// The key of the program folder: the release and a hash of the scripts it
-/// holds, so the folder's name changes exactly when what it holds does.
+/// Where the program folder's `nativelink` links to, relative to the
+/// folder: the release's binary in its folder (`RELEASES`).
+pub fn release_link() -> String {
+    format!("../../{RELEASES}/{VERSION}/nativelink")
+}
+
+/// The key of the program folder: the release and a hash of the scripts and
+/// the link it holds, so the folder's name changes exactly when what it
+/// holds does.
 pub fn program_key() -> String {
     use sha2::Digest;
     let mut hash = sha2::Sha256::new();
@@ -423,6 +442,7 @@ pub fn program_key() -> String {
         hash.update(script.len().to_le_bytes());
         hash.update(script.as_bytes());
     }
+    hash.update(release_link().as_bytes());
     let hex = format!("{:x}", hash.finalize());
     format!("{VERSION}-{}", &hex[..12])
 }
@@ -676,6 +696,8 @@ pub fn install(places: &Places, system: &System, here: &Here) -> Result<()> {
         std::fs::create_dir_all(dir).context(|| format!("creating {}", dir.display()))?;
     }
     let home = places.home.as_path();
+    let releases = crate::service_program::hold(home, RELEASES)?;
+    releases.put_folder(VERSION, fill_release)?;
     let programs = crate::service_program::hold(home, SERVICE)?;
     let key = program_key();
     let folder = programs.put_folder(&key, fill)?;
@@ -765,6 +787,10 @@ pub fn install(places: &Places, system: &System, here: &Here) -> Result<()> {
     }
     let kept: Vec<&str> = kept.iter().map(String::as_str).collect();
     programs.remove_others(&kept)?;
+    // Every job starts its binary through `current`, and a job whose binary
+    // changed restarted above, so no job starts an older release again; a
+    // process that runs one keeps its binary after the folder goes.
+    releases.remove_others(&[VERSION])?;
     if matches!(here.place, Place::Client { .. }) {
         remove_server_stores(&root)?;
     }
@@ -813,9 +839,26 @@ fn write(file: &Path, text: &str) -> Result<bool> {
     Ok(wrote)
 }
 
-/// Fills the program folder <dir>: the release's binary, checked against
-/// its sha256, and the scripts.
+/// Fills the program folder <dir>: the scripts, and `nativelink`, a link to
+/// the release's binary (`release_link`).
 fn fill(dir: &Path) -> Result<()> {
+    let link = dir.join("nativelink");
+    std::os::unix::fs::symlink(release_link(), &link)
+        .context(|| format!("linking {}", link.display()))?;
+    for (name, text, executable) in SCRIPTS {
+        let path = dir.join(name);
+        if executable {
+            crate::whole_file::write_executable(&path, text)?;
+        } else {
+            crate::whole_file::write(&path, text)?;
+        }
+    }
+    Ok(())
+}
+
+/// Fills the release's folder <dir> with its binary, checked against its
+/// sha256.
+fn fill_release(dir: &Path) -> Result<()> {
     note(format!(
         "downloading NativeLink {VERSION} into {}",
         dir.display()
@@ -830,16 +873,7 @@ fn fill(dir: &Path) -> Result<()> {
     if sha != BINARY_SHA256 {
         fail!("the nativelink in {URL} has the sha256 {sha}, not {BINARY_SHA256}");
     }
-    crate::whole_file::write_executable(&binary, &bytes)?;
-    for (name, text, executable) in SCRIPTS {
-        let path = dir.join(name);
-        if executable {
-            crate::whole_file::write_executable(&path, text)?;
-        } else {
-            crate::whole_file::write(&path, text)?;
-        }
-    }
-    Ok(())
+    crate::whole_file::write_executable(&binary, &bytes)
 }
 
 /// Points the link <link> at the folder <key> beside it; returns whether it
