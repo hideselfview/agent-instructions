@@ -583,19 +583,6 @@ pub fn read_memory_here(ssh: &Ssh) -> std::result::Result<Memory, String> {
     Memory::parse(&said, platform.os).map_err(|fail| fail.text())
 }
 
-/// What <script> printed on the host <target> names, over ssh, when it exited
-/// successfully, or why it failed; <what> names the step in the failure.
-pub fn script_output(
-    ssh: &Ssh,
-    target: &str,
-    script: &str,
-    what: &str,
-) -> std::result::Result<String, String> {
-    silent(target)?;
-    let command = command_on(ssh, Some(target), script, Terminal::None).map_err(Fail::text)?;
-    output_of(command, what)
-}
-
 /// Asks <host>, and keeps its record of refusing jobs current with the
 /// answer: `probe` records a host whose git fails as refusing jobs, and
 /// removes the record of a host whose git runs. A host that does not answer

@@ -268,9 +268,9 @@ struct PageRead {
     health: Option<HealthReading>,
     /// The other hosts' load cards, empty before the first reading.
     hosts: Vec<super::hosts::HostPage>,
-    /// What each host's token pool said, this Mac's first; empty before the
-    /// first reading.
-    pools: Vec<super::pool_jobs::HostPool>,
+    /// What the NativeLink scheduler and the invocations' files said; None
+    /// before the first reading.
+    actions: Option<super::actions::Reading>,
     /// This Mac's memory, None before the first reading or while it fails.
     local_memory: Option<super::hosts::MemoryPage>,
     /// Each host's share of all its cores in use, in whole percent, from the
@@ -925,16 +925,12 @@ impl Model {
                     self.changes.advance();
                 }
             }
-            match super::pool_jobs::read(&self.places, &ssh) {
-                Ok(pools) => {
-                    let mut state = self.state.lock().expect("no panic holding it");
-                    if state.page.pools != pools {
-                        state.page.pools = pools;
-                        self.changes.advance();
-                    }
-                }
-                Err(error) => {
-                    crate::output::note(format!("reading the hosts' token pools: {}", error.text()))
+            let actions = super::actions::read(&self.places);
+            {
+                let mut state = self.state.lock().expect("no panic holding it");
+                if state.page.actions.as_ref() != Some(&actions) {
+                    state.page.actions = Some(actions);
+                    self.changes.advance();
                 }
             }
             match super::hosts::read(&self.places, &ssh) {
@@ -1637,49 +1633,11 @@ impl Model {
         }
         let ledger = crate::reservations::read(&self.places)?;
         let simulator = crate::simulator_devices::figures(&self.places, &ledger)?;
-        let repo_of_path: std::collections::HashMap<String, String> = repos
-            .iter()
-            .flat_map(|repo| {
-                repo.checkouts
-                    .iter()
-                    .map(|checkout| (checkout.path.clone(), repo.name.clone()))
-            })
-            .collect();
-        // Each job's project by the rule the lists use: the project a
-        // worktree's claim names, else the one project that holds its repo
-        // (lists::store `lists_of`). A repo in two projects, such as
-        // agent-instructions, gives a job no project unless a claim names one.
-        let (_, snapshot) = self.lists.current();
-        let mut project_of_path = std::collections::HashMap::new();
-        // A worktree whose lists cannot be chosen (its card says why) puts its
-        // jobs under no project, never under another project of its repo.
-        for root in &state.roots {
-            let Some(live) = &root.live else { continue };
-            let project = match checkout_lists(&snapshot, live, &live.repo()) {
-                Ok(Some(lists)) => lists.project.clone(),
-                Ok(None) => continue,
-                Err(_) => super::pool_jobs::OTHER.to_string(),
-            };
-            project_of_path.insert(root.top.display().to_string(), project);
-        }
-        let mut project_of_repo = std::collections::HashMap::new();
-        for repo in repo_of_path.values() {
-            if let Ok(Some(lists)) =
-                // No claim speaks for a repo, so the top folder names nothing.
-                crate::lists::store::lists_of(&snapshot, Path::new(""), repo, None)
-            {
-                project_of_repo.insert(repo.clone(), lists.project.clone());
-            }
-        }
-        let jobs = super::pool_jobs::page(
-            &state.pools,
-            &ledger.waiting,
-            &repo_of_path,
-            &super::pool_jobs::Projects {
-                of_path: &project_of_path,
-                of_repo: &project_of_repo,
-            },
-        );
+        let now_ms = (crate::job_claim::now_nanos() / 1_000_000) as u64;
+        let actions = state
+            .actions
+            .as_ref()
+            .map(|reading| super::actions::page(reading, now_ms));
         let health = last_health.map(|health| health.as_ref().clone());
         Ok(Page {
             version,
@@ -1707,7 +1665,7 @@ impl Model {
             compile_cache_error: state.compile_cache_error,
             upkeep_errors: state.upkeep_errors,
             fix_error: state.fix_error,
-            jobs,
+            actions,
             simulator,
             repos,
         })
@@ -2184,9 +2142,11 @@ pub struct Page {
     /// Each host's share of all its cores in use, in whole percent, by host
     /// name (`local` for this Mac), for its row of the host strip.
     pub host_cpu: BTreeMap<String, u32>,
-    /// The jobs table: every job joined to a host's token pool, and the jobs
-    /// that wait in the core ledger for a host, by project.
-    pub jobs: super::pool_jobs::JobsPage,
+    /// The actions table: each NativeLink worker's slots and what its
+    /// actions hold, the actions that wait in the scheduler's queue, and the
+    /// Bazel invocations that builds runs; None before the daemon's first
+    /// reading.
+    pub actions: Option<super::actions::ActionsPage>,
     /// For each host that keeps simulator devices, the devices booted there
     /// and the jobs that wait for one and that it can take.
     pub simulator: Vec<crate::simulator_devices::Figure>,

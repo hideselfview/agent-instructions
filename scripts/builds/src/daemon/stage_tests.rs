@@ -26,7 +26,7 @@ fn state() -> Value {
         "compile_cache_error": null,
         "upkeep_errors": [],
         "fix_error": null,
-        "jobs": { "pools": [], "projects": [], "errors": [] },
+        "actions": { "workers": [], "waiting": [], "invocations": [], "errors": [] },
         "simulator": [{ "host": "local", "booted": 1, "waiting": 0 }],
         "repos": [],
     })

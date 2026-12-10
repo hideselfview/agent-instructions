@@ -20,6 +20,9 @@ pub struct Queued {
     pub operation_id: String,
     /// When the scheduler queued it, in milliseconds since 1970.
     pub queued_since_ms: u64,
+    /// The priority its invocation passed: a higher one runs first
+    /// (bazel.rs `priority_number`).
+    pub priority: i64,
     /// What it asks of a worker (nativelink_workers.rs `COUNTED`).
     pub platform_properties: BTreeMap<String, String>,
 }

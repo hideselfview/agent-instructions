@@ -172,8 +172,8 @@ fn a_scheduler_that_is_not_ready_refuses_the_build() {
 }
 
 /// An invocation's file names who runs it while it runs and goes when it
-/// ends; `sweep` deletes one whose process is gone, keeps a running one, and
-/// names a file that is no invocation's.
+/// ends; `running` reads each file's owner; `sweep` deletes one whose process
+/// is gone, keeps a running one, and names a file that is no invocation's.
 #[test]
 fn an_invocation_s_file_lives_while_it_runs_and_a_sweep_deletes_an_ended_one() {
     let scratch = crate::testing::Scratch::new("bazel-owner");
@@ -185,20 +185,27 @@ fn an_invocation_s_file_lives_while_it_runs_and_a_sweep_deletes_an_ended_one() {
         project: Some("bae".into()),
         claim: Some("a1".into()),
         agent: Some("a1".into()),
+        command: "test //crates/x:unit_tests".into(),
     };
-    let running = own(&places, "id-1", &owner(crate::remote::job_id())).unwrap();
+    let live = own(&places, "id-1", &owner(crate::remote::job_id())).unwrap();
     let file = places.invocations().join("id-1");
     let read: Owner = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
     assert_eq!(read, owner(read.run.clone()));
-    let ended = own(
-        &places,
-        "id-2",
-        &owner(format!("{}-1", crate::testing::gone_pid())),
-    )
-    .unwrap();
+    let gone_run = format!("{}-1", crate::testing::gone_pid());
+    let ended = own(&places, "id-2", &owner(gone_run.clone())).unwrap();
     // A process that ends does not delete its file.
     std::mem::forget(ended);
     std::fs::write(places.invocations().join("junk"), "{").unwrap();
+    // The dashboard reads each file's owner, and why a file names none.
+    let (mut owners, unread) = running(&places).unwrap();
+    owners.sort_by(|a, b| a.run.cmp(&b.run));
+    let mut both = vec![owner(read.run.clone()), owner(gone_run)];
+    both.sort_by(|a, b| a.run.cmp(&b.run));
+    assert_eq!(owners, both);
+    let [unread] = unread.as_slice() else {
+        panic!("one file names no owner: {unread:?}");
+    };
+    assert!(unread.contains("/junk: "), "{unread}");
     let holders = crate::job_claim::Holders::read().unwrap();
     let swept = sweep(&places, &holders).unwrap();
     let gone = places.invocations().join("id-2").display().to_string();
@@ -208,7 +215,7 @@ fn an_invocation_s_file_lives_while_it_runs_and_a_sweep_deletes_an_ended_one() {
         (vec![gone], vec![junk], Vec::<String>::new())
     );
     assert!(file.is_file());
-    drop(running);
+    drop(live);
     assert!(!file.exists());
 }
 

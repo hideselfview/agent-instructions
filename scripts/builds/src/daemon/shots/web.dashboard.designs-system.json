@@ -1263,9 +1263,10 @@
    "upkeep_errors": [],
    "fix_error": null,
    "repos": [],
-   "jobs": {
-    "pools": [],
-    "projects": [],
+   "actions": {
+    "workers": [],
+    "waiting": [],
+    "invocations": [],
     "errors": []
    },
    "simulator": [

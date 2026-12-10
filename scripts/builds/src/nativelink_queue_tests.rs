@@ -30,6 +30,7 @@ fn a_display_of_0_asks_for_none() {
     let action = |display: &str| Queued {
         operation_id: "a".to_string(),
         queued_since_ms: 0,
+        priority: 0,
         platform_properties: BTreeMap::from([("display".to_string(), display.to_string())]),
     };
     assert!(action("1").asks_for_display());

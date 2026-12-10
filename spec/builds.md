@@ -433,11 +433,7 @@ The spec uses these words:
     and placement, the oldest first: the tokens its processes hold, whether it
     holds none and wants one (it waits), how long it waited (until now while it
     waits, else until its first token), and whether it is a placement.
-    `builds token-pool jobs` prints that answer for this host's pool, which the
-    dashboard runs on the other hosts over ssh. The dashboard's Jobs table shows
-    a job's placements as one row that waits on every host it names (under a
-    host group named for them, such as "local or m1"), and, once a pool granted
-    it a token, as that host's row, which starts.
+    `builds token-pool jobs` prints that answer for this host's pool.
   - The pool cannot see a process that waits for a token, and a job's processes
     give tokens back into the job's own pipe. So 50 times a second, and as soon
     as a process gives a token back into a pipe the pool left empty, the pool
@@ -1013,33 +1009,24 @@ The spec uses these words:
   Linux host shows no compressor or swapping), in one band with the title, side
   by side while the band has room for them and one under the other when it has
   not; a Needs attention box, closed until the person opens it, with the count
-  of its rows, that lists leftover work and each held or kept worktree; the jobs
-  table; under a Worktrees heading, each repo's worktrees; and the lists. The
-  jobs table is one table with a row for each job joined to a host's token pool,
-  each job placed in the pools of several hosts and each job that waits in the
-  ledger for a host, in two nested layers of groups. The outer layer is a group
-  for each host, in the pools' order, then one for each set of hosts that a
-  waiting job names, joined by "or" (such as "local or m1"). The inner layer, in
-  each host's group, is a group for each state, in this order: running;
-  starting, for a placed job that a pool granted a token, until it joins that
-  pool; waiting, when it holds no core and wants one. A group's header names the
-  host or the state and counts its rows, and a host or state with no rows has no
-  group. In a group each project's rows are together and oldest first within it.
-  A row shows the project (the one a worktree's claim names, else the one
-  project that holds the job's repo, else other, and other for a worktree whose
-  lists the dashboard cannot choose), the agent (the worktree), the job (the
-  command or step, with no path), the cores its processes hold and how long it
-  waited (so far while it waits, else before its first core). The host and the
-  state are in the group headers, not in columns. The job's text wraps within
-  its column, so the table keeps the width of its panel at any text length and
-  every column stays visible; the Jobs heading's row draws each host's cores as
-  one cell per core, filled for each core a job holds, with the count held of
-  the total. Every app build shows in the jobs table, one row for each step that
-  runs or waits. A waiting job's record in the ledger carries, for each of its
-  hosts, the reason its latest look found (as for the reasons above); the job
-  rewrites the record when one of these changes, and leaves it as it is after a
-  look that changes none. The dashboard's buttons that change state work only
-  from this Mac.
+  of its rows, that lists leftover work and each held or kept worktree; the
+  actions table; under a Worktrees heading, each repo's worktrees; and the
+  lists. The actions table has a group for each NativeLink worker, in name
+  order, whose header draws the worker's slots, one cell per slot, filled for
+  each action that runs there, and the cores, simulators and display its actions
+  hold; then a group of the actions that wait in the scheduler's queue, highest
+  priority first and then oldest, each with what it asks for, its priority and
+  how long it has waited; then a group of the Bazel invocations that builds
+  runs, each with its project, worktree and command. A row shows the project,
+  the agent (the worktree) and the action. NativeLink's admin answers do not say
+  which invocation an action is part of, so an action's project and agent read
+  unknown. The dashboard reads the scheduler every 5 seconds while a page is
+  open and every minute otherwise. The action's text wraps within its column, so
+  the table keeps the width of its panel at any text length. A waiting job's
+  record in the ledger carries, for each of its hosts, the reason its latest
+  look found (as for the reasons above); the job rewrites the record when one of
+  these changes, and leaves it as it is after a look that changes none. The
+  dashboard's buttons that change state work only from this Mac.
 
 ## Shared compile cache
 

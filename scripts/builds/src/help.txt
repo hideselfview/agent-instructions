@@ -553,10 +553,7 @@ before it joins any (`token-pool place` on another host). A placement stands
 in the pool's line at its job's start, and the pool grants it one token, in
 its answer when a token is free for it then, else when its turn comes. The
 job starts on one host and ends its other placements, which frees any token
-they were granted. The Jobs table of the dashboard shows the
-placements of a job as one row that waits on every host it names (under a host
-group named for them, such as "local or m1"), then as the row of the host that
-granted it a token, which starts.
+they were granted.
 
 A job whose pool starts again, as when `token-pool size` or a crash starts it, carries on: it joins the new pool with its pipe
 and its start and keeps its place in line, a process that holds a token tells
@@ -1367,10 +1364,17 @@ STATUS, FIXES AND THE DASHBOARD
       the iOS simulator devices booted and waited for, in one band with the
       title, side by side while they fit; a Needs attention box, closed until
       the person opens it (work with commits waiting to land and no claim,
-      and each held or kept worktree); the Jobs section, with each host's
-      cores in use and one table of every job with its project, each app
-      build's steps among them; under a Worktrees heading, each repo's
-      worktree cards; and the lists: Waiting on you (the stack, in the order
+      and each held or kept worktree); the Actions table: a group for each
+      NativeLink worker with one cell per slot, filled for each action that
+      runs there, and the cores, simulators and display its actions hold;
+      then the actions that wait in NativeLink's queue, each with what it
+      asks for, its priority and how long it has waited; then the Bazel
+      invocations that builds runs, each with its project, worktree and
+      command. NativeLink does not say which invocation an action is part
+      of, so the table names no action's project or worktree. The daemon
+      reads NativeLink every 5 seconds while a page is open and every minute
+      otherwise. Below the table come each repo's worktree cards, under a
+      Worktrees heading, and the lists: Waiting on you (the stack, in the order
       it asks, and a line that says no coordinator listens while the project
       has work for one), Queue and Backlog, each with its sort, filters and a
       tag bar kept in the URL. Each project with design places has a Designs

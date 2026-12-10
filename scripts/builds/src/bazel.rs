@@ -310,12 +310,15 @@ pub struct Owner {
     pub claim: Option<String>,
     /// The agent that ran the command (`--agent` or `BUILDS_AGENT`).
     pub agent: Option<String>,
+    /// Bazel's verb and the words after it, as the caller gave them.
+    pub command: String,
 }
 
 impl Owner {
-    /// The owner of an invocation in <dir>, run by this process for <agent>,
-    /// whose command named the project <flag>.
-    fn of(places: &Places, dir: &Path, agent: Option<String>, flag: Option<&str>) -> Result<Owner> {
+    /// The owner of <invocation>, run by this process for <agent>.
+    fn of(places: &Places, invocation: &Invocation, agent: Option<String>) -> Result<Owner> {
+        let dir = &invocation.checkout;
+        let flag = invocation.project.as_deref();
         let checkout = Checkout::at_keeping_env(dir)?;
         let project = match &checkout {
             Some(checkout) => match crate::lists::store::project_of(places, checkout, flag) {
@@ -343,6 +346,10 @@ impl Owner {
             project,
             claim,
             agent,
+            command: std::iter::once(invocation.verb.word())
+                .chain(invocation.args.iter().map(String::as_str))
+                .collect::<Vec<_>>()
+                .join(" "),
         })
     }
 }
@@ -368,6 +375,39 @@ fn own(places: &Places, id: &str, owner: &Owner) -> Result<Owned> {
     let text = serde_json::to_string(owner).context(|| "writing the invocation's owner".into())?;
     crate::whole_file::write(&file, text)?;
     Ok(Owned(file))
+}
+
+/// The owners of the invocations that run now, by their files in
+/// `Places::invocations`, and, apart, why each file that does not read as an
+/// owner fails. A file that goes while it is read is an invocation that
+/// ended.
+pub fn running(places: &Places) -> Result<(Vec<Owner>, Vec<String>)> {
+    let folder = places.invocations();
+    let entries = match std::fs::read_dir(&folder) {
+        Ok(entries) => entries,
+        Err(error) if crate::fail::gone(&error) => return Ok(Default::default()),
+        Err(error) => fail!("listing {}: {error}", folder.display()),
+    };
+    let (mut owners, mut unread) = (Vec::new(), Vec::new());
+    for entry in entries {
+        let path = entry
+            .context(|| format!("listing {}", folder.display()))?
+            .path();
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if crate::fail::gone(&error) => continue,
+            Err(error) => {
+                unread.push(format!("reading {}: {error}", path.display()));
+                continue;
+            }
+        };
+        match serde_json::from_str::<Owner>(&text) {
+            Ok(owner) => owners.push(owner),
+            Err(error) => unread.push(format!("reading {}: {error}", path.display())),
+        }
+    }
+    unread.sort();
+    Ok((owners, unread))
 }
 
 /// Deletes the file of each invocation whose builds process is gone
@@ -438,12 +478,7 @@ fn start(invocation: &Invocation, keep: bool) -> Result<(i32, Kept)> {
         require_scheduler(&ready_file(&places), SCHEDULER)?;
     }
     let id = invocation_id()?;
-    let owner = Owner::of(
-        &places,
-        &invocation.checkout,
-        crate::ack::agent::from_env()?,
-        invocation.project.as_deref(),
-    )?;
+    let owner = Owner::of(&places, invocation, crate::ack::agent::from_env()?)?;
     let _owned = own(&places, &id, &owner)?;
     let (program, home) = bazelisk(&places);
     let mut command = std::process::Command::new(&program);

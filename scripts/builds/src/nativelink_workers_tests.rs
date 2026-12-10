@@ -41,6 +41,7 @@ fn a_worker_belongs_to_the_host_its_id_names() {
         max_inflight_tasks: 1,
         is_draining: false,
         platform_properties: BTreeMap::new(),
+        available_platform_properties: BTreeMap::new(),
     };
     assert!(worker("m1-1f1f4bd9-1256-65e8-9064-1ab3111e5356").is_of("m1"));
     assert!(!worker("m1-mini-1f1f4bd9-1256-65e8-9064-1ab3111e5356").is_of("m1"));
@@ -75,6 +76,7 @@ fn the_display_worker_has_a_line_of_its_own() {
             ("simulator".to_string(), "0".to_string()),
             ("display".to_string(), display.to_string()),
         ]),
+        available_platform_properties: BTreeMap::new(),
     };
     let display = worker("m1-display-1f1f4bd9-1256-65e8-9064-1ab3111e5356", "1");
     assert!(!display.is_of("m1"));

@@ -167,7 +167,9 @@ pub enum Priority {
 }
 
 impl Priority {
-    fn word(self) -> &'static str {
+    pub const ALL: [Priority; 3] = [Priority::Person, Priority::First, Priority::Normal];
+
+    pub fn word(self) -> &'static str {
         match self {
             Priority::Person => "person",
             Priority::First => "first",
@@ -176,7 +178,7 @@ impl Priority {
     }
 
     fn parse(word: &str) -> Option<Priority> {
-        [Priority::Person, Priority::First, Priority::Normal]
+        Priority::ALL
             .into_iter()
             .find(|priority| priority.word() == word)
     }

@@ -90,7 +90,7 @@ h1 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
 
 
 /* The checkouts, grouped by repo. */
-#findings:empty, #errors:empty, #jobs:empty { display: none; }
+#findings:empty, #errors:empty, #actions:empty { display: none; }
 #view { display: flex; flex-direction: column; gap: 20px; }
 .group { display: flex; flex-direction: column; gap: 8px; }
 .group h2 { margin: 0; font-size: 13px; font-weight: 700; color: var(--muted); }
@@ -157,31 +157,28 @@ h1 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
 .land summary .tog { font-size: 12px; color: var(--muted); }
 .land summary:hover .tog { color: var(--text-2); }
 
-/* The jobs table: each job joined to a host's token pool, under its project's heading. */
-.jobs-box { display: flex; flex-direction: column; gap: 6px; }
-.jobs-box h2, .section-head { margin: 0; font-size: 15px; font-weight: 600; }
-.jobs-head { display: flex; align-items: center; gap: 28px; margin-bottom: 12px; white-space: nowrap; }
-.jobs-sum { display: flex; align-items: center; gap: 28px; }
-.pool { display: flex; align-items: center; gap: 10px; }
-.pool .name { font: 500 12px var(--mono); color: var(--text); min-width: 44px; }
-.pool .cells { display: flex; gap: 3px; }
-.pool .cell { width: 10px; height: 16px; border-radius: 2px; border: 1px solid var(--line); }
-.pool .cell.held { background: var(--accent); border-color: var(--accent); }
-.pool .count { font: 500 12px var(--mono); color: var(--muted); }
-.jobs-card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 4px 16px 6px; }
-table.jobs { border-collapse: collapse; width: 100%; font-size: 12.5px; }
-.jobs th { text-align: left; font-weight: 600; color: var(--muted); padding: 6px 16px 6px 0; border-bottom: 1px solid var(--line); }
-.jobs td { padding: 7px 16px 7px 0; border-top: 1px solid var(--line-soft); vertical-align: baseline; }
-.jobs td.project, .jobs td.agent { font-family: var(--mono); white-space: nowrap; }
-/* The job text takes the width the other columns leave and wraps inside it, so the table never grows past its panel. */
-.jobs td.job { width: 100%; overflow-wrap: anywhere; }
-.jobs th.num, .jobs td.num { text-align: right; font-family: var(--mono); white-space: nowrap; }
-.jobs tr.jobs-host td { padding: 12px 0 4px; border-top: 1px solid var(--line); font-weight: 600; font-size: 13px; }
-.jobs tr:first-child + tr.jobs-host td { border-top: none; }
-.jobs tr.jobs-state td { padding: 8px 0 3px 12px; border-top: none; color: var(--muted); font-weight: 600; font-size: 11.5px; }
-.jobs tr.jobs-state + tr td { border-top: none; }
-.jobs tr.jobs-host + tr.jobs-state td { padding-top: 2px; }
-.jobs .n { margin-left: 8px; font: 500 11.5px var(--mono); color: var(--muted); }
+/* The actions table: a group for each NativeLink worker with its slots as cells, the actions that wait in the scheduler's queue, and the Bazel invocations of builds. */
+.actions-box { display: flex; flex-direction: column; gap: 6px; }
+.actions-box h2, .section-head { margin: 0; font-size: 15px; font-weight: 600; }
+.actions-box h2 { margin-bottom: 6px; }
+.actions-card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 4px 16px 6px; }
+table.actions { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+.actions th { text-align: left; font-weight: 600; color: var(--muted); padding: 6px 16px 6px 0; border-bottom: 1px solid var(--line); }
+.actions td { padding: 7px 16px 7px 0; border-top: 1px solid var(--line-soft); vertical-align: baseline; }
+.actions td.project, .actions td.agent, .actions td.priority { font-family: var(--mono); white-space: nowrap; }
+.actions td.unknown { color: var(--muted); }
+/* The action's text takes the width the other columns leave and wraps inside it, so the table never grows past its panel. */
+.actions td.action { width: 100%; overflow-wrap: anywhere; }
+.actions th.num, .actions td.num { text-align: right; font-family: var(--mono); white-space: nowrap; }
+.actions tr.actions-group td { padding: 12px 0 4px; border-top: 1px solid var(--line); font-weight: 600; font-size: 13px; }
+.actions tr:first-child + tr.actions-group td { border-top: none; }
+.actions tr.actions-group + tr td { border-top: none; }
+.actions-group .head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.actions-group .name { font-family: var(--mono); }
+.actions-group .n, .actions-group .held { font: 500 11.5px var(--mono); color: var(--muted); }
+.actions-group .cells { display: flex; gap: 3px; }
+.actions-group .cell { width: 10px; height: 16px; border-radius: 2px; border: 1px solid var(--line); }
+.actions-group .cell.taken { background: var(--accent); border-color: var(--accent); }
 
 @media (max-width: 600px) {
   .page { padding: 0 16px 40px; gap: 16px; }
@@ -297,7 +294,7 @@ a.l-ref:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; b
 </header>
 <details id="findings" class="attn"></details>
 <div id="errors"></div>
-<div id="jobs" class="jobs-box"></div>
+<div id="actions" class="actions-box"></div>
 <h2 class="section-head" id="worktrees-head">Worktrees</h2>
 <main id="view"><div class="loading">Reading the checkouts</div></main>
 </div>
@@ -537,48 +534,49 @@ function worktreeCard(c) {
     commitBox(g && !g.error ? g.ahead : []),
     cardFoot(c));
 }
-// The jobs table: each job joined to a host's token pool (state.jobs), and
-// each job that waits for a core on several hosts at once, with the hosts it
-// waits on, then the one it starts on, in one table grouped by host and, in each host, by state, with its project in a column, each project's rows together in the pool's order, with one line above it that
-// shows each host's cores, one cell per core, filled for each core a job holds.
+// The actions table (state.actions): a group for each NativeLink worker, its
+// header drawing its slots, one cell per slot, filled for each slot an action
+// takes, and the counted resources its actions hold; then the actions that
+// wait in the scheduler's queue, each with what it asks for, its priority and
+// how long it has waited; then the Bazel invocations that builds runs.
+// NativeLink names no invocation of an action, so an action's project and
+// agent read unknown.
 function waitedWords(ms) {
   return ms < 1000 ? "\u2014" : span(ms);
 }
-function jobsView() {
-  const jobs = state.jobs;
-  const box = document.getElementById("jobs");
-  const shown = jobs.projects.length > 0;
-  if (!shown && !jobs.errors.length) { box.replaceChildren(); return; }
-  const sumLine = h("div", {class: "jobs-sum"}, ...jobs.pools.map(pool => h("div", {class: "pool", title: pool.held + " of " + pool.total + " cores in use"},
-    h("span", {class: "name"}, pool.host),
-    h("span", {class: "cells"}, ...Array.from({length: pool.total}, (_, at) => h("span", {class: "cell" + (at < pool.held ? " held" : "")}))),
-    h("span", {class: "count"}, pool.held + " / " + pool.total))));
-  const row = (project, job) => h("tr", {},
-    h("td", {class: "project"}, project), h("td", {class: "agent"}, job.agent), h("td", {class: "job", title: job.job}, job.job),
-    h("td", {class: "num"}, String(job.tokens)),
-    h("td", {class: "num", title: job.waiting ? "How long the job has waited for a core" : "How long the job waited for its first core"}, waitedWords(job.waited_ms)));
-  // Two nested layers of groups: each host (the pools' order, then the hosts a
-  // waiting job names, such as "local or m1"), and in it the jobs that run,
-  // those a pool granted a token that start, and those that wait. Each
-  // project's rows stay together in the pool's order within a group.
-  const rows = jobs.projects.flatMap(p => p.jobs.map(job => ({project: p.project, job})));
-  const hostNames = [...new Set([...jobs.pools.map(pool => pool.host), ...rows.map(r => r.job.host)])]
-    .filter(host => rows.some(r => r.job.host === host));
-  const stateOf = job => job.waiting ? "waiting" : job.placing ? "starting" : "running";
-  const groups = hostNames.flatMap(host => {
-    const ofHost = rows.filter(r => r.job.host === host);
-    return [h("tr", {class: "jobs-host"}, h("td", {colspan: 5}, h("span", {class: "name"}, host), h("span", {class: "n"}, String(ofHost.length)))),
-      ...["running", "starting", "waiting"].flatMap(state => {
-        const ofState = ofHost.filter(r => stateOf(r.job) === state);
-        return ofState.length === 0 ? [] : [
-          h("tr", {class: "jobs-state"}, h("td", {colspan: 5}, h("span", {class: "name"}, state), h("span", {class: "n"}, String(ofState.length)))),
-          ...ofState.map(r => row(r.project, r.job))];
-      })];
-  });
-  const table = shown ? h("div", {class: "jobs-card"}, h("table", {class: "jobs"},
-    h("tr", {}, h("th", {}, "project"), h("th", {}, "agent"), h("th", {}, "job"), h("th", {class: "num"}, "cores"), h("th", {class: "num"}, "waiting")),
-    ...groups)) : null;
-  box.replaceChildren(h("div", {class: "jobs-head"}, h("h2", {}, "Jobs"), shown ? sumLine : null), ...jobs.errors.map(e => h("div", {class: "error"}, "Token pool of " + e)), table);
+function actionsView() {
+  const actions = state.actions;
+  const box = document.getElementById("actions");
+  if (!actions || !(actions.workers.length || actions.waiting.length || actions.invocations.length || actions.errors.length)) {
+    box.replaceChildren();
+    return;
+  }
+  const group = (...kids) => h("tr", {class: "actions-group"}, h("td", {colspan: 5}, h("div", {class: "head"}, ...kids)));
+  const unknown = () => h("td", {class: "unknown", title: "NativeLink does not say which Bazel invocation an action is part of"}, "unknown");
+  const workers = actions.workers.map(w => group(
+    h("span", {class: "name"}, w.name),
+    h("span", {class: "cells", title: w.running + " of " + w.slots + " slots taken"},
+      ...Array.from({length: w.slots}, (_, at) => h("span", {class: "cell" + (at < w.running ? " taken" : "")}))),
+    h("span", {class: "n"}, w.running + " / " + w.slots),
+    h("span", {class: "held"}, [...w.held, ...(w.draining ? ["draining"] : [])].join(" \u00b7 "))));
+  const waiting = actions.waiting.length === 0 ? [] : [
+    group(h("span", {class: "name"}, "waiting"), h("span", {class: "n"}, String(actions.waiting.length))),
+    ...actions.waiting.map(a => h("tr", {}, unknown(), unknown(),
+      h("td", {class: "action", title: a.properties}, a.asks),
+      h("td", {class: "priority"}, a.priority),
+      h("td", {class: "num", title: "How long the action has waited"}, waitedWords(a.waited_ms))))];
+  const invocations = actions.invocations.length === 0 ? [] : [
+    group(h("span", {class: "name"}, "Bazel runs"), h("span", {class: "n"}, String(actions.invocations.length))),
+    ...actions.invocations.map(i => h("tr", {},
+      i.project === null ? h("td", {class: "unknown", title: "builds could not tell the project of " + i.checkout}, "unknown") : h("td", {class: "project"}, i.project),
+      h("td", {class: "agent"}, i.agent),
+      h("td", {class: "action", title: i.checkout}, "bazel " + i.command),
+      h("td", {}), h("td", {})))];
+  const rows = [...workers, ...waiting, ...invocations];
+  const table = rows.length ? h("div", {class: "actions-card"}, h("table", {class: "actions"},
+    h("tr", {}, h("th", {}, "project"), h("th", {}, "agent"), h("th", {}, "action"), h("th", {}, "priority"), h("th", {class: "num"}, "waiting")),
+    ...rows)) : null;
+  box.replaceChildren(h("h2", {}, "Actions"), ...actions.errors.map(e => h("div", {class: "error"}, e)), table);
 }
 // Puts <items> ({key, data, make}) in <parent> in order, keeping each
 // existing element whose key and data are unchanged and replacing only the
@@ -814,7 +812,7 @@ function render() {
   document.getElementById("top").replaceChildren(...hostRows,
     ...state.upkeep_errors.map(([host, why]) => figure("bad line", why, h("div", {class: "row"}, h("span", {class: "h"}, host), h("span", {class: "v"}, "cannot keep its simulator devices or stop idle Gradle daemons")))),
     ...(state.compile_cache_error ? [figure("bad line", state.compile_cache_error, h("div", {class: "row"}, h("span", {class: "h"}, "cache"), h("span", {class: "v"}, "history not readable")))] : []));
-  jobsView();
+  actionsView();
   findingsView();
   const root = document.getElementById("view");
   if (root.firstElementChild && !root.firstElementChild.dataset.key) root.replaceChildren();

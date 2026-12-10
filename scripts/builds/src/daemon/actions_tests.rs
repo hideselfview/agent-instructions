@@ -1,0 +1,142 @@
+use super::*;
+
+/// What the 1.9.4 scheduler's admin endpoints answered at one moment on
+/// 2026-12-10, while bae's builds filled every slot of both Macs' workers:
+/// its workers, and its queue of one action.
+const WORKERS: &str = include_str!("../../nativelink/admin-workers-busy.json");
+const QUEUED: &str = include_str!("../../nativelink/admin-demand-busy.json");
+
+/// When the queue's action had waited 2.5 s.
+const NOW_MS: u64 = 1_796_933_995_768;
+
+fn owner(checkout: &str, project: Option<&str>, command: &str) -> Owner {
+    Owner {
+        run: "1-1".into(),
+        checkout: checkout.into(),
+        repo: Some("bae".into()),
+        project: project.map(str::to_string),
+        claim: None,
+        agent: None,
+        command: command.into(),
+    }
+}
+
+fn reading() -> Reading {
+    Reading {
+        workers: Ok(crate::nativelink_workers::parse(WORKERS).unwrap()),
+        queued: Ok(crate::nativelink_queue::parse(QUEUED).unwrap()),
+        invocations: Ok((Vec::new(), Vec::new())),
+    }
+}
+
+/// The recorded answers read as each worker's slots and the counted
+/// resources its actions hold, this Mac's first, and the one queued action
+/// with what it asks for, its priority and how long it waited.
+#[test]
+fn the_recorded_answers_read_as_each_workers_slots_and_the_queue() {
+    let page = page(&reading(), NOW_MS);
+    let worker = |name: &str, slots, running, held: &[&str]| WorkerRow {
+        name: name.to_string(),
+        slots,
+        running,
+        draining: false,
+        held: held.iter().map(|held| held.to_string()).collect(),
+    };
+    assert_eq!(
+        page.workers,
+        vec![
+            worker("local", 10, 10, &["10 of 10 cores", "0 of 1 simulator"]),
+            worker("local-display", 1, 1, &["1 of 4 cores", "1 of 1 display"]),
+            worker("m1", 7, 7, &["7 of 7 cores"]),
+            worker("m1-display", 1, 0, &["0 of 3 cores", "0 of 1 display"]),
+        ]
+    );
+    assert_eq!(
+        page.waiting,
+        vec![WaitingRow {
+            asks: "1 core, pool main".to_string(),
+            properties: "OSFamily=macos, cpu_arch=arm64, cpu_count=1, pool=main, xcode_build=27B52"
+                .to_string(),
+            priority: "normal".to_string(),
+            waited_ms: 2_500,
+        }]
+    );
+    assert!(page.invocations.is_empty() && page.errors.is_empty());
+}
+
+/// The queue recorded while a display action waited names the person's
+/// priority, the display it asks for, and an action that asks for nothing
+/// counted; a priority builds never passes shows as its number.
+#[test]
+fn a_queued_action_says_its_priority_and_what_it_asks_for() {
+    let mut queued =
+        crate::nativelink_queue::parse(crate::nativelink_queue::tests::ANSWER).unwrap();
+    queued[3].priority = 100;
+    let reading = Reading {
+        queued: Ok(queued),
+        ..reading()
+    };
+    let rows: Vec<(String, String)> = page(&reading, NOW_MS)
+        .waiting
+        .into_iter()
+        .map(|row| (row.priority, row.asks))
+        .collect();
+    let row = |priority: &str, asks: &str| (priority.to_string(), asks.to_string());
+    assert_eq!(
+        rows,
+        vec![
+            row("person", "1 core"),
+            row("person", "1 core"),
+            row("normal", "1 core, 1 display"),
+            row("100", ""),
+        ]
+    );
+}
+
+/// Each invocation's row names its project, its worktree and its command,
+/// by project and then worktree; a file that names no owner, and a part the
+/// daemon could not read, each show as an error while the rest shows.
+#[test]
+fn the_invocations_name_their_project_worktree_and_command() {
+    let reading = Reading {
+        workers: Err("connecting: refused".to_string()),
+        invocations: Ok((
+            vec![
+                owner("/w/bae-worktrees/side-2", Some("bae"), "test //a:b"),
+                owner("/w/agent-instructions", None, "build //..."),
+                owner("/w/bae-worktrees/side-1", Some("bae"), "build //c"),
+            ],
+            vec!["reading /v/.invocations/x: EOF".to_string()],
+        )),
+        ..reading()
+    };
+    let page = page(&reading, NOW_MS);
+    let rows: Vec<(Option<&str>, &str, &str)> = page
+        .invocations
+        .iter()
+        .map(|row| {
+            (
+                row.project.as_deref(),
+                row.agent.as_str(),
+                row.command.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            (None, "agent-instructions", "build //..."),
+            (Some("bae"), "side-1", "build //c"),
+            (Some("bae"), "side-2", "test //a:b"),
+        ]
+    );
+    assert!(page.workers.is_empty());
+    assert_eq!(page.waiting.len(), 1);
+    assert_eq!(
+        page.errors,
+        vec![
+            "NativeLink's workers: connecting: refused".to_string(),
+            "reading /v/.invocations/x: EOF".to_string(),
+        ]
+    );
+}

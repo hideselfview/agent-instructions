@@ -2803,119 +2803,86 @@
      ]
     }
    ],
-   "jobs": {
-    "pools": [
+   "actions": {
+    "workers": [
      {
-      "host": "local",
-      "held": 14,
-      "total": 14
+      "name": "local",
+      "slots": 10,
+      "running": 10,
+      "draining": false,
+      "held": [
+       "10 of 10 cores",
+       "1 of 1 simulator"
+      ]
      },
      {
-      "host": "m1",
-      "held": 10,
-      "total": 10
+      "name": "local-display",
+      "slots": 1,
+      "running": 1,
+      "draining": false,
+      "held": [
+       "1 of 4 cores",
+       "1 of 1 display"
+      ]
+     },
+     {
+      "name": "m1",
+      "slots": 7,
+      "running": 5,
+      "draining": false,
+      "held": [
+       "7 of 7 cores"
+      ]
+     },
+     {
+      "name": "m1-display",
+      "slots": 1,
+      "running": 0,
+      "draining": false,
+      "held": [
+       "0 of 3 cores",
+       "0 of 1 display"
+      ]
      }
     ],
-    "projects": [
+    "waiting": [
+     {
+      "asks": "1 core, pool main",
+      "properties": "OSFamily=macos, cpu_arch=arm64, cpu_count=1, pool=main, xcode_build=27B52",
+      "priority": "person",
+      "waited_ms": 4000
+     },
+     {
+      "asks": "4 cores, pool main",
+      "properties": "OSFamily=macos, cpu_arch=arm64, cpu_count=4, pool=main, xcode_build=27B52",
+      "priority": "normal",
+      "waited_ms": 52000
+     },
+     {
+      "asks": "1 core, 1 display, pool display",
+      "properties": "OSFamily=macos, cpu_arch=arm64, cpu_count=1, display=1, pool=display, xcode_build=27B52",
+      "priority": "normal",
+      "waited_ms": 100000
+     }
+    ],
+    "invocations": [
      {
       "project": "bae",
-      "jobs": [
-       {
-        "host": "local",
-        "agent": "builds-mac-1",
-        "job": "mac bridge step",
-        "tokens": 5,
-        "waiting": false,
-        "waited_ms": 4000,
-        "placing": false
-       },
-       {
-        "host": "local",
-        "agent": "side-30",
-        "job": "builds cargo nextest run",
-        "tokens": 3,
-        "waiting": false,
-        "waited_ms": 12000,
-        "placing": false
-       },
-       {
-        "host": "m1",
-        "agent": "side-14",
-        "job": "builds cargo build",
-        "tokens": 7,
-        "waiting": false,
-        "waited_ms": 0,
-        "placing": false
-       },
-       {
-        "host": "local",
-        "agent": "side-20",
-        "job": "builds cargo clippy",
-        "tokens": 0,
-        "waiting": true,
-        "waited_ms": 100000,
-        "placing": false
-       },
-       {
-        "host": "local",
-        "agent": "builds-android-1",
-        "job": "android tests step",
-        "tokens": 0,
-        "waiting": true,
-        "waited_ms": 52000,
-        "placing": false
-       },
-       {
-        "host": "m1",
-        "agent": "side-16",
-        "job": "xcodebuild test",
-        "tokens": 1,
-        "waiting": false,
-        "waited_ms": 0,
-        "placing": true
-       },
-       {
-        "host": "local or m1",
-        "agent": "side-22",
-        "job": "builds cargo clippy",
-        "tokens": 0,
-        "waiting": true,
-        "waited_ms": 52000,
-        "placing": true
-       }
-      ]
+      "agent": "side-14",
+      "checkout": "/Users/dima/dev/bae-worktrees/side-14",
+      "command": "build //bae-macos:app"
+     },
+     {
+      "project": "bae",
+      "agent": "side-30",
+      "checkout": "/Users/dima/dev/bae-worktrees/side-30",
+      "command": "test //crates/bae-import:unit_tests"
      },
      {
       "project": "builds",
-      "jobs": [
-       {
-        "host": "local",
-        "agent": "side-11",
-        "job": "builds cargo check",
-        "tokens": 6,
-        "waiting": false,
-        "waited_ms": 0,
-        "placing": false
-       },
-       {
-        "host": "m1",
-        "agent": "side-10",
-        "job": "builds run harness-test: swift test --package-path scripts/shots --filter ShotsHarnessTests/testOne|ShotsHarnessTests/testTwo|ShotsHarnessTests/testThree|ShotsHarnessTests/testFour|ShotsHarnessTests/testFive",
-        "tokens": 2,
-        "waiting": false,
-        "waited_ms": 2000,
-        "placing": false
-       },
-       {
-        "host": "local or m1",
-        "agent": "side-12",
-        "job": "builds run harness-test: swift test --package-path scripts/shots --filter ShotsHarnessTests/testOne|ShotsHarnessTests/testTwo|ShotsHarnessTests/testThree|ShotsHarnessTests/testFour|ShotsHarnessTests/testFive",
-        "tokens": 0,
-        "waiting": true,
-        "waited_ms": 8000,
-        "placing": true
-       }
-      ]
+      "agent": "side-11",
+      "checkout": "/Users/dima/dev/agent-instructions-worktrees/side-11",
+      "command": "test //scripts/builds:unit_tests --test_filter=daemon::actions"
      }
     ],
     "errors": []

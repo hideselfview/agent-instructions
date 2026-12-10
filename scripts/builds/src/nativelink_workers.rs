@@ -15,9 +15,41 @@ use crate::fail::{Context, Result};
 /// (nativelink/server.json5.in).
 pub const PATH: &str = "/admin/scheduler/MAIN/workers";
 
-/// The properties a worker counts: an action that asks for N of one takes N
-/// while it runs (nativelink/server.json5.in, `minimum`).
-pub const COUNTED: [&str; 3] = ["cpu_count", "simulator", "display"];
+/// A property a worker counts: an action that asks for N of it takes N while
+/// it runs (nativelink/server.json5.in, `minimum`).
+#[derive(Clone, Copy, Debug)]
+pub struct Counted {
+    pub name: &'static str,
+    /// What one of it is called, and more than one.
+    pub one: &'static str,
+    pub many: &'static str,
+}
+
+impl Counted {
+    /// <count> of it in words: `10 cores`.
+    pub fn words(self, count: u64) -> String {
+        format!("{count} {}", if count == 1 { self.one } else { self.many })
+    }
+}
+
+/// The properties a worker counts.
+pub const COUNTED: [Counted; 3] = [
+    Counted {
+        name: "cpu_count",
+        one: "core",
+        many: "cores",
+    },
+    Counted {
+        name: "simulator",
+        one: "simulator",
+        many: "simulators",
+    },
+    Counted {
+        name: "display",
+        one: "display",
+        many: "displays",
+    },
+];
 
 /// One worker as the endpoint lists it.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
@@ -30,20 +62,43 @@ pub struct Worker {
     pub max_inflight_tasks: u64,
     /// Whether it takes no new action, as after a SIGINT, until it exits.
     pub is_draining: bool,
+    /// What it offers in all.
     pub platform_properties: BTreeMap<String, String>,
+    /// What it has left: a counted property's count less what its running
+    /// actions take.
+    pub available_platform_properties: BTreeMap<String, String>,
 }
 
 impl Worker {
+    /// The name its config gives it (`Role::worker_name`), which the
+    /// scheduler's id of it adds a dash and a uuid to; None for an id with
+    /// no uuid at its end.
+    pub fn name(&self) -> Option<&str> {
+        let (name, uuid) = self.id.split_at_checked(self.id.len().checked_sub(37)?)?;
+        let uuid = uuid.strip_prefix('-')?;
+        (!name.is_empty() && uuid.chars().all(|c| c == '-' || c.is_ascii_hexdigit()))
+            .then_some(name)
+    }
+
     /// Is this the worker of builds' host <host>, whose config names it
-    /// `<host>-` (nativelink_service.rs)? The scheduler adds a uuid, so a
+    /// `<host>` (nativelink_service.rs)? The scheduler adds a uuid, so a
     /// host named `m1` does not take the worker of a host named `m1-mini`.
     pub fn is_of(&self, host: &str) -> bool {
-        self.id
-            .strip_prefix(host)
-            .and_then(|rest| rest.strip_prefix('-'))
-            .is_some_and(|uuid| {
-                uuid.len() == 36 && uuid.chars().all(|c| c == '-' || c.is_ascii_hexdigit())
-            })
+        self.name() == Some(host)
+    }
+
+    /// How much of the counted property <name> its running actions take, of
+    /// how much it offers; None when it offers none, or the answer says
+    /// nothing of what it has left.
+    pub fn held(&self, name: &str) -> Option<(u64, u64)> {
+        let count = |properties: &BTreeMap<String, String>| {
+            properties
+                .get(name)
+                .and_then(|count| count.parse::<u64>().ok())
+        };
+        let offered = count(&self.platform_properties).filter(|offered| *offered > 0)?;
+        let left = count(&self.available_platform_properties)?;
+        Some((offered.saturating_sub(left), offered))
     }
 }
 
@@ -80,12 +135,13 @@ pub fn line(role: crate::nativelink_service::Role, host: &str, workers: &[Worker
     };
     let counted: Vec<String> = COUNTED
         .iter()
-        .map(|name| {
+        .map(|counted| {
             format!(
-                "{name} {}",
+                "{} {}",
+                counted.name,
                 worker
                     .platform_properties
-                    .get(*name)
+                    .get(counted.name)
                     .map_or("none", String::as_str)
             )
         })
