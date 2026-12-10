@@ -44,16 +44,20 @@ pub fn line(worktree: &str, branch: &str, lacking: usize) -> Option<String> {
     })
 }
 
-/// The lines for each worktree of <places>, as (worktree, branch), whose
-/// branch lacks commits of origin/main.
+/// The lines for each worktree of <places>, as (worktree, branch): for a
+/// branch that lacks commits of origin/main, `line`, and for a branch that no
+/// longer exists, as one whose item was dropped, a line that says so.
 pub fn lines<'a>(places: impl IntoIterator<Item = (&'a str, &'a str)>) -> Result<Vec<String>> {
     let mut said = Vec::new();
     for (worktree, branch) in places {
-        said.extend(line(
-            worktree,
-            branch,
-            lacking(Path::new(worktree), branch)?,
-        ));
+        let top = Path::new(worktree);
+        if !crate::git::branch_exists(top, branch)? {
+            said.push(format!(
+                "Branch {branch} of {worktree} no longer exists, so builds could not say how many commits of origin/main it lacks."
+            ));
+            continue;
+        }
+        said.extend(line(worktree, branch, lacking(top, branch)?));
     }
     Ok(said)
 }

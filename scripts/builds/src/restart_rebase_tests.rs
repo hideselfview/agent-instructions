@@ -36,3 +36,19 @@ fn a_worktree_lacks_what_landed_on_origin_since_it_branched() {
     git(&main, &["push", "-q", "origin", "main"]);
     assert_eq!(lacking(&top, "work").unwrap(), 2);
 }
+
+/// A worktree whose branch is gone, as after its item was dropped, gets a
+/// line that says so, not git's error.
+#[test]
+fn a_branch_that_is_gone_is_named_as_gone() {
+    let scratch = Scratch::new("restart-rebase-gone");
+    let (_tool, top) = demo_with_a_side(&scratch);
+    let worktree = top.display().to_string();
+    let said = lines([(worktree.as_str(), "dropped")]).unwrap();
+    assert_eq!(
+        said,
+        [format!(
+            "Branch dropped of {worktree} no longer exists, so builds could not say how many commits of origin/main it lacks."
+        )]
+    );
+}
