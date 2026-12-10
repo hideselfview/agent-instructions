@@ -457,6 +457,18 @@ pub fn move_host_state(places: &crate::places::Places, say: &mut dyn FnMut(Strin
 /// the daemon's runs folder): the dashboard starts only shots runs now, and
 /// their record names its commit `commit` (daemon/runs.rs). The worktrees of
 /// the app checkouts stay until the person removes them.
+/// Deletes the Gradle lock files (`.app-gradle` at the volume's root), which
+/// no build reads since the ledger alone records who holds a host's Gradle
+/// daemons (install_gate.rs `FORMAT`).
+fn move_to_format_18(places: &crate::places::Places) -> Result<()> {
+    let locks = places.root.join(".app-gradle");
+    match std::fs::remove_dir_all(&locks) {
+        Ok(()) => Ok(()),
+        Err(error) if crate::fail::gone(&error) => Ok(()),
+        Err(error) => crate::fail!("deleting {}: {error}", locks.display()),
+    }
+}
+
 fn move_to_format_16(places: &crate::places::Places) -> Result<()> {
     crate::reservations::drop_checkout_words(places)?;
     let runs = places.daemon_dir().join("runs");
@@ -622,10 +634,14 @@ fn replace_program(
     // none of them waits for it.
     let closed = installing.close(app_builds, !keeps_format, say)?;
     crate::migrate::migrate_stores(places)?;
-    // Formats 17 and 18 move nothing: the app builds and jobs that wrote the
-    // earlier records have ended.
-    if crate::install_gate::format_of(places)? < 16 {
+    // Format 17 moves nothing: the app builds that wrote the earlier records
+    // have ended.
+    let format = crate::install_gate::format_of(places)?;
+    if format < 16 {
         move_to_format_16(places)?;
+    }
+    if format < 18 {
+        move_to_format_18(places)?;
     }
     crate::install_gate::stamp_this_format(places)?;
     put()?;
@@ -1173,6 +1189,20 @@ mod tests {
         left.sort();
         assert_eq!(left, ["side-1.json"]);
         assert_eq!(std::fs::read_dir(&runs).unwrap().count(), 0);
+    }
+
+    /// The move to format 18 deletes the Gradle lock files, and finds
+    /// nothing to do when they are gone.
+    #[test]
+    fn the_move_to_format_18_deletes_the_gradle_lock_files() {
+        let scratch = crate::testing::Scratch::new("install-format-18");
+        let places = scratch.places();
+        let locks = places.root.join(".app-gradle");
+        std::fs::create_dir_all(&locks).unwrap();
+        std::fs::write(locks.join("local"), "").unwrap();
+        move_to_format_18(&places).unwrap();
+        assert!(!locks.exists());
+        move_to_format_18(&places).unwrap();
     }
 
     /// When the stored state has another format, an install moves nothing,
