@@ -1672,7 +1672,7 @@ exec_properties replace that default for its actions. Every property is part
 of the action's cache key.
 
 The stores evict the least recently used first: the server's CAS keeps at
-most 30 GiB, its action cache 1 GiB, and each worker's copy of the actions'
+most 50 GiB, its action cache 2 GiB, and each worker's copy of the actions'
 inputs 10 GiB. The stores, the workers' folders, the configs and the logs are
 in /Volumes/Builds/nativelink on each Mac. Each process logs to
 logs/<role>.log there, and launchd writes what a process prints before its

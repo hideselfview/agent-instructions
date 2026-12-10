@@ -71,13 +71,14 @@ pub const WORKER_PORT: u16 = 50061;
 
 const GIB: u64 = 1 << 30;
 /// The stores' caps, each evicting the least recently used first: the
-/// server's CAS and action cache, and each worker's copy of the inputs. The
-/// person's answer on 2026-12-10 caps the store at 30 GiB while this Mac has
-/// about 78 GiB free; the cleanup layer of the Bazel plan sizes it again.
-/// Action results are about a kilobyte each.
-const CAS_MAX_BYTES: u64 = 30 * GIB;
-const CAS_EVICT_BYTES: u64 = 3 * GIB;
-const AC_MAX_BYTES: u64 = GIB;
+/// server's CAS and action cache, and each worker's copy of the inputs. At
+/// 30 GiB the CAS evicted blobs that running builds still needed, so on
+/// 2026-12-10 it went to 50 GiB, evicting down to 45, while this Mac had
+/// 59 GiB free; the cleanup layer of the Bazel plan sizes it again. Action
+/// results are about a kilobyte each.
+const CAS_MAX_BYTES: u64 = 50 * GIB;
+const CAS_EVICT_BYTES: u64 = 5 * GIB;
+const AC_MAX_BYTES: u64 = 2 * GIB;
 const WORKER_CAS_MAX_BYTES: u64 = 10 * GIB;
 const WORKER_CAS_EVICT_BYTES: u64 = GIB;
 

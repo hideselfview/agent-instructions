@@ -1195,7 +1195,7 @@ The spec uses these words:
 - One content-addressed store, which the scheduler serves to every host, keeps
   each action's inputs and outputs by their hashes. An action that any host ran
   before is a cache hit in any folder on any host, so every folder starts warm.
-  The store keeps at most 30 GiB of files and 1 GiB of action results, and each
+  The store keeps at most 50 GiB of files and 2 GiB of action results, and each
   worker's copy of the actions' inputs at most 10 GiB, each evicting the least
   recently used first, until the build volume's space is measured again once the
   old build machinery is gone.
