@@ -1,0 +1,2 @@
+# The level shellcheck reports at (bazel/lint.bzl).
+severity=warning

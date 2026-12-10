@@ -20,38 +20,27 @@ fn scripts(scratch: &Scratch, builds: &str) -> std::path::PathBuf {
     scripts
 }
 
-/// The shown names of the files of <scripts>' builds crate in <builds>.
-fn shown(scripts: &Path, builds: &str) -> Vec<String> {
-    files(&roots(&scripts.join(builds), scripts))
+/// The names that builds is hashed under are the paths from the workspace's
+/// top, of the workspace's files and of the three crates.
+#[test]
+fn builds_is_hashed_from_the_workspace_s_files_and_its_three_crates() {
+    let scratch = Scratch::new("build-source-names");
+    scripts(&scratch, "builds");
+    write(&scratch.dir, "Cargo.toml", "[workspace]\n");
+    write(&scratch.dir, "Cargo.lock", "version = 4\n");
+    let names: Vec<String> = files(&roots(&scratch.dir))
         .into_iter()
         .map(|(shown, _)| shown)
-        .collect()
-}
-
-/// install.sh builds the crate from a folder called `src`, not `builds`: the
-/// files of the crate are the same ones, under the same names, wherever the
-/// folder is, so editing one changes what build.rs hashes.
-#[test]
-fn the_builds_crate_is_hashed_from_whatever_its_folder_is_called() {
-    let scratch = Scratch::new("build-source-folder");
-    let in_checkout = scripts(&scratch, "builds");
-    let names = shown(&in_checkout, "builds");
-    assert!(
-        names.contains(&"builds/src/lib.rs".to_string()),
-        "{names:?}"
-    );
-    let scratch = Scratch::new("build-source-folder-src");
-    let in_install = scripts(&scratch, "src");
-    assert_eq!(shown(&in_install, "src"), names);
-    let hashed = |path: &str| {
-        files(&roots(&in_install.join("src"), &in_install))
-            .into_iter()
-            .find(|(shown, _)| shown == path)
-            .map(|(_, path)| std::fs::read_to_string(path).unwrap())
-    };
-    assert_eq!(hashed("builds/src/lib.rs").as_deref(), Some("// 1\n"));
-    write(&in_install, "src/src/lib.rs", "// 2\n");
-    assert_eq!(hashed("builds/src/lib.rs").as_deref(), Some("// 2\n"));
+        .collect();
+    for name in [
+        "Cargo.toml",
+        "Cargo.lock",
+        "scripts/builds/src/lib.rs",
+        "scripts/boards/src/lib.rs",
+        "scripts/shots/src/lib.rs",
+    ] {
+        assert!(names.contains(&name.to_string()), "{name}: {names:?}");
+    }
 }
 
 /// A folder that is not the builds crate (no Cargo.toml or no src) makes
@@ -60,8 +49,8 @@ fn the_builds_crate_is_hashed_from_whatever_its_folder_is_called() {
 #[should_panic(expected = "builds/Cargo.toml")]
 fn a_folder_with_no_builds_crate_stops_the_build() {
     let scratch = Scratch::new("build-source-missing");
-    let scripts = scripts(&scratch, "builds");
-    roots(&scripts.join("nowhere"), &scripts);
+    scripts(&scratch, "other");
+    roots(&scratch.dir);
 }
 
 /// The shown names of the files <side> of the shots checker reads in
@@ -258,9 +247,10 @@ fn a_shots_file_no_list_names_stops_the_build() {
 /// Every file of the real shots crate is in a list.
 #[test]
 fn every_file_of_the_shots_crate_is_in_a_list() {
-    let scripts = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("the crate is in the scripts folder");
+    let here =
+        std::path::absolute(std::env::var("CARGO_MANIFEST_DIR").expect("the test run sets it"))
+            .expect("the crate folder resolves");
+    let scripts = here.parent().expect("the crate is in the scripts folder");
     for side in [
         Side::Boards,
         Side::Capture(Taker::Mac),

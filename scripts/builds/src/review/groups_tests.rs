@@ -3,7 +3,7 @@ use crate::review::rules;
 
 /// The checkout this file is in: builds sits in scripts/builds.
 fn checkout() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
+    Path::new(&std::env::var("CARGO_MANIFEST_DIR").expect("the test run sets it"))
         .join("../..")
         .canonicalize()
         .expect("the checkout resolves")

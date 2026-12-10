@@ -1,5 +1,5 @@
 #!/bin/sh
-# Written by `builds install-hook`: runs the repo's .checks on the staged files.
+# Written by `builds install-hook`: runs the repo's checks on the staged files.
 command -v builds >/dev/null 2>&1 || {
     echo "builds is not on PATH; the pre-commit hook needs it" >&2
     exit 1

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Symlink agent-instructions content into Claude Code and Codex homes so both
 # tools read the same user-level instructions. Also points git at the repo's
-# hooks (.githooks, whose pre-commit runs `builds checks run`), installs
-# mdformat, which those checks run, and builds and installs the `builds` tool.
+# hooks (.githooks, whose pre-commit runs `builds checks run`), and builds
+# and installs the `builds` tool.
 #
 # Idempotent — safe to re-run after pulling new files.
 
@@ -28,17 +28,6 @@ record_end() {
 }
 trap record_end EXIT
 
-step="installing mdformat"
-# mdformat, which the commit checks run on markdown (.checks).
-if ! command -v mdformat >/dev/null 2>&1; then
-  echo "Installing mdformat via pipx..."
-  command -v pipx >/dev/null 2>&1 || brew install pipx
-  pipx install mdformat
-fi
-if ! mdformat --version 2>/dev/null | grep -q mdformat_frontmatter; then
-  echo "Injecting mdformat-frontmatter plugin..."
-  pipx inject mdformat mdformat-frontmatter
-fi
 step="linking instructions and skills"
 git -C "$repo" config core.hooksPath .githooks
 echo "Configured $repo git hooks -> .githooks"
@@ -95,28 +84,42 @@ for f in "$repo/projects"/*.md; do
   fi
 done
 
-# The build volume's tool, a Rust program: built here, then its own `install`
-# copies it onto PATH in one rename, so a failed build leaves the installed one
-# as it was, and sets up the shared caches and its services. It is built
-# from the committed HEAD, never the working tree: another session's commit
-# runs this too, and would otherwise install whatever edit is in progress in
-# main. The export is synced into a folder that stays put, rewriting only the
-# files that changed, so cargo rebuilds only when the committed source did.
-# builds depends on the shots checker and the boards library by their paths,
-# ../shots and ../boards, so the libraries are synced beside it.
+# The build volume's tool, a Rust program: built here with Bazel, then its own
+# `install` copies it onto PATH in one rename, so a failed build leaves the
+# installed one as it was, and sets up its services. It is built from the
+# committed HEAD, never the working tree: another session's commit runs this
+# too, and would otherwise install whatever edit is in progress in main. The
+# export is synced into a folder that stays put, rewriting only the files that
+# changed, so Bazel analyzes and builds only what the committed source changed.
 step="syncing the builds sources"
-head="$repo/scripts/builds/target/head"
+head="$repo/target/head"
 rm -rf "$head/export"
-mkdir -p "$head/export" "$head/src" "$head/boards" "$head/shots"
-git -C "$repo" archive HEAD scripts/builds scripts/boards scripts/shots | tar -x -C "$head/export"
-rsync -rc --delete "$head/export/scripts/builds/" "$head/src/"
-rsync -rc --delete "$head/export/scripts/boards/" "$head/boards/"
-rsync -rc --delete "$head/export/scripts/shots/" "$head/shots/"
+mkdir -p "$head/export" "$head/src"
+git -C "$repo" archive HEAD | tar -x -C "$head/export"
+rsync -rlpc --delete "$head/export/" "$head/src/"
 rm -rf "$head/export"
-step="building builds with cargo"
-cargo build --release --quiet --locked --manifest-path "$head/src/Cargo.toml" --target-dir "$head/target"
+step="building builds with Bazel"
+# The installed builds runs Bazel, so the build waits its turn like any other.
+# A new Mac has no builds and no NativeLink service yet, so bazelisk builds on
+# this Mac alone (.bazelrc, `bootstrap`).
+if command -v builds >/dev/null 2>&1; then
+  bazel=(builds bazel --download run)
+  config=()
+else
+  command -v bazelisk >/dev/null 2>&1 || brew install bazelisk
+  bazel=(bazelisk run)
+  config=(--config=bootstrap)
+fi
+# --script_path writes the command that runs the built program, so that
+# `install` runs once Bazel has ended.
+run="$head/run-builds"
+(
+  cd "$head/src"
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
+  "${bazel[@]}" ${config[@]+"${config[@]}"} --compilation_mode=opt "--script_path=$run" //scripts/builds:builds
+)
 step="running builds install"
-"$head/target/release/builds" install
+"$run" install
 step="linking the instructions files and rules"
 
 for file in "$HOME/.claude/CLAUDE.md" "$HOME/.codex/AGENTS.md"; do

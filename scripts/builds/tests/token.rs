@@ -79,7 +79,10 @@ impl Pool {
                 "-c",
                 script,
             ])
-            .env("B", env!("CARGO_BIN_EXE_builds"))
+            .env(
+                "B",
+                std::env::var("CARGO_BIN_EXE_builds").expect("the test run sets it"),
+            )
             .env("D", &self.dir)
             .stdin(Stdio::null())
             .spawn()

@@ -51,7 +51,7 @@ fn the_holder_keeps_its_slot_while_ssh_runs_and_gives_ssh_s_exit_code() {
     // A limit of 3 leaves one session on a master: while the slot is held the
     // next claim moves on to master 1.
     let fd = slot.file.as_raw_fd();
-    // SAFETY: nextest runs each test in a process of its own.
+    // SAFETY: each test runs in a process of its own (testing.rs).
     unsafe { std::env::set_var(SLOT_FD, fd.to_string()) };
     let started = scratch.dir.join("started");
     let go = scratch.dir.join("go");

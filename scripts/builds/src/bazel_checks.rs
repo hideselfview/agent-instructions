@@ -34,9 +34,10 @@
 //! Rust rules. Its actions have the hook's place in the queue, since the
 //! branch cannot land until they finish.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
+use crate::args::Args;
 use crate::bazel::{Download, Invocation, Queue, Verb};
 use crate::checkout::Checkout;
 use crate::fail;
@@ -197,13 +198,53 @@ fn contents(top: &Path, file: &str) -> Result<Option<Vec<u8>>> {
     }
 }
 
+/// The worktree `builds checks run <args>` runs the pre-commit hook's checks
+/// in: the one <args> name, else the current directory.
+pub fn run_worktree(args: &Args) -> &Path {
+    args.positional()
+        .first()
+        .map_or(Path::new("."), |worktree| Path::new(worktree.as_str()))
+}
+
+/// `builds checks run`: the hook of the repo that holds the worktree.
+pub fn cmd_run(args: &Args) -> Result<()> {
+    let dir = run_worktree(args);
+    let top = git_text(
+        git(dir).args(["rev-parse", "--show-toplevel"]),
+        &format!("find the top of {}", dir.display()),
+    )?;
+    let top = PathBuf::from(top.trim());
+    if !is_bazel_repo(&top) {
+        fail!(
+            "{} has no {MODULE}, so it declares no checks for builds to run",
+            top.display()
+        );
+    }
+    hook(&top)
+}
+
+/// Which of <files> have changes in the working tree that are not staged.
+fn unstaged_among(top: &Path, files: &[String]) -> Result<Vec<String>> {
+    let text = git_text(
+        git(top)
+            .args(["diff", "--name-only", "-z", "--"])
+            .args(files),
+        "list the unstaged changes",
+    )?;
+    Ok(text
+        .split('\0')
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect())
+}
+
 /// The hook of the repo at <top>; see the module's comment.
-pub fn hook(top: &Path) -> Result<()> {
+fn hook(top: &Path) -> Result<()> {
     let staged = staged_paths(top)?;
     if staged.is_empty() {
         return Ok(());
     }
-    let partly = crate::checks_run::unstaged_among(top, &staged)?;
+    let partly = unstaged_among(top, &staged)?;
     if !partly.is_empty() {
         fail!(
             "refusing to run: {} staged and also changed in the working tree after staging: {}. The formatter would stage the rest too; stage the rest of each file or put it aside (git add -p, git restore -p), then commit again",
@@ -322,11 +363,25 @@ fn own_hook(top: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The check of a landing's result checked out at <top>: Bazel's in a Bazel
+/// repo; a repo with no MODULE.bazel declares none.
+pub fn check_result(
+    top: &Path,
+    project: Option<&str>,
+    out: &mut crate::output::Report,
+) -> Result<std::result::Result<(), String>> {
+    if is_bazel_repo(top) {
+        return landing(top, project, out);
+    }
+    out.say(format!("the repo has no {MODULE}, so no check runs"));
+    Ok(Ok(()))
+}
+
 /// The check of a landing's result checked out at <top>: Ok(Err) with what
 /// land prints when Bazel's checks of what the result's changes against
 /// origin/main reach (`landing_picks`) fail. <project> is the landing's, which the
 /// invocation's owner file names. <out> gets what the check found.
-pub fn landing(
+fn landing(
     top: &Path,
     project: Option<&str>,
     out: &mut crate::output::Report,

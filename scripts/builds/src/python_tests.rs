@@ -100,7 +100,7 @@ fn a_command_that_runs_steps_puts_the_python_folder_first_on_its_own_path() {
     let places = scratch.places();
     let folder = super::folder(&places);
     assert!(!folder.exists());
-    // SAFETY: nextest runs this test in a process of its own, with one thread.
+    // SAFETY: this test runs in a process of its own (testing.rs), with one thread.
     unsafe { std::env::set_var("PATH", &system) };
     use_new_python(&places).unwrap();
     let path = std::env::var("PATH").unwrap();

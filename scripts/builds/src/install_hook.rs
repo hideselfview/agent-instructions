@@ -1,5 +1,5 @@
 //! `builds install-hook <repo>`: writes the repo's pre-commit hook, a script
-//! that runs `builds checks run` (checks_run.rs). It goes where git looks for
+//! that runs `builds checks run` (bazel_checks.rs). It goes where git looks for
 //! hooks: `core.hooksPath` when set, else the hooks folder of the git common
 //! dir, which every worktree shares. Running it again overwrites the same
 //! file.
@@ -18,7 +18,7 @@ use crate::output::note;
 use boards::{git, git_text};
 
 const HOOK: &str = "#!/bin/sh
-# Written by `builds install-hook`: runs the repo's .checks on the staged files.
+# Written by `builds install-hook`: runs the repo's checks on the staged files.
 command -v builds >/dev/null 2>&1 || {
     echo \"builds is not on PATH; the pre-commit hook needs it\" >&2
     exit 1

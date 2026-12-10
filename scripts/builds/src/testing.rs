@@ -44,11 +44,12 @@ impl Scratch {
         // `cargo test` runs the tests as threads of one process, which share
         // one descriptor table: a child that another test starts holds a copy
         // of every file this test has open, locks included, until it execs,
-        // so a lock taken without waiting can read as held. nextest runs each
-        // test in a process of its own and sets NEXTEST.
+        // so a lock taken without waiting can read as held. Bazel's test
+        // target runs each test in a process of its own (bazel/rust_tests.py)
+        // and sets BUILDS_TEST_PROCESS.
         assert!(
-            std::env::var_os("NEXTEST").is_some(),
-            "builds' tests run one process each: use `cargo nextest run --bin builds -E 'test(/^<module>::/)'`, not `cargo test`"
+            std::env::var_os("BUILDS_TEST_PROCESS").is_some(),
+            "builds' tests run one process each: use `builds bazel test //scripts/builds:unit_tests --test_filter=<module>::`, not `cargo test`"
         );
         crate::db::learn_not_installed();
         let prefix = scratch_prefix().display().to_string();

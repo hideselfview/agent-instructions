@@ -27,8 +27,13 @@ change bae and coven: on a branch in a side worktree from `builds new
 bae's rules and project file), reviewed and landed (`builds help workflow`).
 The main checkout is the person's, and it is the live copy: no agent edits,
 builds or commits there. A commit goes live once `builds land` puts it on
-main (LANDING AND REVIEW). To try an edit to builds before it lands, run the
-binary your worktree built (scripts/builds/target/debug/builds).
+main (LANDING AND REVIEW). To try an edit to builds before it lands, build it in
+your worktree with `builds bazel run --script_path=<file>
+//scripts/builds:builds` and run <file>, which runs that build with the
+arguments you give it. Test it with `builds bazel test
+//scripts/builds:<test target> --test_filter=<module>::`, where the target is
+`unit_tests` or `test_<file>` for a file of scripts/builds/tests. builds'
+tests run one process each.
 
 
 OUTPUT
@@ -542,7 +547,7 @@ installed program and says so.
   {shots check-program}
       Checks a change to the shots program before it lands, with no install
       and no shot: it builds the builds program of <folder> (default:
-      the checkout of the working directory), compares again what the cached
+      the checkout of the working directory) with Bazel, compares again what the cached
       run of <ref>'s commit, lane and prefix took, and prints, scene by
       scene, each finding or warning the change clears and each it adds,
       then a count. It checks a change to the comparison, not one to the
@@ -1194,11 +1199,12 @@ STATUS, FIXES AND THE DASHBOARD
 
 COMMIT CHECKS
 
-The pre-commit hook runs `builds checks run`. In a Bazel repo, whose top holds
-MODULE.bazel, the repo declares its checks in Bazel: `bazel run //:format --
+The pre-commit hook runs `builds checks run`. A repo whose top holds
+MODULE.bazel declares its checks in Bazel: `bazel run //:format --
 <file>...` formats files, `--config=check` adds the lint aspects (clippy) to a
 build and runs only the tests tagged `check`, and a test tagged `check` is a
-check. builds reads no list of checks there. The hook:
+check. builds reads no list of checks there. A repo with no MODULE.bazel
+declares none, and `builds checks run` fails there. The hook:
 
   1. refuses, naming each file, a staged file that also has unstaged changes;
   2. formats the staged files with `builds bazel run --config=check //:format
@@ -1226,36 +1232,9 @@ To check a whole branch, run `builds bazel test --config=check --affected`:
 it checks every target the branch's changes reach and leaves HEAD, the index
 and the files as they are (BAZEL).
 
-In a repo with no MODULE.bazel, a `.checks` at its root declares the checks,
-one per line: `<kind> <name> <paths> <program> [<args>...]`. The kinds:
-
-  check   a static check
-  fix     a formatter; the files it changed are staged again
-  whole   a check that reads the whole tree: the hook runs it when a path
-          matches, and `builds land` runs it on every landing. It names
-          neither {files} nor {crates}
-  test    a checker's own test; CI runs it, never the hook
-
-paths is a comma-separated list of globs over repo-relative paths: `*` stays
-inside one path segment, `**` is any number of segments, and a glob with no `/`
-matches the file name anywhere. The program is not run by a shell. As a whole
-argument, {files} is the matching staged files that still exist, and {crates}
-is `-p <crate>` for each workspace crate with one; a file that configures the
-whole workspace (a root Cargo.toml, clippy.toml, rust-toolchain or
-.cargo/config) counts as every crate, and a root Cargo.lock as each crate
-whose resolved dependencies changed. A check with neither runs whole whenever
-a matching file is staged. A glob written `every:<glob>` marks files that
-configure the check of every crate, such as a lint driver's sources: a staged
-file it matches hands {crates} every crate, for that line alone.
-
   {checks run}
-      What the pre-commit hook runs, in <worktree> or the current folder. In a
-      Bazel repo it runs the steps above. In another repo it runs the fix
-      lines the staged files match, one at a time, then every matching check
-      line at the same time; it prints each line's name, time and result
-      (with a failing line's output) and the total time, runs every line even
-      after one fails, and exits non-zero if any did. It refuses, naming each
-      file, when a staged file also has unstaged changes.
+      What the pre-commit hook runs, in <worktree> or the current folder: the
+      steps above.
   {checks changelog}
       The hook's check that refuses a commit that changes the workflow help
       or the lists overview and adds no entry to help-changelog.txt. An entry
@@ -1458,8 +1437,7 @@ can be reviewed again at once.
       `builds bazel test --config=check --keep_going` over the Rust targets
       that depend on a file the result changes against origin/main, which it
       builds with their lints, and the tests tagged `check` that depend on one,
-      which it runs; in a repo
-      with no MODULE.bazel, the repo's `whole` checks and its .land-compile.
+      which it runs; in a repo with no MODULE.bazel, no check.
       On a failure it prints "CHECK FAILED on the result, nothing pushed:"
       with what failed, and pushes nothing. Land builds no app: CI checks
       main as a whole. When origin/main moved, land fetches

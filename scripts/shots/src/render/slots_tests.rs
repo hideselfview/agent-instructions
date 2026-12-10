@@ -37,6 +37,10 @@ fn worker() {
                         std::fs::write(open.join(&name), "").unwrap();
                         let pages = std::fs::read_dir(&open).unwrap().count();
                         println!("{HOLDING} {name} {pages}");
+                        #[expect(
+                            clippy::disallowed_methods,
+                            reason = "the test is not builds' output"
+                        )]
                         std::io::stdout().flush().unwrap();
                         let mut release = String::new();
                         std::io::stdin().read_line(&mut release).unwrap();

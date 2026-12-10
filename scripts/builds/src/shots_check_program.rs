@@ -2,7 +2,7 @@
 //! (scripts/shots, which builds runs as `builds shots`) clears and adds on a
 //! lane's shots, before the change lands. An app build runs the installed
 //! shots program, so a branch's change never reaches it; this command builds
-//! the branch's program in the checkout it is given, with `builds cargo`, and
+//! the branch's program in the checkout it is given, with Bazel, and
 //! never installs it. It runs that program over the report of a cached run
 //! (shots_cache.rs), which keeps each scene's board and shot pictures with
 //! their element lists, and prints the program's findings beside the run's
@@ -14,6 +14,7 @@ use std::process::{Command, Stdio};
 
 use serde::Deserialize;
 
+use crate::bazel::{Download, Invocation, Queue, Verb};
 use crate::checkout::Checkout;
 use crate::fail;
 use crate::fail::{Context, Result};
@@ -23,11 +24,11 @@ use crate::shot_findings;
 use crate::shots_cache::Cached;
 use crate::text::plural;
 
-/// The program a built checkout holds, relative to the checkout's top.
-const PROGRAM: &str = "scripts/builds/target/release/builds";
-
-/// The folder of the checkout's builds program, where cargo runs.
+/// The folder of the checkout's builds program.
 const PROGRAM_CRATE: &str = "scripts/builds";
+
+/// The Bazel target of the checkout's builds program.
+const PROGRAM: &str = "//scripts/builds:builds";
 
 /// The fields the program comparison reads from either version's report.
 #[derive(Deserialize)]
@@ -145,23 +146,29 @@ fn compare(cached: &Cached, program: &Path) -> Result<String> {
 }
 
 /// Builds the builds program of the checkout <top> in release mode with
-/// plain cargo, until builds' own crate builds under Bazel, and returns its
-/// path. It installs nothing.
-fn build(top: &Path) -> Result<PathBuf> {
-    let built = Command::new("cargo")
-        .args(["build", "--release"])
-        .current_dir(top.join(PROGRAM_CRATE))
-        .stdin(Stdio::null())
-        .stdout(crate::output::stderr_for_child()?)
-        .status()
-        .context(|| "running cargo build".to_string())?;
-    if !built.success() {
+/// Bazel and returns the path of a script that runs it. It installs nothing.
+fn build(places: &Places, top: &Path) -> Result<PathBuf> {
+    let script = std::env::temp_dir().join(format!("check-program-{}", std::process::id()));
+    let code = crate::bazel::run(&Invocation {
+        checkout: top.to_path_buf(),
+        verb: Verb::Run,
+        args: vec![
+            "--compilation_mode=opt".to_string(),
+            format!("--script_path={}", script.display()),
+            PROGRAM.to_string(),
+        ],
+        priority: crate::reservations::priority_of(places, Checkout::at(top)?.as_ref())?,
+        queue: Queue::InTurn,
+        download: Download::TopLevel,
+        project: None,
+    })?;
+    if code != 0 {
         fail!(
-            "building the shots program in {} failed ({built})",
+            "building the shots program in {} failed (exit {code})",
             top.display()
         );
     }
-    Ok(top.join(PROGRAM))
+    Ok(script)
 }
 
 /// The top folder of the git checkout that holds <folder>.
@@ -192,7 +199,7 @@ pub fn cmd(places: &Places, args: &crate::args::Args) -> Result<()> {
             top.display()
         );
     }
-    let program = build(&top)?;
+    let program = build(places, &top)?;
     let report = compare(&cached, &program)?;
     note(format!(
         "{repo} {} {} {prefix}: findings of the cached run made in environment {} (shots program comparison version {}) beside those of the program built in {}",

@@ -290,7 +290,8 @@ fn props_a_component_gives_to_a_component_it_draws_are_no_state() {
 #[test]
 fn the_components_of_each_page_come_from_the_picture_folder_by_its_hash() {
     let repo = tempfile::tempdir().unwrap();
-    let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../design");
+    let here = Path::new(&std::env::var("CARGO_MANIFEST_DIR").expect("the test run sets it"))
+        .join("../../design");
     copy_tree(&here, &repo.path().join("design"));
     // The design system the boards load, which the repo's own canvas.json
     // does not name.
@@ -351,7 +352,9 @@ fn copy_tree(from: &Path, to: &Path) {
         if entry.file_type().unwrap().is_dir() {
             copy_tree(&entry.path(), &target);
         } else {
-            std::fs::copy(entry.path(), target).unwrap();
+            // Not `fs::copy`, which keeps the source's permissions: the
+            // test changes the copy, and Bazel's files are read-only.
+            std::fs::write(target, std::fs::read(entry.path()).unwrap()).unwrap();
         }
     }
 }

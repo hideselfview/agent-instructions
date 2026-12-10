@@ -7,10 +7,9 @@ worktrees, builds, reviews, landings and the work lists for several projects.
 
 - Never edit, build or commit in `~/dev/agent-instructions`, whose main checkout
   is the live copy (builds help, its opening).
-- Build and test builds with cargo in your worktree, with `RUSTC_WRAPPER` unset,
-  and run its tests with `cargo nextest run --bin builds`.
-- Try a change with the worktree's own `scripts/builds/target/debug/builds`,
-  never the installed builds (builds help, its opening).
+- Build and test through `builds bazel` (builds help workflow, BUILDS).
+- Try a change with the worktree's own build, never the installed builds (builds
+  help, its opening).
 
 ## Dashboard shots
 

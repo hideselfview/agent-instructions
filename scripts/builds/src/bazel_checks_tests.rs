@@ -6,13 +6,12 @@ fn strings(words: &[&str]) -> Vec<String> {
 }
 
 /// A repo is a Bazel repo when its top holds MODULE.bazel, and only then:
-/// the hook and land take Bazel's path there and `.checks`' elsewhere.
+/// the hook and land run Bazel's checks there and none elsewhere.
 #[test]
 fn a_repo_is_a_bazel_repo_when_its_top_holds_module_bazel() {
     let scratch = Scratch::new("bazel-checks-module");
     let top = scratch.dir.join("repo");
     std::fs::create_dir_all(top.join("sub")).unwrap();
-    std::fs::write(top.join(".checks"), "").unwrap();
     std::fs::write(top.join("sub/MODULE.bazel"), "").unwrap();
     assert!(!is_bazel_repo(&top));
     std::fs::write(top.join("MODULE.bazel"), "").unwrap();

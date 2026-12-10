@@ -1,0 +1,96 @@
+"""builds, the libraries it is built with, and agent-instructions' checks,
+built by Bazel."""
+
+module(name = "agent_instructions")
+
+bazel_dep(name = "apple_support", version = "2.13.0")
+bazel_dep(name = "rules_rust", version = "0.75.0")
+bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "rules_cc", version = "0.2.29")
+bazel_dep(name = "bazel_skylib", version = "1.9.2")
+bazel_dep(name = "rules_python", version = "2.5.2")
+bazel_dep(name = "rules_shell", version = "0.6.1")
+bazel_dep(name = "rules_java", version = "9.3.0")
+bazel_dep(name = "aspect_rules_lint", version = "2.9.1")
+
+# rules_lint's dependencies ask for a rules_go that uses CcInfo, which Bazel 9
+# removed; this version no longer does.
+bazel_dep(name = "rules_go", version = "0.65.0")
+
+# A hermetic Python for mdformat, the BUILD generator and the test runner.
+python = use_extension("@rules_python//python/extensions:python.bzl", "python")
+python.toolchain(
+    is_default = True,
+    python_version = "3.13",
+)
+
+pip = use_extension("@rules_python//python/extensions:pip.bzl", "pip")
+pip.parse(
+    hub_name = "pip",
+    python_version = "3.13",
+    requirements_lock = "//bazel:requirements.txt",
+)
+use_repo(pip, "pip")
+
+# The Xcode cc toolchain: cc-built dependencies and rustc's linker go through
+# it, against the SDK of the Xcode xcode-select names.
+apple_cc_configure = use_extension("@apple_support//crosstool:setup.bzl", "apple_cc_configure_extension")
+use_repo(apple_cc_configure, "local_config_apple_cc", "local_config_apple_cc_toolchains")
+
+register_toolchains("@local_config_apple_cc_toolchains//:all")
+
+# rust-toolchain.toml's channel, pinned by checksum.
+rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
+rust.toolchain(
+    edition = "2024",
+    # rustfmt from the same release, not rules_rust's default nightly, so
+    # //:format and the format test format as rust-toolchain.toml's does.
+    rustfmt_version = "1.95.0",
+    sha256s = {
+        "cargo-1.95.0-aarch64-apple-darwin.tar.xz": "6c2ffed8e1ac9cf4dc9e80f282a869a6b237a153e7c55cca039d33de29d80aaf",
+        "clippy-1.95.0-aarch64-apple-darwin.tar.xz": "fd183baa023d0c4e0c5b8184226e2d4c85126adf156cb1f3a726ec593bba8d62",
+        "llvm-tools-1.95.0-aarch64-apple-darwin.tar.xz": "f3cf1f1532b31d39fa9f5bf67fd0388766e66d26db856c607eb4d855e957104e",
+        "rust-std-1.95.0-aarch64-apple-darwin.tar.xz": "9b30089b0f767cb91b2190ffec55a9beeb2a21a1405d8da0f664d7e09d08e6d8",
+        "rustc-1.95.0-aarch64-apple-darwin.tar.xz": "149e85a285b6eba58eb6c8bdf7deb1b93763890598e62cb635a712e3a8454f04",
+        "rustfmt-1.95.0-aarch64-apple-darwin.tar.xz": "c54af79adfdc790d27fc56e24407e370c80be5a89ad537eef9fbd45d3c3e28e8",
+    },
+    versions = ["1.95.0"],
+)
+use_repo(rust, "rust_toolchains")
+
+register_toolchains("@rust_toolchains//:all")
+
+# Every third-party crate, from Cargo.lock (the BUILD generator writes the
+# call).
+include("//bazel:crates.MODULE.bazel")
+
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
+
+# coven's BUILD generator, which writes this workspace's Bazel files from its
+# Cargo manifests (//:format runs it).
+http_file(
+    name = "bazel_build_gen",
+    downloaded_file_path = "gen.py",
+    sha256 = "3a2e7b966f5473dd351a8e025461c0483a9f9ac78d387d915a1596f03a1309a0",
+    url = "https://raw.githubusercontent.com/bae-fm/coven/c2a2a331e68ef5a18786fb0befcb50abc35b4b14/tools/bazel-build-gen/gen.py",
+)
+
+# The JDK that runs ktlint.
+java_toolchains = use_extension("@rules_java//java:extensions.bzl", "toolchains")
+use_repo(java_toolchains, "remotejdk17_macos_aarch64")
+
+http_file(
+    name = "ktlint",
+    executable = True,
+    sha256 = "a3fd620207d5c40da6ca789b95e7f823c54e854b7fade7f613e91096a3706d75",
+    url = "https://github.com/pinterest/ktlint/releases/download/1.8.0/ktlint",
+)
+
+http_archive(
+    name = "shellcheck",
+    build_file_content = """exports_files(["shellcheck"], visibility = ["//visibility:public"])""",
+    sha256 = "56affdd8de5527894dca6dc3d7e0a99a873b0f004d7aabc30ae407d3f48b0a79",
+    strip_prefix = "shellcheck-v0.11.0",
+    url = "https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.darwin.aarch64.tar.xz",
+)

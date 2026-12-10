@@ -1,0 +1,8 @@
+# One cargo workspace for builds and the two libraries it is built with, so
+# that cargo and Bazel resolve every crate from one Cargo.lock.
+[workspace]
+resolver = "3"
+members = ["scripts/boards", "scripts/builds", "scripts/shots"]
+
+[profile.release]
+debug = "line-tables-only"

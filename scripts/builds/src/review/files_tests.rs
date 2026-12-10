@@ -93,7 +93,10 @@ fn mapping_a_line_reports_a_missing_review_commit() {
 
 #[test]
 fn a_checkout_of_a_revision_holds_its_files_and_is_removed_when_dropped() {
-    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let demo = crate::lists::item_fixtures::demo("review-checkout");
+    let repo = demo.add_side(1, "agent", "work");
+    demo.commit(&repo, "Cargo.toml");
+    let repo = repo.as_path();
     let source = Source {
         repo: repo.to_path_buf(),
         rev: "HEAD".to_string(),

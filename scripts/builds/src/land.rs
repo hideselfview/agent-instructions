@@ -58,15 +58,11 @@
 //! check is `bazel test --config=check --keep_going` over the Rust targets
 //! that depend on a file the result changes against origin/main and the tests
 //! tagged `check` that depend on one (bazel_checks.rs): it lints the former and
-//! runs the latter, since two commits that each pass can break each other. In
-//! another repo the repo's whole-tree checks run: every `whole` line of the
-//! repo's `.checks` (checks.rs says how a line is written), each with its time,
-//! and then the repo's `.land-compile`, if present (`bash .land-compile` from
-//! the repo root, reading what the commits changed from `git diff origin/main
-//! HEAD`). A leftover `.land-checks` file fails such a landing too. On a
-//! failure land prints what failed, pushes nothing, and checks the branch out
-//! again (exit 1, no retry). A fast-forward runs the check too: a branch
-//! rebased after its hook ran is a tree no hook has seen.
+//! runs the latter, since two commits that each pass can break each other. A
+//! repo with no MODULE.bazel declares no check. On a failure land prints what
+//! failed, pushes nothing, and checks the branch out again (exit 1, no retry).
+//! A fast-forward runs the check too: a branch rebased after its hook ran is a
+//! tree no hook has seen.
 //!
 //! Before the checks of the lists, land refuses a landing that undoes work
 //! another landing put on origin/main after the landing's branch began, unless
@@ -149,6 +145,19 @@ fn usage() -> String {
     )
 }
 
+/// Checks the result checked out at a folder, for the landing's project:
+/// Ok(Err) holds what land prints when the check fails.
+pub type ResultCheck =
+    fn(&Path, Option<&str>, &mut Report) -> Result<std::result::Result<(), String>>;
+
+/// What a landing runs on: this Mac's places, whose stores it reads and
+/// writes, and the check of its result.
+#[derive(Clone, Copy)]
+pub struct Machine<'a> {
+    pub places: &'a crate::places::Places,
+    pub check: ResultCheck,
+}
+
 /// How many times a refused push is tried again from a fresh fetch.
 const ATTEMPTS: usize = 5;
 
@@ -156,7 +165,10 @@ pub fn cmd_land(tool: &crate::tool::Tool, args: &crate::args::Args) -> Result<()
     let stores = hold_stores()?;
     let mut stdout = crate::output::answer_handle().lock();
     land_recorded(
-        &tool.places,
+        Machine {
+            places: &tool.places,
+            check: crate::bazel_checks::check_result,
+        },
         &tool.program,
         args,
         &mut Report::to(&mut stdout),
@@ -179,14 +191,14 @@ fn hold_stores() -> Result<Option<crate::install_gate::Holding<'static>>> {
 }
 
 /// Lands <args> with <program> answering the `builds` commands the landing
-/// runs, writes the record of the run to its project's store in <places>,
+/// runs, writes the record of the run to its project's store in <machine>'s places,
 /// ends <stores>, the landing's use of the stores, and then fast-forwards the
 /// repo's main checkout when the landing pushed. In agent-instructions the
 /// main checkout's post-merge hook installs the landed builds, which may move
 /// the store to another schema, so every record comes before it, and the use
 /// ends first because install waits for every use.
 fn land_recorded(
-    places: &crate::places::Places,
+    machine: Machine,
     program: &Path,
     args: &crate::args::Args,
     out: &mut Report,
@@ -196,13 +208,13 @@ fn land_recorded(
         result,
         run,
         pushed_to,
-    } = land_profiled(places, program, args, out);
+    } = land_profiled(machine, program, args, out);
     if let Some(run) = &run {
-        record_run(places, run);
+        record_run(machine.places, run);
     }
     drop(stores);
     if let Some(pushed) = &pushed_to {
-        forward_main_checkout(places, pushed, out);
+        forward_main_checkout(machine.places, pushed, out);
     }
     result
 }
@@ -546,8 +558,8 @@ struct Recording {
 }
 
 struct Landing<'a> {
-    /// The places of this Mac, whose stores the landing reads and writes.
-    places: &'a crate::places::Places,
+    /// This Mac's places and the check of the landing's result.
+    machine: Machine<'a>,
     program: &'a Path,
     workdir: PathBuf,
     /// The repo's main checkout, read when the landing opened: the worktree's
@@ -709,7 +721,7 @@ impl Landing<'_> {
         }
         let branch = self.request.shas.last().expect("a landing names a commit");
         let checked = crate::shots_landing::landing(
-            self.places,
+            self.machine.places,
             &self.workdir,
             branch,
             self.start.rev(),
@@ -1032,7 +1044,7 @@ impl Ended {
 /// (this program; tests pass a stand-in) and <out> for what it says. Land
 /// holds the worktree's lock only until it has run.
 fn land_profiled(
-    places: &crate::places::Places,
+    machine: Machine,
     program: &Path,
     args: &crate::args::Args,
     out: &mut Report,
@@ -1056,7 +1068,7 @@ fn land_profiled(
         started_at: waiting.0,
         ms: waiting.1.elapsed().as_millis() as u64,
     };
-    let mut landing = match open_landing(places, program, workdir, args, out) {
+    let mut landing = match open_landing(machine, program, workdir, args, out) {
         Ok(landing) => landing,
         Err(error) => return Ended::before_landing(Err(error)),
     };
@@ -1090,7 +1102,7 @@ fn land_profiled(
 
 /// The landing of <args>, once the worktree is clean and on the commits.
 fn open_landing<'a>(
-    places: &'a crate::places::Places,
+    machine: Machine<'a>,
     program: &'a Path,
     workdir: PathBuf,
     args: &crate::args::Args,
@@ -1109,7 +1121,7 @@ fn open_landing<'a>(
         resolve_on_head(&workdir, &start, &request.shas, out)?
     };
     Ok(Landing {
-        places,
+        machine,
         program,
         workdir,
         main: checkout.main,

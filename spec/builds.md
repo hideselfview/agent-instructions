@@ -631,9 +631,10 @@ The spec uses these words:
   `scripts/hooks/pre-commit`, for a check that no Bazel target can be.
 - `builds bazel test --config=check --affected` checks a whole branch without
   moving HEAD.
-- A repo with no MODULE.bazel declares its pre-commit hook's checks in
-  `.checks`, and the hook runs only formatters and static checks on the staged
-  files.
+- A repo with no MODULE.bazel declares no checks.
+- agent-instructions' scripts/hooks/pre-commit refuses a commit that changes the
+  text `builds ack` shows agents and adds no entry to the help changelog, since
+  only the index and HEAD show what a commit changes.
 
 ## Review
 
@@ -705,9 +706,8 @@ The spec uses these words:
 - In a Bazel repo, land checks the result with `--config=check`: it builds and
   lints the Rust targets that depend on a file the result changes against
   origin/main, runs the tests tagged `check` that depend on one, and builds no
-  app; in a repo with no MODULE.bazel, it runs the whole-tree checks and the
-  compile check. It pushes nothing when a check fails. When origin/main moves
-  meanwhile, land fetches and tries again.
+  app; in a repo with no MODULE.bazel, it runs no check. It pushes nothing when
+  a check fails. When origin/main moves meanwhile, land fetches and tries again.
 - After the push, land closes the items it names, releases the worktree when
   nothing is left to land, and fast-forwards the main checkout.
 
@@ -925,7 +925,13 @@ The spec uses these words:
 ## Installing
 
 - A landing in agent-instructions installs builds from the main checkout's
-  committed HEAD, on this Mac and every host.
+  committed HEAD, on this Mac and every host. The installed builds builds it
+  with `builds bazel`. On a Mac with no builds, which has no NativeLink service
+  yet, bazelisk builds it on that Mac alone.
+- `builds version` prints a hash of the sources the program is built from, the
+  same whether cargo or Bazel built it.
+- The tests of builds run through `builds bazel test`, each test in a process of
+  its own, in a sandbox that refuses a write outside its temporary folder.
 - The cleanup service that the service manager runs runs a copy of builds in a
   folder named for builds' version:
   `~/.local/lib/builds-services/cleanup/<builds' version>/builds`. An install

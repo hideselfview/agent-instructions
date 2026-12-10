@@ -37,13 +37,14 @@ them into `~/.claude/` and `~/.codex/`, so both tools read the same files.
 - `codex/config.toml` holds the Codex settings.
 - `scripts/builds/` is the `builds` tool, a Rust program (`builds help`).
 - `scripts/hooks/` holds the Claude Code hooks that `claude/settings.json` runs
-  before each Bash command.
+  before each Bash command, and `pre-commit`, which `builds checks run` runs
+  after Bazel's checks.
   - They refuse full local test suites, polling loops and other waits on a
     process or a time (such as `caffeinate -w`), and every `git stash` that
     changes the stash list, which all worktrees of a repo share.
 - `.githooks/` holds this repo's git hooks.
-  - `pre-commit` runs `builds checks run`, which runs the checks `.checks` lists
-    on the staged files.
+  - `pre-commit` runs `builds checks run`, which formats the staged files and
+    runs the Bazel checks that read them (`builds help`, COMMIT CHECKS).
   - `post-commit` and `post-merge` run `install.sh` again when a commit or merge
     on the main checkout's main branch touches what it installs. A commit on a
     side worktree's branch installs nothing.

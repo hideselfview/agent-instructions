@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use crate::fail;
 use crate::fail::{Context, Result};
-use crate::glob::{Question, segments_match};
+use crate::glob::segments_match;
 use crate::lists::design_paths::{FileKind, Globs};
 
 /// The agent-instructions checkout linked by the installer.
@@ -199,7 +199,7 @@ fn parse_paths(front: &str) -> Option<Vec<String>> {
 pub fn glob_matches(glob: &str, path: &str) -> bool {
     let pattern: Vec<&str> = glob.split('/').collect();
     let path: Vec<&str> = path.split('/').collect();
-    segments_match(&pattern, &path, Question::Wildcard)
+    segments_match(&pattern, &path)
 }
 
 /// Every rule of a checkout: the `.md` files under `rules/`, then those under

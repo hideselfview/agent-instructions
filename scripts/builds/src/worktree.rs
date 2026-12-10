@@ -332,12 +332,12 @@ fn reuse(free: &Checkout, start: &Start, base: &str) -> Result<()> {
     run_checked(&mut checkout, "git checkout")
 }
 
-/// Links the worktree's build paths, installs the repo's hooks when it has
-/// `.checks`, and runs its own post-checkout.
+/// Links the worktree's build paths, installs the repo's hooks when it is a
+/// Bazel repo, and runs its own post-checkout.
 fn prepare(tool: &Tool, checkout: &Checkout) -> Result<()> {
     let dir = &checkout.top;
     setup(tool, checkout)?;
-    if dir.join(crate::checks::CONFIG).is_file() {
+    if crate::bazel_checks::is_bazel_repo(dir) {
         crate::install_hook::install(dir)?;
     }
     let hook = dir.join("scripts/hooks/post-checkout");

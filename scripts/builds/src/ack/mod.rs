@@ -658,7 +658,7 @@ impl Args {
         Ok(match self.command() {
             Ack | RulesOnEdit => false,
             Checks(checks::Run) => {
-                !crate::checkout::Checkout::at(crate::checks_run::run_worktree(self))?
+                !crate::checkout::Checkout::at(crate::bazel_checks::run_worktree(self))?
                     .is_some_and(|checkout| checkout.is_main())
             }
             Status

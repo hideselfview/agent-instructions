@@ -21,7 +21,10 @@ const KEPT: [&str; 6] = [
 
 /// The builds under test, run for the test whose folder is <dir> (`command`).
 pub fn builds(dir: &Path) -> Command {
-    command(env!("CARGO_BIN_EXE_builds"), dir)
+    command(
+        &std::env::var("CARGO_BIN_EXE_builds").expect("the test run sets it"),
+        dir,
+    )
 }
 
 /// <program> run for the test whose folder is <dir>, in the environment of
@@ -54,7 +57,9 @@ pub fn command(program: &str, dir: &Path) -> Command {
 /// format of the builds under test, as an install does, so that the commands
 /// that read the state find it in their program's format.
 fn stamp_state(dir: &Path) {
-    let source = include_str!("../../src/install_gate.rs");
+    let gate = Path::new(&std::env::var("CARGO_MANIFEST_DIR").expect("the test run sets it"))
+        .join("src/install_gate.rs");
+    let source = std::fs::read_to_string(&gate).expect("install_gate.rs reads");
     let format = source
         .split("pub const FORMAT: u32 = ")
         .nth(1)

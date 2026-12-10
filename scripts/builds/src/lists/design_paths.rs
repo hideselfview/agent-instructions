@@ -32,7 +32,7 @@ use std::path::Path;
 
 use crate::fail;
 use crate::fail::Result;
-use crate::glob::{Question, segments_match};
+use crate::glob::segments_match;
 use crate::lists::Lists;
 use boards::{git, git_text};
 
@@ -332,13 +332,12 @@ impl Glob {
     fn place(&self, path: &str) -> Option<String> {
         let parts: Vec<&str> = path.split('/').collect();
         if !self.folder {
-            return segments_match(&self.segments, &parts, Question::Wildcard)
-                .then(|| path.to_string());
+            return segments_match(&self.segments, &parts).then(|| path.to_string());
         }
         // A glob of folders holds no `**` (`glob_fault`), so its place is the
         // path's first segments, one for each of the glob's.
         let n = self.segments.len();
-        (parts.len() > n && segments_match(&self.segments, &parts[..n], Question::Wildcard))
+        (parts.len() > n && segments_match(&self.segments, &parts[..n]))
             .then(|| format!("{}/", parts[..n].join("/")))
     }
 

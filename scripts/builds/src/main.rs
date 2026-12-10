@@ -55,8 +55,6 @@ mod card_profile;
 mod card_state;
 mod changelog_check;
 mod checkout;
-mod checks;
-mod checks_run;
 mod child_input;
 mod claim;
 mod claimed_branch;
@@ -128,7 +126,6 @@ mod lane;
 mod links;
 mod listener;
 mod lists;
-mod lock_diff;
 mod lock_wake;
 mod main_checkout;
 mod manifest;
@@ -604,7 +601,7 @@ fn run(
             output::answer_line(version());
             Ok(())
         }
-        Checks(checks::Run) => checks_run::cmd_run(args),
+        Checks(checks::Run) => bazel_checks::cmd_run(args),
         Checks(checks::Changelog) => changelog_check::cmd(),
         Waits => waits::cmd_waits(args),
         InstallHook => install_hook::cmd_install_hook(args),

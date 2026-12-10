@@ -1,0 +1,47 @@
+load("@bazel_skylib//rules:native_binary.bzl", "native_binary")
+load("@pip//:requirements.bzl", "requirement")
+load("@rules_python//python:py_binary.bzl", "py_binary")
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+load(":check_srcs.bzl", "check_srcs")
+
+package(default_visibility = ["//:__subpackages__"])
+
+check_srcs()
+
+exports_files([
+    "crates.MODULE.bazel",
+    "lint_check.py",
+    "rust_tests.py",
+])
+
+py_binary(
+    name = "format_tool",
+    srcs = ["format.py"],
+    main = "format.py",
+)
+
+py_binary(
+    name = "mdformat",
+    srcs = ["mdformat.py"],
+    main = "mdformat.py",
+    deps = [
+        requirement("mdformat"),
+        requirement("mdformat-frontmatter"),
+    ],
+)
+
+sh_binary(
+    name = "ktlint",
+    srcs = ["ktlint.sh"],
+    data = [
+        "@ktlint//file",
+        "@remotejdk17_macos_aarch64//:bin/java",
+        "@remotejdk17_macos_aarch64//:jdk",
+    ],
+)
+
+native_binary(
+    name = "shellcheck",
+    src = "@shellcheck//:shellcheck",
+    out = "shellcheck",
+)

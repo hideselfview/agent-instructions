@@ -1,4 +1,4 @@
-//! The Python that a repo's steps run. Repos' `.checks` and `.app-build` lines
+//! The Python that a repo's steps run. Repos' `.app-build` lines
 //! run `python3` scripts that import `tomllib`, which Python has from 3.11 on,
 //! while macOS's own /usr/bin/python3 is 3.9. A command that runs steps
 //! (`Command::runs_steps`) therefore puts a folder first on its own PATH, which

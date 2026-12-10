@@ -1,0 +1,4 @@
+#!/bin/sh
+# The check of a commit that no Bazel target can be, since it compares the
+# index with HEAD: `builds checks run` runs it after Bazel's checks.
+exec builds checks changelog

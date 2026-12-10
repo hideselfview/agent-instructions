@@ -1,6 +1,6 @@
 //! Names the sources this program is built from: `BUILDS_SOURCE` is a hash
-//! of every file cargo builds it from, here, in the boards library and in the
-//! shots checker beside it. Two builds of the same sources print the same
+//! of every file cargo builds it from, in the workspace's manifest and lock,
+//! here, in the boards library and in the shots checker beside it. Two builds of the same sources print the same
 //! name with `builds version`. `BOARDS_SOURCE`, a `CAPTURE_<platform>_SOURCE`
 //! for each platform and `COMPARISON_SOURCE` are the versions of the shots
 //! checker (`shots_version`): the files that draw a board, those with the
@@ -17,7 +17,10 @@ use std::path::{Path, PathBuf};
 fn main() {
     let here = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets it"));
     let scripts = here.parent().expect("the crate is in the scripts folder");
-    let roots = build_source::roots(&here, scripts);
+    let top = scripts
+        .parent()
+        .expect("the scripts folder is in the workspace");
+    let roots = build_source::roots(top);
     for (_, path) in &roots {
         println!("cargo:rerun-if-changed={}", path.display());
     }
@@ -27,7 +30,7 @@ fn main() {
         hash_file(&mut hash, shown, &read(path));
     }
     println!("cargo:rustc-env=BUILDS_SOURCE={}", hex8(hash));
-    let lock = here.join("Cargo.lock");
+    let lock = top.join("Cargo.lock");
     use build_source::{Side, Taker};
     for (variable, side) in [
         ("BOARDS_SOURCE", Side::Boards),

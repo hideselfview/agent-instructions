@@ -1,11 +1,8 @@
 //! How a landing puts its commits on origin/main: it fetches origin/main,
-//! picks the commits onto it, checks the result and pushes it. In a Bazel
-//! repo the check is `bazel test --config=check` over the Rust targets and
-//! check tests that depend on a file the result changes (bazel_checks.rs); in
-//! another repo it
-//! is the repo's whole-tree checks and compile check. A refused push starts
-//! again from a fresh fetch. A failed check, or commits that conflict with
-//! origin/main, refuse the landing with the output.
+//! picks the commits onto it, checks the result (bazel_checks.rs
+//! `check_result`) and pushes it. A refused push starts again from a fresh
+//! fetch. A failed check, or commits that conflict with origin/main, refuse
+//! the landing with the output.
 
 use super::*;
 
@@ -86,56 +83,6 @@ impl Landing<'_> {
         (on_main, shown.trim_end().to_string())
     }
 
-    /// Checks the result: in a Bazel repo, Bazel's checks of every target
-    /// the result's changes reach (bazel_checks.rs `landing`); in another,
-    /// the repo's whole-tree checks and compile check. The text of what
-    /// failed, when something did.
-    fn check_result(&self, out: &mut Report) -> Result<std::result::Result<(), String>> {
-        if crate::bazel_checks::is_bazel_repo(&self.workdir) {
-            let project = self.recording.as_ref().map(|r| r.project.as_str());
-            return crate::bazel_checks::landing(&self.workdir, project, out);
-        }
-        if self.workdir.join(".land-checks").exists() {
-            return Ok(Err(
-                "CHECK FAILED on the result, nothing pushed: .land-checks\nthe repo has a .land-checks file, which builds land no longer reads; \
-                 declare each of its commands as a `whole` line in .checks and delete the file"
-                    .to_string(),
-            ));
-        }
-        let failed = match crate::checks_run::run_whole(&self.workdir, out) {
-            Ok(failed) => failed,
-            Err(error) => {
-                return Ok(Err(format!(
-                    "CHECK FAILED on the result, nothing pushed: .checks\n{}",
-                    error.text()
-                )));
-            }
-        };
-        if !failed.is_empty() {
-            let names: Vec<&str> = failed.iter().map(|f| f.name.as_str()).collect();
-            let said: Vec<String> = failed
-                .iter()
-                .map(|f| format!("--- {}\n{}", f.name, f.output.trim_end()))
-                .collect();
-            return Ok(Err(format!(
-                "CHECK FAILED on the result, nothing pushed: {}\n{}",
-                names.join(", "),
-                said.join("\n")
-            )));
-        }
-        if self.workdir.join(".land-compile").is_file() {
-            let mut command = Command::new("bash");
-            command.arg(".land-compile").current_dir(&self.workdir);
-            let (ok, said) = merged(command);
-            if !ok {
-                return Ok(Err(format!(
-                    "COMPILE CHECK FAILED on the result, nothing pushed: .land-compile\n{said}"
-                )));
-            }
-        }
-        Ok(Ok(()))
-    }
-
     /// Puts the commits on origin/main and returns their copies there, or
     /// refuses after it checks out what the worktree had when the landing
     /// began. A refused push starts again from a fresh fetch.
@@ -169,7 +116,8 @@ impl Landing<'_> {
             drop(picking);
             {
                 let _timing = self.timing(StepKind::Checks);
-                if let Err(said) = self.check_result(out)? {
+                let project = self.recording.as_ref().map(|r| r.project.as_str());
+                if let Err(said) = (self.machine.check)(&self.workdir, project, out)? {
                     self.go_back(out);
                     return Err(refuse(out, said));
                 }

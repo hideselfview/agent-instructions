@@ -3,20 +3,21 @@
 //! includes this file as a module, and the tests in src/build_source_tests.rs
 //! include it too.
 //!
-//! The builds crate's folder is the one cargo builds (`CARGO_MANIFEST_DIR`),
-//! whatever it is called: `builds` in a checkout, `src` in the folder that
-//! install.sh builds from. The boards and shots crates are the folders of
-//! those names beside it.
+//! The builds, boards and shots crates are members of the workspace at the
+//! top of the repo, in its scripts folder.
 
 use std::path::{Path, PathBuf};
 
 use proc_macro2::{Delimiter, Spacing, TokenStream, TokenTree};
 
+/// The files, relative to the workspace's top, that cargo builds every crate
+/// from.
+const WORKSPACE: [&str; 2] = ["Cargo.toml", "Cargo.lock"];
+
 /// The files and folders, relative to a crate's folder, that cargo builds
 /// the crate from.
-const PARTS: [&str; 6] = [
+const PARTS: [&str; 5] = [
     "Cargo.toml",
-    "Cargo.lock",
     "build.rs",
     "build_source.rs",
     "src",
@@ -49,14 +50,25 @@ fn crate_roots(name: &str, dir: &Path, parts: &[&str]) -> Vec<(String, PathBuf)>
         .collect()
 }
 
-/// Each file or folder that builds is built from, as the name its files
-/// carry in the hash and the copy, and the path: <here>, the builds crate's
-/// folder, and the boards and shots crates in <scripts>.
-pub fn roots(here: &Path, scripts: &Path) -> Vec<(String, PathBuf)> {
+/// Each file or folder that builds is built from in the workspace whose top
+/// is <top>, as the name its files carry in the hash and the copy (its path
+/// from <top>), and the path: the workspace's manifest and lock, and the
+/// builds, boards and shots crates.
+pub fn roots(top: &Path) -> Vec<(String, PathBuf)> {
+    let scripts = top.join("scripts");
     let (shots, shots_parts) = SHOTS_PARTS[0];
-    let mut roots = crate_roots("builds", here, &PARTS);
-    roots.extend(crate_roots("boards", &scripts.join("boards"), &PARTS));
-    roots.extend(crate_roots(shots, &scripts.join(shots), shots_parts));
+    let mut crates = crate_roots("builds", &scripts.join("builds"), &PARTS);
+    crates.extend(crate_roots("boards", &scripts.join("boards"), &PARTS));
+    crates.extend(crate_roots(shots, &scripts.join(shots), shots_parts));
+    let mut roots: Vec<_> = WORKSPACE
+        .iter()
+        .map(|file| (file.to_string(), top.join(file)))
+        .collect();
+    roots.extend(
+        crates
+            .into_iter()
+            .map(|(shown, path)| (format!("scripts/{shown}"), path)),
+    );
     roots
 }
 

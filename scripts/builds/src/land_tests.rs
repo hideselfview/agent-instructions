@@ -6,7 +6,10 @@ use crate::testing::{Scratch, git_out};
 fn land(f: &Fixture, program: &Path, args: &[String], out: &mut dyn Write) -> Result<()> {
     let places = f.scratch.places();
     land_recorded(
-        &places,
+        Machine {
+            places: &places,
+            check: fake_check,
+        },
         program,
         &crate::args::Args::of(crate::command::Command::Land, args).unwrap(),
         &mut Report::to(out),
@@ -14,9 +17,31 @@ fn land(f: &Fixture, program: &Path, args: &[String], out: &mut dyn Write) -> Re
     )
 }
 
+/// The check of the fixture's landings: the repo's fake-check.sh, which must
+/// pass on the result.
+fn fake_check(
+    top: &Path,
+    _project: Option<&str>,
+    out: &mut Report,
+) -> Result<std::result::Result<(), String>> {
+    let mut command = std::process::Command::new("sh");
+    command.arg("fake-check.sh").current_dir(top);
+    crate::checkout::without_git_variables(&mut command)?;
+    let ran = command.output().unwrap();
+    if ran.status.success() {
+        out.say("the fake check passed");
+        return Ok(Ok(()));
+    }
+    Ok(Err(format!(
+        "CHECK FAILED on the result, nothing pushed:\n{}{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    )))
+}
+
 /// A fixture: a bare origin and the repo's main checkout, cloned from it,
-/// whose side worktrees the tests add. The repo's `whole` check, a fake
-/// program, refuses a tree holding both a.txt and b.txt, which two branches
+/// whose side worktrees the tests add. The repo's check, a fake program,
+/// refuses a tree holding both a.txt and b.txt, which two branches
 /// that each pass alone reach only together.
 struct Fixture {
     scratch: Scratch,
@@ -39,7 +64,7 @@ fn commit_file(dir: &Path, name: &str, text: &str, message: &str) -> String {
 
 /// The fixture, with <checks> as the fake check's script, `{root}` in it
 /// standing for the scratch folder.
-fn fixture(name: &str, checks: &str, compile: Option<&str>) -> Fixture {
+fn fixture(name: &str, checks: &str) -> Fixture {
     let scratch = Scratch::new(name);
     let root = scratch.dir.clone();
     let origin = root.join("origin.git");
@@ -67,17 +92,8 @@ fn fixture(name: &str, checks: &str, compile: Option<&str>) -> Fixture {
     identify(&main);
     let checks = checks.replace("{root}", &root.display().to_string());
     std::fs::write(main.join("fake-check.sh"), checks).unwrap();
-    std::fs::write(
-        main.join(".checks"),
-        "whole fake * sh fake-check.sh\ncheck skipped-by-land * sh not-run.sh\n",
-    )
-    .unwrap();
     commit_file(&main, "base.txt", "base\n", "base");
-    git_out(&main, &["add", "fake-check.sh", ".checks"]);
-    if let Some(compile) = compile {
-        std::fs::write(main.join(".land-compile"), compile).unwrap();
-        git_out(&main, &["add", ".land-compile"]);
-    }
+    git_out(&main, &["add", "fake-check.sh"]);
     git_out(&main, &["commit", "-q", "--amend", "--no-edit"]);
     git_out(&main, &["push", "-q", "origin", "HEAD:main"]);
     Fixture {
@@ -202,7 +218,10 @@ fn profiled(f: &Fixture, dir: &Path, args: &[&str], cues: Cues) -> (i32, Option<
     let mut out = Vec::new();
     let places = f.scratch.places();
     let Ended { result, run, .. } = land_profiled(
-        &places,
+        Machine {
+            places: &places,
+            check: fake_check,
+        },
         &stub,
         &crate::args::Args::of(crate::command::Command::Land, &all).unwrap(),
         &mut Report::to(&mut out),
@@ -240,7 +259,6 @@ fn head_of(dir: &Path) -> String {
 
 const CHECK: &str =
     "! { test -e a.txt && test -e b.txt; } || { echo 'a.txt and b.txt together'; exit 1; }\n";
-const COMPILE: &str = "#!/bin/bash\n! { test -e a.txt && test -e b.txt; } || { echo 'a.txt and b.txt do not compile together'; exit 1; }\n";
 
 fn project() -> Cues {
     Cues {
@@ -251,7 +269,7 @@ fn project() -> Cues {
 
 #[test]
 fn a_fast_forward_of_a_passing_tree_lands_and_a_cherry_pick_failing_a_check_is_refused() {
-    let f = fixture("land-checks", &format!("# comment\n\n{CHECK}"), None);
+    let f = fixture("land-checks", &format!("# comment\n\n{CHECK}"));
     let (one, a, two, b) = two_branches(&f);
     let (code, _, _) = run_land(&f, &one, &[&a], Cues::default());
     assert!(code == 0 && main_of(&f) == a);
@@ -272,7 +290,7 @@ fn a_fast_forward_of_a_passing_tree_lands_and_a_cherry_pick_failing_a_check_is_r
 
 #[test]
 fn a_cherry_pick_that_conflicts_names_the_files_says_what_to_do_and_exits_1() {
-    let f = fixture("land-conflict", "true\n", None);
+    let f = fixture("land-conflict", "true\n");
     let one = f.side(1, "a");
     let a = commit_file(&one, "shared.txt", "from a\n", "a writes shared");
     let two = f.side(2, "b");
@@ -299,7 +317,7 @@ fn a_cherry_pick_that_conflicts_names_the_files_says_what_to_do_and_exits_1() {
 /// `a` and side-2 on branch `b`, both from there, so that `b` began before
 /// anything `a` lands.
 fn shared_lines(name: &str) -> (Fixture, PathBuf, PathBuf) {
-    let f = fixture(name, "true\n", None);
+    let f = fixture(name, "true\n");
     commit_file(
         &f.main,
         "shared.txt",
@@ -457,7 +475,7 @@ fn a_landing_that_leaves_the_commit_that_undoes_a_landed_hunk_on_the_branch_land
 
 #[test]
 fn a_branch_with_no_reflog_lands_and_says_land_could_not_check_for_undone_work() {
-    let f = fixture("land-undo-no-reflog", "true\n", None);
+    let f = fixture("land-undo-no-reflog", "true\n");
     let one = f.side(1, "a");
     let a = commit_file(&one, "a.txt", "a\n", "add a");
     git_out(&one, &["reflog", "expire", "--expire=all", "refs/heads/a"]);
@@ -476,7 +494,6 @@ fn a_refused_landing_whose_reset_fails_stays_on_the_result_and_says_so() {
     let f = fixture(
         "land-reset-fails",
         "touch \"$(git rev-parse --git-dir)/index.lock\"; exit 1\n",
-        None,
     );
     let one = f.side(1, "a");
     let a = commit_file(&one, "a.txt", "a\n", "add a");
@@ -494,7 +511,7 @@ fn a_refused_landing_whose_reset_fails_stays_on_the_result_and_says_so() {
 
 #[test]
 fn a_cherry_picked_result_passing_the_checks_is_pushed() {
-    let f = fixture("land-pass", "true\n", None);
+    let f = fixture("land-pass", "true\n");
     let (one, a, two, b) = two_branches(&f);
     run_land(&f, &one, &[&a], Cues::default());
     let (code, _, _) = run_land(&f, &two, &[&b], Cues::default());
@@ -505,7 +522,7 @@ fn a_cherry_picked_result_passing_the_checks_is_pushed() {
 
 #[test]
 fn a_fast_forward_of_a_failing_tree_is_refused_by_the_checks() {
-    let f = fixture("land-ff-check", CHECK, None);
+    let f = fixture("land-ff-check", CHECK);
     let one = f.side(1, "a");
     let a = commit_file(&one, "a.txt", "a\n", "add a");
     let c = commit_file(&one, "b.txt", "b\n", "add b on a");
@@ -517,49 +534,8 @@ fn a_fast_forward_of_a_failing_tree_is_refused_by_the_checks() {
 }
 
 #[test]
-fn a_cherry_picked_result_failing_the_compile_check_is_refused() {
-    let f = fixture("land-compile", "true\n", Some(COMPILE));
-    let (one, a, two, b) = two_branches(&f);
-    run_land(&f, &one, &[&a], Cues::default());
-    let (code, out, _) = run_land(&f, &two, &[&b], Cues::default());
-    assert!(
-        code == 1
-            && out.contains("COMPILE CHECK FAILED")
-            && out.contains("do not compile together"),
-        "{out}"
-    );
-    assert_eq!(main_of(&f), a);
-    assert_eq!(branch_of(&two).as_deref(), Some("b"));
-    assert_eq!(head_of(&two), b);
-    assert_eq!(git_out(&two, &["status", "--porcelain"]), "");
-}
-
-#[test]
-fn a_cherry_picked_result_passing_the_compile_check_is_pushed() {
-    let f = fixture("land-compile-pass", "true\n", Some("#!/bin/bash\ntrue\n"));
-    let (one, a, two, b) = two_branches(&f);
-    run_land(&f, &one, &[&a], Cues::default());
-    let (code, _, _) = run_land(&f, &two, &[&b], Cues::default());
-    assert_eq!(code, 0);
-    assert_eq!(git_out(&f.origin, &["show", "main:b.txt"]), "b");
-}
-
-#[test]
-fn a_fast_forward_runs_the_compile_check() {
-    let f = fixture("land-ff-compile", "true\n", Some(COMPILE));
-    let one = f.side(1, "a");
-    let a = commit_file(&one, "a.txt", "a\n", "add a");
-    let c = commit_file(&one, "b.txt", "b\n", "add b on a");
-    let (code, out, _) = run_land(&f, &one, &[&a, &c], Cues::default());
-    assert!(
-        code == 1 && out.contains("COMPILE CHECK FAILED") && main_of(&f) != c,
-        "{out}"
-    );
-}
-
-#[test]
 fn a_repo_in_no_project_lands_with_only_the_project_lookup_and_the_release_and_refuses_flags() {
-    let f = fixture("land-no-project", "true\n", None);
+    let f = fixture("land-no-project", "true\n");
     let (one, a, two, b) = two_branches(&f);
     let (code, _, calls) = run_land(&f, &one, &[&a], Cues::default());
     assert!(code == 0 && main_of(&f) == a);
@@ -579,7 +555,7 @@ fn a_repo_in_no_project_lands_with_only_the_project_lookup_and_the_release_and_r
 
 #[test]
 fn a_landing_that_names_no_commit_takes_the_branchs_commits_oldest_first_and_says_which() {
-    let f = fixture("land-no-shas", CHECK, None);
+    let f = fixture("land-no-shas", CHECK);
     let one = f.side(1, "a");
     let first = commit_file(&one, "a.txt", "a\n", "add a");
     let second = commit_file(&one, "c.txt", "c\n", "add c");
@@ -600,7 +576,7 @@ fn a_landing_that_names_no_commit_takes_the_branchs_commits_oldest_first_and_say
 
 #[test]
 fn done_refuses_while_commits_of_the_branch_stay_unlanded() {
-    let f = fixture("done-leaves-commits", CHECK, None);
+    let f = fixture("done-leaves-commits", CHECK);
     let one = f.side(1, "a");
     let first = commit_file(&one, "a.txt", "a\n", "add a");
     let second = commit_file(&one, "c.txt", "c\n", "add c");
@@ -629,7 +605,7 @@ fn done_refuses_while_commits_of_the_branch_stay_unlanded() {
 
 #[test]
 fn a_project_repo_names_its_work_item_before_anything_moves() {
-    let f = fixture("land-project", "true\n", None);
+    let f = fixture("land-project", "true\n");
     let (one, a, _two, _b) = two_branches(&f);
     let dir = one.display();
     let (code, out, calls) = run_land(&f, &one, &[&a], project());
@@ -672,7 +648,7 @@ fn a_project_repo_names_its_work_item_before_anything_moves() {
 
 #[test]
 fn an_unclaimed_worktree_of_a_project_is_refused_before_anything_moves() {
-    let f = fixture("land-unclaimed", "true\n", None);
+    let f = fixture("land-unclaimed", "true\n");
     let (one, a, two, b) = two_branches(&f);
     let checkout = crate::checkout::Checkout::at(&one).unwrap().unwrap();
     std::fs::remove_file(checkout.claim_file()).unwrap();
@@ -693,7 +669,7 @@ fn an_unclaimed_worktree_of_a_project_is_refused_before_anything_moves() {
 
 #[test]
 fn a_cherry_picked_landing_records_the_new_commit_on_main_and_releases_the_worktree() {
-    let f = fixture("land-record-new", "true\n", None);
+    let f = fixture("land-record-new", "true\n");
     let (one, a, two, b) = two_branches(&f);
     run_land(&f, &one, &[&a], Cues::default());
     let (code, out, calls) = run_land(&f, &two, &["--done", "7", &b], project());
@@ -720,7 +696,7 @@ fn a_cherry_picked_landing_records_the_new_commit_on_main_and_releases_the_workt
 
 #[test]
 fn a_landing_that_leaves_commits_on_the_branch_goes_back_on_it_and_keeps_the_claim() {
-    let f = fixture("land-leaves-work", "true\n", None);
+    let f = fixture("land-leaves-work", "true\n");
     let one = f.side(1, "a");
     let a = commit_file(&one, "a.txt", "a\n", "add a");
     let later = commit_file(&one, "d.txt", "d\n", "add d");
@@ -741,7 +717,7 @@ fn a_landing_that_leaves_commits_on_the_branch_goes_back_on_it_and_keeps_the_cla
 
 #[test]
 fn a_part_landing_keeps_the_claim() {
-    let f = fixture("land-part", "true\n", None);
+    let f = fixture("land-part", "true\n");
     let one = f.side(1, "a");
     let a = commit_file(&one, "a.txt", "a\n", "add a");
     let (code, out, calls) = run_land(&f, &one, &["--part", "7", &a], project());
@@ -752,7 +728,7 @@ fn a_part_landing_keeps_the_claim() {
 
 #[test]
 fn a_refused_release_keeps_the_claim_and_fails_nothing() {
-    let f = fixture("land-release-refused", "true\n", None);
+    let f = fixture("land-release-refused", "true\n");
     let one = f.side(1, "a");
     let a = commit_file(&one, "a.txt", "a\n", "add a");
     // The stand-in refuses "<group> <command>"; `release DIR` has no command
@@ -793,7 +769,7 @@ fn a_refused_release_keeps_the_claim_and_fails_nothing() {
 
 #[test]
 fn a_failed_record_exits_with_the_rerun_and_the_rerun_records_it() {
-    let f = fixture("land-record", "true\n", None);
+    let f = fixture("land-record", "true\n");
     let (one, a, _two, _b) = two_branches(&f);
     let (code, out, _) = run_land(
         &f,
@@ -822,7 +798,7 @@ fn a_failed_record_exits_with_the_rerun_and_the_rerun_records_it() {
 
 #[test]
 fn a_commit_not_on_the_worktrees_head_is_refused() {
-    let f = fixture("land-other-branch", "true\n", None);
+    let f = fixture("land-other-branch", "true\n");
     let (one, _a, _two, b) = two_branches(&f);
     let (code, out, calls) = run_land(&f, &one, &[&b], Cues::default());
     assert!(
@@ -839,7 +815,7 @@ fn a_commit_not_on_the_worktrees_head_is_refused() {
 
 #[test]
 fn short_ids_land_and_are_recorded_by_their_full_ids() {
-    let f = fixture("land-short-ids", "true\n", None);
+    let f = fixture("land-short-ids", "true\n");
     let (one, a, _two, _b) = two_branches(&f);
     let short = &a[..10];
     let (code, run) = profiled(&f, &one, &["--done", "7", short], project());
@@ -853,7 +829,7 @@ fn short_ids_land_and_are_recorded_by_their_full_ids() {
 
 #[test]
 fn an_argument_that_names_no_commit_is_refused_before_anything_moves() {
-    let f = fixture("land-no-such-commit", "true\n", None);
+    let f = fixture("land-no-such-commit", "true\n");
     let (one, _a, _two, _b) = two_branches(&f);
     let before = main_of(&f);
     let (code, out, calls) = run_land(&f, &one, &["0123456789abcdef"], Cues::default());
@@ -867,7 +843,7 @@ fn an_argument_that_names_no_commit_is_refused_before_anything_moves() {
 
 #[test]
 fn an_option_after_the_commits_is_read_as_one_before_them() {
-    let f = fixture("land-late-option", "true\n", None);
+    let f = fixture("land-late-option", "true\n");
     let (one, a, _two, _b) = two_branches(&f);
     let before = main_of(&f);
     let (code, out, calls) = run_land(&f, &one, &[&a[..8], "--project", "builds"], project());
@@ -887,7 +863,7 @@ fn an_option_after_the_commits_is_read_as_one_before_them() {
 
 #[test]
 fn a_worktree_with_uncommitted_changes_is_refused_before_anything_moves() {
-    let f = fixture("land-uncommitted", "true\n", None);
+    let f = fixture("land-uncommitted", "true\n");
     let (one, a, _two, _b) = two_branches(&f);
     let before = main_of(&f);
     std::fs::write(one.join("half-done.txt"), "x\n").unwrap();
@@ -915,7 +891,7 @@ fn a_worktree_with_uncommitted_changes_is_refused_before_anything_moves() {
 
 #[test]
 fn unknown_options_and_missing_numbers_are_refused() {
-    let f = fixture("land-options", "true\n", None);
+    let f = fixture("land-options", "true\n");
     let (one, a, _two, _b) = two_branches(&f);
     let refused = refusal(&[&one.display().to_string(), "--bogus", &a]);
     assert!(
@@ -938,7 +914,7 @@ fn refusal(words: &[&str]) -> String {
 
 #[test]
 fn project_is_a_check_against_the_worktrees_project() {
-    let f = fixture("land-project-flag", "true\n", None);
+    let f = fixture("land-project-flag", "true\n");
     let (one, a, _two, _b) = two_branches(&f);
     let (code, out, calls) = run_land(
         &f,
@@ -980,7 +956,7 @@ fn project_is_a_check_against_the_worktrees_project() {
 
 #[test]
 fn in_a_repo_of_two_projects_land_gives_its_project_to_every_call() {
-    let f = fixture("land-two-projects", "true\n", None);
+    let f = fixture("land-two-projects", "true\n");
     let (one, a, _two, _b) = two_branches(&f);
     let two_projects = || Cues {
         two_projects: true,
@@ -1004,7 +980,7 @@ fn in_a_repo_of_two_projects_land_gives_its_project_to_every_call() {
 
 #[test]
 fn landing_a_commit_already_on_main_says_so_and_records_its_copy() {
-    let f = fixture("land-already", "true\n", None);
+    let f = fixture("land-already", "true\n");
     let (one, a, _two, _b) = two_branches(&f);
     run_land(&f, &one, &[&a], Cues::default());
     let (code, out, calls) = run_land(&f, &one, &["--done", "7", &a], project());
@@ -1033,61 +1009,8 @@ fn landing_a_commit_already_on_main_says_so_and_records_its_copy() {
 }
 
 #[test]
-fn a_landing_runs_only_the_whole_lines_and_says_each_ones_time() {
-    // not-run.sh does not exist: a plain check line would fail if land ran it.
-    let f = fixture("land-whole-only", "true\n", None);
-    let (one, a, two, b) = two_branches(&f);
-    run_land(&f, &one, &[&a], Cues::default());
-    let (code, out, _) = run_land(&f, &two, &[&b], Cues::default());
-    assert_eq!(code, 0, "{out}");
-    assert!(out.contains("whole fake: ok, "), "{out}");
-    assert!(!out.contains("skipped-by-land"), "{out}");
-}
-
-#[test]
-fn every_failing_whole_line_is_named_with_its_output() {
-    let f = fixture("land-whole-many", CHECK, None);
-    std::fs::write(
-        f.main.join(".checks"),
-        "whole first * sh fake-check.sh\nwhole second * sh fake-check.sh\n",
-    )
-    .unwrap();
-    git_out(&f.main, &["commit", "-q", "-a", "-m", "two checks"]);
-    git_out(&f.main, &["push", "-q", "origin", "HEAD:main"]);
-    let (one, a, two, b) = two_branches(&f);
-    run_land(&f, &one, &[&a], Cues::default());
-    let (code, out, _) = run_land(&f, &two, &[&b], Cues::default());
-    assert!(
-        code == 1
-            && out.contains("nothing pushed: first, second")
-            && out.contains("--- first")
-            && out.contains("--- second")
-            && out.contains("whole first: FAILED, "),
-        "{out}"
-    );
-}
-
-#[test]
-fn a_leftover_land_checks_file_refuses_the_landing() {
-    let f = fixture("land-old-file", "true\n", None);
-    let (one, a, _two, _b) = two_branches(&f);
-    std::fs::write(f.main.join(".land-checks"), "true\n").unwrap();
-    git_out(&f.main, &["add", ".land-checks"]);
-    git_out(&f.main, &["commit", "-q", "-m", "old file"]);
-    let old = git_out(&f.main, &["rev-parse", "HEAD"]);
-    git_out(&f.main, &["push", "-q", "origin", "HEAD:main"]);
-    let (code, out, _) = run_land(&f, &one, &[&a], Cues::default());
-    assert!(
-        code == 1 && out.contains(".land-checks") && out.contains("`whole` line"),
-        "{out}"
-    );
-    assert_eq!(main_of(&f), old);
-    assert_eq!(branch_of(&one).as_deref(), Some("a"));
-}
-
-#[test]
 fn commits_the_review_does_not_take_are_refused_before_anything_is_fetched() {
-    let f = fixture("land-review-refuses", "true\n", None);
+    let f = fixture("land-review-refuses", "true\n");
     let (one, a, _two, _b) = two_branches(&f);
     let dir = one.display();
     let (code, out, calls) = run_land(
@@ -1136,7 +1059,7 @@ fn an_app_landing_asks_nothing_of_app_builds() {
 /// A repo in no project records no app builds, so land asks nothing of them.
 #[test]
 fn a_repo_in_no_project_lands_without_asking_about_app_builds() {
-    let f = fixture("land-app-builds-none", "true\n", None);
+    let f = fixture("land-app-builds-none", "true\n");
     let (one, a, _two, _b) = two_branches(&f);
     let (code, _, calls) = run_land(&f, &one, &[&a], Cues::default());
     assert!(code == 0 && main_of(&f) == a);
@@ -1148,7 +1071,7 @@ fn a_repo_in_no_project_lands_without_asking_about_app_builds() {
 
 #[test]
 fn a_landing_the_review_takes_is_pushed_and_recorded_as_landed_after_the_items() {
-    let f = fixture("land-review-takes", "true\n", None);
+    let f = fixture("land-review-takes", "true\n");
     let (one, a, _two, _b) = two_branches(&f);
     let dir = one.display();
     let (code, _, calls) = run_land(&f, &one, &["--done", "7", "--part", "3", &a], project());
@@ -1172,7 +1095,7 @@ fn a_landing_the_review_takes_is_pushed_and_recorded_as_landed_after_the_items()
 
 #[test]
 fn a_failed_review_record_after_the_push_exits_with_the_rerun() {
-    let f = fixture("land-review-record", "true\n", None);
+    let f = fixture("land-review-record", "true\n");
     let (one, a, _two, _b) = two_branches(&f);
     let (code, out, _) = run_land(
         &f,
@@ -1198,13 +1121,13 @@ fn a_failed_review_record_after_the_push_exits_with_the_rerun() {
 
 #[test]
 fn a_failing_check_stops_the_landing_before_its_record_and_a_repo_in_no_project_has_no_review() {
-    let f = fixture("land-review-order", CHECK, None);
+    let f = fixture("land-review-order", CHECK);
     let (one, a, two, b) = two_branches(&f);
     run_land(&f, &one, &["--done", "7", &a], project());
     let (code, _, calls) = run_land(&f, &two, &["--done", "8", &b], project());
     assert_eq!(code, 1);
     assert!(!calls.iter().any(|c| c.starts_with("review landed")));
-    let g = fixture("land-review-none", "true\n", None);
+    let g = fixture("land-review-none", "true\n");
     let (one, a, _two, _b) = two_branches(&g);
     let (code, _, calls) = run_land(&g, &one, &[&a], Cues::default());
     assert_eq!(code, 0);
@@ -1219,7 +1142,6 @@ fn a_landing_that_main_moved_under_tries_again_from_a_fresh_fetch() {
     let f = fixture(
         "land-retry",
         "[ -e {root}/moved ] || { touch {root}/moved; git -C {root}/other push -q origin HEAD:main; }\n",
-        None,
     );
     let other = f.scratch.dir.join("other");
     git_out(
@@ -1265,7 +1187,6 @@ exec 3<>{root}/pipe-$me 4<>{root}/pipe-$other
 echo here >&3
 read -t 60 mark <&4 || { echo "the landing in $other did not reach its check"; exit 1; }
 "#,
-        None,
     );
     for side in ["side-1", "side-2"] {
         let pipe = f.scratch.dir.join(format!("pipe-{side}"));
@@ -1281,7 +1202,10 @@ read -t 60 mark <&4 || { echo "the landing in $other did not reach its check"; e
         std::thread::spawn(move || {
             let mut out = Vec::new();
             let result = land_recorded(
-                &places,
+                Machine {
+                    places: &places,
+                    check: fake_check,
+                },
                 &stub,
                 &crate::args::Args::of(crate::command::Command::Land, &args).unwrap(),
                 &mut Report::to(&mut out),
@@ -1303,7 +1227,7 @@ read -t 60 mark <&4 || { echo "the landing in $other did not reach its check"; e
 
 #[test]
 fn two_landings_started_together_in_one_worktree_run_one_after_the_other() {
-    let f = fixture("land-lock", "sleep 1\n", None);
+    let f = fixture("land-lock", "sleep 1\n");
     let one = f.side(1, "a");
     let a = commit_file(&one, "a.txt", "a\n", "add a");
     let b = commit_file(&one, "b.txt", "b\n", "add b");
@@ -1315,7 +1239,10 @@ fn two_landings_started_together_in_one_worktree_run_one_after_the_other() {
         std::thread::spawn(move || {
             let mut out = Vec::new();
             let result = land_recorded(
-                &places,
+                Machine {
+                    places: &places,
+                    check: fake_check,
+                },
                 &stub,
                 &crate::args::Args::of(crate::command::Command::Land, &args).unwrap(),
                 &mut Report::to(&mut out),
@@ -1345,7 +1272,6 @@ fn a_running_landing_names_its_branch_while_it_checks_out_other_commits() {
         r#"cp "$(git rev-parse --absolute-git-dir)/land.lock" {root}/turn
 git branch --show-current > {root}/checked-out
 "#,
-        None,
     );
     let (one, a, two, b) = two_branches(&f);
     // Main moves, so the second landing cherry-picks onto it.
@@ -1359,7 +1285,7 @@ git branch --show-current > {root}/checked-out
 
 #[test]
 fn a_waiting_landing_names_the_landing_it_waits_behind() {
-    let f = fixture("land-lock-names", "true\n", None);
+    let f = fixture("land-lock-names", "true\n");
     let one = f.side(1, "a");
     let mut first = Vec::new();
     let held = lock_worktree(
@@ -1383,7 +1309,7 @@ fn a_waiting_landing_names_the_landing_it_waits_behind() {
 
 #[test]
 fn a_landing_fast_forwards_the_main_checkout_and_keeps_the_persons_edits() {
-    let f = fixture("land-main-forward", "true\n", None);
+    let f = fixture("land-main-forward", "true\n");
     let (one, a, two, b) = two_branches(&f);
     // The person's uncommitted edit, which neither landing touches.
     std::fs::write(f.main.join("base.txt"), "the person's\n").unwrap();
@@ -1412,7 +1338,7 @@ fn a_landing_fast_forwards_the_main_checkout_and_keeps_the_persons_edits() {
 
 #[test]
 fn a_landing_whose_install_failed_says_so_and_names_the_step() {
-    let f = fixture("land-install-failed", "true\n", None);
+    let f = fixture("land-install-failed", "true\n");
     // The main checkout's post-merge hook runs install.sh, which records how
     // it ended in the git folder (install.sh); this one fails at its build.
     let hook = f.main.join(".git/hooks/post-merge");
@@ -1454,7 +1380,7 @@ fn init_bae(f: &Fixture) {
 
 #[test]
 fn a_main_checkout_with_the_persons_work_stays_and_the_stack_asks_the_person_once() {
-    let f = fixture("land-main-blocked", "true\n", None);
+    let f = fixture("land-main-blocked", "true\n");
     init_bae(&f);
     // The person's own commit in the main checkout.
     let local = commit_file(&f.main, "local.txt", "local\n", "the person's commit");
@@ -1506,7 +1432,7 @@ fn a_main_checkout_with_the_persons_work_stays_and_the_stack_asks_the_person_onc
 
 #[test]
 fn a_clean_main_checkout_on_another_branch_goes_back_to_main_and_follows_the_landing() {
-    let f = fixture("land-main-other-branch", "true\n", None);
+    let f = fixture("land-main-other-branch", "true\n");
     git_out(&f.main, &["checkout", "-q", "-b", "other"]);
     let one = f.side(1, "a");
     let a = commit_file(&one, "a.txt", "a\n", "add a");
@@ -1521,7 +1447,7 @@ fn a_clean_main_checkout_on_another_branch_goes_back_to_main_and_follows_the_lan
 
 #[test]
 fn a_landing_whose_worktree_folder_is_gone_still_fast_forwards_the_main_checkout() {
-    let f = fixture("land-main-gone", "true\n", None);
+    let f = fixture("land-main-gone", "true\n");
     let one = f.side(1, "a");
     let a = commit_file(&one, "a.txt", "a\n", "add a");
     // An agent's landing script removes the worktree while land runs: the
@@ -1555,7 +1481,7 @@ fn a_landing_whose_worktree_folder_is_gone_still_fast_forwards_the_main_checkout
 
 #[test]
 fn a_landing_in_a_project_records_its_steps_items_and_commits() {
-    let f = fixture("land-profile", "true\n", None);
+    let f = fixture("land-profile", "true\n");
     let (one, a, _two, _b) = two_branches(&f);
     let (code, run) = profiled(&f, &one, &["--done", "7", &a], project());
     assert_eq!(code, 0);
@@ -1587,7 +1513,7 @@ fn a_landing_in_a_project_records_its_steps_items_and_commits() {
 
 #[test]
 fn a_refused_landing_records_that_it_did_not_land() {
-    let f = fixture("land-profile-refused", "true\n", None);
+    let f = fixture("land-profile-refused", "true\n");
     let (one, a, _two, _b) = two_branches(&f);
     let (code, run) = profiled(
         &f,
@@ -1607,7 +1533,7 @@ fn a_refused_landing_records_that_it_did_not_land() {
 
 #[test]
 fn a_repo_in_no_project_records_no_landing() {
-    let f = fixture("land-profile-none", "true\n", None);
+    let f = fixture("land-profile-none", "true\n");
     let (one, a, _two, _b) = two_branches(&f);
     let (code, run) = profiled(&f, &one, &[&a], Cues::default());
     assert_eq!(code, 0);
@@ -1647,7 +1573,7 @@ const NEWER_STAMP: i64 = 12_345;
 
 #[test]
 fn a_landing_records_its_run_before_the_install_its_main_checkout_runs_moves_the_store() {
-    let f = fixture("land-record-before-install", "true\n", None);
+    let f = fixture("land-record-before-install", "true\n");
     let (store, id) = store_with_item(&f);
     // The main checkout's post-merge hook stands for install.sh: it moves the
     // store to a newer schema, as `builds install` of a landed builds does.
@@ -1686,7 +1612,7 @@ fn a_landing_records_its_run_before_the_install_its_main_checkout_runs_moves_the
 #[test]
 fn an_install_that_moves_the_store_waits_until_the_landing_records_its_run() {
     use crate::install_gate::{PerConnection, begin};
-    let f = fixture("land-record-install-waits", "true\n", None);
+    let f = fixture("land-record-install-waits", "true\n");
     let (store, id) = store_with_item(&f);
     let places = f.scratch.places();
     let landing = PerConnection::new(places.clone(), 4242, "land", "10:00:00").unwrap();
@@ -1728,7 +1654,10 @@ fn an_install_that_moves_the_store_waits_until_the_landing_records_its_run() {
     ];
     let mut out = Vec::new();
     let result = land_recorded(
-        &places,
+        Machine {
+            places: &places,
+            check: fake_check,
+        },
         &stub,
         &crate::args::Args::of(crate::command::Command::Land, &args).unwrap(),
         &mut Report::to(&mut out),
@@ -1753,7 +1682,7 @@ fn app_fixture(name: &str) -> Fixture {
 
 /// `app_fixture` with <checks> as the fake whole-tree check's script.
 fn app_fixture_checking(name: &str, checks: &str) -> Fixture {
-    let f = fixture(name, checks, None);
+    let f = fixture(name, checks);
     commit_file(
         &f.main,
         ".app-build",
@@ -1811,7 +1740,10 @@ read -t 60 mark <&4 || { echo "the landing in $other did not reach its check"; e
         std::thread::spawn(move || {
             let mut out = Vec::new();
             let result = land_recorded(
-                &places,
+                Machine {
+                    places: &places,
+                    check: fake_check,
+                },
                 &stub,
                 &crate::args::Args::of(crate::command::Command::Land, &args).unwrap(),
                 &mut Report::to(&mut out),

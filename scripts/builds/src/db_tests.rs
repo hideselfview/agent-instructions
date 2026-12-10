@@ -253,7 +253,8 @@ fn a_write_to_a_table_outside_the_file_that_owns_it_is_found() {
 
 #[test]
 fn every_table_is_written_only_by_the_file_that_owns_it() {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src =
+        Path::new(&std::env::var("CARGO_MANIFEST_DIR").expect("the test run sets it")).join("src");
     let owners = table_owners(&src);
     assert!(owners.len() > 30, "{owners:?}");
     // The tables of the cargo runs and of the hook runs stay in the schema

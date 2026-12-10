@@ -240,11 +240,6 @@ pub fn answer_handle() -> std::io::Stdout {
     std::io::stdout()
 }
 
-/// Another program's output, as it printed it, on stderr.
-pub fn pass_through(output: impl AsRef<str>) {
-    err(format_args!("{}", output.as_ref()));
-}
-
 /// A line that a builds on a host printed, which capped its own lines there.
 pub fn relayed(line: impl AsRef<str>) {
     err(format_args!("{}\n", line.as_ref()));

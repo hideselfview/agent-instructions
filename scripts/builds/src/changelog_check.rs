@@ -1,4 +1,6 @@
-//! `builds checks changelog`: the check of the commit hook that refuses a
+//! `builds checks changelog`: the check that agent-instructions' own
+//! scripts/hooks/pre-commit runs, since it compares the index with HEAD,
+//! which no Bazel target can. It refuses a
 //! commit that changes the text `builds ack` shows agents (the workflow help
 //! and the lists overview) and adds no entry to the help changelog
 //! (help-changelog.txt).
@@ -64,7 +66,20 @@ pub fn refusal(staged: &[String], added: &[String]) -> Option<String> {
 /// `builds checks changelog`, which the hook runs in the repo's top.
 pub fn cmd() -> Result<()> {
     let top = Path::new(".");
-    let staged = crate::checks_run::staged(top)?;
+    let staged: Vec<String> = git_text(
+        git(top).args([
+            "diff",
+            "--cached",
+            "--name-only",
+            "-z",
+            "--diff-filter=ACMR",
+        ]),
+        "list the staged files",
+    )?
+    .split('\0')
+    .filter(|name| !name.is_empty())
+    .map(str::to_string)
+    .collect();
     let diff = git_text(
         git(top).args([
             "diff",

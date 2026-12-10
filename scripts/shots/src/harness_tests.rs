@@ -34,19 +34,22 @@ fn carried(files: &[File]) -> BTreeSet<String> {
 
 #[test]
 fn the_program_carries_every_file_of_the_android_harness() {
-    let harness = Path::new(env!("CARGO_MANIFEST_DIR")).join("harness/android");
+    let harness = Path::new(&std::env::var("CARGO_MANIFEST_DIR").expect("the test run sets it"))
+        .join("harness/android");
     assert_eq!(carried(ANDROID.bundle), names(&harness));
 }
 
 #[test]
 fn the_program_carries_every_file_of_the_ios_harness() {
-    let harness = Path::new(env!("CARGO_MANIFEST_DIR")).join("harness/ios");
+    let harness = Path::new(&std::env::var("CARGO_MANIFEST_DIR").expect("the test run sets it"))
+        .join("harness/ios");
     assert_eq!(carried(IOS.bundle), paths(&harness));
 }
 
 #[test]
 fn the_program_carries_every_file_of_the_mac_harness() {
-    let harness = Path::new(env!("CARGO_MANIFEST_DIR")).join("harness/mac");
+    let harness = Path::new(&std::env::var("CARGO_MANIFEST_DIR").expect("the test run sets it"))
+        .join("harness/mac");
     assert_eq!(carried(MAC.bundle), names(&harness));
 }
 

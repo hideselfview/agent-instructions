@@ -7,3 +7,4 @@ plans/
 design/mocks/scratch.*.dc.html
 # The shots a run of builds writes in the checkout.
 /shots/
+/target

@@ -1,0 +1,121 @@
+load("@aspect_rules_lint//format:defs.bzl", "format_test")
+load("@rules_python//python:py_test.bzl", "py_test")
+load("@rules_shell//shell:sh_library.bzl", "sh_library")
+load("//bazel:check_srcs.bzl", "check_srcs", "source_aggregates")
+load("//bazel:format.bzl", "format_binary")
+
+exports_files([
+    ".mdformat.toml",
+    ".shellcheckrc",
+    "rustfmt.toml",
+    "Cargo.lock",
+    "Cargo.toml",
+    "cargo-bazel-lock.json",
+    "clippy.toml",
+])
+
+check_srcs()
+
+source_aggregates()
+
+filegroup(
+    name = "rule_files",
+    srcs = glob([
+        "rules/**",
+        "projects/**",
+    ]),
+    visibility = ["//scripts/builds:__pkg__"],
+)
+
+filegroup(
+    name = "design_files",
+    srcs = glob(["design/**"]),
+    visibility = ["//scripts/shots:__pkg__"],
+)
+
+# bazel run //:format -- [--check] <file>...: mdformat, rustfmt, swift-format,
+# ktlint and the BUILD generator (bazel/format.py).
+format_binary(
+    name = "format",
+    generator = "@bazel_build_gen//file",
+    ktlint = "//bazel:ktlint",
+    mdformat = "//bazel:mdformat",
+    tool = "//bazel:format_tool",
+)
+
+# Every shell script, which `--config=check` runs shellcheck over
+# (bazel/lint.bzl).
+sh_library(
+    name = "shell",
+    srcs = [":srcs_sh"],
+)
+
+# The checks of formatting.
+format_test(
+    name = "format_rust",
+    srcs = [
+        "rustfmt.toml",
+        ":srcs_rs",
+    ],
+    disable_git_attribute_checks = True,
+    rust = "@rules_rust//tools/upstream_wrapper:rustfmt",
+    size = "small",
+    tags = ["check"],
+)
+
+py_test(
+    name = "format_markdown",
+    size = "small",
+    srcs = ["//bazel:lint_check.py"],
+    args = [
+        ".md",
+        "$(rootpath //bazel:mdformat)",
+        "--check",
+    ],
+    data = [
+        ".mdformat.toml",
+        ":srcs_md",
+        "//bazel:mdformat",
+    ],
+    main = "//bazel:lint_check.py",
+    tags = ["check"],
+)
+
+# swift-format and ktlint check their formatting and lint in one run, with the
+# styles in scripts/shots.
+py_test(
+    name = "swift_format_lint",
+    size = "small",
+    srcs = ["//bazel:lint_check.py"],
+    args = [
+        ".swift",
+        "xcrun",
+        "swift-format",
+        "lint",
+        "-s",
+    ],
+    data = [
+        "//scripts/shots:check_srcs_swift",
+        "//scripts/shots:style_files",
+    ],
+    main = "//bazel:lint_check.py",
+    tags = ["check"],
+)
+
+py_test(
+    name = "ktlint",
+    size = "small",
+    srcs = ["//bazel:lint_check.py"],
+    args = [
+        ".kt",
+        "$(rootpath //bazel:ktlint)",
+        "--relative",
+    ],
+    data = [
+        "//scripts/shots:check_srcs_kt",
+        "//bazel:ktlint",
+        "//scripts/shots:style_files",
+    ],
+    main = "//bazel:lint_check.py",
+    tags = ["check"],
+)
