@@ -1073,13 +1073,15 @@ impl<P: Pipe> Pool<P> {
         Some(&self.jobs.get(&age)?.moved)
     }
 
-    /// Adds to the job at <age> the lenders whose loans moved under an
-    /// earlier pool, in <moved> (`moved`), before its requests keep their
-    /// tokens.
+    /// Adds to the job at <age>, which has just joined, the lenders whose
+    /// loans moved under an earlier pool, in <moved> (`moved`), before its
+    /// requests keep their tokens.
     pub fn adopt_moved(&mut self, age: Age, moved: BTreeMap<String, String>) {
-        if let Some(job) = self.jobs.get_mut(&age) {
-            job.moved.extend(moved);
-        }
+        self.jobs
+            .get_mut(&age)
+            .expect("a job adopts what moved as it joins")
+            .moved
+            .extend(moved);
     }
 
     /// Counts <tokens> that an earlier pool handed the job at <age> through
