@@ -366,7 +366,7 @@ mod tests {
     /// job, so no job joins that pool meanwhile, and releases it when the
     /// install has replaced the pool.
     #[test]
-    fn the_install_holds_thereplacing_held_lock_until_it_drops() {
+    fn the_install_holds_the_replacing_lock_until_it_drops() {
         let places = crate::testing::Scratch::new("svc-lock").places();
         let lock = crate::token_pool::replacing_file(&places.token_pool);
         std::fs::create_dir_all(&places.token_pool).unwrap();
