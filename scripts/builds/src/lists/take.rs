@@ -495,14 +495,16 @@ pub fn take(tool: &Tool, ssh: &Ssh, args: &Args, cwd: &Path) -> Result<()> {
         } else {
             places_named(args)?
         };
-        request.run(&places)?;
         // A worktree the take did not make holds work from before, whose
-        // branch origin/main may have moved past.
-        for line in crate::restart_rebase::lines(
+        // branch origin/main may have moved past. The take reads it first,
+        // so a fetch that fails leaves nothing taken.
+        let rebase = crate::restart_rebase::lines(
             places
                 .iter()
                 .map(|place| (place.top.as_str(), place.branch.as_str())),
-        )? {
+        )?;
+        request.run(&places)?;
+        for line in rebase {
             note(line);
         }
         return Ok(());
