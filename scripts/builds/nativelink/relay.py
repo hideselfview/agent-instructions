@@ -27,8 +27,14 @@ BUFFER_BYTES = 1 << 20
 ADDRESS_CHECK_SECONDS = 5
 # The open files the relay asks for: each connection it carries takes two,
 # and launchd starts a job with a soft limit of 256, which the Bazel clients
-# and workers of one Mac pass.
-OPEN_FILES = 32768
+# and workers of one Mac pass. Each Bazel client opens at most 16
+# connections (--remote_max_connections), so a relay that nears the limit
+# leaks connections, and fails early.
+OPEN_FILES = 4096
+# The connections at which the relay logs that it carries more than the
+# clients should open.
+WARN_CONNECTIONS = 1024
+open_connections = 0
 
 
 def log(message):
@@ -67,6 +73,17 @@ async def pump(reader, writer, other_writer):
 
 
 async def relay(client_reader, client_writer, target, port):
+    global open_connections
+    open_connections += 1
+    if open_connections == WARN_CONNECTIONS + 1:
+        log(f"carries more than {WARN_CONNECTIONS} connections at once")
+    try:
+        await carry(client_reader, client_writer, target, port)
+    finally:
+        open_connections -= 1
+
+
+async def carry(client_reader, client_writer, target, port):
     try:
         target_reader, target_writer = await asyncio.wait_for(
             asyncio.open_connection(target, port), timeout=10
