@@ -1666,8 +1666,9 @@ pool must match too: it is `main` on each Mac's worker and `display` on its
 display worker, READY's lines make every action ask for `main`
 (`--remote_default_exec_properties=pool=main`), and an action that shows
 windows asks for `display`, so the display worker runs no other action. The
-scheduler declares neither signing nor pool, so it compares them only on
-workers that state them, and every worker states both. Three properties
+scheduler declares pool exact, so an action that asks for a pool runs only on
+a worker that states it. It does not declare signing, so it compares signing
+only on workers that state it, and every worker states it. Three properties
 are counted: an action that asks for N takes N of the worker's count while it
 runs, and waits in the scheduler's queue while no worker has N left.
 

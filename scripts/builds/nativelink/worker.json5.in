@@ -63,8 +63,7 @@
           // The kind of worker: "main" on the Mac's worker, "display" on its
           // display worker. Every action asks for one of them, "main" through
           // the remote config's defaults, so the display worker takes no
-          // other action. The scheduler does not declare it, as with
-          // signing below, and every worker states it.
+          // other action.
           pool: { values: ["@POOL@"] },
           // 1 on the Mac whose keychain holds the person's signing identity.
           // The scheduler does not declare it, so a worker without the key

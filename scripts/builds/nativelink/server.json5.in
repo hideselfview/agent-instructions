@@ -44,6 +44,9 @@
           OSFamily: "exact",
           cpu_arch: "exact",
           xcode_build: "exact",
+          // The kind of worker, "main" or "display": an action runs only on
+          // a worker of the pool it asks for, and every action asks for one.
+          pool: "exact",
           // Counted: an action that asks for N takes N of the worker's count
           // while it runs, and waits while no worker has N left.
           cpu_count: "minimum",
