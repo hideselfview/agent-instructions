@@ -323,7 +323,11 @@ The spec uses these words:
   recorded there with their moves, or, before any, its time here plus its move.
   A compile that a crate's dependents wait for gains nothing on a slower Mac,
   and goes only when the wait here is longer. No list names the crates: their
-  records do.
+  records do. The compiler wrapper reads the hit store (below) before it places
+  a compile, so a compile that the store answers never goes. sccache can tell
+  whether it has a compile only by running rustc for the crate's dep-info, so
+  the wrapper cannot ask it first without that work, and a compile that only
+  sccache would answer here may go.
   - A compile that goes reads on the other Mac the same files at the same paths
     under a mirror of this Mac's files there
     (`.compile-mirror/<this Mac's host name>` in that Mac's builds root): the
@@ -418,7 +422,9 @@ The spec uses these words:
   and stderr, each with this compile's folders in place of the marks. Otherwise
   it runs sccache, passes on what sccache prints and keeps it, and after a
   successful compile records it, with its rmeta and rlib as clones. A compile
-  that runs on another Mac (below) makes no record. The store answers only
+  that runs on another Mac (below) is recorded the same way once its outputs and
+  what rustc printed there come back, so the next checkout on this Mac that
+  makes it takes it from the store and sends nothing. The store answers only
   rustc's compile of a `lib` or `rlib` crate that emits dep-info and no more
   than metadata and the rlib, into `--out-dir`, with no `-o`, `--print`,
   `-C save-temps`, incremental compile or source on stdin, whose folders' paths

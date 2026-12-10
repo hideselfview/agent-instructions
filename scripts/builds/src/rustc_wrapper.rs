@@ -53,8 +53,9 @@
 //! file, prints what it printed and exits, with no sccache, rustc or token.
 //! sccache writes each of its cache hits in full, and a clone writes no data.
 //! A compile the store answers but has no record of runs with its output
-//! passed on and kept, and when it runs here the wrapper records it after
-//! sharing its outputs through the clone store.
+//! passed on and kept, and the wrapper records it after sharing its outputs
+//! through the clone store, whether it ran here or on another Mac
+//! (compile_place.rs), whose outputs come back to the same paths.
 //!
 //! A wrapper that runs the compile takes the crate's core token from the
 //! token pool of the host (`token_request`), as a request of the job
@@ -399,10 +400,13 @@ fn compiles(args: &[OsString]) -> bool {
 /// outputs and prints what the compile printed (`compile_hits`), with no
 /// sccache, rustc or token. Any other compile takes a core token of the job
 /// <fifo> when it is of a crate, so that a compile that waits for another's
-/// lock holds no token, and a compile here that the hit store can answer is
-/// recorded there. The token is
-/// this host's (`token_request`), or the compile runs on another host where
-/// it would finish first (compile_place.rs). A crate's compile that passes
+/// lock holds no token, and a compile that the hit store can answer is
+/// recorded there, whether it ran here or came back from another host. The
+/// token is this host's (`token_request`), or the compile runs on another
+/// host where it would finish first (compile_place.rs). The hit store is
+/// read before the compile is placed, so a compile it answers never goes;
+/// sccache answers nothing without running rustc for the dep-info, so its
+/// hits cannot be read before the placement. A crate's compile that passes
 /// adds its record under <records> (compile_record.rs). <process> gives
 /// the variables and places of the wrapper's process.
 fn compile_locked(
@@ -450,7 +454,10 @@ fn compile_locked(
                 Some((held, part))
             }
             compile_place::Took::Here(None) => None,
-            compile_place::Took::Sent => return Ok(0),
+            compile_place::Took::Sent(printed) => {
+                came_back(recorded.as_ref(), &printed);
+                return Ok(0);
+            }
         },
         None => None,
     };
@@ -474,6 +481,16 @@ fn compile_locked(
         record_here(records, key, began.elapsed(), args);
     }
     Ok(code)
+}
+
+/// Records in the hit store the compile <recorded>, when it is one the store
+/// answers, which ran on another Mac and printed <printed> there, and whose
+/// outputs came back into its `--out-dir`: the next checkout on this Mac that
+/// makes the same compile then takes it from the store, with no send.
+fn came_back(recorded: Option<&compile_hits::Compile>, printed: &compile_hits::Printed) {
+    if let Some(compile) = recorded {
+        compile.record(printed);
+    }
 }
 
 /// Adds the record of a compile of <key> on this host, which took <took>
@@ -920,6 +937,94 @@ mod tests {
             std::fs::read_to_string(out.join("x-abc.d")).unwrap(),
             format!("{}/x-abc.d: src/lib.rs\n\nsrc/lib.rs:\n", out.display())
         );
+    }
+
+    /// A compile whose outputs came back from another Mac enters the hit
+    /// store, so the next checkout here takes it from there, with no
+    /// sccache.
+    #[test]
+    fn a_compile_that_came_back_from_another_mac_answers_the_next_checkout() {
+        let scratch = Scratch::new("rustc-wrapper-came-back");
+        let program = recording_sccache(&scratch);
+        let toolchain = scratch.dir.join("toolchain");
+        std::fs::create_dir_all(toolchain.join("bin")).unwrap();
+        std::fs::create_dir_all(toolchain.join("lib")).unwrap();
+        std::fs::write(toolchain.join("bin/rustc"), "").unwrap();
+        std::fs::write(toolchain.join("lib/librustc_driver-1.dylib"), "").unwrap();
+        let volume = scratch_volume(&scratch);
+        let log = scratch.dir.join("log");
+        std::fs::write(&log, "").unwrap();
+        let checkout = |name: &str| {
+            let folder = scratch.dir.join(name);
+            let out = folder.join("target/debug/deps");
+            std::fs::create_dir_all(&out).unwrap();
+            std::fs::create_dir_all(folder.join("src")).unwrap();
+            std::fs::write(folder.join("src/lib.rs"), "pub fn f() {}").unwrap();
+            let args: Vec<OsString> = [
+                toolchain.join("bin/rustc").to_str().unwrap(),
+                "--crate-name",
+                "x",
+                "--crate-type",
+                "lib",
+                "--emit=dep-info,metadata,link",
+                "-C",
+                "extra-filename=-abc",
+                "--out-dir",
+                out.to_str().unwrap(),
+                "--log",
+                log.to_str().unwrap(),
+            ]
+            .iter()
+            .map(OsString::from)
+            .collect();
+            let process = Process {
+                places: scratch.places(),
+                variables: vec![("CARGO_MANIFEST_DIR".into(), folder.clone().into())],
+            };
+            (folder, out, args, process)
+        };
+
+        let (folder, out, args, process) = checkout("one");
+        let roots = roots::Roots::of(&folder, None);
+        let lock = key(&args, &roots, Some(&folder)).unwrap();
+        let recorded =
+            compile_hits::Compile::of(&volume.hits, &args, &roots, None, &lock, process.variables)
+                .unwrap();
+        // The outputs as the other Mac's compile sent them back.
+        std::fs::write(out.join("libx-abc.rmeta"), "m").unwrap();
+        std::fs::write(out.join("libx-abc.rlib"), "r").unwrap();
+        std::fs::write(
+            out.join("x-abc.d"),
+            format!("{}/x-abc.d: src/lib.rs\n\nsrc/lib.rs:\n", out.display()),
+        )
+        .unwrap();
+        came_back(
+            Some(&recorded),
+            &compile_hits::Printed {
+                stdout: Vec::new(),
+                stderr: b"warning: there\n".to_vec(),
+            },
+        );
+
+        let (folder, out, args, process) = checkout("two");
+        let code = compile_locked(
+            program.as_os_str(),
+            &args,
+            &folder,
+            None,
+            Some(&volume),
+            &process,
+            None,
+        )
+        .unwrap();
+        assert_eq!(code, 0);
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap(),
+            "",
+            "sccache did not run"
+        );
+        assert_eq!(std::fs::read(out.join("libx-abc.rlib")).unwrap(), b"r");
+        assert_eq!(std::fs::read(out.join("libx-abc.rmeta")).unwrap(), b"m");
     }
 
     /// A stand-in for sccache that appends `start <name>` to the file after

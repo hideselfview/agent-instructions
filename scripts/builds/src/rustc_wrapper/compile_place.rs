@@ -23,9 +23,9 @@ use crate::output::note;
 pub enum Took {
     /// It runs here, holding this token of its job (none with no pool).
     Here(Option<crate::token_request::Held>),
-    /// It ran on another host and passed, and its outputs and what rustc
-    /// printed are here.
-    Sent,
+    /// It ran on another host and passed, its outputs are here, and this is
+    /// what rustc printed there, which the wrapper has printed.
+    Sent(super::compile_hits::Printed),
 }
 
 /// Places the compile of <args> (the compiler, then rustc's arguments) in
@@ -131,7 +131,10 @@ pub fn take_or_send(
     match sent {
         Ok(sent) if sent.ran.code == 0 => {
             arrived(args, (key, records), store, host, &plan, &sent)?;
-            Ok(Took::Sent)
+            Ok(Took::Sent(super::compile_hits::Printed {
+                stdout: sent.ran.stdout.into_bytes(),
+                stderr: sent.ran.stderr.into_bytes(),
+            }))
         }
         Ok(sent) => {
             note(format!(

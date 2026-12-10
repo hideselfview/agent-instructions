@@ -571,7 +571,10 @@ its bytes at 750 MB/s) waits for a token here and on those Macs at once, and
 runs where it would finish first, by its records of each Mac. It reads this
 Mac's files there in a mirror under .compile-mirror in that Mac's builds root,
 which gets only the files it lacks, and its outputs come back to the same
-paths. One stderr line names each compile that went, its time and its bytes.
+paths, and into this Mac's hit store (caches/compile-hits), so the next
+checkout here that makes the same compile takes it from there and sends
+nothing. A compile that the hit store answers never goes. One stderr line
+names each compile that went, its time and its bytes.
 A compile with no dep-info of an earlier compile, of anything that links, or
 whose sources name CARGO_MANIFEST_DIR other than to include a file stays here,
 and one that fails there compiles here again, saying why. The compiler wrapper
