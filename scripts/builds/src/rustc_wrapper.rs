@@ -25,10 +25,14 @@
 //! them, so a crate built in one checkout hits the cache in every other. A
 //! dependency compiles in its source folder in the cargo home, so only the
 //! checkout strips its OUT_DIR remap, which names the checkout's target. The remap cannot rewrite a
-//! path a crate compiles in as text, such as `env!("CARGO_MANIFEST_DIR")`,
-//! so `SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS` has sccache hash those two
-//! variables with the folder left in: a crate that reads them gets only its
-//! own checkout's compile.
+//! path a crate compiles in as text, such as `env!("CARGO_MANIFEST_DIR")` or
+//! `env!("OUT_DIR")`, so `SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS` has sccache
+//! hash `CARGO_MANIFEST_DIR`, `CARGO_MANIFEST_PATH` and `OUT_DIR` with the
+//! folder left in: a crate that reads them gets only its own checkout's
+//! compile. Most crates that read `OUT_DIR` only include a file from there,
+//! which leaves no path in the output, but sccache cannot tell those from a
+//! crate that keeps the path as a string, so they too compile once in each
+//! checkout.
 //!
 //!
 //! sccache writes a cache hit by decompressing it, and rustc writes a file
@@ -148,8 +152,9 @@ pub fn folder_arg(folder: &Path) -> OsString {
 const BASEDIRS: &str = "SCCACHE_BASEDIRS";
 
 /// The variable that names the variables sccache hashes with the folder
-/// left in: a crate that compiles in `env!("CARGO_MANIFEST_DIR")` holds its
-/// checkout's path, so it must not come from another checkout's compile.
+/// left in: a crate that compiles in `env!("CARGO_MANIFEST_DIR")` or
+/// `env!("OUT_DIR")` holds its checkout's path, so it must not come from
+/// another checkout's compile.
 const VERBATIM: &str = "SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS";
 
 /// The folders sccache strips from a compile's paths before it hashes them:
@@ -331,7 +336,7 @@ fn compile(
         .arg(folder_arg(roots.folder()))
         .args(added)
         .env(BASEDIRS, basedirs(roots, homes))
-        .env(VERBATIM, "CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH");
+        .env(VERBATIM, compile_hits::VERBATIM.join(","));
     if let Some(fifo) = jobserver {
         command.envs(crate::token_pool_job::jobserver_variables_of(fifo));
     }

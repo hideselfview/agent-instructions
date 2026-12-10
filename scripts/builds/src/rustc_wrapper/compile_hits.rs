@@ -29,9 +29,10 @@
 //! SHA-256 of the sources and variables the record holds, which only the
 //! dep-info names: files outside the crate's folder, such as what its build
 //! script wrote, and the variables the crate reads. A variable's value has
-//! the marks too, except `CARGO_MANIFEST_DIR` and `CARGO_MANIFEST_PATH`: a
-//! crate that compiles in its own folder's path gets only its own checkout's
-//! compile, as sccache has it with `SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS`.
+//! the marks too, except `CARGO_MANIFEST_DIR`, `CARGO_MANIFEST_PATH` and
+//! `OUT_DIR`: a crate that compiles in its own folder's or its build script's
+//! output folder's path gets only its own checkout's compile, as sccache has
+//! it with `SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS`.
 //!
 //! A compile goes through the store only when rustc itself is the compiler,
 //! the crate is a library (`lib` or `rlib`), and it emits only dep-info,
@@ -86,9 +87,10 @@ pub const CAP_KIB: u64 = 16 * 1024 * 1024;
 /// The file of a record that holds what it is, and whose time is its use.
 const RECORD: &str = "compile.json";
 
-/// The variables a record holds with the folder left in: a crate that reads
-/// them compiles in its checkout's path.
-const VERBATIM: [&str; 2] = ["CARGO_MANIFEST_DIR", "CARGO_MANIFEST_PATH"];
+/// The variables a record holds with the folder left in, and sccache hashes
+/// so too (rustc_wrapper.rs): a crate that reads them compiles in its
+/// checkout's path.
+pub const VERBATIM: [&str; 3] = ["CARGO_MANIFEST_DIR", "CARGO_MANIFEST_PATH", "OUT_DIR"];
 
 /// The store's folder on the volume of <places>.
 pub fn root(places: &Places) -> PathBuf {

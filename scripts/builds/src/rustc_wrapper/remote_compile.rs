@@ -32,8 +32,8 @@
 //! These stay here too: a compile of anything but a library (a binary, a
 //! test, a procedural macro, a `dylib`, `cdylib` or `staticlib`, each of
 //! which links), an incremental compile, and one whose sources name
-//! `CARGO_MANIFEST_DIR` or `CARGO_MANIFEST_PATH` other than to include a
-//! file, since rustc there would write the mirror's path into it.
+//! `CARGO_MANIFEST_DIR`, `CARGO_MANIFEST_PATH` or `OUT_DIR` other than to
+//! include a file, since rustc there would write the mirror's path into it.
 
 use std::ffi::OsString;
 use std::io::{BufRead, Read, Write};
@@ -279,7 +279,9 @@ pub fn inputs(
 /// Why the Rust source <file> keeps its compile here: it names
 /// `CARGO_MANIFEST_DIR` or `CARGO_MANIFEST_PATH` other than as the folder of
 /// a file it includes (`include_str!(concat!(env!("CARGO_MANIFEST_DIR")`),
-/// so rustc on the host could write the mirror's path into what it makes.
+/// or `OUT_DIR` other than so (`include!(concat!(env!("OUT_DIR")`, which
+/// the remap of the output folder covers), so rustc on the host could write
+/// the mirror's path into what it makes.
 fn names_its_folder(file: &Path) -> Result<Option<String>> {
     let text = std::fs::read(file).context(|| format!("reading {}", file.display()))?;
     let text = String::from_utf8_lossy(&text);
@@ -290,6 +292,18 @@ fn names_its_folder(file: &Path) -> Result<Option<String>> {
         {
             return Ok(Some(format!(
                 "{} names its crate's folder, which rustc on another host would write as that host's",
+                file.display()
+            )));
+        }
+    }
+    for (at, _) in text.match_indices("\"OUT_DIR\"") {
+        let before = &text[..at];
+        if !["include!", "include_str!", "include_bytes!"]
+            .iter()
+            .any(|include| before.ends_with(&format!("{include}(concat!(env!(")))
+        {
+            return Ok(Some(format!(
+                "{} names its build script's output folder, which rustc on another host would write as that host's",
                 file.display()
             )));
         }

@@ -377,12 +377,12 @@ The spec uses these words:
     reads outside its folder. So does one whose dependencies' libraries are in
     its own output folder, as in cargo's older layout of one `deps` folder for
     every crate, since builds cannot tell which of them it reads, and so does
-    one whose Rust sources name `CARGO_MANIFEST_DIR` or `CARGO_MANIFEST_PATH`
-    other than to include a file, since rustc there would write the mirror's
-    path into what it makes. builds sends only the files the mirror lacks or
-    holds with another size or modification time, keeping each file's time, and
-    the other Mac puts each in place by a rename and shares its blocks through
-    its clone store.
+    one whose Rust sources name `CARGO_MANIFEST_DIR`, `CARGO_MANIFEST_PATH` or
+    `OUT_DIR` other than to include a file, since rustc there would write the
+    mirror's path into what it makes. builds sends only the files the mirror
+    lacks or holds with another size or modification time, keeping each file's
+    time, and the other Mac puts each in place by a rename and shares its blocks
+    through its clone store.
   - There the compile joins that Mac's pool as its run's job, runs through that
     Mac's compiler wrapper with the variables cargo set for it, its paths
     written as the mirror's and its toolchain that Mac's, and rustc writes each
@@ -418,10 +418,13 @@ The spec uses these words:
   the other Mac, whose home folder has another name. A dependency compiles in
   its source folder in the cargo home, and its build script's output folder is
   in the checkout's target, so the checkout is what sccache strips from that
-  folder's remap. A crate that compiles in its own folder's path as text
-  (`env!("CARGO_MANIFEST_DIR")`) is the exception: it holds its checkout's path,
-  so sccache hashes that path and the crate comes only from its own checkout's
-  compiles.
+  folder's remap. A crate that compiles in its own folder's path or its build
+  script's output folder's path as text (`env!("CARGO_MANIFEST_DIR")`,
+  `env!("OUT_DIR")`) is the exception: it holds its checkout's path, so sccache
+  hashes that path and the crate comes only from its own checkout's compiles.
+  sccache cannot tell a crate that only includes a file from its output folder,
+  as serde does, from one that keeps the path, so each such crate compiles once
+  in each checkout that is no clone of a warm one.
 - Two checkouts that compile one crate at once compile it once. Before the
   compiler wrapper runs sccache, it takes an exclusive file lock named for the
   compile's key (`caches/compile-locks` on the build volume): the SHA-256 of the
@@ -451,18 +454,18 @@ The spec uses these words:
   path. The key's records hold what the dep-info file names besides: each file
   rustc read whose bytes the lock's key does not hold, with its SHA-256, and
   each variable the crate reads with `env!`, with its value, which has the marks
-  too, except for `CARGO_MANIFEST_DIR` and `CARGO_MANIFEST_PATH`. When each of a
-  record's files and variables is the same in this compile, the wrapper clones
-  the record's rmeta and rlib into the compile's `--out-dir`, with the current
-  time, writes the dep-info file, and prints what the compile printed on stdout
-  and stderr, each with this compile's folders in place of the marks. Otherwise
-  it runs sccache, passes on what sccache prints and keeps it, and after a
-  successful compile records it, with its rmeta and rlib as clones. A compile
-  that runs on another Mac (below) is recorded the same way once its outputs and
-  what rustc printed there come back, so the next checkout on this Mac that
-  makes it takes it from the store and sends nothing. The store answers only
-  rustc's compile of a `lib` or `rlib` crate that emits dep-info and no more
-  than metadata and the rlib, into `--out-dir`, with no `-o`, `--print`,
+  too, except for `CARGO_MANIFEST_DIR`, `CARGO_MANIFEST_PATH` and `OUT_DIR`.
+  When each of a record's files and variables is the same in this compile, the
+  wrapper clones the record's rmeta and rlib into the compile's `--out-dir`,
+  with the current time, writes the dep-info file, and prints what the compile
+  printed on stdout and stderr, each with this compile's folders in place of the
+  marks. Otherwise it runs sccache, passes on what sccache prints and keeps it,
+  and after a successful compile records it, with its rmeta and rlib as clones.
+  A compile that runs on another Mac (below) is recorded the same way once its
+  outputs and what rustc printed there come back, so the next checkout on this
+  Mac that makes it takes it from the store and sends nothing. The store answers
+  only rustc's compile of a `lib` or `rlib` crate that emits dep-info and no
+  more than metadata and the rlib, into `--out-dir`, with no `-o`, `--print`,
   `-C save-temps`, incremental compile or source on stdin, whose folders' paths
   have no space or backslash. A record that cannot be placed or made prints one
   line why, and the compile runs as if the store had none. It does this only on
@@ -636,16 +639,19 @@ The spec uses these words:
     through sccache, unless the compiler's words name a wrapper already, so a C
     or C++ file that a build script compiled in one checkout is a cache hit in
     every other checkout on the host. It has the compiler write the folder it
-    runs in as `.`, the checkout that `builds cargo` builds as `/checkout`, the
-    cargo home as `/cargo` and the home folder as `/home` (`-ffile-prefix-map`,
-    the widest first, so the narrowest that a path starts with wins), and has
-    sccache strip those folders before it hashes the compile. So the object file
-    names none of them, and a hit writes the bytes that the compile would write
-    in this checkout; without the maps a hit would hold another checkout's
-    paths, such as a generated file's `__FILE__`. sccache keys a C compiler by
-    its file's bytes and its `__VERSION__`, so a new Xcode's clang misses. A
-    link, a version probe and any other call of the compiler run the compiler
-    itself.
+    runs in as `.`, the cargo home as `/cargo` and the home folder as `/home`
+    (`-ffile-prefix-map`, the widest first, so the narrowest that a path starts
+    with wins), and has sccache strip those folders before it hashes the
+    compile. So the object file names none of them, and a hit writes the bytes
+    that the compile would write in this checkout; without the maps a hit would
+    hold another checkout's paths, such as a generated file's `__FILE__`. It
+    strips and maps no folder that lies in the checkout that `builds cargo`
+    builds or that holds the build script's output folder: sccache strips the
+    folders from the source's text too, so a hit would hold another checkout's
+    path in a string, such as a generated header's, which no map rewrites.
+    sccache keys a C compiler by its file's bytes and its `__VERSION__`, so a
+    new Xcode's clang misses. A link, a version probe and any other call of the
+    compiler run the compiler itself.
   - A cargo run that a step or a job started joins nothing and reserves nothing:
     it takes its tokens from that job's pipe. It fails, naming the job's
     reservation and `BUILDS_TOKENS`, when it descends from a reservation and a

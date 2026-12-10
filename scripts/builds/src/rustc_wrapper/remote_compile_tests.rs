@@ -59,6 +59,22 @@ fn a_source_that_names_its_folder_stays() {
     assert!(names_its_folder(&file).unwrap().is_some());
 }
 
+/// A source that keeps its build script's output folder as a string keeps
+/// the compile here; one that only includes a file from there goes.
+#[test]
+fn a_source_that_names_its_out_dir_stays() {
+    let scratch = Scratch::new("remote-compile-out-dir");
+    let file = scratch.dir.join("lib.rs");
+    std::fs::write(
+        &file,
+        "include!(concat!(env!(\"OUT_DIR\"), \"/bindings.rs\"));",
+    )
+    .unwrap();
+    assert_eq!(names_its_folder(&file).unwrap(), None);
+    std::fs::write(&file, "pub static OUT: &str = env!(\"OUT_DIR\");").unwrap();
+    assert!(names_its_folder(&file).unwrap().is_some());
+}
+
 /// A crate in <scratch>'s checkout, `w`, whose last compile wrote its
 /// dep-info, with a dependency's output folder: the rustc arguments and the
 /// variables of its compile.

@@ -365,6 +365,9 @@ fn folders() -> Folders {
     Folders {
         folder: PathBuf::from("/Users/a/.cargo/registry/src/index/x-1.0"),
         checkout: Some(PathBuf::from("/Users/a/dev/demo-worktrees/side-1")),
+        out_dir: Some(PathBuf::from(
+            "/Users/a/dev/demo-worktrees/side-1/target/debug/build/x-1/out",
+        )),
         cargo_home: PathBuf::from("/Users/a/.cargo"),
         home: PathBuf::from("/Users/a"),
     }
@@ -389,7 +392,8 @@ fn ran(command: &std::process::Command, variable: &str) -> (Vec<OsString>, Optio
 
 /// A compile to an object file runs through sccache, which strips the
 /// folders from its key, and the compiler writes each folder as its mark,
-/// the narrowest map last.
+/// the narrowest map last. The home folder holds the build script's output
+/// folder, so neither it nor the checkout is stripped.
 #[test]
 fn a_compile_to_an_object_file_runs_through_sccache_with_its_folders_mapped() {
     let command = command(
@@ -408,19 +412,38 @@ fn a_compile_to_an_object_file_runs_through_sccache_with_its_folders_mapped() {
                 "src/x.c",
                 "-o",
                 "/o/x.o",
-                "-ffile-prefix-map=/Users/a=/home",
                 "-ffile-prefix-map=/Users/a/.cargo=/cargo",
-                "-ffile-prefix-map=/Users/a/dev/demo-worktrees/side-1=/checkout",
                 "-ffile-prefix-map=/Users/a/.cargo/registry/src/index/x-1.0=.",
             ]),
             Some(OsString::from(
-                "/Users/a:/Users/a/.cargo:/Users/a/dev/demo-worktrees/side-1:/Users/a/.cargo/registry/src/index/x-1.0"
+                "/Users/a/.cargo:/Users/a/.cargo/registry/src/index/x-1.0"
             ))
         )
     );
     assert_eq!(
         ran(&command, crate::xcode_toolchain::HELD).1,
         Some(OsString::from("1"))
+    );
+}
+
+/// A workspace crate's build script compiles in the checkout, so its folder
+/// stays in its key; a compile outside a build script and outside `builds
+/// cargo` strips each folder.
+#[test]
+fn a_folder_in_the_checkout_is_never_stripped() {
+    let in_checkout = Folders {
+        folder: PathBuf::from("/Users/a/dev/demo-worktrees/side-1/crates/c"),
+        ..folders()
+    };
+    assert_eq!(in_checkout.basedirs(), OsString::from("/Users/a/.cargo"));
+    let outside = Folders {
+        checkout: None,
+        out_dir: None,
+        ..folders()
+    };
+    assert_eq!(
+        outside.basedirs(),
+        OsString::from("/Users/a:/Users/a/.cargo:/Users/a/.cargo/registry/src/index/x-1.0")
     );
 }
 

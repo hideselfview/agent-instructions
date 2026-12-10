@@ -44,12 +44,16 @@
 //! checkout on the host.
 //! sccache keys a C compiler by its file's bytes and its `__VERSION__`, so
 //! a new Xcode's clang misses. The wrapper sets `SCCACHE_BASEDIRS` to the
-//! folder the compiler runs in, the checkout `builds cargo` builds
-//! (`BUILDS_CARGO_CHECKOUT`), the cargo home and the home folder, which
-//! sccache strips from the compile's arguments before it hashes them, and
-//! adds a `-ffile-prefix-map` for each, so the object file names none of
-//! them and a hit writes the bytes this checkout's compile would write
-//! (`Folders`). Any other call of the compiler, such as a link or a version
+//! folder the compiler runs in, the cargo home and the home folder, which
+//! sccache strips from the compile's arguments and its preprocessed text
+//! before it hashes them, and adds a `-ffile-prefix-map` for each, so the
+//! object file names none of them and a hit writes the bytes this
+//! checkout's compile would write (`Folders`). It strips no folder that lies
+//! in the checkout `builds cargo` builds (`BUILDS_CARGO_CHECKOUT`) or holds
+//! the build script's `OUT_DIR`: sccache would strip a path in this
+//! checkout's build from a string in the source too, such as a generated
+//! header's in a `#define`, and a hit would hold another checkout's path in
+//! that string, which no map rewrites. Any other call of the compiler, such as a link or a version
 //! probe, runs the compiler itself.
 //!
 //! What a build script does in its own process, such as bindgen's parse of
@@ -266,11 +270,14 @@ pub fn cargo_env(
 
 /// The folders whose paths a build script's compile names and that differ
 /// between checkouts or between the Macs: the folder the compiler runs in,
-/// the checkout `builds cargo` builds (None outside `builds cargo`), the
-/// cargo home and the home folder.
+/// the cargo home and the home folder; and the two whose paths must stay as
+/// they are: the checkout `builds cargo` builds (None outside `builds
+/// cargo`) and the build script's output folder (`OUT_DIR`, None outside a
+/// build script).
 pub struct Folders {
     pub folder: PathBuf,
     pub checkout: Option<PathBuf>,
+    pub out_dir: Option<PathBuf>,
     pub cargo_home: PathBuf,
     pub home: PathBuf,
 }
@@ -278,18 +285,26 @@ pub struct Folders {
 impl Folders {
     /// Each folder with the mark the compiler writes it as, from the widest
     /// to the narrowest: the home folder as `/home`, the cargo home as
-    /// `/cargo`, the checkout as `/checkout` and the folder as `.`.
+    /// `/cargo` and the folder as `.`, but none that lies in the checkout or
+    /// holds the output folder (the module's doc says why).
     fn marked(&self) -> Vec<(&Path, &'static str)> {
-        let mut marked = vec![
+        let mut marked: Vec<(&Path, &'static str)> = [
             (self.home.as_path(), "/home"),
             (self.cargo_home.as_path(), "/cargo"),
-        ];
-        marked.extend(
-            self.checkout
+            (self.folder.as_path(), "."),
+        ]
+        .into_iter()
+        .filter(|(folder, _)| {
+            !self
+                .checkout
                 .as_deref()
-                .map(|checkout| (checkout, "/checkout")),
-        );
-        marked.push((self.folder.as_path(), "."));
+                .is_some_and(|checkout| folder.starts_with(checkout))
+                && !self
+                    .out_dir
+                    .as_deref()
+                    .is_some_and(|out_dir| out_dir.starts_with(folder))
+        })
+        .collect();
         marked.sort_by_key(|(folder, _)| folder.as_os_str().len());
         marked
     }
@@ -394,6 +409,7 @@ pub fn run(args: &[OsString]) -> Result<std::process::ExitCode> {
     let folders = Folders {
         folder: std::env::current_dir().context(|| "reading the current folder".to_string())?,
         checkout: std::env::var_os(crate::rustc_wrapper::roots::VARIABLE).map(PathBuf::from),
+        out_dir: std::env::var_os("OUT_DIR").map(PathBuf::from),
         cargo_home: places.cargo_home,
         home: places.home,
     };

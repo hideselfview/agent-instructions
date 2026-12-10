@@ -562,8 +562,8 @@ checkout here that makes the same compile takes it from there and sends
 nothing. A compile that the hit store answers never goes. One stderr line
 names each compile that went, its time and its bytes.
 A compile with no dep-info of an earlier compile, of anything that links, or
-whose sources name CARGO_MANIFEST_DIR other than to include a file stays here,
-and one that fails there compiles here again, saying why. The compiler wrapper
+whose sources name CARGO_MANIFEST_DIR or OUT_DIR other than to include a file
+stays here, and one that fails there compiles here again, saying why. The compiler wrapper
 records every crate's compile that passes, by its crate, version, crate types,
 emit and optimization level, in caches/compile-records on the build volume.
 
@@ -688,10 +688,11 @@ step of an app build stands where its build started.
     builds-cc runs each compile to an object file (-c) through sccache,
     unless the compiler's words name a wrapper already, so a C or C++ file
     that one checkout compiled is a cache hit in every other checkout. It has
-    sccache strip the folder the compiler runs in, the checkout, the cargo
-    home and the home folder from the compile's key, and has the compiler
-    write each of them as a mark (-ffile-prefix-map), so the object file names
-    none of them. A link or any other call runs the compiler itself.
+    sccache strip the folder the compiler runs in, the cargo home and the home
+    folder from the compile's key, and has the compiler write each of them as
+    a mark (-ffile-prefix-map), so the object file names none of them. It
+    strips no folder in the checkout or holding the build script's OUT_DIR, so
+    no hit holds another checkout's path in a string. A link or any other call runs the compiler itself.
 The pool hands out no token while macOS's memory pressure level
 (kern.memorystatus_vm_pressure_level) is not normal, and takes back each token
 that a process gives back meanwhile; a process that holds a token keeps it

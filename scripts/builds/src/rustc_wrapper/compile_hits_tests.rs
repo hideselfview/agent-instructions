@@ -484,6 +484,35 @@ fn a_crate_that_reads_its_folder_is_answered_only_in_its_own_checkout() {
     assert_eq!(compile(&two).place(), None);
 }
 
+/// A crate that keeps `env!("OUT_DIR")` as a string would hold another
+/// checkout's path in a hit, so a record answers it only in its own checkout.
+#[test]
+fn a_crate_that_reads_its_out_dir_is_answered_only_in_its_own_checkout() {
+    let scratch = Scratch::new("compile-hits-out-dir");
+    let (store, rustc) = (scratch.dir.join("store"), toolchain(&scratch));
+    let (one, two) = (checkout(&scratch, "one", ""), checkout(&scratch, "two", ""));
+    let out_dir = |folder: &Path| {
+        folder
+            .join("target/debug/build/x-1/out")
+            .display()
+            .to_string()
+    };
+    let compile = |folder: &Path| {
+        compile_in(&store, &rustc, folder, &[("OUT_DIR", &out_dir(folder))]).unwrap()
+    };
+    let out = one.join("target/debug/deps");
+    std::fs::write(out.join("libx-abc.rmeta"), "m").unwrap();
+    std::fs::write(out.join("libx-abc.rlib"), "r").unwrap();
+    std::fs::write(
+        out.join("x-abc.d"),
+        format!("src/lib.rs:\n\n# env-dep:OUT_DIR={}\n", out_dir(&one)),
+    )
+    .unwrap();
+    compile(&one).record(&Printed::default());
+    assert!(compile(&one).place().is_some());
+    assert_eq!(compile(&two).place(), None);
+}
+
 #[test]
 fn a_record_that_lost_its_compile_json_fails_its_placement() {
     let scratch = Scratch::new("compile-hits-damaged");
