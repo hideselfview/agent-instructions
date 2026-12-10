@@ -160,13 +160,7 @@ pub fn stack_person_step(
     use crate::lists::question::{Effect, NewQuestion, QuestionKind};
     let title = step_title(main);
     let store = crate::lists::store::Store::named(places, project)?;
-    let open = |lists: &crate::lists::Lists| {
-        lists
-            .questions
-            .iter()
-            .any(|question| question.title == title)
-    };
-    if open(&store.load()?) {
+    if store.load()?.open_your_step(&title).is_some() {
         return Ok(None);
     }
     let Some(stamp) = writer else {
@@ -174,7 +168,7 @@ pub fn stack_person_step(
     };
     store.write(stamp, "ask the person to clear the main checkout", |db| {
         let lists = crate::lists::store::read(db)?;
-        if open(&lists) {
+        if lists.open_your_step(&title).is_some() {
             return Ok(None);
         }
         let details = format!(
@@ -182,7 +176,7 @@ pub fn stack_person_step(
             main.display()
         );
         let new = NewQuestion {
-            title: title.clone(),
+            title,
             details,
             kind: QuestionKind::YourStep,
             effect: Effect::SlowsAgents,
