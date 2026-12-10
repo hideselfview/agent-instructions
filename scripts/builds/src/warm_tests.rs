@@ -850,6 +850,49 @@ fn a_target_the_cleanup_emptied_after_the_hand_out_is_filled_when_a_build_starts
     );
 }
 
+/// A worktree whose Swift build folder holds a build keeps its file times when
+/// its emptied `target` is filled: Xcode and SwiftPM read a changed time as a
+/// changed file, so matching the source's times would compile every Swift
+/// file again.
+#[test]
+fn a_filled_target_keeps_the_file_times_when_another_folder_holds_a_build() {
+    let scratch = Scratch::new("warm-built-swift");
+    let tool = scratch.tool(0);
+    let (main, _) = warm_main_with(
+        &scratch,
+        &tool,
+        "target 1G\nmac/.build 1G  lane mac\n",
+        &[("mac/App.swift", "let app = 1\n")],
+    );
+    let built = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+    File::open(main.join("mac/App.swift"))
+        .unwrap()
+        .set_modified(built)
+        .unwrap();
+    let side = new_worktree(&scratch, &tool, &main);
+    let side_root = tool.places.root.join("demo/side-1");
+    fill_file(&side_root.join("mac/.build/debug/App"), 8);
+    let target = side_root.join("target");
+    std::fs::remove_dir_all(&target).unwrap();
+    std::fs::create_dir(&target).unwrap();
+    let own = std::time::UNIX_EPOCH + std::time::Duration::from_secs(2_000_000);
+    File::open(side.join("mac/App.swift"))
+        .unwrap()
+        .set_modified(own)
+        .unwrap();
+
+    fill(&tool, &Checkout::find(&side.display().to_string()).unwrap()).unwrap();
+    assert!(target.join("debug/deps/libdep-1.rlib").is_file());
+    assert_eq!(
+        std::fs::metadata(side.join("mac/App.swift"))
+            .unwrap()
+            .modified()
+            .unwrap(),
+        own,
+        "the Swift build's file took the source's time"
+    );
+}
+
 #[test]
 fn setup_fills_an_empty_target_and_leaves_a_built_one() {
     let scratch = Scratch::new("warm-setup");

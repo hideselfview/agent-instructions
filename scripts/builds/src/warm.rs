@@ -642,7 +642,8 @@ pub fn fill_unlocked_run(tool: &Tool, checkout: &Checkout) -> Result<()> {
 /// Every cargo folder of one call comes from one checkout, the best for the
 /// first folder: `match_times` gives the worktree's files the mtimes of one
 /// source, which are what that source's fingerprints were made from. A call
-/// that finds another cargo folder already built leaves the file times alone.
+/// that finds a folder other than a Gradle project's already built leaves the
+/// file times alone.
 /// Each Gradle project's folders come from one checkout, which may be another
 /// one: Gradle reads files by content, not by time. The caller holds the
 /// checkout's build folder lock (`build_folder`), so no build writes a folder
@@ -655,9 +656,10 @@ pub fn fill(tool: &Tool, checkout: &Checkout) -> Result<()> {
     let root = checkout.build_root(&tool.places);
     let mut cargo = Vec::new();
     let mut gradle: Vec<(PathBuf, Vec<BuildDir>)> = Vec::new();
-    // A cargo folder some build already wrote has fingerprints made from the
-    // worktree's own file times: setting the times to a source's would make
-    // them newer than that folder's outputs, and cargo would rebuild there.
+    // A folder some build already wrote has records made from the worktree's
+    // own file times: setting the times to a source's would make them newer
+    // than that folder's outputs, and cargo, Xcode or SwiftPM would build
+    // there again. Only Gradle reads files by content.
     let mut built = false;
     for entry in build_dirs(&checkout.top)? {
         let dest = root.join(&entry.path);
@@ -672,7 +674,7 @@ pub fn fill(tool: &Tool, checkout: &Checkout) -> Result<()> {
             },
             Some(_) => {}
             None if empty => cargo.push(entry),
-            None => built |= !profile_dirs(&dest)?.is_empty(),
+            None => built |= !empty,
         }
     }
     if cargo.is_empty() && gradle.is_empty() {

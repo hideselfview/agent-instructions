@@ -122,8 +122,9 @@ The spec uses these words:
     worktree's git index, so a later forced checkout, such as a job worktree's
     next claim or an app build's switch, rewrites only the files its commit
     changes. builds records them while a merge leaves files unresolved too, and
-    leaves those files as they are. When any cargo folder of the worktree
-    already holds a build, the file times stay as they are.
+    leaves those files as they are. When any folder of the worktree but a Gradle
+    project's already holds a build, such as a SwiftPM `.build`, the file times
+    stay as they are: Xcode and SwiftPM read a changed time as a changed file.
   - Each Gradle project's folders come from one checkout: the one that holds the
     most of them, then the one whose folders changed last. Gradle reads files by
     content, so that checkout need not be the cargo folders' one.
