@@ -1109,6 +1109,21 @@ fn join(
     })
 }
 
+/// Whether the folder <folder> no longer exists.
+fn is_gone(folder: &str) -> Result<bool> {
+    Ok(!Path::new(folder)
+        .try_exists()
+        .context(|| format!("reading the folder {folder}"))?)
+}
+
+/// Why builds does not resume agent <session> in <folder>, which no longer
+/// exists.
+fn gone_refusal(session: &str, folder: &str) -> String {
+    format!(
+        "agent {session} would resume in {folder}, which no longer exists, because builds removes a worktree once its items land: take the agent's next item into a worktree (`builds item take N --repo R --branch B`) and resume it with --item N, or start a new agent with `builds agent run`"
+    )
+}
+
 /// `builds agent resume`, printing to <out>.
 /// `builds agent resume`.
 pub fn resume(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Result<()> {
@@ -1169,18 +1184,20 @@ pub fn resume(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Resu
     };
     let texts = item_texts(&lists, &ids, tool.now)?;
     let new_items = item_refs(&ids, &texts);
-    // A worktree that is gone holds no branch to rebase; resume refuses to
-    // start the agent there below.
-    let mut present = Vec::new();
+    // builds removes a worktree once its items land, so a worktree the agent
+    // worked in may be gone, and the agent can work there no more.
     for place in joined.work.places() {
-        if Path::new(&place.worktree)
-            .try_exists()
-            .context(|| format!("reading the folder {}", place.worktree))?
-        {
-            present.push((place.worktree.as_str(), place.branch.as_str()));
+        if is_gone(&place.worktree)? {
+            fail!("{}", gone_refusal(session, &place.worktree));
         }
     }
-    let rebase = crate::restart_rebase::lines(present)?;
+    let rebase = crate::restart_rebase::lines(
+        joined
+            .work
+            .places()
+            .iter()
+            .map(|place| (place.worktree.as_str(), place.branch.as_str())),
+    )?;
     let message = crate::agent_prompt::resume_message(
         &lists.project,
         &base,
@@ -1237,16 +1254,11 @@ pub fn resume(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Resu
             other.session
         );
     }
-    // builds removes a worktree once its items land, so the folder of an agent
-    // with no running item may be gone; Claude Code itself resumes a session
-    // from any folder.
-    if !Path::new(folder)
-        .try_exists()
-        .context(|| format!("reading the folder {folder}"))?
-    {
-        fail!(
-            "agent {session} would resume in {folder}, which no longer exists, because builds removes a worktree once its items land: take the agent's next item into a worktree (`builds item take N --repo R --branch B`) and resume it with --item N, or start a new agent with `builds agent run`"
-        );
+    // The folder of an agent with no running item may be gone too; Claude
+    // Code itself resumes a session from any folder. A worktree of the agent's
+    // items was checked above.
+    if joined.work.places().is_empty() && is_gone(folder)? {
+        fail!("{}", gone_refusal(session, folder));
     }
     // The agent's folder goes once its items close and its session ends
     // (agent_prune.rs), so a resume of such an agent makes it again.
