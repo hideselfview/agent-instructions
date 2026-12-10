@@ -36,6 +36,22 @@ fn the_check_runs_the_check_config_over_the_targets() {
     );
 }
 
+/// The hook formats with the check config, so that the check after it keeps
+/// Bazel's analysis cache; the files come after `--`.
+#[test]
+fn the_format_runs_with_the_check_config() {
+    assert_eq!(
+        format_words(&strings(&["bae-util/src/lib.rs", "Cargo.toml"])),
+        [
+            "--config=check",
+            "//:format",
+            "--",
+            "bae-util/src/lib.rs",
+            "Cargo.toml",
+        ]
+    );
+}
+
 /// The hook takes the tests tagged `check` that depend on a staged file, at
 /// any depth, and the rules that read it directly other than filegroups,
 /// neither tagged `manual`.

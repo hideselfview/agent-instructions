@@ -8,8 +8,9 @@
 //! The hook (`hook`), over the staged files:
 //! 1. refuses a staged file that also has unstaged changes, since the
 //!    formatter would stage the unstaged part too;
-//! 2. formats the staged files that exist with `//:format` and stages again
-//!    each file whose bytes changed;
+//! 2. formats the staged files that exist with `//:format`, under the check's
+//!    configuration (`format_words`), and stages again each file whose bytes
+//!    changed;
 //! 3. picks the tests tagged `check` that depend on a staged file, and the
 //!    rules that read one directly, whose lints the aspects run (`picks`);
 //! 4. refuses while a source file of the main repo that those targets read is
@@ -64,6 +65,19 @@ pub fn check_words(targets: &[String]) -> Vec<String> {
     words.extend(
         crate::bazel::affected_words(Verb::Test, targets.to_vec()).expect("test takes targets"),
     );
+    words
+}
+
+/// The words after `run` that format <files>: with `--config=check`, so that
+/// the run has the configuration of the check after it, and Bazel keeps the
+/// analysis cache that a change of configuration would discard.
+pub fn format_words(files: &[String]) -> Vec<String> {
+    let mut words = vec![
+        "--config=check".to_string(),
+        FORMAT.to_string(),
+        "--".to_string(),
+    ];
+    words.extend(files.iter().cloned());
     words
 }
 
@@ -200,8 +214,8 @@ fn format(top: &Path, staged: &[String], priority: Priority) -> Result<()> {
     if before.is_empty() {
         return Ok(());
     }
-    let mut args = vec![FORMAT.to_string(), "--".to_string()];
-    args.extend(before.iter().map(|(file, _)| file.clone()));
+    let files: Vec<String> = before.iter().map(|(file, _)| file.clone()).collect();
+    let args = format_words(&files);
     let code = crate::bazel::run(&Invocation {
         checkout: top.to_path_buf(),
         verb: Verb::Run,

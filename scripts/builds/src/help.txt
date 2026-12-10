@@ -1397,8 +1397,10 @@ build and runs only the tests tagged `check`, and a test tagged `check` is a
 check. builds reads no list of checks there. The hook:
 
   1. refuses, naming each file, a staged file that also has unstaged changes;
-  2. formats the staged files with `builds bazel run //:format -- <files>` and
-     stages again each one the format changed;
+  2. formats the staged files with `builds bazel run --config=check //:format
+     -- <files>` and stages again each one the format changed. The format
+     runs with the check's configuration so that Bazel keeps its analysis
+     cache for step 5;
   3. picks the tests tagged `check` that depend on a staged file, and the rules
      that read a staged file directly, other than filegroups, whose lints the
      aspects run. With neither, it says "no check reads these files" and
