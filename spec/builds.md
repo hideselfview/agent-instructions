@@ -1094,7 +1094,9 @@ The spec uses these words:
   only the simulator's own processes and apps, and no data container of a test
   app. A step that ran to its end fails, naming the device, when either fails.
   `builds host list` shows, for each host, how many jobs run there, what holds
-  its things and which jobs wait for it.
+  its things and which jobs wait for it, and then, for each Mac's NativeLink
+  worker, whether it is connected to the scheduler, how many of its slots run
+  actions and its counted resources, as the scheduler lists them.
 - A host's record says whether it keeps simulator devices
   (`builds host simulators <name> keep|none`); this Mac always keeps them. A
   step in the simulator of an app build on a host that keeps none runs on this

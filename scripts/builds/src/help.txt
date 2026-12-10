@@ -1673,7 +1673,9 @@ runs an action: it tells the worker to take no new action, says that it waits
 for the worker's running actions, and loads the new worker once they end.
 Then it writes /Volumes/Builds/nativelink/READY, which holds the .bazelrc
 lines of the `remote` config. `builds simulator devices <count>` gives each
-worker its new simulator count the same way.
+worker its new simulator count the same way. `builds host list` prints a line
+for each worker: whether it is connected to the scheduler, how many of its
+slots run actions, and its counted properties.
 
 
 HOSTS
@@ -1746,7 +1748,8 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
       `list` asks every host for its OS, load per core, cores, memory, free
       disk, whether it answers and whether it refuses jobs, and says how
       many jobs run there, what holds its things and which jobs wait for it
-      (CORES). `cache` prints each
+      (CORES), then prints one line for each Mac's NativeLink worker
+      (NATIVELINK). `cache` prints each
       host's sccache hit rate over the last hour, day and week. `remove`
       forgets the host. `simulators <name> none` records that the host keeps
       no simulator devices: this Mac runs the steps in the simulator of the

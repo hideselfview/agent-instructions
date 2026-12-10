@@ -1491,6 +1491,20 @@ pub fn cmd_list(tool: &Tool, ssh: &Ssh) -> Result<()> {
     for line in crate::reservations::lines(&tool.places, &capacities)? {
         crate::output::answer_line(format!("jobs: {line}"));
     }
+    match crate::nativelink_workers::read(
+        std::net::Ipv4Addr::LOCALHOST,
+        crate::nativelink_service::WORKER_PORT,
+    ) {
+        Ok(workers) => {
+            for (host, _) in &probed {
+                crate::output::answer_line(crate::nativelink_workers::line(&host.name, &workers));
+            }
+        }
+        Err(error) => crate::output::answer_line(format!(
+            "workers: the NativeLink scheduler does not answer: {}",
+            error.text()
+        )),
+    }
     Ok(())
 }
 

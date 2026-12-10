@@ -2,7 +2,8 @@
 //! lists them. The 1.9.4 binary serves the list on the workers' port at
 //! `/admin/scheduler/<scheduler>/workers`, as JSON: one object per connected
 //! worker, with its id, its running actions, its slots and its properties.
-//! An install reads how many actions a worker runs before it drains it
+//! `builds host list` shows one line for each Mac's worker, and an install
+//! reads how many actions a worker runs before it drains it
 //! (nativelink_service.rs).
 
 use std::collections::BTreeMap;
@@ -20,6 +21,10 @@ pub const PATH: &str = "/admin/scheduler/MAIN/workers";
 /// How long a read of the endpoint may take: the scheduler answers on this
 /// Mac, or over the cable through the relay, in milliseconds.
 const LIMIT: Duration = Duration::from_secs(2);
+
+/// The properties a worker counts: an action that asks for N of one takes N
+/// while it runs (nativelink/server.json5.in, `minimum`).
+pub const COUNTED: [&str; 3] = ["cpu_count", "simulator", "display"];
 
 /// One worker as the endpoint lists it.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
@@ -90,6 +95,34 @@ fn body(answer: &str) -> Result<String> {
         fail!("the NativeLink scheduler sent {PATH} in chunks, which builds does not read");
     }
     Ok(body.to_string())
+}
+
+/// What `builds host list` says of the worker of builds' host <host> among
+/// <workers>: whether it is connected, its slots and running actions, and
+/// its counted properties.
+pub fn line(host: &str, workers: &[Worker]) -> String {
+    let Some(worker) = workers.iter().find(|worker| worker.is_of(host)) else {
+        return format!("worker {host}: not connected to the scheduler");
+    };
+    let counted: Vec<String> = COUNTED
+        .iter()
+        .map(|name| {
+            format!(
+                "{name} {}",
+                worker
+                    .platform_properties
+                    .get(*name)
+                    .map_or("none", String::as_str)
+            )
+        })
+        .collect();
+    format!(
+        "worker {host}: connected, {} of {} slots running{}, {}",
+        worker.running_actions,
+        worker.max_inflight_tasks,
+        if worker.is_draining { ", draining" } else { "" },
+        counted.join(", ")
+    )
 }
 
 #[cfg(test)]

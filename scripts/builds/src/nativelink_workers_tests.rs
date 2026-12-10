@@ -15,7 +15,14 @@ fn reads_the_recorded_answer() {
     assert_eq!(m1.running_actions, 0);
     assert!(!m1.is_draining);
     assert_eq!(m1.platform_properties["simulator"], "0");
-    assert!(workers.iter().any(|worker| worker.is_of("this-mac")));
+    assert_eq!(
+        line("m1", &workers),
+        "worker m1: connected, 0 of 9 slots running, cpu_count 9, simulator 0, display 0"
+    );
+    assert_eq!(
+        line("this-mac", &workers),
+        "worker this-mac: connected, 0 of 12 slots running, cpu_count 12, simulator 1, display 1"
+    );
 }
 
 /// A host's worker is the one whose id is the host's name, a dash and a
@@ -23,7 +30,10 @@ fn reads_the_recorded_answer() {
 #[test]
 fn a_worker_belongs_to_the_host_its_id_names() {
     let workers = parse(ANSWER).unwrap();
-    assert!(!workers.iter().any(|worker| worker.is_of("local")));
+    assert_eq!(
+        line("local", &workers),
+        "worker local: not connected to the scheduler"
+    );
     let worker = |id: &str| Worker {
         id: id.to_string(),
         running_actions: 0,
@@ -35,6 +45,19 @@ fn a_worker_belongs_to_the_host_its_id_names() {
     assert!(!worker("m1-mini-1f1f4bd9-1256-65e8-9064-1ab3111e5356").is_of("m1"));
     assert!(worker("m1-mini-1f1f4bd9-1256-65e8-9064-1ab3111e5356").is_of("m1-mini"));
     assert!(!worker("m1-").is_of("m1"));
+}
+
+/// A draining worker says so, and a missing counted property says none.
+#[test]
+fn a_draining_worker_says_so() {
+    let mut worker = parse(ANSWER).unwrap().remove(0);
+    worker.is_draining = true;
+    worker.running_actions = 3;
+    worker.platform_properties.remove("display");
+    assert_eq!(
+        line("m1", &[worker]),
+        "worker m1: connected, 3 of 9 slots running, draining, cpu_count 9, simulator 0, display none"
+    );
 }
 
 /// Only a 200 answer with a body is the list.
