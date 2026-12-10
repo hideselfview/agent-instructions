@@ -748,6 +748,11 @@ on average.
       the pool granted the placement a token at once, else `granted` once it
       does, and holds the placement until its stdin closes or the job's join
       ends it. builds runs it on a host for a job that may start there.
+  {token-pool size}
+      With no word, says how many tokens this host's pool hands out and what
+      sets that. A count from 1 to the host's cores sets that many, and
+      `cores` sets one for each core. Either sets the count, then starts the
+      pool again with it; the pool's jobs carry on in the new pool.
   {token-pool jobs}
       Prints this host's pool's tokens, joined jobs and placements, the oldest
       first, as one line of JSON: for each its words, its start, the tokens its
