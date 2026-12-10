@@ -4,7 +4,7 @@
 //!
 //! Nothing here is stored. A card's moments come from its item events, runs
 //! and spans (lists/), and its steps from the rows the other recorders keep
-//! for the worktrees and branch its runs used: the cargo runs, hook runs, app
+//! for the worktrees and branch its runs used: the Bazel runs, hook runs, app
 //! builds, review runs and landings, each with the host's samples over its
 //! span (host_sample.rs). `attribute` gives every second of the card's time
 //! to one kind, the highest of the kinds that cover it, so the kinds add up
@@ -57,8 +57,8 @@ pub enum Kind {
     AppBuildStep,
     /// A commit hook run.
     Hook,
-    /// A `builds cargo` run no hook check started.
-    Cargo,
+    /// A `builds bazel` run that no hook or landing started.
+    Bazel,
     /// The dashboard's Needs review and Unreviewed changes: commits wait for
     /// the coordinator to run the review.
     WaitingForReview,
@@ -89,7 +89,7 @@ impl Kind {
             Kind::AppBuildWait => "app build wait",
             Kind::AppBuildStep => "app build steps",
             Kind::Hook => "commit hooks",
-            Kind::Cargo => "cargo runs",
+            Kind::Bazel => "bazel runs",
             Kind::WaitingForReview => "waiting for a review",
             Kind::WaitingToLand => "ready, waiting for builds land",
             Kind::Working => "agent working",
@@ -105,7 +105,7 @@ impl Kind {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Step {
     pub kind: Kind,
-    /// What it was, for example `cargo nextest run` or `review Errors`.
+    /// What it was, for example `bazel test` or `review Errors`.
     pub name: String,
     /// Seconds since 1970.
     pub start: i64,
@@ -114,7 +114,7 @@ pub struct Step {
     pub host: Option<String>,
     pub detail: String,
     /// Does the time by kind count it? False for a step inside another, such
-    /// as the cargo run a hook check started.
+    /// as the Bazel run a hook check started.
     pub attributed: bool,
     /// Does the table of the slowest steps count it? False for a step that
     /// only holds others, such as a hook run, whose checks are counted.
@@ -142,7 +142,7 @@ pub struct Card {
     pub runs: Vec<(i64, i64)>,
     /// The item's state events that say whether it was ready or blocked.
     pub states: Vec<(i64, Kind)>,
-    /// Each run of a hook check, a cargo run or an app build step that passed
+    /// Each run of a hook check, a Bazel run or an app build step that passed
     /// or failed, in time order.
     pub attempts: Vec<Attempt>,
     /// Each finding of the card's review runs.
@@ -297,7 +297,7 @@ pub fn gather(db: &Connection, lists: &Lists, id: Id, now: i64) -> Result<Card> 
             });
         }
         for (repo, worktree, branch) in places {
-            read_cargo(db, &worktree, since, end, &mut card)?;
+            read_bazel(db, &worktree, &branch, since, end, &mut card)?;
             read_hooks(db, &worktree, &branch, since, end, &mut card)?;
             read_app_builds(db, &repo, &branch, since, end, &mut card)?;
             read_reviews(db, &repo, &branch, since, end, &mut card)?;
@@ -354,133 +354,119 @@ fn first_line(excerpt: Option<&str>) -> Option<String> {
         .map(str::to_string)
 }
 
-/// The `builds cargo` runs of <worktree> that started in [<from>, <to>].
-fn read_cargo(db: &Connection, worktree: &str, from: i64, to: i64, card: &mut Card) -> Result<()> {
+/// The Bazel invocations in <worktree>, whose run's branch is <run_branch>,
+/// that started in [<from>, <to>]. One on another branch or a detached HEAD
+/// ran off the run's branch.
+fn read_bazel(
+    db: &Connection,
+    worktree: &str,
+    run_branch: &str,
+    from: i64,
+    to: i64,
+    card: &mut Card,
+) -> Result<()> {
     let mut statement = db
         .prepare(
-            "SELECT r.started_at, r.subcommand, r.host, r.cores, r.load, r.lock_wait_ms, r.ms, \
-                    r.hook_started_at IS NOT NULL, \
-                    (SELECT group_concat(crate, ',') FROM builds_cargo_run_crate WHERE run_id = r.id), \
-                    c.head, c.changes, c.run_branch, c.off_branch, o.outcome, o.excerpt, \
-                    (SELECT group_concat(test, ',') FROM builds_cargo_run_failed_test WHERE run_id = r.id) \
-             FROM builds_cargo_runs r LEFT JOIN builds_cargo_run_commit c ON c.run_id = r.id \
-             LEFT JOIN builds_cargo_run_outcome o ON o.run_id = r.id \
-             WHERE r.worktree = ?1 AND r.started_at >= ?2 AND r.started_at <= ?3",
+            "SELECT started_at, verb, targets, priority, purpose, ms, exit_code, failed_targets, \
+                    branch, head \
+             FROM bazel_runs WHERE checkout = ?1 AND started_at >= ?2 AND started_at <= ?3",
         )
         .sql()?;
     let rows = statement
         .query_map(params![worktree, from, to], |row| {
             Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, Option<String>>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, i64>(3)?,
-                row.get::<_, f64>(4)?,
-                row.get::<_, Option<i64>>(5)?,
-                row.get::<_, i64>(6)?,
-                row.get::<_, bool>(7)?,
-                row.get::<_, Option<String>>(8)?,
                 (
-                    row.get::<_, Option<String>>(9)?,
-                    row.get::<_, Option<String>>(10)?,
-                    row.get::<_, Option<String>>(11)?,
-                    row.get::<_, Option<bool>>(12)?,
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, String>(4)?,
                 ),
                 (
-                    row.get::<_, Option<String>>(13)?,
-                    row.get::<_, Option<String>>(14)?,
-                    row.get::<_, Option<String>>(15)?,
+                    row.get::<_, i64>(5)?,
+                    row.get::<_, i64>(6)?,
+                    row.get::<_, String>(7)?,
+                    row.get::<_, Option<String>>(8)?,
+                    row.get::<_, Option<String>>(9)?,
                 ),
             ))
         })
         .sql()?;
+    let list = |json: &str| -> Result<Vec<String>> {
+        match serde_json::from_str(json) {
+            Ok(list) => Ok(list),
+            Err(why) => {
+                fail!("the store holds a Bazel run's list that is no JSON list: {json:?}: {why}")
+            }
+        }
+    };
     for row in rows {
-        let (at, subcommand, host, cores, load, lock_wait, ms, in_hook, crates, commit, ended) =
+        let ((at, verb, targets, priority, purpose), (ms, code, failed, branch, head)) =
             row.sql()?;
-        let name = match subcommand.as_deref() {
-            Some(subcommand) => format!("cargo {subcommand}"),
-            None => "cargo (subcommand not recorded)".to_string(),
+        let targets = list(&targets)?;
+        let failed = list(&failed)?;
+        let name = format!("bazel {verb}");
+        // The step a later run repeats: the verb on the same targets.
+        let step = match targets.is_empty() {
+            true => name.clone(),
+            false => format!("{name} {}", targets.join(" ")),
         };
-        // The step a later run repeats: the subcommand on the same crates.
-        let step = match &crates {
-            Some(crates) => format!("{name} -p {crates}"),
-            None => name.clone(),
-        };
-        let mut detail = format!("load {load:.0}/{cores} when it started");
-        if let Some(crates) = &crates {
-            detail = format!("{crates}; {detail}");
+        let mut detail = format!("priority {priority}");
+        if !targets.is_empty() {
+            detail = format!("{}; {detail}", targets.join(" "));
         }
-        let (outcome, excerpt, failed) = ended;
-        let failed: Vec<String> = failed
-            .map(|failed| failed.split(',').map(str::to_string).collect())
-            .unwrap_or_default();
-        if let Some(outcome) = &outcome {
-            let _ = write!(detail, "; {outcome}");
-            if !failed.is_empty() {
-                let _ = write!(detail, ": {}", failed.join(", "));
+        let _ = write!(
+            detail,
+            "; {}",
+            if code == 0 {
+                "passed".to_string()
+            } else {
+                format!("exit {code}")
             }
-            if let Some(first) = first_line(excerpt.as_deref()) {
-                let _ = write!(detail, " ({first})");
-            }
+        );
+        if !failed.is_empty() {
+            let _ = write!(detail, ": {}", failed.join(", "));
         }
-        if !in_hook
-            && let Some(outcome) = outcome.as_deref().filter(|outcome| *outcome != "stopped")
-        {
+        if let Some(head) = &head {
+            let _ = write!(detail, "; on {}", short(head));
+        }
+        if branch.as_deref() != Some(run_branch) {
+            let on = match &branch {
+                Some(branch) => format!("branch {branch}"),
+                None => "a detached HEAD".to_string(),
+            };
+            let _ = write!(detail, ", on {on}, off branch {run_branch}");
+            card.off_branch
+                .push((at, format!("{name} on {on}, off branch {run_branch}")));
+        }
+        // A hook's or a landing's invocation is inside that step.
+        let inside = !matches!(purpose.as_str(), "agent" | "person");
+        if inside {
+            let _ = write!(detail, "; started by a {purpose}");
+        }
+        if !inside && matches!(verb.as_str(), "build" | "test" | "run") {
             card.attempts.push(Attempt {
-                kind: StepKind::Cargo,
+                kind: StepKind::Bazel,
                 name: step,
                 at,
-                result: if outcome == "passed" {
+                result: if code == 0 {
                     RunResult::Passed
                 } else {
-                    RunResult::Failed(Some(StepFailure::new(excerpt.clone(), failed.clone())))
+                    RunResult::Failed(Some(StepFailure::new(None, failed.clone())))
                 },
-                state: commit
-                    .0
-                    .as_ref()
-                    .map(|head| format!("{head} {}", commit.1.as_deref().unwrap_or(""))),
+                state: head.clone(),
             });
         }
-        if let (Some(head), changes, run_branch, off) = commit {
-            let head = short(&head);
-            let _ = write!(detail, "; on {head}");
-            if changes.is_some() {
-                detail.push_str(" with uncommitted changes");
-            }
-            match (off, run_branch) {
-                (Some(true), Some(run_branch)) => {
-                    detail.push_str(&format!(", off branch {run_branch}"));
-                    card.off_branch
-                        .push((at, format!("{name} on {head}, off branch {run_branch}")));
-                }
-                (Some(true), None) => {
-                    fail!(
-                        "the store marks the cargo run at {at} off its run's branch and names no branch"
-                    )
-                }
-                _ => {}
-            }
-        }
-        if let Some(lock_wait) = lock_wait.filter(|wait| *wait > 0) {
-            let _ = write!(
-                detail,
-                "; {} waiting for cargo's locks",
-                seconds(lock_wait as u64)
-            );
-        }
-        if in_hook {
-            detail.push_str("; started by a hook check");
-        }
         card.steps.push(Step {
-            kind: Kind::Cargo,
+            kind: Kind::Bazel,
             name,
             start: at,
             end: at + (ms + 999) / 1000,
-            host: Some(host),
+            // The scheduler runs its actions on every Mac.
+            host: None,
             detail,
-            // A hook check's cargo run is inside the hook run.
-            attributed: !in_hook,
-            leaf: !in_hook,
+            attributed: !inside,
+            leaf: !inside,
         });
     }
     Ok(())

@@ -4,10 +4,8 @@
 //!
 //! An update builds nothing: it rewrites Cargo.lock and fetches what the new
 //! entries name into cargo's own caches. So it runs cargo as given, on this
-//! Mac in the working directory, with none of what `builds cargo` adds to a
-//! build (cargo_run.rs): no `--locked`, which would refuse the rewrite, no
-//! message format, which `cargo update` does not take, no build guard or
-//! prune, no host and no record of the run.
+//! Mac in the working directory, without `--locked`, which would refuse the
+//! rewrite.
 //!
 //! An update that names no package moves every dependency in the lock to its
 //! newest compatible version, which no pin move needs, so builds refuses it.
@@ -15,7 +13,7 @@
 use std::path::Path;
 
 use crate::fail;
-use crate::fail::{Context, Result};
+use crate::fail::Result;
 
 /// The options of `cargo update` that take the next argument as their value
 /// when it is not joined with `=`, so that argument names no package.
@@ -57,27 +55,13 @@ pub fn refusal(args: &[String]) -> Option<String> {
     )
 }
 
-/// Runs `cargo <args>`, an update, in the working directory, unless
-/// `refusal` refuses it, and exits with cargo's status.
-pub fn run(args: &[String]) -> Result<()> {
-    let dir = std::env::current_dir().context(|| "reading the working directory".to_string())?;
-    let env = |name: &str| std::env::var_os(name);
-    let named = crate::cargo_place::named_host(&env)?;
-    run_in(&dir, args, named.as_deref())
-}
-
-/// Runs `cargo <args>`, an update, in <dir>, as `run` does, with <named> the
-/// host `HOST_VARIABLE` names.
-fn run_in(dir: &Path, args: &[String], named: Option<&str>) -> Result<()> {
+/// Runs `cargo <args>`, an update, in <dir>, unless `refusal` refuses it,
+/// and exits with cargo's status.
+pub fn run(dir: &Path, args: &[String]) -> Result<()> {
     if let Some(why) = refusal(args) {
         fail!("{why}");
     }
-    crate::cargo_place::run_as_given(
-        dir,
-        args,
-        named,
-        "cargo update changes this checkout's Cargo.lock",
-    )
+    crate::cargo::run_as_given(dir, args)
 }
 
 #[cfg(test)]

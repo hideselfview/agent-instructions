@@ -44,6 +44,18 @@ CASES = [
     (False, "scripts/cargo.sh test -p x --lib people::"),
     (False, "scripts/cargo.sh test -p x -- tests::a_b"),
     (True, f"echo x\nscripts/{C}"),
+    (True, "builds bazel test //..."),
+    (True, "builds --agent a1 bazel test //... 2>&1 | tail"),
+    (True, "builds bazel --person test ..."),
+    (True, "builds bazel test //:all --test_output=errors"),
+    (True, "builds bazel test -- //... -//website/..."),
+    (False, "builds bazel test //... --test_filter=opens"),
+    (False, "builds bazel test //... --test_filter opens"),
+    (False, "builds bazel test //... --test_arg=opens"),
+    (False, "builds bazel test //bae-store:unit_tests"),
+    (False, "builds bazel test //... //bae-store:unit_tests"),
+    (False, "builds bazel build //..."),
+    (False, "builds bazel query //..."),
 ]
 bad = 0
 for want, cmd in CASES:

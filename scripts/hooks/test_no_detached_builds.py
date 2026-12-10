@@ -31,6 +31,12 @@ CASES = [
     (True, 'builds app-build bae x; disown -a'),
     (True, 'bash -c "builds app-build bae x > log 2>&1 &"'),
     (True, 'timeout 600 builds app-build bae x &'),
+    (True, 'builds bazel test //bae-store:unit_tests > log 2>&1 &'),
+    (True, 'builds --agent a1 bazel build //:all &'),
+    (True, 'nohup builds bazel test //a:b'),
+    (True, 'bazel test //a:b &'),
+    (True, '/Volumes/Builds/spike-bazel/bin/bazelisk build //a &'),
+    (True, 'cd w && nohup bazelisk test //a:b > log 2>&1'),
     (False, 'builds app-build bae x'),
     (False, 'builds app-build bae x > log 2>&1'),
     (False, 'builds app-build bae x 2>&1 | tail -20'),
@@ -53,6 +59,9 @@ CASES = [
     (False, 'echo "builds land w &" > fixture.sh'),
     (False, 'disown'),
     (False, 'bash -c "builds app-build bae x"'),
+    (False, 'builds bazel test //bae-store:unit_tests --test_filter=opens 2>&1 | tail -20'),
+    (False, 'bazel query //... > targets.txt'),
+    (False, 'grep -n "bazel test" notes.txt &'),
 ]
 bad = 0
 for want, cmd in CASES:

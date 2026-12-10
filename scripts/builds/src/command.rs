@@ -106,7 +106,7 @@ declare! {
         ];
         RulesOnEdit => [["rules-on-edit"]], ["builds rules-on-edit"];
         Setup => [["setup"]], ["builds setup [--no-prepare] [<checkout>]"];
-        Lake => [["lake"]], ["builds lake build [<args>...]"];
+        Lake => [["lake"]], ["builds lake [<args>...]"];
         Tool => [["tool"]], ["builds tool <name> [<checkout>]"];
         Toolchain => [["toolchain"]], [
             "builds toolchain <channel> [--profile P] [--component C]... [--target T]...",
@@ -126,14 +126,18 @@ declare! {
             "builds discard <worktree> --why TEXT [--by WHO] [--project P]",
             "builds discard <repo> --branch B --why TEXT [--by WHO] [--project P]",
         ];
+        Bazel => [["bazel"]], [
+            "builds bazel [--person] [--download] <verb> [<args>...]",
+        ];
+        Affected => [["affected"]], [
+            "builds affected [--checks | --owners | --depth N] <path>...",
+        ];
         Cargo => [["cargo"]], [
-            "builds cargo [--person] <subcommand> [<args>...]",
             "builds cargo update (-p <package>... | -w) [<args>...]",
             "builds cargo tree|metadata|locate-project|pkgid|verify-project [<args>...]",
+            "builds cargo <subcommand> [<args>...]",
         ];
-        Run => [["run"]], [
-            "builds run [--host <name>] [--name NAME] -- <command> [<args>...]",
-        ];
+        Run => [["run"]], ["builds run [<args>...]"];
         Token => [["token"]], ["builds token [--count N | --test-threads] -- <command> [<args>...]"];
         BuildApp => [["build-app"]], ["builds build-app <repo> <app> [<ref>]"];
         Programs => [["programs"]], [

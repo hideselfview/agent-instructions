@@ -1,7 +1,7 @@
 builds: runs this Mac's build volume (/Volumes/Builds), the repos' side
 worktrees and their builds, the app builds, the pre-commit hook's checks,
 the review of each branch against the rules, and landing. Agents run every
-cargo command, app build and landing through it.
+build and test, app build and landing through it.
 
 More help:
 
@@ -275,34 +275,6 @@ lists in `.build-dirs` with its own cap.
       toolchains, the prepare programs and the tools.
 
 
-LEAN
-
-A Lean package of a checkout is a folder that has a lean-toolchain file and
-whose .lake folder the repo's `.build-dirs` lists. `builds setup` installs
-elan under ~/.elan when the Mac has none, and each toolchain the checkout's
-packages pin.
-
-`builds lake build` runs lake build in the package of the working directory,
-on the host with the most room, as `builds cargo` places a test (CARGO). One
-line on stderr names the host; the command prints lake's output and exits
-with lake's status. A command in a main checkout, outside a checkout, or with
-an absolute path argument stays on this Mac. BUILDS_CARGO_HOST picks the host
-for one command, as for `builds cargo`.
-
-A cargo test that runs a Lean executable names it in BUILDS_CARGO_LEAN
-instead of building it first, and builds builds it on the Mac that runs
-cargo:
-
-  BUILDS_CARGO_LEAN=SQLIVE_NARROWING_LEAN=crates/sqlive/proofs:narrowingRunner \
-    scripts/cargo.sh nextest run -p sqlive --all-features --run-ignored only \
-    -E 'test(term_matches_lean)'
-
-  {lake}
-      Runs lake build with these arguments in the Lean package of the working
-      directory. builds refuses every other lake command: run those with lake
-      itself (~/.elan/bin/lake).
-
-
 BUILT TOOLS
 
 A `tool <name> <program> <link>` line of `.build-dirs` names a program the
@@ -472,148 +444,86 @@ origin/main has no commit with the same change.
       cleanup deletes the root.
 
 
-CARGO
+BAZEL
 
-Run every cargo command through `builds cargo`; in bae and coven,
-scripts/cargo.sh runs it, and the hooks and build scripts use that script.
+Build and test through `builds bazel`: it runs Bazel in the working folder of
+your checkout, and Bazel sends every action to the NativeLink scheduler on
+this Mac, which runs it on whichever Mac has room, from one cache that every
+folder on both Macs shares. Name the targets, and filter a test target to the
+tests of what you changed. A Rust test target takes its filter from
+`--test_arg`, as in `builds bazel test //bae-store:unit_tests
+--test_arg=opens_a_library`: rules_rust passes `--test_filter` to no Rust
+test.
 
-`builds cargo` runs every build with --locked, unless the command passes
---locked or --frozen itself: when Cargo.lock disagrees with the Cargo.toml
-files, cargo fails and names the cause.
+Never run bazel or bazelisk yourself: builds adds what every build needs,
+waits while builds is paused, and records the run.
 
-`builds cargo update` rewrites Cargo.lock: run it after you change a
-dependency's version, or a git dependency's rev, and name each package whose
-entries change (`builds cargo update -p coven`). builds refuses an update that
-names neither a package nor the workspace (-w).
+The repo's .bazelrc sends every action of a build, test or run to
+NativeLink, with no local fallback. When /Volumes/Builds/nativelink/READY is
+missing or the scheduler gives no answer on 127.0.0.1:50051 within 2
+seconds, builds refuses the command and names the service (`builds host
+list`). builds gives each build, test or run its priority, an invocation id
+and a file of Bazel's events in the run's temporary folder. The scheduler runs a
+higher priority first, and the priority is part of no action's cache key, so
+every build shares the cache: 2 for the person (`--person`, and the
+dashboard's builds) and for a main checkout, 1 in a worktree whose running
+item is placed first in the queue (`--priority first`), and 0 otherwise.
 
-`builds cargo mutants` runs cargo-mutants on the host that a `builds cargo`
-test run would go to, and caps the run's --jobs to that host's cores (CORES). Each job builds and
-tests a whole copy of the workspace, so a run over the whole workspace takes
-hours: scope it with `--file` once for each file (`scripts/cargo.sh mutants
---file src/queue.rs --file src/queue_tests.rs -p bae-queue`) or `--in-diff
-FILE`, and look at what a run would test first with `--list`.
+No build output comes to this Mac unless the command asks for it: builds
+downloads only each test's test.log and test.xml. `--download` downloads the
+outputs of the targets you name, as Bazel does by default; use it only when
+you need those files on disk.
 
-`builds cargo` also runs the subcommands that only read the workspace (tree,
-metadata, locate-project, pkgid and verify-project) on this Mac with
---locked. It refuses every other subcommand that builds nothing, such as fmt
-and clean: run those with cargo itself.
+While builds is paused, an invocation that builds, tests or runs waits before
+Bazel starts, unless it is the person's, and says once a minute who paused
+builds, since when and why. It never fails or times out for the pause, and an
+invocation that has started finishes (CORES).
 
-Every checkout but main builds without incremental compilation. To turn
-incremental on in a profile, set profile.dev.incremental in Cargo.toml, never
-CARGO_INCREMENTAL=1.
+After `builds bazel test`, builds prints `test log: <path>` for each test
+target that failed or was flaky: its test.log under the output base. Then it
+prints `test times:` lines: the count of test targets and their total time,
+the five slowest targets and, when a target's test.xml lists its test cases
+with times, the five slowest cases. Read them after every test run and fix a
+test that runs badly.
 
-In a side worktree, `builds cargo` runs test, clippy, check, doc, build,
-rustc and nextest run|list on the host where it finishes first. A build or
-rustc run goes only to a host of this Mac's system and processor, and once it
-passes, builds copies the files cargo made for the checkout's own packages
-(cargo's compiler-artifact messages) from the host to the same paths in this
-Mac's checkout and build root, before the host's worktree goes back to the
-host. The run waits for a core token
-on every host that can take it at once (a placement in each pool, THE TOKEN
-POOL), oldest job first across the hosts, and starts on the host where it
-would finish first: the moment that host's pool grants it a token. A cold
-build folder on a host adds nothing: the host's folders warm up by the runs it
-takes. While a host that has not granted a token could
-still finish the run sooner, the run waits for it, holding the best token it
-has. On a tie it goes to the host with the most free tokens less those that
-hungry jobs wait for, then the warm host, then this Mac. A host whose memory
-pressure is not normal grants no token, and a host whose pool takes no
-placement takes no part. One stderr line names each host's free and waiting
-tokens. Its processes take their cores from
-that host's token pool. It
-sends the checkout's HEAD plus its
-working tree (staged and unstaged edits, deletions and untracked files),
-prints the same output and exits with the same status. One line on stderr
-names the host, and one names each host it skipped and why. The host's cargo gets
-BUILDS_CARGO_LEAN, CLIPPY_ARGS, RUSTC_BOOTSTRAP, RUSTDOCFLAGS, RUSTFLAGS,
-RUST_BACKTRACE, RUST_LOG and RUST_TEST_THREADS from the caller's environment. A stop signal
-stops cargo on the host. A connection that fails mid-run fails the command,
-naming the host and any sleep either Mac recorded meanwhile; builds never runs
-the command again here. These stay on this Mac:
+builds records each invocation in the project's store (`builds waits`,
+`builds item times`).
 
-  - every other subcommand (run, bench, install, update, and the reads)
-  - a build or rustc run whose argument names a path for a product
-    (--out-dir, --artifact-dir, or rustc's -o, --out-dir or --emit
-    <kind>=<path> after --)
-  - a command with --message-format, whose output names the paths of the
-    machine that ran cargo
-  - a command with an argument that names a place outside the checkout: an
-    absolute path, a path under ~, or a relative path that leaves the
-    checkout, also as a string in a --config value. A path inside the
-    checkout goes, and the host reads it in its own copy of the worktree.
-  - a command with --target T, when the toolchain file that rustup reads in
-    the command's folder lists no target T (a host's builds installs only
-    those), or when the environment sets a C tool, linker, runner or flags
-    for T, such as CC_<T>=<the NDK's clang> or
-    CARGO_TARGET_<T>_LINKER, which a host does not get
-  - a command run with CARGO_TARGET_DIR or FFMPEG_DIR set, or with
-    RUSTC_WRAPPER, RUSTC_WORKSPACE_WRAPPER or BUILDS_CARGO_BEFORE set to a
-    path outside the checkout
-  - every command in a main checkout
+  {bazel}
+      Runs Bazel's build, test, run, query, cquery, aquery, info or shutdown
+      with these arguments and passes its output through; exits with Bazel's
+      code. builds refuses every other verb, such as clean, which throws away
+      the output base that every later build in the checkout reads, and sync,
+      fetch, mod, vendor and coverage.
+  {affected}
+      Prints the targets that depend on the files at the paths, one a line:
+      every one, or those within --depth N steps, the tests tagged check
+      among them (--checks), or the rules within one step, whose own sources
+      or data name a file (--owners). A file's label is its nearest
+      package's; a deleted file's is its package's :all. builds names on
+      stderr each file that no target reads, which is no failure.
 
-A run that could have gone to other Macs of this Mac's system and processor
-and stays here offers them its crates' compiles: cargo's -j counts their cores
-too. While this Mac's pool has no token free, a library's compile whose last 5
-compiles here took a median of at least 4 times its move (150 ms of ssh, plus
-its bytes at 750 MB/s) waits for a token here and on those Macs at once, and
-runs where it would finish first, by its records of each Mac. It reads this
-Mac's files there in a mirror under .compile-mirror in that Mac's builds root,
-which gets only the files it lacks, and its outputs come back to the same
-paths, and into this Mac's hit store (caches/compile-hits), so the next
-checkout here that makes the same compile takes it from there and sends
-nothing. A compile that the hit store answers never goes. One stderr line
-names each compile that went, its time and its bytes.
-A compile with no dep-info of an earlier compile, of anything that links, or
-whose sources name CARGO_MANIFEST_DIR or OUT_DIR other than to include a file
-stays here, and one that fails there compiles here again, saying why. The compiler wrapper
-records every crate's compile that passes, by its crate, version, crate types,
-emit and optimization level, in caches/compile-records on the build volume.
-
-When a `builds cargo nextest run` ends, builds prints `test times:` lines: the
-count of tests and their total time, and the five slowest tests. Read them
-after every test run and fix a test that runs badly. Each repo's nextest
-config (`.config/nextest.toml`) sets each test's limit with a `slow-timeout`
-and `terminate-after`, and an override with a `filter` for a test that needs
-more time. `cargo test` prints no time for a test and has no such limit.
-
-To test builds itself, run `builds cargo nextest run --bin builds -E
-'test(/^trees::/)'` with a filter for the modules you changed. Use nextest,
-which runs each test in a process of its own, never `cargo test`.
-
-One sccache server serves every checkout on each host.
+`builds cargo` builds and tests nothing. It keeps cargo's update of
+Cargo.lock: run it after you change a dependency's version, or a git
+dependency's rev, and name each package whose entries change (`builds cargo
+update -p coven`). builds refuses an update that names neither a package nor
+the workspace (-w). It also runs the subcommands that only read the workspace
+on this Mac with --locked.
 
   {cargo #1}
-      Runs cargo (build, check, clippy, doc, rustc, rustdoc, test, bench,
-      run, install, nextest run|list|archive) and passes its output through.
-      A command that names a JSON message format (--message-format=json…,
-      or --cargo-message-format=json… for nextest) gets cargo's JSON
-      messages on stdout, as from cargo itself. builds refuses a format that
-      is no JSON (human, short): builds reads cargo's JSON messages to record
-      the build copies cargo uses.
-      Before cargo it installs the checkout's toolchain, runs its `prepare`
-      programs and puts its tools in place, unless a hook check runs it. A run
-      of its own does this before it reserves its place, and `builds
-      app-build` does it for a checkout before its first step, so neither
-      holds a place or a core token while it waits for the locks of that
-      work; a `builds cargo` run inside such a step does none of it again.
-      BUILDS_CARGO_BEFORE=<path> [<args>] runs a program of the checkout in
-      its top folder before cargo, on whichever host runs cargo, and its
-      failure stops the command.
-      BUILDS_CARGO_LEAN=<variable>=<package>:<exe> builds the Lean executable
-      <exe> of the Lean package <package> before cargo and sets <variable> to
-      its path (LEAN).
-      BUILDS_CARGO_HOST=<name> picks the host for one command (local is this
-      Mac). A test that needs this Mac's keychain, a local server or a file
-      outside the checkout fails on another host, and a measurement compared
-      with this Mac's numbers measures the wrong Mac there: run it with
-      BUILDS_CARGO_HOST=local.
-      builds records each run in the project's store, with the tests that
-      failed and an excerpt of a failed run's output (`builds item times`).
-  {cargo #2}
       Runs cargo update on this Mac for the named packages, or with -w the
       workspace's own packages.
+  {cargo #2}
+      Runs a subcommand that only reads the workspace, on this Mac with
+      --locked.
   {cargo #3}
-      Runs that read on this Mac with --locked.
+      Fails for every other subcommand, naming `builds bazel`.
+  {lake}
+      Fails, naming `builds bazel`: coven's Lean packages build as Bazel
+      actions.
+  {run}
+      Fails, naming `builds bazel`. A command that uses many cores runs as
+      itself, since no token pool counts the cores Bazel's actions use.
 
 
 THE TOKEN POOL
@@ -862,40 +772,6 @@ and resource merging 3, the most cores each used in any second of bae's app
 build, rounded up. Every other task takes 1, and no task takes more than half
 of --max-workers, since a request waits until all its tokens are free and no
 younger request gets one meanwhile.
-
-
-RUNNING OTHER HEAVY COMMANDS
-
-Run every command that you expect to use more than one core or more than 1 GB
-of memory for more than a minute through `builds run`, except a cargo run
-and an app build, which join the token pool already: a solver, a script that
-processes many files, a program that measures something. builds reserves the
-command's place in the ledger as for any job (CORES), which it gets at once
-unless builds is paused, joins the token pool of the host it runs on, runs the
-command under the nice value every job runs under with the job's pipe in
-BUILDS_TOKENS, MAKEFLAGS and CARGO_MAKEFLAGS. A command outside the pool uses
-cores that the pool counts as free.
-
-  {run}
-      Reserves the job's place, joins the token pool, runs the command in the
-      folder it was given with its output and exit status passed through,
-      and ends both when the command ends or a stop signal reaches builds.
-
-On this Mac the command runs under `builds token --` (TAKING A CORE TOKEN FOR
-A COMMAND), so it holds one core token of the job's while it runs. A `builds
-run` inside a job joins that job, and its command borrows the outer command's
-token, so it starts at once.
-
-A command that takes more core tokens itself, such as a make or a wrapper
-that runs `builds token`, keeps its processes within the job's tokens. builds
-names the job by its program's name or --name NAME.
-
-With no --host, or --host local, the command runs on this Mac. With --host
-<name> for another host, builds reserves the job's place there, and runs the
-command as `builds remote run --working` does, joined to that host's pool: in
-that host's copy of the repo whose top folder is the current folder, on a
-commit of the folder's files. The command and the files it reads must be in
-the repo, and nothing is recorded for a run there.
 
 
 APP BUILDS
@@ -1582,7 +1458,7 @@ keeps booted, which its jobs use (`builds simulator devices` sets it).
 installs that took cores, memory and app checkouts out of builds' state took
 their words out of the file too. Where a cargo run or an app build goes is no setting: the token pools decide it (CARGO, APP BUILDS).
 
-`builds app-build ... --person` and `builds cargo --person ...` mark one command
+`builds app-build ... --person` and `builds bazel --person ...` mark one command
 as the person's, for each step it runs, until it ends; the dashboard's shots
 runs pass it. The job goes first in the line for each thing it uses and waits
 for the thing as any job does: builds never stops or pauses a running job for
@@ -1592,7 +1468,9 @@ person's job runs while builds is paused (below).
 While builds is paused, no job starts and none fails: each job waits before
 it reserves its place, on every host, and says each minute that
 builds is paused, by whom, since when and why (the wait does not count against
-a step's time limit). A job that runs already finishes. `builds agent run` and
+a step's time limit). A job that runs already finishes. The pause holds each
+new Bazel invocation that builds, tests or runs before Bazel starts, except
+the person's, and an invocation that has started finishes (BAZEL). `builds agent run` and
 `builds agent resume` refuse while builds is paused, naming the pause, so no
 coordinator starts an agent. `builds host list` and the
 dashboard show the pause on the first line.

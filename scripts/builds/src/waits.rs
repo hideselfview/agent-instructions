@@ -3,7 +3,7 @@
 //! machine it ran on. `builds waits` prints the time of each kind per local
 //! day and per band of load per core, with counts, medians and totals, and
 //! the dashboard shows the same for today and yesterday. Each owner reads its
-//! own rows (hook_stats.rs, cargo_run.rs, app_timing.rs); this module groups
+//! own rows (hook_stats.rs, bazel.rs, app_timing.rs); this module groups
 //! them and stores nothing.
 //!
 //! Every wait counts, whatever its result: an agent waits as long for a hook
@@ -22,8 +22,7 @@ pub enum Kind {
     /// A pre-commit hook run (`builds checks run`), from its start to its
     /// last check's end.
     Hook,
-    /// A `builds cargo test` or `builds cargo nextest` run that no hook check
-    /// started.
+    /// A `builds bazel test` that an agent or the person ran.
     TestRun,
     /// The time an app build run took before its first step: its
     /// placement, its tree and the commit gates.
@@ -97,7 +96,7 @@ pub fn read(path: &Path, since: i64) -> Result<Vec<Wait>> {
         return Ok(Vec::new());
     };
     let mut waits = crate::hook_stats::waits(&conn, since, path)?;
-    waits.extend(crate::cargo_run::test_waits(&conn, since, path)?);
+    waits.extend(crate::bazel_run::test_waits(&conn, since, path)?);
     waits.extend(crate::app_timing::waits(&conn, since, path)?);
     Ok(waits)
 }

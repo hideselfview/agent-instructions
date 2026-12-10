@@ -328,7 +328,7 @@ impl crate::command::Command {
             )
             | Checks(checks::Run)
             | Item(item::Take)
-            | Run
+            | Bazel
             | Host(
                 host::Add
                 | host::Setup
@@ -352,6 +352,8 @@ impl crate::command::Command {
             | Discard
             | Main(main_sync::Sync)
             | Cargo
+            | Run
+            | Affected
             | AppBuild(app_build::Build | app_build::LandingCoverage | app_build::DropShots)
             | BuildApp
             | Programs

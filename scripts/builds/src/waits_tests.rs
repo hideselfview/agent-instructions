@@ -66,11 +66,11 @@ fn rows_count_each_kind_per_day_for_all_loads_then_per_band() {
     );
 }
 
-/// A store holds a hook run, a cargo run the hook's check started, a test
-/// run, a clippy run no hook started and an app build run with two steps.
+/// A store holds a hook run, a Bazel test the hook started, an agent's and
+/// the person's Bazel tests, an agent's Bazel build and an app build run with
+/// two steps.
 #[test]
-fn a_store_gives_each_kind_its_own_rows_and_leaves_out_other_cargo_runs() {
-    use crate::cargo_run::{CargoRun, record_run};
+fn a_store_gives_each_kind_its_own_rows_and_leaves_out_other_bazel_runs() {
     use crate::hook_stats::{CheckRecord, Outcome, Run};
     let scratch = Scratch::new("waits-read");
     let path = scratch.dir.join(crate::db::DATABASE);
@@ -103,52 +103,29 @@ fn a_store_gives_each_kind_its_own_rows_and_leaves_out_other_cargo_runs() {
         },
     )
     .unwrap();
-    let cargo = |subcommand: &str, ms: u64, hook_check: Option<(i64, u32)>| CargoRun {
-        worktree: "/d/bae".into(),
+    let bazel = |verb: &str, ms: i64, purpose: &str| crate::bazel_run::Row {
+        repo: "bae".into(),
+        checkout: "/d/bae".into(),
+        branch: None,
+        head: None,
+        verb: verb.into(),
+        targets: vec!["//bae-store:unit_tests".into()],
+        priority: 0,
+        purpose: purpose.into(),
+        invocation_id: format!("{verb}-{ms}"),
         started_at: 1_001,
-        subcommand: Some(subcommand.into()),
-        host: "m1".into(),
-        load: Load {
-            cores: 10,
-            one_minute: 5.0,
-        },
-        lock_wait: None,
-        took: Duration::from_millis(ms),
-        hook_check,
-        usage: None,
+        ms,
+        exit_code: 0,
+        failed_targets: Vec::new(),
     };
-    record_run(
-        &path,
-        &cargo("clippy", 40_000, Some((1_000, 0))),
-        &[],
-        &crate::cargo_run_outcome::Outcome::passed(),
-        (None, None),
-    )
-    .unwrap();
-    record_run(
-        &path,
-        &cargo("nextest run", 90_000, None),
-        &[],
-        &crate::cargo_run_outcome::Outcome::passed(),
-        (None, None),
-    )
-    .unwrap();
-    record_run(
-        &path,
-        &cargo("test", 30_000, None),
-        &[],
-        &crate::cargo_run_outcome::Outcome::passed(),
-        (None, None),
-    )
-    .unwrap();
-    record_run(
-        &path,
-        &cargo("clippy", 20_000, None),
-        &[],
-        &crate::cargo_run_outcome::Outcome::passed(),
-        (None, None),
-    )
-    .unwrap();
+    for row in [
+        bazel("test", 40_000, "hook"),
+        bazel("test", 90_000, "person"),
+        bazel("test", 30_000, "agent"),
+        bazel("build", 20_000, "agent"),
+    ] {
+        crate::bazel_run::insert(&path, &row).unwrap();
+    }
     let step = |name: &str, wall_ms: u64| crate::app_timing::StepRecord {
         at_merge_base: None,
         name: name.into(),
@@ -189,8 +166,8 @@ fn a_store_gives_each_kind_its_own_rows_and_leaves_out_other_cargo_runs() {
         seen,
         vec![
             (Kind::Hook, 50_000, Band::From2To4),
-            (Kind::TestRun, 30_000, Band::Under1),
-            (Kind::TestRun, 90_000, Band::Under1),
+            (Kind::TestRun, 30_000, Band::NotRecorded),
+            (Kind::TestRun, 90_000, Band::NotRecorded),
             (Kind::AppBuildWait, 7_000, Band::From2To4),
             (Kind::AppBuildStep, 100_000, Band::From2To4),
             (Kind::AppBuildStep, 300_000, Band::From2To4),

@@ -282,11 +282,11 @@ pub fn cmd_cargo(builds: &crate::tool::Tool, args: &[String], person: bool) -> R
     {
         Some("update") => {
             ensure_toolchain_here(system, checkout.as_ref(), &dir)?;
-            return crate::cargo_update::run(args);
+            return crate::cargo_update::run(&dir, args);
         }
         Some(read) if crate::cargo_read::SUBCOMMANDS.contains(&read) => {
             ensure_toolchain_here(system, checkout.as_ref(), &dir)?;
-            return crate::cargo_read::run(args);
+            return crate::cargo_read::run(&dir, args);
         }
         Some(
             "build" | "check" | "clippy" | "doc" | "rustc" | "rustdoc" | "test" | "bench" | "run"

@@ -12,6 +12,7 @@
 
 mod ack;
 mod adhoc_run;
+mod affected;
 mod agent_command;
 mod agent_end;
 mod agent_launch;
@@ -48,7 +49,9 @@ mod app_timing;
 mod app_tree;
 mod args;
 mod awake;
+mod bazel;
 mod bazel_outputs;
+mod bazel_run;
 mod branch_end;
 mod brief;
 mod build_app;
@@ -65,6 +68,7 @@ mod cache_entries;
 mod capped_store;
 mod card_profile;
 mod card_state;
+mod cargo;
 mod cargo_mutants;
 mod cargo_needs;
 mod cargo_patches;
@@ -720,15 +724,16 @@ fn run(
     let cwd = crate::args::current_dir;
     let out = &mut output::answer_handle();
     match command {
-        // These run in the caller's environment as it is, which cargo
-        // inherits; `cargo` asks git about its checkout without changing it.
-        Cargo => cargo_run::cmd_cargo(
-            &as_called(session)?,
-            args.positional(),
-            args.switch("person"),
-        ),
-        Run => with_ssh(session, &|tool, ssh| adhoc_run::cmd_run(tool, ssh, args)),
-        Lake => lake_run::cmd_lake(system, args.positional(), changed),
+        // These run in the caller's environment as it is, which cargo and
+        // Bazel inherit; each asks git about its checkout without changing it.
+        Bazel => bazel::cmd_bazel(args),
+        Affected => affected::cmd_affected(args),
+        Cargo => cargo::cmd_cargo(system, args.positional()),
+        Run => Err(bazel::no_longer_builds(
+            "run",
+            "; a command that uses many cores runs as itself, since no token pool counts cores",
+        )),
+        Lake => Err(bazel::no_longer_builds("lake", "")),
         Token => unreachable!("main runs `builds token` before any other start-up"),
         Version => {
             output::answer_line(version());

@@ -1,5 +1,5 @@
-//! A child of `builds cargo` sees a TMPDIR on the build volume, which the end
-//! of the run deletes, on a scratch volume with a stand-in for cargo that
+//! A child of `builds bazel` sees a TMPDIR on the build volume, which the end
+//! of the run deletes, on a scratch volume with a stand-in for bazelisk that
 //! writes down its environment. The same holds for a shots step of an app
 //! build (app_queue.rs, `a_shots_step_sees_a_tmpdir_on_the_build_volume`).
 
@@ -10,21 +10,17 @@ mod test_dir;
 use test_dir::test_dir;
 
 #[test]
-fn a_child_of_builds_cargo_sees_a_tmpdir_on_the_build_volume_that_the_end_of_the_run_deletes() {
-    let dir = test_dir("rt-cargo");
-    let (volume, bin, work) = (dir.join("volume"), dir.join("bin"), dir.join("work"));
-    for folder in [
-        &volume,
-        &bin,
-        &work,
-        &dir.join("home"),
-        &dir.join("system-tmp"),
-    ] {
+fn a_child_of_builds_bazel_sees_a_tmpdir_on_the_build_volume_that_the_end_of_the_run_deletes() {
+    let dir = test_dir("rt-bazel");
+    let (volume, work) = (dir.join("volume"), dir.join("work"));
+    for folder in [&volume, &work, &dir.join("home"), &dir.join("system-tmp")] {
         std::fs::create_dir_all(folder).unwrap();
     }
-    let cargo = bin.join("cargo");
+    // builds runs the bazelisk of the build volume (bazel.rs).
+    let bazelisk = volume.join("spike-bazel/bin/bazelisk");
+    std::fs::create_dir_all(bazelisk.parent().unwrap()).unwrap();
     std::fs::write(
-        &cargo,
+        &bazelisk,
         r#"#!/bin/sh
 echo "$TMPDIR" > "$RECORD"
 echo x > "$TMPDIR/tmpdir-file"
@@ -36,14 +32,16 @@ test "$?" -ne 0
 "#,
     )
     .unwrap();
-    std::fs::set_permissions(&cargo, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(
+        &bazelisk,
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .unwrap();
     let record = dir.join("record");
     let socket = dir.join("sccache.sock");
     let path = std::env::var_os("PATH").unwrap();
-    let path =
-        std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&path))).unwrap();
     let ran = common::builds(&dir)
-        .args(["cargo", "--cores", "1", "check"])
+        .args(["bazel", "info"])
         .current_dir(&work)
         .env("PATH", path)
         .env("TMPDIR", dir.join("system-tmp"))

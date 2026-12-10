@@ -161,7 +161,7 @@ fn command_kind(row: &Row) -> Option<&'static str> {
         // The reviews that ask reviewers, which hold the stores for their
         // whole run.
         Review(_) if command.stores() == Stores::ForLife => Some("review"),
-        Cargo | Lake | Remote(_) | Checks(_) => Some("process"),
+        Bazel | Cargo | Lake | Remote(_) | Checks(_) => Some("process"),
         _ if command.starts_agent() => Some("agent"),
         _ => DesignCommand::of_words(&words).map(DesignCommand::word),
     }

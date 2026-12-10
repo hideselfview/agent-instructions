@@ -1382,12 +1382,12 @@ mod tests {
         std::fs::create_dir_all(&store).unwrap();
         let path = store.join(crate::db::DATABASE);
         let conn = rusqlite::Connection::open(&path).unwrap();
-        conn.execute_batch(&crate::db::schema_before_job_tokens())
+        conn.execute_batch(&crate::db::schema_before_bazel_runs())
             .unwrap();
         conn.pragma_update(
             None,
             "user_version",
-            crate::migrate::BEFORE_JOB_TOKENS_STAMP,
+            crate::migrate::BEFORE_BAZEL_RUNS_STAMP,
         )
         .unwrap();
         drop(conn);

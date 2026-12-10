@@ -35,7 +35,9 @@ pub fn environment_value<'a>(
 }
 
 /// Names of the processes that build: compilers, linkers and build tools.
-pub const BUILD_NAMES: [&str; 17] = [
+pub const BUILD_NAMES: [&str; 19] = [
+    "bazel",
+    "bazelisk",
     "cargo",
     "rustc",
     "clippy-driver",

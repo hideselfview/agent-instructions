@@ -235,6 +235,8 @@ impl crate::command::Command {
             TokenPool(pool::Size) => Orphaned::Works,
             TokenPool(pool::Join | pool::Jobs | pool::Place) => Orphaned::OnlyPrints,
             Cargo
+            | Bazel
+            | Affected
             | Run
             | Remote(remote::Run | remote::Step)
             | Checks(checks::Run)

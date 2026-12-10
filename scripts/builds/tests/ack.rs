@@ -164,10 +164,10 @@ fn a_commits_hook_in_the_main_checkout_of_a_repo_two_projects_hold_passes() {
 }
 
 #[test]
-fn an_agent_without_a_current_acknowledgement_gets_a_refusal_from_cargo_and_no_output() {
+fn an_agent_without_a_current_acknowledgement_gets_a_refusal_from_bazel_and_no_output() {
     let dir = std::fs::canonicalize(std::env::temp_dir())
         .unwrap()
-        .join(format!("builds-test-ack-cargo-{}", std::process::id()));
+        .join(format!("builds-test-ack-bazel-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("volume")).unwrap();
     std::fs::create_dir_all(dir.join("home")).unwrap();
@@ -182,16 +182,24 @@ fn an_agent_without_a_current_acknowledgement_gets_a_refusal_from_cargo_and_no_o
 
     for args in [
         &[
-            "cargo",
+            "bazel",
             "--project",
             "bae",
-            "nextest",
-            "run",
+            "test",
+            "//a:t",
             "--agent",
             "s1",
         ][..],
-        &["cargo", "--project", "bae", "test", "--agent", "s1"][..],
-        &["cargo", "--project", "bae", "clippy", "--agent", "s1"][..],
+        &[
+            "bazel",
+            "--project",
+            "bae",
+            "build",
+            "//a:lib",
+            "--agent",
+            "s1",
+        ][..],
+        &["cargo", "--project", "bae", "update", "--agent", "s1"][..],
     ] {
         let refused = builds(&dir, Some("s1"), args);
         assert_eq!(refused.status.code(), Some(1), "{args:?}: {refused:?}");

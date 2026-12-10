@@ -104,6 +104,7 @@ impl crate::command::Command {
             AppBuild(app_build::Build | app_build::LandingCoverage | app_build::DropShots)
             | Land
             | Cargo
+            | Bazel
             | Run
             | Review(
                 review::Run
@@ -155,6 +156,7 @@ impl crate::command::Command {
                 | item::Times,
             ) => true,
             Help
+            | Affected
             | Ack
             | RulesOnEdit
             | Setup

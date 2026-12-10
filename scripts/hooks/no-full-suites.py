@@ -5,7 +5,10 @@ CI runs every suite on main. Locally an agent runs the pre-commit hook and the
 tests for what it changed, so a cargo test or nextest run must name what it
 runs: a test-name filter, or one integration-test file with --test. A run that
 only compiles (--no-run) is fine. Running scripts/check.sh, which runs every
-non-Windows CI gate in a row, is refused outright; reading it is not.
+non-Windows CI gate in a row, is refused outright; reading it is not. A
+`builds bazel test` whose target patterns are only the repo's whole tree
+(`//...`, `//:all`, `...`) and that names no --test_filter or --test_arg (a
+Rust test target's filter) is a full run too.
 """
 
 import json
@@ -105,6 +108,43 @@ def names_something(arg: str) -> bool:
     return not arg.startswith("-") and bool(re.search(r"[A-Za-z0-9]", arg))
 
 
+# Target patterns that name every target of the repo's tree.
+WHOLE_TREE = {"//...", "...", "//:all", "//...:all", "//...:*", "//...:all-targets"}
+# Flags of `builds` before its command; the ones in BUILDS_VALUE_FLAGS take a value.
+BUILDS_VALUE_FLAGS = {"--agent", "--project"}
+# Flags of `builds bazel` before its verb.
+BAZEL_FLAGS = {"--person", "--download"}
+
+
+def full_bazel_test(tokens):
+    """True when tokens are a `builds bazel test` of only the whole tree, with
+    no --test_filter or --test_arg."""
+    words = [t for t in tokens if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", t)]
+    try:
+        start = next(i for i, t in enumerate(words) if Path(t).name == "builds")
+    except StopIteration:
+        return False
+    i = start + 1
+    while i < len(words) and words[i].startswith("--"):
+        i += 1 if "=" in words[i] or words[i] not in BUILDS_VALUE_FLAGS else 2
+    if words[i:i + 1] != ["bazel"]:
+        return False
+    i += 1
+    while i < len(words) and words[i] in BAZEL_FLAGS:
+        i += 1
+    if words[i:i + 1] != ["test"]:
+        return False
+    args = words[i + 1:]
+    filters = ("--test_filter", "--test_arg")
+    if any(a in filters or a.startswith(tuple(f + "=" for f in filters)) for a in args):
+        return False
+    before = args[: args.index("--")] if "--" in args else args
+    after = args[args.index("--") + 1:] if "--" in args else []
+    patterns = [a for a in before if not a.startswith("-")]
+    patterns += [a for a in after if not a.startswith("-")]
+    return bool(patterns) and all(p in WHOLE_TREE for p in patterns)
+
+
 # Words that run the command after them: `bash scripts/check.sh`, `env X=1 ./check.sh`.
 RUNNERS = {"bash", "sh", "zsh", "env", "exec", "time", "nice", "nohup", "caffeinate"}
 # Runners whose first non-option argument is theirs, not the command:
@@ -155,6 +195,8 @@ def blocked(command: str) -> bool:
         if runs_check_script(tokens):
             return True
         if full_cargo_run(tokens):
+            return True
+        if full_bazel_test(tokens):
             return True
     return False
 

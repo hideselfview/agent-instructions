@@ -216,6 +216,8 @@ impl crate::command::Command {
             | Discard
             | Main(main_sync::Sync)
             | Cargo
+            | Bazel
+            | Affected
             | Run
             | Simulator
             | Toolchain

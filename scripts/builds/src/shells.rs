@@ -570,24 +570,24 @@ fn loops_as(argv: &[String]) -> Option<String> {
 }
 
 /// Whether the running process <argv> is a build or a test: `builds`
-/// building, cargo, rustc, xcodebuild, gradle, swift.
+/// building, Bazel, cargo, rustc, xcodebuild, gradle, swift.
 fn runs_a_build(argv: &[String]) -> bool {
     let Some(first) = argv.first() else {
         return false;
     };
     match basename(first) {
         "builds" => {
-            use crate::command::Command::{self, AppBuild, BuildApp, Cargo, Checks, Land};
+            use crate::command::Command::{self, AppBuild, Bazel, BuildApp, Cargo, Checks, Land};
             let words = crate::ack::agent::without_flag(argv);
             words.get(1..).and_then(Command::of).is_some_and(|parsed| {
                 matches!(
                     parsed.command,
-                    AppBuild(_) | BuildApp | Cargo | Land | Checks(_)
+                    AppBuild(_) | BuildApp | Bazel | Cargo | Land | Checks(_)
                 )
             })
         }
-        "cargo" | "rustc" | "xcodebuild" | "gradle" | "gradlew" | "swift" | "swiftc"
-        | "swift-build" | "swift-test" => true,
+        "bazel" | "bazelisk" | "cargo" | "rustc" | "xcodebuild" | "gradle" | "gradlew"
+        | "swift" | "swiftc" | "swift-build" | "swift-test" => true,
         _ => false,
     }
 }

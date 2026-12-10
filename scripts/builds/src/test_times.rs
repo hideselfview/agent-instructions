@@ -261,7 +261,7 @@ pub fn junit_tests(folder: &Path, since: i64) -> Result<Vec<TestTime>> {
 }
 
 /// The `<testcase>` elements of the JUnit report <text>.
-fn junit_cases(text: &str) -> Result<Vec<TestTime>> {
+pub fn junit_cases(text: &str) -> Result<Vec<TestTime>> {
     let mut cases = Vec::new();
     let mut rest = text;
     while let Some(at) = rest.find("<testcase ") {

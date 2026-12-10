@@ -21,7 +21,7 @@ fn a_failed_run_is_fixed_flaky_or_standing_by_the_next_pass_of_the_same_step() {
         run(StepKind::Hook, "clippy", false, "a"),
         run(StepKind::Hook, "clippy", true, "b"),
         run(StepKind::Hook, "fmt", false, "b"),
-        run(StepKind::Cargo, "fmt", true, "b"),
+        run(StepKind::Bazel, "fmt", true, "b"),
         run(StepKind::Hook, "fmt", true, "b"),
         run(StepKind::AppBuild, "mac build", false, "b"),
     ];
@@ -41,7 +41,7 @@ fn a_failed_run_is_fixed_flaky_or_standing_by_the_next_pass_of_the_same_step() {
 
 #[test]
 fn the_text_counts_each_kind_the_names_that_failed_and_each_groups_findings() {
-    let mut failing = run(StepKind::Cargo, "cargo nextest run", false, "a");
+    let mut failing = run(StepKind::Bazel, "bazel test //a:t", false, "a");
     failing.result = RunResult::Failed(Some(StepFailure::new(None, ["a::one".to_string()])));
     let mut check = run(StepKind::Hook, "rustfmt", false, "a");
     check.result = RunResult::Failed(Some(StepFailure::new(None, ["src/a.rs".to_string()])));
@@ -49,7 +49,7 @@ fn the_text_counts_each_kind_the_names_that_failed_and_each_groups_findings() {
     unkept.result = RunResult::Failed(None);
     let attempts = vec![
         failing,
-        run(StepKind::Cargo, "cargo nextest run", true, "b"),
+        run(StepKind::Bazel, "bazel test //a:t", true, "b"),
         check,
         unkept,
     ];
@@ -67,7 +67,7 @@ fn the_text_counts_each_kind_the_names_that_failed_and_each_groups_findings() {
     ];
     let text = text(&[(&attempts, &findings)]);
     assert!(
-        text.contains("cargo runs: 2 runs, 1 failed, 1 fixed, 0 flaky, 0 stood"),
+        text.contains("bazel runs: 2 runs, 1 failed, 1 fixed, 0 flaky, 0 stood"),
         "{text}"
     );
     assert!(text.contains("hook checks: 1 runs, 1 failed"), "{text}");
@@ -79,7 +79,7 @@ fn the_text_counts_each_kind_the_names_that_failed_and_each_groups_findings() {
     );
     assert!(
         text.contains(
-            "tests that cargo runs reported failed most often (failed runs)\n      1  a::one"
+            "targets that bazel runs reported failed most often (failed runs)\n      1  a::one"
         ),
         "{text}"
     );

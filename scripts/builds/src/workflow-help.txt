@@ -167,14 +167,13 @@ never for work that nobody has started.
 
 BUILDS
 
-Every build follows these rules (`builds help`, CARGO, BUILD FOLDERS and APP
+Every build follows these rules (`builds help`, BAZEL, BUILD FOLDERS and APP
 BUILDS):
 
-  - Run every cargo command through `builds cargo`, which bae's and coven's
-    scripts/cargo.sh runs, except the subcommands it refuses, such as fmt.
-  - Never set CARGO_TARGET_DIR or another CARGO_* variable, on a command or
-    in a script: such a build gets no cache hits. A setting goes in a
-    --config argument or in Cargo.toml.
+  - Run every build and test through `builds bazel` (`builds help`, BAZEL),
+    naming the targets, and a filter for the tests of what you changed
+    (`--test_arg=<name>` for a Rust test target).
+  - Never run bazel or bazelisk yourself.
   - An app build of a branch (`builds app-build <repo> <branch>`) runs only
     the test classes and the shots of the screens the change touches (--test
     <Class>, --shots mac.welcome.), and CI runs the full suites.
@@ -324,12 +323,6 @@ WHAT AN IMPLEMENTING AGENT DOES
      picture <url>` and reads the picture at the path the command prints
      (`builds help`, WEB PICTURES). No agent starts headless Chrome, or
      another browser, outside builds.
-     Any other command that you expect to use more than one core or more
-     than 1 GB of memory for more than a minute, such as a solver or a script
-     that processes many files, runs through `builds run`, which reserves
-     its place like any job's and joins the host's token pool (`builds help`,
-     RUNNING OTHER HEAVY COMMANDS). Cargo runs and app builds join the pool
-     themselves.
   6. Before every commit, including fix commits, reread the text it adds or
      moves as ~/.claude/CLAUDE.md says (Talking with the user, "Write plain,
      literal, active sentences"). No review that an agent runs or that a
@@ -448,9 +441,10 @@ DISPATCH
 
 The coordinator's job is to keep work moving: while
 the queue holds work, every build host is busy, and each item goes from its
-start to its landing in its usual time. Each host's token pool hands its
-cores to every cargo run, app build step and `builds run` job on it, the
-oldest job first, while its memory pressure is normal (`builds help`, CORES),
+start to its landing in its usual time. NativeLink runs every Bazel action
+on whichever Mac has room (`builds help`, BAZEL), and each host's token pool
+hands its cores to every app build step on it, the oldest job first, while
+its memory pressure is normal (`builds help`, CORES),
 and `builds host list` shows how many jobs run on each host and what waits
 for its simulator devices, windows or Gradle daemons; jobs waiting for one of
 those take it by priority (the person's builds, then items placed first, then

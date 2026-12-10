@@ -6,7 +6,8 @@ leaves the build with no parent: the call's shell exits at once, no task of the
 harness tracks the build, and when the agent starts a new build of a later
 commit, the first one keeps its place and its processes on a stale commit. The
 hook refuses a command in which `builds app-build`, `builds review`, `builds
-land`, `builds cargo` or scripts/cargo.sh runs in the background of its shell
+land`, `builds bazel`, `builds cargo`, scripts/cargo.sh, bazel or bazelisk runs
+in the background of its shell
 (a lone `&`, also in `( ... &)` and after `&&`), runs under `nohup` or
 `setsid`, or shares its command with `disown`. A background task of the client
 runs the builds command itself and reports when it ends.
@@ -24,14 +25,17 @@ import shell_words  # noqa: E402
 
 REASON = (
     "no-detached-builds refuses a builds command that starts detached from its shell: a lone `&` "
-    "after `builds app-build`, `builds review`, `builds land`, `builds cargo` or scripts/cargo.sh "
+    "after `builds app-build`, `builds review`, `builds land`, `builds bazel`, `builds cargo`, "
+    "scripts/cargo.sh, bazel or bazelisk "
     "(also in `( ... &)` or after `&&`), `nohup`, `setsid`, or `disown`. The Bash call's shell "
     "exits at once, so no task tracks the build, and it keeps running on a stale commit when "
     "you commit again and start a new build. Run the builds command alone, with no `&`, as a "
     "background task of the client (run_in_background), and read its output when the task ends."
 )
 
-BUILDS_SUBCOMMANDS = {"app-build", "review", "land", "cargo"}
+BUILDS_SUBCOMMANDS = {"app-build", "review", "land", "bazel", "cargo"}
+# Bazel itself, which builds bazel runs.
+BAZEL_PROGRAMS = {"bazel", "bazelisk"}
 DETACHERS = {"nohup", "setsid"}
 WRAPPERS = {**shell_words.WRAPPERS, "setsid": (set(), 0)}
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
@@ -109,7 +113,7 @@ def split_wrappers(words: list[str]):
 def is_builds_command(program: list[str]) -> bool:
     if not program:
         return False
-    if Path(program[0]).name == "cargo.sh":
+    if Path(program[0]).name == "cargo.sh" or Path(program[0]).name in BAZEL_PROGRAMS:
         return True
     if Path(program[0]).name != "builds":
         return False

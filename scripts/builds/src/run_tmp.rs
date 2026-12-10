@@ -227,6 +227,7 @@ impl crate::command::Command {
         use crate::command::*;
         match self {
             Cargo
+            | Bazel
             | Run
             | Lake
             | AppBuild(app_build::Build | app_build::LandingCoverage | app_build::DropShots)
@@ -236,6 +237,7 @@ impl crate::command::Command {
             | Shots(shots::Checker)
             | Web(web::Picture) => true,
             Help
+            | Affected
             | Ack
             | RulesOnEdit
             | Setup

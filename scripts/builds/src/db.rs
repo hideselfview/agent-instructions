@@ -2,7 +2,7 @@
 //! lists (every table of `lists/*.sql`), the hook-run stats (`hook_stats.sql`
 //! and `hook_check_starts.sql`), the app-build timings (`app_timing.sql`), the
 //! review's tables, the `builds cargo` runs
-//! (`cargo_run.sql`), the spec checks (`lists/spec_check.sql`), the agents'
+//! (`cargo_run.sql`), the Bazel invocations (`bazel_run.sql`), the spec checks (`lists/spec_check.sql`), the agents'
 //! acknowledgements (`ack/record.sql`), the judge (`review/judge.sql`), the
 //! coordinator (`coordinator.sql`). This module does all opening:
 //! the pragmas, the schema made whole in the first transaction of a new file,
@@ -226,6 +226,10 @@ pub const APP_BUILD_STEP_TOKENS_PART: &str = include_str!("app_build_step_tokens
 /// token time of each app build step's job.
 pub const CARGO_RUN_CORES_PART: &str = include_str!("cargo_run_cores.sql");
 
+/// Every Bazel invocation of builds (bazel_run.sql); the schema holds it after
+/// what each cargo run used beside the tokens it held.
+pub const BAZEL_RUNS_PART: &str = include_str!("bazel_run.sql");
+
 /// The parts that record why each build compiled, in the order the schema
 /// holds them.
 pub const COMPILE_REASON_PARTS: [&str; 2] = [CARGO_RUN_UNIT_PART, APP_BUILD_STEP_SWIFT_PART];
@@ -241,10 +245,10 @@ pub const COMPILE_REASON_PARTS: [&str; 2] = [CARGO_RUN_UNIT_PART, APP_BUILD_STEP
 /// the cargo runs' outcomes, then the commits of the cargo runs and the app
 /// builds, then what the failed hook checks said, then what the failed app
 /// build steps said, then what builds told the judge, then the branches over the
-/// review's cap, then when each judge last gave a verdict, then the calls on shot warnings, then the app builds that make pictures, then each app build step's CPU time over its run, then the units each cargo run compiled and the Swift files each app build step compiled, then the token time of each app build step's job, then what each cargo run used beside the tokens it held. A table points at ones earlier or
+/// review's cap, then when each judge last gave a verdict, then the calls on shot warnings, then the app builds that make pictures, then each app build step's CPU time over its run, then the units each cargo run compiled and the Swift files each app build step compiled, then the token time of each app build step's job, then what each cargo run used beside the tokens it held, then the Bazel invocations. A table points at ones earlier or
 /// later (SQLite resolves foreign keys when rows are written), but the order is
 /// the one to read the schema in. A part that joins the schema goes at the end.
-const SCHEMA_PARTS: [&str; 58] = [
+const SCHEMA_PARTS: [&str; 59] = [
     include_str!("lists/project.sql"),
     include_str!("lists/area.sql"),
     include_str!("lists/record.sql"),
@@ -303,6 +307,7 @@ const SCHEMA_PARTS: [&str; 58] = [
     APP_BUILD_STEP_SWIFT_PART,
     APP_BUILD_STEP_TOKENS_PART,
     CARGO_RUN_CORES_PART,
+    BAZEL_RUNS_PART,
 ];
 
 /// The length of <parts> joined with a newline between each two.
@@ -478,15 +483,22 @@ pub fn schema_before_compile_reasons() -> String {
 }
 
 /// The schema as it was before builds recorded the token time of each app
-/// build step's job and what each cargo run used beside the tokens it held:
-/// a store that lacks only what today's schema adds, under
-/// `migrate::BEFORE_JOB_TOKENS_STAMP`, whose move adds those tables.
+/// build step's job and what each cargo run used beside the tokens it held,
+/// under `migrate::BEFORE_JOB_TOKENS_STAMP`.
 #[cfg(test)]
 pub fn schema_before_job_tokens() -> String {
     without_parts(
-        schema(),
+        schema_before_bazel_runs(),
         &[APP_BUILD_STEP_TOKENS_PART, CARGO_RUN_CORES_PART],
     )
+}
+
+/// The schema as it was before builds recorded each Bazel invocation: a
+/// store that lacks only what today's schema adds, under
+/// `migrate::BEFORE_BAZEL_RUNS_STAMP`, whose move adds that table.
+#[cfg(test)]
+pub fn schema_before_bazel_runs() -> String {
+    without_parts(schema(), &[BAZEL_RUNS_PART])
 }
 
 /// The schema as it was before builds recorded the most memory each cargo

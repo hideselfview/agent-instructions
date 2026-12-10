@@ -52,6 +52,8 @@ impl Args {
             Ack
             | Brief
             | Cargo
+            | Bazel
+            | Affected
             | Claim
             | Discard
             | Main(main_sync::Sync)
