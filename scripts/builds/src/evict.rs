@@ -431,6 +431,35 @@ fn device(path: &Path) -> Result<u64> {
 /// waiting; None as soon as one is held by a build.
 pub(crate) fn cargo_locks(folder: &Path) -> Result<Option<Vec<File>>> {
     let mut held = Vec::new();
+    for path in cargo_lock_paths(folder)? {
+        match try_lock(&path)? {
+            Some(file) => held.push(file),
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(held))
+}
+
+/// Every .cargo-lock in <folder> and two levels below, each taken
+/// exclusively, waiting while a build holds it.
+pub(crate) fn wait_cargo_locks(folder: &Path) -> Result<Vec<File>> {
+    let mut held = Vec::new();
+    for path in cargo_lock_paths(folder)? {
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .context(|| format!("opening {}", path.display()))?;
+        crate::flock::lock(&file, libc::LOCK_EX, &path)?;
+        held.push(file);
+    }
+    Ok(held)
+}
+
+/// The .cargo-lock files in <folder> and two levels below, where cargo
+/// keeps one for each profile.
+fn cargo_lock_paths(folder: &Path) -> Result<Vec<PathBuf>> {
+    let mut found = Vec::new();
     let mut pending = vec![(folder.to_path_buf(), 0)];
     while let Some((dir, depth)) = pending.pop() {
         let entries = match std::fs::read_dir(&dir) {
@@ -444,16 +473,13 @@ pub(crate) fn cargo_locks(folder: &Path) -> Result<Option<Vec<File>>> {
                 .file_type()
                 .context(|| format!("reading {}", entry.path().display()))?;
             if entry.file_name() == ".cargo-lock" && kind.is_file() {
-                match try_lock(&entry.path())? {
-                    Some(file) => held.push(file),
-                    None => return Ok(None),
-                }
+                found.push(entry.path());
             } else if kind.is_dir() && depth < 2 {
                 pending.push((entry.path(), depth + 1));
             }
         }
     }
-    Ok(Some(held))
+    Ok(found)
 }
 
 /// Takes the exclusive flock on <path> without waiting: the open file, or

@@ -269,7 +269,7 @@ fn a_target_over_the_new_ones_cap_is_not_cloned() {
 }
 
 #[test]
-fn a_source_a_build_holds_is_passed_over_and_none_free_gives_none() {
+fn a_source_a_build_holds_is_passed_over_for_an_idle_one() {
     let scratch = Scratch::new("warm-guard");
     let tool = scratch.tool(0);
     let (_, source) = warm_main(&scratch, &tool);
@@ -287,11 +287,75 @@ fn a_source_a_build_holds_is_passed_over_and_none_free_gives_none() {
     let held = acquire(&ranked).unwrap().expect("one is idle");
     assert_eq!(held.candidate, idle, "the build's checkout was passed over");
     drop(held);
-
-    // With every candidate building, none is taken and the build is cold.
-    assert!(acquire(std::slice::from_ref(&busy)).unwrap().is_none());
     drop(build);
     assert!(acquire(&[]).unwrap().is_none());
+}
+
+/// With every candidate building, the clone waits for the best one's build
+/// to end and takes it, so the new folder starts warm.
+#[test]
+fn with_every_source_building_the_clone_waits_for_the_best_one() {
+    let scratch = Scratch::new("warm-wait");
+    let tool = scratch.tool(0);
+    let (_, source) = warm_main(&scratch, &tool);
+    let root = source.parent().unwrap().to_path_buf();
+    let other = tool.places.root.join("demo/side-9");
+    std::fs::create_dir_all(other.join("target/debug/.fingerprint")).unwrap();
+    std::fs::write(other.join(".checkout"), "x\n").unwrap();
+    let best = candidate_at(&root);
+    let next = candidate_at(&other);
+    let builds = [
+        lock_creating(&root.join(GUARD), libc::LOCK_SH).unwrap(),
+        lock_creating(&other.join(GUARD), libc::LOCK_SH).unwrap(),
+    ];
+    let [best_build, next_build] = builds;
+    let held = 300;
+    let started = std::time::Instant::now();
+    let ends = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(held));
+        drop(best_build);
+    });
+    let taken = acquire(&[best.clone(), next])
+        .unwrap()
+        .expect("the wait ends");
+    assert_eq!(taken.candidate, best, "the wait is on the best candidate");
+    assert!(
+        started.elapsed() >= std::time::Duration::from_millis(held),
+        "taken before its build ended"
+    );
+    ends.join().unwrap();
+    drop(next_build);
+}
+
+/// A candidate whose folder a cleanup emptied while the clone waited gives
+/// way to the next one.
+#[test]
+fn a_source_emptied_during_the_wait_gives_way_to_the_next() {
+    let scratch = Scratch::new("warm-wait-gone");
+    let tool = scratch.tool(0);
+    let (_, source) = warm_main(&scratch, &tool);
+    let root = source.parent().unwrap().to_path_buf();
+    let other = tool.places.root.join("demo/side-9");
+    std::fs::create_dir_all(other.join("target/debug/.fingerprint")).unwrap();
+    std::fs::write(other.join(".checkout"), "x\n").unwrap();
+    let best = candidate_at(&root);
+    let next = candidate_at(&other);
+    let best_build = lock_creating(&root.join(GUARD), libc::LOCK_SH).unwrap();
+    let next_build = lock_creating(&other.join(GUARD), libc::LOCK_SH).unwrap();
+    let emptied = source.clone();
+    let ends = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        std::fs::remove_dir_all(&emptied).unwrap();
+        std::fs::create_dir(&emptied).unwrap();
+        drop(best_build);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        drop(next_build);
+    });
+    let taken = acquire(&[best, next.clone()])
+        .unwrap()
+        .expect("the next one is built");
+    assert_eq!(taken.candidate, next);
+    ends.join().unwrap();
 }
 
 /// Runs <name>, one of this file's tests, alone in a new process of the test

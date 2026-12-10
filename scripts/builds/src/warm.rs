@@ -22,12 +22,14 @@
 //! then the one whose last `builds cargo` build finished most recently
 //! (`.after-build.log`, written as each build exits). A copy is taken while
 //! holding the source's guard (`units::GUARD`, what `builds cargo` holds
-//! while cargo runs) and every `.cargo-lock` of its folder, exclusively and
-//! without waiting, so the clone is a state cargo itself left and no build
-//! starts in the source meanwhile.
+//! while cargo runs and an app build's job holds for its whole run) and every
+//! `.cargo-lock` of its folder, exclusively, so the clone is a state cargo
+//! itself left and no build starts in the source meanwhile.
 //! A source a build holds is passed over for the next; when every candidate is
-//! building, the call waits on the best one's guard, which `builds cargo`
-//! drops when its cargo exits (no time limit, no retry).
+//! building, the call waits on the best one's guard and cargo locks, which
+//! each build drops when it ends (no time limit, no retry), so a new folder
+//! starts warm rather than cold. A source whose folder no longer holds a build
+//! when the wait ends (a cleanup deleted it meanwhile) gives way to the next.
 //!
 //! Cargo calls a source file changed when its mtime is newer than the build's
 //! record, and a fresh checkout stamps every file with the checkout's time, so
@@ -65,15 +67,16 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::checkout::{Checkout, Root};
-use crate::evict::cargo_locks;
+use crate::evict::{cargo_locks, wait_cargo_locks};
 use crate::fail;
 use crate::fail::{Context, Result};
+use crate::flock::lock_creating;
 use crate::manifest::{BuildDir, build_dirs};
 use crate::output::note;
 use crate::tool::Tool;
 use crate::units::other_checkouts::OtherCheckouts;
 use crate::units::unit::built_count;
-use crate::units::{Guard, lock_guard_creating, profile_dirs};
+use crate::units::{GUARD, Guard, lock_guard_creating, profile_dirs};
 
 /// A checkout whose host `target` could be cloned.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -135,27 +138,37 @@ fn try_hold(candidate: &Candidate) -> Result<Option<Held>> {
         Guard::Busy => return Ok(None),
         guard => guard,
     };
-    Ok(
-        hold_folders(guard, &[candidate.root.join(&candidate.folder)])?.map(|hold| Held {
-            candidate: candidate.clone(),
-            _hold: hold,
-        }),
-    )
+    let Some(locks) = cargo_locks(&candidate.root.join(&candidate.folder))? else {
+        return Ok(None);
+    };
+    Ok(Some(Held {
+        candidate: candidate.clone(),
+        _hold: Hold {
+            _guard: guard,
+            _locks: locks,
+        },
+    }))
 }
 
-/// <guard> and the cargo locks of each of <folders>, each taken without
-/// waiting; None when a build holds any.
-fn hold_folders(guard: Guard, folders: &[PathBuf]) -> Result<Option<Hold>> {
-    let mut locks = Vec::new();
-    for folder in folders {
-        let Some(held) = cargo_locks(folder)? else {
-            return Ok(None);
-        };
-        locks.extend(held);
+/// The source's guard and cargo locks, waiting while a build holds either;
+/// None when its build root is gone or, once the wait ends, its folder holds
+/// no build.
+fn wait_hold(candidate: &Candidate) -> Result<Option<Held>> {
+    if !candidate.root.is_dir() {
+        return Ok(None);
     }
-    Ok(Some(Hold {
-        _guard: guard,
-        _locks: locks,
+    let guard = lock_creating(&candidate.root.join(GUARD), libc::LOCK_EX)?;
+    let folder = candidate.root.join(&candidate.folder);
+    let locks = wait_cargo_locks(&folder)?;
+    if profile_dirs(&folder)?.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(Held {
+        candidate: candidate.clone(),
+        _hold: Hold {
+            _guard: Guard::Held(guard),
+            _locks: locks,
+        },
     }))
 }
 
@@ -188,11 +201,23 @@ fn clone_into_place(from: &Path, to: &Path, others: &OtherCheckouts) -> Result<(
     Ok(())
 }
 
-/// Takes the best candidate no build holds. None when there is no candidate
-/// or every one is held: the caller's first build is cold.
+/// Takes the best candidate no build holds; when a build holds every one,
+/// waits for the best one's build to end and takes it. None when there is no
+/// candidate, or when each one's folder was deleted before its wait ended:
+/// the caller's first build is cold.
 pub fn acquire(ranked: &[Candidate]) -> Result<Option<Held>> {
     for candidate in ranked {
         if let Some(held) = try_hold(candidate)? {
+            return Ok(Some(held));
+        }
+    }
+    for candidate in ranked {
+        note(format!(
+            "waiting for the build in {} to end, to clone its {}",
+            candidate.root.display(),
+            candidate.folder
+        ));
+        if let Some(held) = wait_hold(candidate)? {
             return Ok(Some(held));
         }
     }
@@ -483,7 +508,7 @@ pub fn fill(tool: &Tool, checkout: &Checkout) -> Result<()> {
         rank(&mut ranked);
         let Some(held) = acquire(&ranked)? else {
             note(format!(
-                "no free warm {} of {} to clone; its first build is cold",
+                "every warm {} of {} was deleted while this waited; its first build is cold",
                 entry.path,
                 checkout.repo()
             ));
