@@ -22,7 +22,8 @@ pub const LABELS: [&str; 4] = [
 /// Unloads and deletes each retired job of <home>'s LaunchAgents folder whose
 /// file exists, for user <uid>, through <system>'s launchctl, and gives <say>
 /// a line for each. A job that launchd has not loaded is only deleted. Fails,
-/// keeping the job's file, when launchd still lists a job after its bootout
+/// keeping the job's file, when launchctl cannot say whether launchd runs the
+/// job (`Manager::read_job`) or launchd still lists the job after its bootout
 /// (`Manager::stop`).
 pub fn remove(home: &Path, system: &System, uid: u32, say: &mut dyn FnMut(String)) -> Result<()> {
     for label in LABELS {
@@ -31,12 +32,18 @@ pub fn remove(home: &Path, system: &System, uid: u32, say: &mut dyn FnMut(String
             continue;
         }
         let manager = Manager { label };
-        if manager.read_job(system, uid)?.is_some() {
+        let loaded = manager.read_job(system, uid)?.is_some();
+        if loaded {
             manager.stop(system, uid)?;
         }
         std::fs::remove_file(&file).context(|| format!("deleting {}", file.display()))?;
+        let done = if loaded {
+            "unloaded and deleted"
+        } else {
+            "deleted"
+        };
         say(format!(
-            "unloaded and deleted the launchd job {label}, which the build machinery that Bazel replaced ran"
+            "{done} the launchd job {label}, which the build machinery that Bazel replaced ran"
         ));
     }
     Ok(())

@@ -876,7 +876,10 @@ The spec uses these words:
   the build system took over its builds, when the job's file exists: the jobs of
   the token pool (local.builds-token-pool), of the sccache servers
   (local.sccache-server and local.sccache-server-local) and of the shared
-  compile cache's WebDAV server (local.sccache-shared).
+  compile cache's WebDAV server (local.sccache-shared). The install fails and
+  keeps a job's file when launchctl cannot say whether launchd runs the job,
+  such as over ssh with no login session, or when launchd still lists the job
+  after the unload.
 - `builds install` installs this Mac's NativeLink jobs, and `builds host setup`
   a host's: the server on the Mac that the record names, and on every Mac a
   relay and the workers. An install on a Mac that does not run the server

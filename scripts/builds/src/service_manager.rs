@@ -3,11 +3,13 @@
 //! One `Manager` reads, stops and starts the job of one label.
 
 use std::path::Path;
-use std::process::Stdio;
 
 use crate::fail;
 use crate::fail::{Context, Result};
 use crate::system::{Program, System};
+
+/// launchctl's exit code when the domain has no service of the label.
+const NO_SUCH_SERVICE: i32 = 113;
 
 /// launchd's job of one label.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,18 +19,25 @@ pub struct Manager {
 
 impl Manager {
     /// What launchd says about the job, or None when it has not loaded the
-    /// job. <uid> is the user's, and <system> runs launchctl.
+    /// job. <uid> is the user's, and <system> runs launchctl. Fails when
+    /// launchctl fails for any other reason, such as a gui domain it cannot
+    /// reach over ssh, since the job may then still run.
     pub fn read_job(self, system: &System, uid: u32) -> Result<Option<Job>> {
+        let service = format!("gui/{uid}/{}", self.label);
         let output = system
             .command(Program::Launchctl)?
-            .args(["print", &format!("gui/{uid}/{}", self.label)])
-            .stderr(Stdio::null())
+            .args(["print", &service])
             .output()
             .context(|| "running launchctl".to_string())?;
-        if !output.status.success() {
-            return Ok(None);
+        match output.status.code() {
+            Some(0) => parse_job(&String::from_utf8_lossy(&output.stdout)).map(Some),
+            Some(NO_SUCH_SERVICE) => Ok(None),
+            _ => fail!(
+                "launchctl print {service} failed ({}): {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            ),
         }
-        parse_job(&String::from_utf8_lossy(&output.stdout)).map(Some)
     }
 
     /// Stops the job, which launchd has loaded, and returns once launchd no
