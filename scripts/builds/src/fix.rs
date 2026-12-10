@@ -136,7 +136,7 @@ fn fix_pass(tool: &Tool, timing: &mut crate::fix_timing::Timing) -> Result<()> {
             &probes,
             tool.rules.passed_over_kib(),
             &crate::fixes::Fixes {
-                prune: &|| match crate::cleanup::ask(tool, crate::cleanup::Request::default()) {
+                prune: &|| match crate::cleanup::ask(tool) {
                     Ok(crate::cleanup::Asked::Started) => Ok(()),
                     Ok(crate::cleanup::Asked::AlreadyRunning) => {
                         Err(crate::cleanup::BUSY.to_string())

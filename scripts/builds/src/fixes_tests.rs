@@ -71,7 +71,6 @@ fn placement_and_the_fix_share_the_disk_threshold() {
         floor_kib: 30 * GIB,
         floor_margin_kib: 20 * GIB,
         hard_floor_kib: 10 * GIB,
-        unused_days: 3,
         idle_claim_hours: 2,
     };
     let hosts = [host("m1"), host("m2")];

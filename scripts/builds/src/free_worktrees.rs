@@ -173,6 +173,13 @@ impl Retiring {
         is_free(checkout, &self.every, &self.commits, &self.occupied)
     }
 
+    /// Does a claim, an agent that builds started, or a job hold <checkout>?
+    pub fn in_use(&self, checkout: &Checkout) -> Result<bool> {
+        Ok(Claim::read(&checkout.claim_file())?.is_some()
+            || is_occupied(checkout, &self.occupied)
+            || (checkout.is_job() && checkout.job_claim_folder().exists()))
+    }
+
     /// The side worktrees among <roots> the floor may retire, the least
     /// recently built first (one that never built first of all).
     pub fn free_worktrees(&self, tool: &Tool, roots: &[Root]) -> Result<Vec<FreeWorktree>> {

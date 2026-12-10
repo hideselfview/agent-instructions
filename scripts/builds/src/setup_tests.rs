@@ -2,7 +2,7 @@ use super::*;
 use crate::testing::{Scratch, fill, git, repo};
 
 #[test]
-fn links_each_path_and_deletes_a_folder_over_its_cap() {
+fn links_each_path() {
     let scratch = Scratch::new("setup-links");
     let tool = scratch.tool(0);
     let top = scratch.dir.join("demo");
@@ -21,22 +21,6 @@ fn links_each_path_and_deletes_a_folder_over_its_cap() {
     assert_eq!(
         std::fs::read_to_string(root.join(".checkout")).unwrap(),
         format!("{}\n", top.display())
-    );
-
-    fill(&root.join("target/blob"), 2048);
-    fill(&root.join("nested/out/small"), 100);
-    crate::prune::prune_root(&tool, &root, &checkout, crate::prune::Run::Real, 0, 0).unwrap();
-    assert!(
-        root.join("target").is_dir(),
-        "the folder over its cap was not recreated"
-    );
-    assert!(
-        !root.join("target/blob").exists(),
-        "the folder over its cap was kept"
-    );
-    assert!(
-        root.join("nested/out/small").exists(),
-        "a folder under its cap was deleted"
     );
 }
 

@@ -7,18 +7,11 @@ fn names(list: &[&str]) -> Vec<String> {
     list.iter().map(|name| name.to_string()).collect()
 }
 
-/// The time the tests judge at, in seconds since 1970.
-const NOW: i64 = 1_800_000_000;
-
-/// The age past which a free worktree is idle in these tests: 3 days.
-const IDLE: Idle = Idle { now: NOW, days: 3 };
-
 fn worktree(name: &str, claim: Claim) -> HostWorktree {
     HostWorktree {
         repo: "bae".to_string(),
         name: name.to_string(),
         claim,
-        ended: Some(NOW - 3600),
     }
 }
 
@@ -26,7 +19,7 @@ fn worktree(name: &str, claim: Claim) -> HostWorktree {
 fn reads_what_a_host_lists() {
     assert_eq!(
         parse_list(
-            "worktree bae remote-3 - 1799996400\nworktree bae remote-side-2 41-17 1799996400\nworktree coven remote-1 ? -\nnoise\n"
+            "worktree bae remote-3 -\nworktree bae remote-side-2 41-17\nworktree coven remote-1 ?\nnoise\n"
         )
         .unwrap(),
         vec![
@@ -36,12 +29,11 @@ fn reads_what_a_host_lists() {
                 repo: "coven".to_string(),
                 name: "remote-1".to_string(),
                 claim: Claim::Starting,
-                ended: None,
             },
         ]
     );
-    assert!(parse_list("worktree bae remote-3 -\n").is_err());
-    assert!(parse_list("worktree bae remote-3 - soon\n").is_err());
+    assert!(parse_list("worktree bae remote-3\n").is_err());
+    assert!(parse_list("worktree bae remote-3 - 1799996400\n").is_err());
 }
 
 /// A worktree belongs to a checkout when it is `remote-<checkout>` or one of
@@ -73,80 +65,43 @@ fn an_unused_worktree_goes_unless_a_running_job_claims_it() {
         _ => None,
     };
     assert_eq!(
-        judge(&worktree("remote-3", Claim::Free), &here, IDLE, runs),
+        judge(&worktree("remote-3", Claim::Free), &here, runs),
         Judged::Unused("no checkout of bae here is named 3".to_string())
     );
     assert_eq!(
-        judge(&worktree("remote-3", Claim::Job("dead-1".into())), &here, IDLE, runs),
+        judge(&worktree("remote-3", Claim::Job("dead-1".into())), &here, runs),
         Judged::Unused("no checkout of bae here is named 3, and the process of job dead-1, which claimed it, is gone".to_string())
     );
     assert_eq!(
         judge(
             &worktree("remote-3", Claim::Job("live-1".into())),
             &here,
-            IDLE,
             runs
         ),
         Judged::Used
     );
     assert_eq!(
-        judge(&worktree("remote-3", Claim::Job("junk".into())), &here, IDLE, runs),
+        judge(&worktree("remote-3", Claim::Job("junk".into())), &here, runs),
         Judged::Kept("no checkout of bae here is named 3, but the job id \"junk\" in its claim names no pid builds can check".to_string())
     );
     assert_eq!(
-        judge(&worktree("remote-3", Claim::Starting), &here, IDLE, runs),
+        judge(&worktree("remote-3", Claim::Starting), &here, runs),
         Judged::Used
     );
     assert_eq!(
-        judge(&worktree("remote-side-1.2", Claim::Free), &here, IDLE, runs),
+        judge(&worktree("remote-side-1.2", Claim::Free), &here, runs),
         Judged::Used
     );
 }
 
-/// A worktree of a checkout here goes once no job has used it for the idle
-/// days, as a free side worktree goes, unless a running job claims it; a
-/// worktree whose last job's end the host cannot read stays, and prune says why.
+/// A worktree of a checkout here stays however long no job used it: it keeps
+/// the warm build for that checkout's next job.
 #[test]
-fn an_idle_worktree_of_a_checkout_here_goes() {
+fn a_worktree_of_a_checkout_here_stays() {
     let here = names(&["side-1"]);
-    let runs = |id: &str| match id {
-        "live-1" => Some(Holder::Runs),
-        "dead-1" => Some(Holder::Gone),
-        _ => None,
-    };
-    let idle = |claim: Claim| HostWorktree {
-        ended: Some(NOW - 4 * 86400),
-        ..worktree("remote-side-1", claim)
-    };
     assert_eq!(
-        judge(&idle(Claim::Free), &here, IDLE, runs),
-        Judged::Unused("no job has used it for 4 days".to_string())
-    );
-    assert_eq!(
-        judge(&idle(Claim::Job("dead-1".into())), &here, IDLE, runs),
-        Judged::Unused(
-            "no job has used it for 4 days, and the process of job dead-1, which claimed it, is gone"
-                .to_string()
-        )
-    );
-    assert_eq!(
-        judge(&idle(Claim::Job("live-1".into())), &here, IDLE, runs),
+        judge(&worktree("remote-side-1", Claim::Free), &here, |_| None),
         Judged::Used
-    );
-    assert_eq!(
-        judge(&worktree("remote-side-1", Claim::Free), &here, IDLE, runs),
-        Judged::Used
-    );
-    let unknown = HostWorktree {
-        ended: None,
-        ..worktree("remote-side-1", Claim::Free)
-    };
-    assert_eq!(
-        judge(&unknown, &here, IDLE, runs),
-        Judged::Kept(
-            "the host could not read its modified time, which says when its last job ended"
-                .to_string()
-        )
     );
 }
 
@@ -243,26 +198,19 @@ fn prune_removes_the_worktrees_on_a_host_that_no_checkout_uses() {
             .collect()
     };
 
-    // No job has used remote-side-1.2 for 4 days.
-    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(4 * 86400);
-    std::fs::File::open(home.join("dev/demo-worktrees/remote-side-1.2"))
-        .unwrap()
-        .set_modified(old)
-        .unwrap();
-    let idle = Idle {
-        now: std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs() as i64,
-        days: 3,
-    };
-
-    prune(&places, &ssh, Run::Dry, idle).unwrap();
+    prune(&places, &ssh, Run::Dry).unwrap();
     assert_eq!(present(), all, "a dry run removes nothing");
 
-    prune(&places, &ssh, Run::Real, idle).unwrap();
-    assert_eq!(present(), ["remote-demo", "remote-side-1", "remote-5"]);
-    assert!(!roots_of(&home).join("remote-side-1.2").exists());
+    prune(&places, &ssh, Run::Real).unwrap();
+    assert_eq!(
+        present(),
+        [
+            "remote-demo",
+            "remote-side-1",
+            "remote-side-1.2",
+            "remote-5"
+        ]
+    );
     let roots = roots_of(&home);
     assert!(!roots.join("remote-3").exists());
     assert!(!roots.join("remote-4").exists());

@@ -1,21 +1,21 @@
-//! The cleanup: the one process on a host that deletes whole build folders
-//! from the build volume, and what nothing references, such as the clone
-//! store's files that no other file is a clone of. Builds delete too, to make
-//! room for what they write: a capped store's writer deletes the store's
-//! least recently used units (store_room.rs), and builds deletes cargo's build
-//! copies in a worktree's folders after each `builds cargo` run and before an
-//! app build (units/runs.rs, units/room.rs). The service manager (launchd or
-//! systemd, cleanup_service.rs) runs `builds cleanup` every CLEANUP_HOURS
-//! hours and when a command asks it to (`ask`). The cleanup deletes whole
-//! folders: it renames each into the trash and removes the trash (evict.rs,
-//! trash.rs), never a cargo unit inside a folder it keeps.
+//! The cleanup: the one process on a host that deletes build output from the
+//! build volume, and only while the volume is under the floor (floor.rs),
+//! besides what nothing references, such as the build roots of gone
+//! checkouts and the clone store's files that no other file is a clone of.
+//! Builds delete too, to make room for what they write: a capped store's
+//! writer deletes the store's least recently used units (store_room.rs), and
+//! builds deletes cargo's build copies in a worktree's folders after each
+//! `builds cargo` run and before an app build (units/runs.rs, units/room.rs).
+//! The service manager (launchd or systemd, cleanup_service.rs) runs `builds
+//! cleanup` every CLEANUP_HOURS hours and when a command asks it to (`ask`).
+//! The cleanup renames each folder it deletes into the trash and removes the
+//! trash (evict.rs, trash.rs).
 //!
 //! `builds setup`, `builds cargo`, provisioning, landing and `builds fix` delete
 //! nothing. `setup`, which runs before every hook and build, asks for a
 //! cleanup under the floor (`require_room`) and goes on; under the hard
 //! floor, where a build would fail, it fails and says what the service is
-//! doing. `builds prune` asks for a cleanup too, with the
-//! options it was given.
+//! doing. `builds prune` asks for a cleanup too.
 //!
 //! At most one cleanup runs on a host at a time: it holds the cleanup lock
 //! (places.rs `cleanup_lock`), and the manager starts no second run of a job
@@ -105,48 +105,6 @@ fn record(places: &Places, last: &Last) -> Result<()> {
     crate::whole_file::write(&places.cleanup_record(), last.file_text())
 }
 
-/// What `builds prune` asked a cleanup to do beyond its defaults.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Request {
-    /// Also delete build folders nothing wrote to for this many minutes; 0
-    /// for none.
-    pub idle: u64,
-    /// Apply `idle` to the folders that stay warm as well.
-    pub warm: bool,
-}
-
-impl Request {
-    fn file_text(&self) -> String {
-        format!("{} {}\n", self.idle, u8::from(self.warm))
-    }
-
-    fn parse(text: &str) -> Option<Request> {
-        let (idle, warm) = text.trim().split_once(' ')?;
-        Some(Request {
-            idle: idle.parse().ok()?,
-            warm: match warm {
-                "0" => false,
-                "1" => true,
-                _ => return None,
-            },
-        })
-    }
-
-    /// The options of `builds prune` that make this request, which each
-    /// host's own prune takes too.
-    fn words(&self) -> Vec<String> {
-        let mut words = Vec::new();
-        if self.idle > 0 {
-            words.push("--idle".to_string());
-            words.push(self.idle.to_string());
-        }
-        if self.warm {
-            words.push("--include-warm".to_string());
-        }
-        words
-    }
-}
-
 /// A running cleanup's hold on the cleanup lock.
 pub struct Running {
     _lock: File,
@@ -191,11 +149,10 @@ pub enum Asked {
     AlreadyRunning,
 }
 
-/// Asks the service manager to run a cleanup with <request>, and returns at
-/// once. Starts nothing while a cleanup runs: that one does what a second
-/// would, except <request>'s options, which the running one does not read.
+/// Asks the service manager to run a cleanup, and returns at once. Starts
+/// nothing while a cleanup runs, since that one does what a second would.
 /// Fails when the manager has not loaded the job (`builds install` loads it).
-pub fn ask(tool: &Tool, request: Request) -> Result<Asked> {
+pub fn ask(tool: &Tool) -> Result<Asked> {
     if is_running(&tool.places)? {
         return Ok(Asked::AlreadyRunning);
     }
@@ -205,11 +162,6 @@ pub fn ask(tool: &Tool, request: Request) -> Result<Asked> {
             "the cleanup service is not installed under {}; `builds install` installs it, and `builds host setup <name>` installs it on a host",
             manager.word()
         );
-    }
-    let dir = tool.places.daemon_dir();
-    std::fs::create_dir_all(&dir).context(|| format!("creating {}", dir.display()))?;
-    if request != Request::default() {
-        crate::whole_file::write(&tool.places.cleanup_request(), request.file_text())?;
     }
     kickstart(manager, &tool.system, tool.places.uid)?;
     Ok(Asked::Started)
@@ -262,7 +214,7 @@ pub fn require_room(tool: &Tool) -> Result<()> {
     if free >= floor {
         return Ok(());
     }
-    let asked = ask(tool, Request::default());
+    let asked = ask(tool);
     let hard = tool.rules.hard_floor_kib;
     if free < hard {
         fail!(
@@ -294,10 +246,9 @@ pub fn require_room(tool: &Tool) -> Result<()> {
     Ok(())
 }
 
-/// `builds cleanup`: the service's run. Reads what `builds prune` asked for,
-/// takes the cleanup lock, cleans (prune.rs `clean`) while it holds tokens
-/// of the host's pool for the cores it uses (work_tokens.rs), and records
-/// what it did.
+/// `builds cleanup`: the service's run. Takes the cleanup lock, cleans
+/// (prune.rs `clean`) while it holds tokens of the host's pool for the cores
+/// it uses (work_tokens.rs), and records what it did.
 /// It takes the lock without waiting: another run on this host does what this
 /// one would, so this one exits.
 pub fn cmd_cleanup(tool: &Tool, args: &crate::args::Args) -> Result<()> {
@@ -309,19 +260,6 @@ pub fn cmd_cleanup(tool: &Tool, args: &crate::args::Args) -> Result<()> {
         note(BUSY);
         return Ok(());
     };
-    let request_file = tool.places.cleanup_request();
-    let request = match std::fs::read_to_string(&request_file) {
-        Ok(text) => {
-            std::fs::remove_file(&request_file)
-                .context(|| format!("deleting {}", request_file.display()))?;
-            match Request::parse(&text) {
-                Some(request) => request,
-                None => fail!("{} holds {text:?}, not a request", request_file.display()),
-            }
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Request::default(),
-        Err(error) => fail!("reading {}: {error}", request_file.display()),
-    };
     let started = Instant::now();
     let free_before_kib = tool.free_kib()?;
     let tokens = crate::work_tokens::Hold::start(
@@ -330,12 +268,7 @@ pub fn cmd_cleanup(tool: &Tool, args: &crate::args::Args) -> Result<()> {
         "builds cleanup".to_string(),
         crate::work_tokens::this_process(tool.places.token_pool.clone()),
     );
-    let cleaned = crate::prune::clean(
-        tool,
-        Run::Real,
-        (request.idle, request.warm),
-        &request.words(),
-    );
+    let cleaned = crate::prune::clean(tool, Run::Real);
     for why in tokens.finish() {
         note(why);
     }
@@ -377,33 +310,15 @@ pub fn left_alone(places: &Places) -> Result<Vec<String>> {
         .unwrap_or_default())
 }
 
-/// `builds prune [--dry-run] [--idle <minutes> [--include-warm]]`: asks the
-/// service for a cleanup with these options, or says that one runs. A dry run
-/// deletes nothing, so it runs here and says what the cleanup would delete.
+/// `builds prune [--dry-run]`: asks the service for a cleanup, or says that
+/// one runs. A dry run deletes nothing, so it runs here and says what the
+/// cleanup would delete.
 pub fn cmd_prune(tool: &Tool, args: &crate::args::Args) -> Result<()> {
-    let warm = args.switch("include-warm");
-    let idle: u64 = match args.value("idle")? {
-        None => 0,
-        Some(minutes) => {
-            if minutes.is_empty() || !minutes.bytes().all(|b| b.is_ascii_digit()) {
-                fail!("prune: --idle takes minutes");
-            }
-            minutes
-                .parse()
-                .context(|| "prune: --idle takes minutes".to_string())?
-        }
-    };
-    if warm && idle == 0 {
-        fail!("prune: --include-warm needs --idle");
-    }
     tool.places.require_volume()?;
-    let request = Request { idle, warm };
     if args.switch("dry-run") {
-        let mut words = request.words();
-        words.insert(0, "--dry-run".to_string());
-        return crate::prune::clean(tool, Run::Dry, (idle, warm), &words).map(drop);
+        return crate::prune::clean(tool, Run::Dry).map(drop);
     }
-    match ask(tool, request)? {
+    match ask(tool)? {
         Asked::Started => note(format!("asked the cleanup service to run. {}", state(tool))),
         Asked::AlreadyRunning => note(format!("{BUSY}. {}", state(tool))),
     }

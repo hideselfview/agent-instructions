@@ -11,26 +11,12 @@ use crate::fail::{Context, Result};
 use crate::lane::Lane;
 
 /// A file in a build folder written this recently may belong to a build
-/// between two of its steps, holding no lock or open file: the floor, the
-/// DerivedData cap, the shared caches' caps and the temporary folders leave
-/// it alone.
+/// between two of its steps, holding no lock or open file: the floor and the
+/// prune of the temporary folders leave it alone.
 pub const FLOOR_IDLE_MINUTES: u64 = 30;
-/// The cleanup deletes a build folder whole once it is over this size while
-/// no build runs in it, whatever cap the repo's `.build-dirs` gives it: with
-/// no pruning inside cargo folders, old units pile up until the folder goes.
-/// 20G keeps the folders of about 20 checkouts in use within the 410G that the
-/// 460G build volume has above the floor and its margin, and a deleted
-/// folder builds again from sccache.
+/// The most room-making (units/room.rs) lets a build folder reach, whatever
+/// cap the repo's `.build-dirs` gives it (`BuildDir::cap`).
 pub const BUILD_FOLDER_CAP_KIB: u64 = 20 * 1024 * 1024;
-/// Xcode's default DerivedData location (`install` sets it). 15G holds five
-/// one-off entries of about 3 GB, more than the checkouts that run one-offs at
-/// once (main and a side worktree or two); before it had a
-/// cap, nine entries had piled up to 27 GB, four from worktrees already
-/// removed.
-pub const DERIVED_DATA_CAP_KIB: u64 = 15 * 1024 * 1024;
-/// `prune` deletes a DerivedData entry nothing wrote to for this long: a day
-/// of work keeps what that day's one-off runs resolved.
-pub const DERIVED_DATA_IDLE_MINUTES: u64 = 1440;
 /// The port `dashboard` serves on unless `--port` names another.
 pub const DASHBOARD_PORT: u16 = 7787;
 pub const ROOT_VARIABLE: &str = "BUILDS_ROOT";
@@ -374,12 +360,6 @@ impl Places {
         self.daemon_dir().join("cleanup.lock")
     }
 
-    /// The options `builds prune` asked for, which the next cleanup reads
-    /// and removes (cleanup.rs).
-    pub fn cleanup_request(&self) -> PathBuf {
-        self.daemon_dir().join("cleanup-request")
-    }
-
     /// The socket the daemon answers on; one daemon per root.
     pub fn daemon_socket(&self) -> PathBuf {
         self.daemon_dir().join("socket")
@@ -464,14 +444,14 @@ pub struct DiskSpace {
 /// What setup, prune and the floor go by.
 #[derive(Clone, Debug)]
 pub struct Rules {
-    /// Under this a setup deletes idle folders and then warns. The free space
+    /// Under this the cleanup deletes build output (floor.rs). The free space
     /// a build may need: bae's iOS build is the largest single platform build
     /// (target-ios 12.2G + bae-ios/.build 4.9G fresh); another checkout
     /// building macOS at the same time (bridge 7.4G + DerivedData 5.2G) is
     /// the headroom.
     pub floor_kib: u64,
-    /// The floor's deletions go on until the volume has this much more than
-    /// the floor free, and prune starts them as soon as it has less. Deletions
+    /// The floor's deletions, which start once the volume is under the floor,
+    /// go on until the volume has this much more than the floor free. Deletions
     /// that stop at the floor itself leave the volume a GB or two above it,
     /// and the next build's writes take it under again. One bae side
     /// worktree's target fills 11-20 GB, so the margin holds the next fresh
@@ -481,12 +461,6 @@ pub struct Rules {
     /// one platform build, and the main disk shares the pool, so running out
     /// would break the person's own apps too, not only the build.
     pub hard_floor_kib: u64,
-    /// A build copy no build used for this many days is deleted. A coven pin
-    /// bump in bae makes a new copy of everything above coven; three days
-    /// keeps the copies a branch from the last few days still builds against.
-    /// Before it, main's target held 93 copies of bae-core, 13 GB, going back
-    /// a week.
-    pub unused_days: u64,
     /// `builds fix` releases the claim of a worktree that holds nothing
     /// origin/main lacks, runs no item and had no change and no build for
     /// this many hours, and stops an item marked running there.
@@ -521,7 +495,6 @@ impl Rules {
             floor_kib: gib_from_env("BUILDS_FREE_FLOOR_GIB", 30)? * 1024 * 1024,
             floor_margin_kib: gib_from_env("BUILDS_FLOOR_MARGIN_GIB", 20)? * 1024 * 1024,
             hard_floor_kib: gib_from_env("BUILDS_HARD_FLOOR_GIB", 10)? * 1024 * 1024,
-            unused_days: whole_from_env("BUILDS_UNUSED_DAYS", 3, "days")?,
             idle_claim_hours: whole_from_env("BUILDS_IDLE_CLAIM_HOURS", 2, "hours")?,
         })
     }

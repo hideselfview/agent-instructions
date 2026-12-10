@@ -74,9 +74,8 @@ pub fn build_dirs(top: &Path) -> Result<Vec<BuildDir>> {
 }
 
 /// The paths a `keep <path>` line of <top>'s manifest names: builds inside a
-/// build folder (an Xcode tree) that `setup` and `prune` never age out in a
-/// main checkout, which keeps its builds warm, because the person runs or
-/// tests the app built there. A path is relative to the
+/// build folder (an Xcode tree) that the person runs or tests in a main
+/// checkout, which `status` marks as kept. A path is relative to the
 /// checkout.
 pub fn kept_builds(top: &Path) -> Result<Vec<String>> {
     Ok(parse(top)?.kept)

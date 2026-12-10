@@ -15,12 +15,12 @@ use crate::fail::Result;
 use crate::host::{Host, Ssh};
 use crate::install::sccache_config_holds;
 use crate::manifest::{Bound, SHARED_CACHES, build_dirs, kept_builds};
-use crate::places::{DERIVED_DATA_CAP_KIB, DiskSpace, FLOOR_IDLE_MINUTES, MACOS_ENTRIES, Places};
+use crate::places::{DiskSpace, FLOOR_IDLE_MINUTES, MACOS_ENTRIES, Places};
 use crate::prune::derived_data;
 use crate::temp_builds::temp_build_folders;
 use crate::text::{glob_names, human, last_write, tilde};
 use crate::tool::{Tool, volume_space};
-use crate::trees::{Tree, trees_in, unused};
+use crate::trees::{Tree, trees_in};
 
 /// What status leaves out at the volume's root: macOS's own entries and
 /// the daemon's folder.
@@ -259,14 +259,9 @@ fn root_lines(tool: &Tool, root: &Root, out: &mut Vec<String>) -> Result<()> {
         for tree in trees_in(&folder)? {
             let measured = tool.measure(&tree.path)?;
             let state = if kept.contains(&tree.path) {
-                "kept: the person runs it".to_string()
-            } else if unused(tool, &measured) {
-                format!(
-                    "unused for {} days: setup deletes it",
-                    tool.rules.unused_days
-                )
+                "kept: the person runs it"
             } else {
-                String::new()
+                ""
             };
             out.push(format!(
                 "      {:<32} {:>8}           last use {}  {state}",
@@ -316,16 +311,12 @@ fn xcode_derived_data(system: &crate::system::System) -> Option<String> {
 
 fn derived_data_lines(tool: &Tool, out: &mut Vec<String>) -> Result<()> {
     let dir = tool.places.derived_data();
-    let cap = DERIVED_DATA_CAP_KIB;
     let (measured, entries) = derived_data(tool)?;
-    let kib = measured.kib;
     let newest = entries.last().map(|entry| entry.newest).unwrap_or(0);
-    let over = if kib > cap { "OVER CAP" } else { "" };
     out.push(format!(
-        "{:<38} {:>8} / {:<6}  last write {}  {over}",
+        "{:<38} {:>8}           last write {}",
         "DerivedData (Xcode's default)",
-        human(kib),
-        human(cap),
+        human(measured.kib),
         last_write(Some(newest))
     ));
     for entry in &entries {

@@ -1,13 +1,13 @@
-//! Separate builds inside one build folder, each aged on its own.
+//! Separate builds inside one build folder, which the floor deletes each on
+//! its own (floor.rs).
 //!
-//! A folder in `.build-dirs` is aged as a whole: its newest write anywhere
+//! A folder in `.build-dirs` is written as a whole: its newest write anywhere
 //! inside is its last use. When one folder holds several builds, a live one
 //! keeps a stale one beside it young for good: bae-macos/bae/.build held an
 //! Xcode tree from October 25 beside one built on November 3, 2.8 GB nothing
-//! used, and no pass ever deleted it. So `setup` and `prune` find the builds
-//! inside each folder and delete each one no build has used for
-//! `BUILDS_UNUSED_DAYS` days, the way cargo's unused build copies go. Two kinds
-//! are recognized by what their tool writes:
+//! used. So the floor finds the builds inside each folder and deletes the one
+//! no build used for longest first, as it deletes cargo's build copies. Two
+//! kinds are recognized by what their tool writes:
 //!
 //!   an Xcode tree      info.plist beside Logs, and Build or ModuleCache.noindex,
 //!                      one or two levels below the folder
@@ -16,9 +16,6 @@
 //!                      holds workspace-state.json (BaeKit/.build/arm64-apple-
 //!                      macosx/debug); checkouts, repositories and artifacts
 //!                      belong to every build and stay
-//!
-//! A `keep <path>` line in `.build-dirs` exempts one build in main and the app
-//! checkout, where the person runs and tests the app built there.
 //!
 //! A build's last use is the newest write anywhere inside it. xcodebuild writes
 //! a log under Logs/Build on every run, and `swift build` rewrites
@@ -31,15 +28,8 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use crate::checkout::Checkout;
-use crate::evict::{Recreate, Removal};
 use crate::fail;
 use crate::fail::Result;
-use crate::manifest::kept_builds;
-use crate::prune::Run;
-use crate::text::human;
-use crate::tool::Tool;
-use crate::usage::Measure;
 
 /// How many levels below a build folder an Xcode tree may sit.
 const XCODE_DEPTH: usize = 2;
@@ -156,70 +146,6 @@ fn xcode_trees(dir: &Path, depth: usize, found: &mut Vec<Tree>) -> Result<()> {
         }
     }
     Ok(())
-}
-
-/// Did no build use a tree measuring <measured> for more than the rules' days?
-pub fn unused(tool: &Tool, measured: &Measure) -> bool {
-    measured
-        .newest
-        .is_some_and(|newest| tool.now - newest > (tool.rules.unused_days * 86400) as i64)
-}
-
-/// Deletes each build inside <folders> that no build used for the rules' days,
-/// or says it would on a dry run. Returns, per folder, the KiB a dry run
-/// would free, for the caller measuring the folder against its cap.
-pub fn prune_trees(
-    tool: &Tool,
-    root: &Path,
-    checkout: &Checkout,
-    folders: &[PathBuf],
-    run: Run,
-) -> Result<Vec<(PathBuf, u64)>> {
-    // The builds the manifest keeps stay in the checkouts the person builds
-    // and runs in; in any other checkout they age like the rest.
-    let kept: Vec<PathBuf> = if checkout.is_main() {
-        kept_builds(&checkout.top)?
-            .iter()
-            .map(|path| root.join(path))
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let mut all = Vec::new();
-    for folder in folders {
-        for tree in trees_in(folder)? {
-            if !kept.contains(&tree.path) {
-                all.push((folder.clone(), tree));
-            }
-        }
-    }
-    let paths: Vec<PathBuf> = all.iter().map(|(_, tree)| tree.path.clone()).collect();
-    let measures = tool.measure_all(&paths)?;
-    let mut freed = Vec::new();
-    for ((folder, tree), measured) in all.into_iter().zip(measures) {
-        if !unused(tool, &measured) {
-            continue;
-        }
-        let reason = format!(
-            "{}, no build used it for {} days",
-            human(measured.kib),
-            tool.rules.unused_days
-        );
-        let deleted = crate::prune::delete_folder(
-            tool,
-            &tree.path,
-            run,
-            &reason,
-            Recreate::No,
-            Removal::Background,
-            "; the next build makes it again",
-        );
-        deleted?;
-        if run.dry() {
-            freed.push((folder, measured.kib));
-        }
-    }
-    Ok(freed)
 }
 
 #[cfg(test)]

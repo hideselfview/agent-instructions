@@ -144,7 +144,7 @@ declare! {
             "builds simulator run -- <command> [<args>...]",
             "builds simulator devices [<count>]",
         ];
-        Prune => [["prune"]], ["builds prune [--dry-run] [--idle <minutes> [--include-warm]]"];
+        Prune => [["prune"]], ["builds prune [--dry-run]"];
         Cleanup => [["cleanup"]], ["builds cleanup"];
         Du => [["du"]], ["builds du <path>..."];
         Status => [["status"]], [

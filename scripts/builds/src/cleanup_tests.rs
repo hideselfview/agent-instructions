@@ -110,10 +110,7 @@ fn a_request_while_a_cleanup_runs_starts_nothing() {
     let log = scratch.dir.join("manager.log");
     manager(&scratch, &log);
     let running = hold(&tool.places).unwrap().expect("the lock is free");
-    assert_eq!(
-        ask(&tool, Request::default()).unwrap(),
-        Asked::AlreadyRunning
-    );
+    assert_eq!(ask(&tool).unwrap(), Asked::AlreadyRunning);
     drop(running);
     assert!(!log.exists(), "the manager was called");
 }
@@ -124,7 +121,7 @@ fn a_request_with_no_cleanup_running_starts_the_job() {
     let tool = scratch.tool(0);
     let log = scratch.dir.join("manager.log");
     manager(&scratch, &log);
-    assert_eq!(ask(&tool, Request::default()).unwrap(), Asked::Started);
+    assert_eq!(ask(&tool).unwrap(), Asked::Started);
     assert!(std::fs::read_to_string(&log).unwrap().contains("start"));
 }
 

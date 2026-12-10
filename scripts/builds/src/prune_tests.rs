@@ -1,4 +1,5 @@
 use super::*;
+use crate::checkout::Checkout;
 use crate::testing::{Scratch, age, age_all, fill};
 
 #[test]
@@ -192,10 +193,10 @@ fn pruning_deletes_nothing_in_a_folder_it_cannot_list() {
     );
 }
 
-/// `builds prune` runs each host's own prune with its options, and a host
-/// that does not answer or whose prune fails leaves the rest to run.
+/// A dry `builds prune` runs each host's own prune dry, and a host that does
+/// not answer or whose prune fails leaves the rest to run.
 #[test]
-fn a_prune_runs_each_hosts_own_prune_with_its_options() {
+fn a_prune_runs_each_hosts_own_prune_dry_when_it_is_dry() {
     let scratch = Scratch::new("prune-hosts");
     let places = scratch.places();
     let home = scratch.dir.join("remote-home");
@@ -210,14 +211,13 @@ echo "builds: deleted a folder" >&2"#,
         "gone unreachable 4\nm1 user@m1 10\n",
     )
     .unwrap();
-    let options = ["--idle".to_string(), "60".to_string()];
-    prune_hosts(&places, &ssh, &options).unwrap();
+    prune_hosts(&places, &ssh, Run::Dry).unwrap();
     assert_eq!(
         std::fs::read_to_string(home.join("runs.txt")).unwrap(),
-        "builds prune --idle 60\n"
+        "builds prune --dry-run\n"
     );
     crate::testing::host_builds(&home, "echo 'builds: another prune runs' >&2; exit 1");
-    prune_hosts(&places, &ssh, &[]).unwrap();
+    prune_hosts(&places, &ssh, Run::Real).unwrap();
 }
 
 /// A repo `demo` whose main checkout and side worktree side-1 each commit a

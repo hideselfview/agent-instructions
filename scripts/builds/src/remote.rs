@@ -8,9 +8,9 @@
 //! `remote-<name>.<n>` while another job from that checkout holds it),
 //! checks the commit out there and runs the command. builds keeps the
 //! worktree between jobs, so its files and build output stay as that
-//! checkout's last job left them, until the checkout is gone or no job used
-//! it for `BUILDS_UNUSED_DAYS` and `builds prune` removes it
-//! (remote_worktrees.rs). When the job ends, however it
+//! checkout's last job left them, until the checkout is gone and `builds
+//! prune` removes it (remote_worktrees.rs), or the host's floor deletes its
+//! build output (floor.rs). When the job ends, however it
 //! ends, builds deletes the ref and the claim; when the `builds` process
 //! itself is killed first, the next job takes the claim over (job_claim.rs).
 //! A stopped `builds remote run` (SIGTERM, SIGINT, SIGHUP) stops the command
@@ -966,14 +966,12 @@ fi
     )
 }
 
-/// Releases the worktree's claim and deletes the job's ref. It first sets the
-/// worktree folder's modified time to now, which records when the worktree's
-/// last job ended for prune (remote_worktrees.rs).
+/// Releases the worktree's claim and deletes the job's ref.
 pub fn release_script(repo: &str, worktree: Option<&str>, id: &str) -> String {
     let claim = match worktree {
         Some(worktree) => {
             let worktree = sh_quote(worktree);
-            format!("touch {worktree}\nrm -rf {worktree}.job\n")
+            format!("rm -rf {worktree}.job\n")
         }
         None => String::new(),
     };

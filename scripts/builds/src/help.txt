@@ -379,13 +379,14 @@ Each repo has a main checkout, the person's, and side worktrees for agents at
 <parent>/<repo>-worktrees/side-N. side-1 is long-lived; `builds new` and
 `builds item take --repo` hand out the others. A free worktree keeps its build
 folders and its job worktrees on the hosts, and `builds new` hands out the
-free one that built most recently. Only the cleanup retires free worktrees,
-the least recently built first, when the volume is under the floor (DISK). A
-new worktree starts from a clone of a warm checkout's cargo folders and Gradle
-project folders that no build uses, so its first build compiles little; when
-every warm checkout is building, builds waits for the best one's build to end
-and clones that one. builds clones no Xcode or SwiftPM .build folder, because
-a build at a new path compiles every file in it again.
+free one that built most recently. Besides `builds retire`, only the cleanup
+retires free worktrees, the least recently built first, when the volume is
+under the floor (DISK). A new worktree starts from a clone of a warm
+checkout's cargo folders and Gradle project folders that no build uses, so its
+first build compiles little; when every warm checkout is building, builds
+waits for the best one's build to end and clones that one. builds clones no
+Xcode or SwiftPM .build folder, because a build at a new path compiles every
+file in it again.
 
 A claim records who works in a side worktree, so that no other session takes
 it. A claim is no lock: an agent that ends without releasing leaves its claim,
@@ -1755,9 +1756,10 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
 
 DISK
 
-builds keeps disk use bounded with one cleanup service on each host, which
-runs every 6 hours and whenever a builds command finds the volume under the
-floor, and deletes only whole folders that no build uses. Builds also
+builds keeps every build's output, so that each folder on each Mac starts warm
+and stays warm, and deletes build output only when the volume is under the
+floor (below). One cleanup service on each host runs every 6 hours and
+whenever a builds command finds the volume under the floor. Builds also
 delete, to make room for what they write: builds deletes cargo's build copies
 in a worktree's folders after each `builds cargo` run and before an app build
 (BUILD FOLDERS), and a capped store's writer deletes the store's least
@@ -1770,19 +1772,12 @@ holds a token for each core its threads and processes kept busy over the last
 5 seconds. It starts at once, never waits for a token, and gives its tokens
 back when it ends.
 
-Each build folder has a cap (the smaller of its `.build-dirs` cap and 20 GiB):
-the cleanup deletes a folder over its cap whole while no build runs in it, and
-the next build fills it again, mostly with clones of the compiles that
-checkouts made before (the hit store, caches/compile-hits) and from sccache.
 An app build makes room in its worktree's folders first (BUILD FOLDERS). The
-cleanup also deletes each build inside a folder, such as an Xcode tree or a
-SwiftPM build, that no build used for BUILDS_UNUSED_DAYS days. DerivedData
-has a cap as well, and so do the shots runs and pictures, which the cleanup
-holds to theirs. The stored steps, the hit
-store, the review texts and the web pictures each stay under their cap as they
-grow: each add first deletes the store's least recently used units until it
-fits. A command that needs a deleted review text (`builds review audit`,
-`propose`) says so and goes on.
+shots runs and pictures have caps, which the cleanup holds them to. The
+stored steps, the hit store, the review texts and the web pictures each stay
+under their cap as they grow: each add first deletes the store's least
+recently used units until it fits. A command that needs a deleted review text
+(`builds review audit`, `propose`) says so and goes on.
 
 Files of the same bytes share disk blocks through the clone store
 (caches/clones): each rustc output of at least 64 KiB when its compile ends,
@@ -1793,16 +1788,26 @@ file that a build file is a clone of takes no room of its own, and the
 cleanup deletes each stored file that no other file is a clone of.
 
 The volume keeps a free-space floor of 30 GiB (BUILDS_FREE_FLOOR_GIB). Under
-it, the cleanup deletes idle folders, the least recently written first, until
-the floor plus 20 GiB is free: the build folders of side worktrees and
-unclaimed job worktrees first, then the shared caches' entries, the least
-recently written first. An entry is a part of a cache that its tool fetches or
-makes again when it is missing, such as a Gradle module version or a Swift
-packages folder; builds never replaces a cache with an empty folder, and
-sccache keeps its own cache under its cap. It never deletes main's folders. When it can't reach
-the floor it warns, naming the biggest folders: start no more agents until
-it can. Only under the hard floor of 10 GiB (BUILDS_HARD_FLOOR_GIB) do setup and the other commands fail,
-before the build starts.
+it, the cleanup deletes build output, the least recently used first, until the
+floor plus 20 GiB (BUILDS_FLOOR_MARGIN_GIB) is free. It first deletes the
+clone store's files that no other file is a clone of, and does so again after
+each batch of deletions, so it reads what each deletion really freed. It
+deletes the build roots of checkouts that are gone first. Then, among what no
+claim, agent or job holds, the least recently used first: free side
+worktrees, each retired whole; DerivedData entries; the shared caches'
+entries; and in the other side and job worktrees, cargo's build copies, the
+Xcode trees and SwiftPM builds inside a folder, and the folders that hold
+neither. Then the rest of those worktrees' folders, each whole. Only then the
+same in the worktrees that a claim, an agent or a job holds. A cache entry is
+a part of a cache that its tool fetches or makes again when it is missing,
+such as a Gradle module version or a Swift packages folder: builds never
+replaces a cache with an empty folder, and sccache keeps its own cache under
+its cap. The floor never deletes what something wrote or used in the last 30
+minutes, what a build or a process uses, or a main checkout's builds. When it
+can't reach the floor it warns, naming the biggest folders: start no more
+agents until it can. Only under the hard floor of 10 GiB
+(BUILDS_HARD_FLOOR_GIB) do setup and the other commands fail, before the
+build starts.
 
 Every step that builds runs gets BUILDS_SWIFT_PACKAGES, the folder
 caches/swift-packages of the build volume. A repo's scripts resolve each Xcode
@@ -1842,10 +1847,8 @@ after a toolchain upgrade is fine.
 
   {prune}
       Asks the cleanup service to run, or says that one runs, with the
-      service's state and what its last cleanup did. --idle <minutes> makes
-      the cleanup also delete every folder nothing wrote to for that long,
-      outside main's folders unless --include-warm. --dry-run deletes nothing and prints what a cleanup
-      would delete.
+      service's state and what its last cleanup did. --dry-run deletes
+      nothing and prints what a cleanup would delete.
   {cleanup}
       The cleanup service's run, which the service starts. Run it by hand
       only to test the service.

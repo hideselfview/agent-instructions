@@ -150,11 +150,12 @@ The spec uses these words:
 - `builds new` hands out the free side worktree that built most recently, and
   adds one when none is free. A free worktree keeps its build folders, and its
   job worktrees on the hosts keep theirs, so the next agent there starts warm.
-  Only the cleanup's floor removes free worktrees (Disk): under the floor, it
-  retires them, the least recently built first. A worktree is not free while an
-  agent that builds started still runs in it, even after the agent landed and
-  builds released the worktree's claim, so two agents never work in one folder
-  at once. The worktree becomes free when that agent's process ends.
+  Besides `builds retire`, only the cleanup's floor removes free worktrees
+  (Disk): under the floor, it retires them, the least recently built first. A
+  worktree is not free while an agent that builds started still runs in it, even
+  after the agent landed and builds released the worktree's claim, so two agents
+  never work in one folder at once. The worktree becomes free when that agent's
+  process ends.
 - `builds item stop` and `builds item drop` end each agent that builds started
   and that works in a worktree the item runs in, before they release the
   worktree, unless another open item also runs or is kept there. A drop, which
@@ -1693,10 +1694,33 @@ The spec uses these words:
 
 ## Disk
 
-- builds keeps the build volume above a free-space floor of 30 GiB by deleting
-  idle build folders and caches, never the main checkout's builds. Under the
-  hard floor of 10 GiB, builds refuses to start a build rather than let it run
-  out of space halfway.
+- builds keeps every build's output, so that each folder on each Mac starts warm
+  and stays warm, and deletes build output only when the build volume has less
+  than its floor of 30 GiB free. Then the cleanup's floor deletes build output,
+  the least recently used first, until the volume has the floor plus a margin of
+  20 GiB free. Under the hard floor of 10 GiB, builds refuses to start a build
+  rather than let it run out of space halfway.
+- Before the floor reads the free space, and after each batch of its deletions,
+  it deletes the clone store's files that no other file is a clone of, so a
+  deletion that frees nothing reads as freeing nothing, and the floor deletes no
+  more than the volume lacks.
+- The floor deletes in this order, each step only while the volume has less than
+  the floor plus its margin free:
+  - the build roots of checkouts that are gone;
+  - among what no claim, agent or job holds, the least recently used first: each
+    free side worktree, retired whole with its build root; each DerivedData
+    entry; each shared cache's entry; and in each other side or job worktree,
+    each of cargo's build copies, each Xcode tree or SwiftPM build inside a
+    build folder, and each build folder that holds neither;
+  - what is left of those worktrees' build folders, each folder whole, the least
+    recently written first;
+  - the same two steps in the side and job worktrees that a claim, an agent or a
+    job holds.
+- The floor never deletes what something wrote or used in the last 30 minutes,
+  what a build or a process uses, sccache's cache, or a main checkout's builds,
+  which the person runs and tests. When everything left is one of these and the
+  volume is still under the floor, the floor warns and names the biggest
+  folders.
 - App build placement passes another Mac over for its disk only under that
   floor, the same figure under which `builds fix` asks that Mac for a cleanup.
 - Each build folder of a worktree stays within the cap its `.build-dirs` line
@@ -1733,10 +1757,10 @@ The spec uses these words:
   store. It records the folders it left alone, and the cleanup service's state,
   which `builds prune` and a build stopped under the hard floor print, names
   them until a cleanup leaves none alone.
-- A worktree whose build root a process still uses stops no cleanup. The cleanup
-  retires the worktree, says the root is in use, and prunes everything else; a
-  later cleanup deletes the root as the root of a gone worktree. `builds retire`
-  by hand fails instead, and says the same.
+- A worktree whose build root a process still uses stops no cleanup. The floor
+  retires the worktree, says the root is in use, and goes on; a later cleanup
+  deletes the root as the root of a gone worktree. `builds retire` by hand fails
+  instead, and says the same.
 - builds never replaces a shared cache with an empty folder. When the build
   volume is under the floor, the floor deletes the shared caches' entries, the
   least recently written first: a module version's downloaded files, a
@@ -1765,9 +1789,10 @@ The spec uses these words:
   as its base's, by path while it holds the folder's lock shared for the whole
   step, so a run is safe to delete only while no step holds that lock, which a
   step that adds a run never sees.
-- Besides those, the cleanup deletes the folders of worktrees that are gone,
-  idle folders, what the floor needs, what a writer left half made, and the
-  clone store's files that no other file is a clone of.
+- Besides those, the cleanup deletes the build roots of worktrees that are gone,
+  the job worktrees on the hosts of checkouts that are gone, what the floor
+  needs, what a writer left half made, and the clone store's files that no other
+  file is a clone of. It deletes no build output for its age or its size.
 - Disk is never a question for the person: under the floor, the coordinator
   starts no new work until builds frees room.
 

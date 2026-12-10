@@ -91,11 +91,10 @@ fn under_the_floor_free_worktrees_go_and_idle_folders_of_side_worktrees_but_main
     );
 }
 
-/// A dry run deletes nothing, and a real run retires the free side worktree
-/// once the volume is under the target (the floor plus its margin), though
-/// above the floor.
+/// Above the floor the floor deletes nothing, even under the floor plus its
+/// margin: builds keeps build output until the volume is under the floor.
 #[test]
-fn a_cleanup_brings_the_volume_up_to_the_target_above_the_floor() {
+fn above_the_floor_nothing_goes() {
     let scratch = Scratch::new("floor-target");
     let tool = scratch.tool(0);
     three_checkouts(&scratch, &tool);
@@ -104,28 +103,38 @@ fn a_cleanup_brings_the_volume_up_to_the_target_above_the_floor() {
     tool.rules.floor_margin_kib = 1 << 50;
     let roots = all_roots(&tool.places).unwrap();
     let root = tool.places.root.join("demo");
-    keep_floor(&tool, &roots, Run::Dry).unwrap();
-    assert!(
-        root.join("side-2/target/blob").exists(),
-        "a dry run deleted a folder"
-    );
     keep_floor(&tool, &roots, Run::Real).unwrap();
-    assert!(
-        !root.join("side-2/target/blob").exists(),
-        "the cleanup kept the free worktree under the target"
-    );
-    assert!(
-        root.join("main/target/blob").exists(),
-        "main's folder was deleted"
-    );
+    for checkout in ["main", "side-1", "side-2"] {
+        assert!(
+            root.join(checkout).join("target/blob").exists(),
+            "the floor deleted {checkout}'s folder above the floor"
+        );
+    }
 }
 
+/// A dry run under the floor deletes nothing.
 #[test]
-fn under_the_floor_a_job_worktree_goes_unless_a_job_claims_it() {
-    let scratch = Scratch::new("floor-jobs");
+fn a_dry_run_deletes_nothing() {
+    let scratch = Scratch::new("floor-dry");
     let tool = scratch.tool(0);
+    three_checkouts(&scratch, &tool);
+    let tool = scratch.tool(1 << 30);
+    let roots = all_roots(&tool.places).unwrap();
+    keep_floor(&tool, &roots, Run::Dry).unwrap();
+    let root = tool.places.root.join("demo");
+    for checkout in ["main", "side-1", "side-2"] {
+        assert!(
+            root.join(checkout).join("target/blob").exists(),
+            "a dry run deleted {checkout}'s folder"
+        );
+    }
+}
+
+/// Two job worktrees, remote-side-1 and remote-side-2, each with an idle
+/// target folder; a job claims remote-side-2.
+fn job_worktrees(scratch: &Scratch, tool: &Tool) {
     let main = scratch.dir.join("demo");
-    repo(&main, "target 1G\n");
+    pushed_repo(scratch, &main, "target 1G\n");
     for name in ["remote-side-1", "remote-side-2"] {
         let dir = scratch.dir.join("demo-worktrees").join(name);
         git(
@@ -139,25 +148,109 @@ fn under_the_floor_a_job_worktree_goes_unless_a_job_claims_it() {
             ],
         );
         let checkout = Checkout::find(&dir.display().to_string()).unwrap();
-        crate::setup::setup(&tool, &crate::testing::no_ssh(), &checkout).unwrap();
+        crate::setup::setup(tool, &crate::testing::no_ssh(), &checkout).unwrap();
         let target = checkout.build_root(&tool.places).join("target");
         fill(&target.join("blob"), 2048);
         age_all(&target, 2);
     }
     // A job claims remote-side-2, as the claim script does.
     std::fs::create_dir(scratch.dir.join("demo-worktrees/remote-side-2.job")).unwrap();
+}
+
+/// The floor counts a job worktree that a job claims, and a side worktree
+/// that an agent claims, as held, and deletes their build output only after
+/// everything that nothing holds; a free worktree is retired whole instead.
+#[test]
+fn claimed_worktrees_come_after_the_rest() {
+    let scratch = Scratch::new("floor-claimed");
+    let tool = scratch.tool(0);
+    job_worktrees(&scratch, &tool);
+    let roots = all_roots(&tool.places).unwrap();
+    let retiring = Retiring::read(&tool, &roots).unwrap();
+    let worktrees = Worktrees::read(&roots, &retiring, &[]).unwrap();
+    let root = tool.places.root.join("demo");
+    assert_eq!(worktrees.unclaimed, [root.join("remote-side-1/target")]);
+    assert_eq!(worktrees.claimed, [root.join("remote-side-2/target")]);
+}
+
+/// `delete_lru` deletes the least recently used candidate first, skips one
+/// used in the last FLOOR_IDLE_MINUTES, and stops once the volume has the
+/// target free.
+#[test]
+fn the_least_recently_used_goes_first_and_the_floor_stops_at_the_target() {
+    let scratch = Scratch::new("floor-lru");
+    let tool = scratch.tool(0);
+    let folder = |name: &str, hours: u64| {
+        let path = scratch.dir.join(name);
+        fill(&path.join("blob"), 2048);
+        age_all(&path, hours);
+        path
+    };
+    let (oldest, older, recent) = (folder("oldest", 3), folder("older", 2), folder("recent", 0));
+    let candidates: Vec<Candidate> = [&recent, &older, &oldest]
+        .into_iter()
+        .zip([0, 2, 3])
+        .map(|(path, hours)| Candidate {
+            what: What::Folder {
+                path: path.clone(),
+                recreate: Recreate::No,
+            },
+            kib: 2048,
+            used: tool.now - hours * 3600,
+        })
+        .collect();
+    let retiring = Retiring::read(&tool, &[]).unwrap();
+    // Any volume has 2 MiB free once the first deletion is read.
+    let mut free = Free {
+        tool: &tool,
+        run: Run::Real,
+        kib: 0,
+    };
+    delete_lru(&tool, &retiring, &mut free, 2048, candidates).unwrap();
+    assert!(!oldest.exists(), "the least recently used folder was kept");
+    assert!(older.exists(), "the floor deleted past its target");
+    assert!(recent.exists());
+}
+
+/// A cargo folder loses its least recently used build copies one by one, and
+/// a copy used in the last FLOOR_IDLE_MINUTES stays, with its folder.
+#[test]
+fn build_copies_go_one_by_one_and_a_recent_one_stays() {
+    let scratch = Scratch::new("floor-copies");
+    let tool = scratch.tool(0);
+    let main = scratch.dir.join("demo");
+    pushed_repo(&scratch, &main, "target 1G\n");
+    let dir = scratch.dir.join("demo-worktrees/side-2");
+    git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            &dir.display().to_string(),
+        ],
+    );
+    let checkout = Checkout::find(&dir.display().to_string()).unwrap();
+    crate::setup::setup(&tool, &crate::testing::no_ssh(), &checkout).unwrap();
+    write_claim(&checkout, "agent A", tool.now, None).unwrap();
+    let debug = checkout.build_root(&tool.places).join("target/debug");
+    let copy = |name: &str, hash: &str, hours: u64| {
+        let fingerprint = debug.join(format!(".fingerprint/{name}-{hash}"));
+        fill(&fingerprint.join(format!("lib-{name}")), 1);
+        let rlib = debug.join(format!("deps/lib{name}-{hash}.rlib"));
+        fill(&rlib, 2048);
+        age_all(&fingerprint, hours);
+        crate::testing::age(&rlib, hours);
+        rlib
+    };
+    let old = copy("old", "0123456789abcdef", 2);
+    let new = copy("new", "fedcba9876543210", 0);
     let tool = scratch.tool(1 << 30);
     let roots = all_roots(&tool.places).unwrap();
     keep_floor(&tool, &roots, Run::Real).unwrap();
-    let root = tool.places.root.join("demo");
-    assert!(
-        !root.join("remote-side-1/target/blob").exists(),
-        "the idle folder of a job worktree no job claims was kept"
-    );
-    assert!(
-        root.join("remote-side-2/target/blob").exists(),
-        "the folder of a job worktree a job claims was deleted"
-    );
+    assert!(!old.exists(), "an idle build copy was kept");
+    assert!(new.exists(), "a build copy used lately was deleted");
 }
 
 /// Under the floor, the floor deletes the shared caches' entries that nothing

@@ -1,101 +1,192 @@
-//! The free-space floor.
+//! The free-space floor, the one step of the cleanup that deletes build
+//! output.
 //!
-//! Caps bound each folder, not the volume: a checkout with every platform
-//! built is 45-52 GB, and the build volume shares its APFS pool with the main
-//! disk. So `setup` keeps a free-space floor, and `prune` keeps the volume
-//! above it ahead of time. Each deletes DerivedData's idle entries, then
-//! retires the free side worktrees (free_worktrees.rs), the least recently
-//! built first, then whole idle folders of the side worktrees no agent
-//! claims and of a host's job worktrees no job claims, least recently written
-//! first, never main's, whose builds stay warm on purpose. Then it deletes
-//! the shared caches' entries that nothing wrote to lately, the least
-//! recently written first, except sccache's. It goes on until the volume has the floor plus its margin
-//! free, so the next build's writes don't take the volume under the floor
-//! again at once. If it can't reach the floor it warns, naming the biggest
-//! folders, and the build goes on. Only under the hard floor does setup fail, rather
-//! than let the build run out of space halfway.
+//! builds keeps every build's output, so that each folder on each Mac starts
+//! warm and stays warm, until the volume has less than the floor free: a
+//! checkout with every platform built is 45-52 GB, and the build volume
+//! shares its APFS pool with the main disk. Then the floor deletes build
+//! output, the least recently used first, until the volume has the floor plus
+//! its margin free, so the next build's writes don't take the volume under
+//! the floor again at once. If it can't reach the floor it warns, naming the
+//! biggest folders, and the build goes on. Only under the hard floor does
+//! setup fail, rather than let the build run out of space halfway.
+//!
+//! The floor reads free space with the clone store's unreferenced files
+//! swept (clone_store.rs): a build file of 64 KiB or more is a clone of a
+//! stored file, so deleting it frees nothing until the stored file that no
+//! other file is a clone of goes too. It sweeps before its first reading and
+//! after each batch of deletions, so a deletion that frees nothing reads as
+//! freeing nothing, and the floor deletes no more than it must.
+//!
+//! What it deletes, in this order, each step only while the volume has less
+//! than the target free:
+//!   1. the build roots of checkouts that are gone, which nothing builds in;
+//!   2. among what no claim, agent or job holds, the least recently used
+//!      first, each on its own: a free side worktree (free_worktrees.rs),
+//!      retired whole with its build root, last used by its last build; a
+//!      DerivedData entry; a shared cache's entry (cache_entries.rs); and, in
+//!      each other side or job worktree, each of cargo's build copies, each Xcode tree or SwiftPM build inside
+//!      a folder (trees.rs), and each build folder that holds neither;
+//!   3. what is left of those worktrees' build folders, each folder whole,
+//!      the least recently written first;
+//!   4. the same, in the side and job worktrees that a claim, an agent or a
+//!      job holds: the copies, builds and plain folders, then the folders
+//!      whole.
+//!
+//! It never deletes what was written or used in the last FLOOR_IDLE_MINUTES
+//! (a build between two of its steps holds no file open), what a build or a
+//! process uses, sccache's cache (which bounds itself), or a main checkout's
+//! builds, which the person runs and tests.
 //!
 //! The target and the checkouts' sizes, measured on 2026-12-08 on this Mac's
 //! 460 GiB APFS container (the build volume shares it with the system and the
 //! person's data): the target is 30 GiB of floor plus 20 GiB of margin,
 //! beside the caches (sccache 31, xcode-cas 8, gradle 3 GiB). A side
 //! worktree's folders take 5-17 GiB, and one that has built every app about
-//! 30 GiB without the host `target` that the build copy rule deletes; the
-//! floor deletes the idle ones, and when everything left is in use it warns,
-//! so the person frees disk: a larger target would only delete more sooner.
-//!
-//! The caps and the target are set together: before a build, a folder gets
-//! room for the most one of its last 10 builds grew it (units/room.rs), so a
-//! cap below the folder's steady size plus that growth deletes the copies the
-//! next build reuses, and the build compiles them again (the Android bridge's
-//! 6.4 GiB growth against a 10 GiB cap and a 9.9 GiB folder recompiled all 454
-//! crates; 17 GiB compiles none). The checkout sizes above hold only while
-//! each cap is at least that sum.
+//! 30 GiB; when everything left is in use the floor warns, so the person
+//! frees disk.
 
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use crate::cache_entries::Trimmed;
 use crate::checkout::{Checkout, Root};
-use crate::evict::{Recreate, Removal};
+use crate::evict::{HeldPaths, Recreate, Removal};
 use crate::fail::Result;
-use crate::free_worktrees::Retiring;
+use crate::free_worktrees::{FreeWorktree, Retiring};
 use crate::manifest::{SHARED_CACHES, build_dirs};
 use crate::output::note;
 use crate::places::FLOOR_IDLE_MINUTES;
 use crate::prune::{Run, delete_folder, derived_data};
-use crate::text::{human, local_minute};
+use crate::text::{counted, human, local_minute};
 use crate::tool::Tool;
-use crate::usage::Measure;
 
-/// A build folder the floor may delete, with what it takes.
+/// Something the floor may delete, with what it takes and when a build last
+/// used it, in seconds since 1970.
 struct Candidate {
-    path: PathBuf,
-    measured: Measure,
+    what: What,
+    kib: u64,
+    used: i64,
 }
 
-/// Is <checkout> one whose build folders the floor may delete: a side
-/// worktree, or a job worktree on a host that no job claims? A folder that a
-/// build uses or wrote to in the last FLOOR_IDLE_MINUTES stays (`Evicted::InUse`
-/// and `written_within`), and a deleted folder builds again from sccache.
-fn deletable(checkout: &Checkout) -> bool {
-    checkout.is_side() || (checkout.is_job() && !checkout.job_claim_folder().exists())
+/// What a candidate is, and so how the floor deletes it.
+enum What {
+    /// A free side worktree, which the floor retires whole with its build
+    /// root.
+    Free(Checkout),
+    /// One of cargo's build copies in the build folder <folder>.
+    Copy {
+        folder: PathBuf,
+        paths: Vec<PathBuf>,
+    },
+    /// A folder the floor deletes whole: a build inside a build folder, a
+    /// build folder, or a DerivedData entry.
+    Folder { path: PathBuf, recreate: Recreate },
+    /// An entry of the shared cache whose folder is <cache>.
+    Entry { cache: PathBuf, path: PathBuf },
 }
 
-/// The build folders the floor may delete, least recently written first:
-/// every side worktree's and unclaimed job worktree's (`deletable`).
-fn floor_candidates(tool: &Tool, roots: &[Root]) -> Result<Vec<Candidate>> {
-    let mut paths = Vec::new();
-    for root in roots {
-        let Some(checkout) = &root.live else { continue };
-        if !deletable(checkout) {
-            continue;
-        }
-        for entry in build_dirs(&checkout.top)? {
-            let folder = root.path.join(&entry.path);
-            if folder.is_dir() {
-                paths.push(folder);
+/// The side and job worktrees among <roots> whose build folders the floor
+/// may delete, split by whether a claim, an agent or a job holds them, with
+/// their build folders; the free side worktrees it retires whole are none of
+/// them. A main checkout and any other worktree are neither.
+struct Worktrees {
+    unclaimed: Vec<PathBuf>,
+    claimed: Vec<PathBuf>,
+}
+
+impl Worktrees {
+    fn read(roots: &[Root], retiring: &Retiring, free: &[PathBuf]) -> Result<Worktrees> {
+        let mut worktrees = Worktrees {
+            unclaimed: Vec::new(),
+            claimed: Vec::new(),
+        };
+        for root in roots {
+            let Some(checkout) = &root.live else { continue };
+            if !(checkout.is_side() || checkout.is_job()) || free.contains(&checkout.top) {
+                continue;
+            }
+            let folders = build_dirs(&checkout.top)?
+                .into_iter()
+                .map(|entry| root.path.join(entry.path))
+                .filter(|folder| folder.is_dir());
+            if retiring.in_use(checkout)? {
+                worktrees.claimed.extend(folders);
+            } else {
+                worktrees.unclaimed.extend(folders);
             }
         }
+        Ok(worktrees)
     }
-    let measured = tool.measure_all(&paths)?;
-    let mut candidates: Vec<Candidate> = paths
-        .into_iter()
-        .zip(measured)
-        .map(|(path, measured)| Candidate { path, measured })
+}
+
+/// The candidates inside <folders>, build folders: each build copy, each
+/// build inside a folder, and each folder that holds neither, whole.
+fn parts_of(tool: &Tool, folders: &[PathBuf]) -> Result<Vec<Candidate>> {
+    // Each copy: its folder, its paths and when a build last used it.
+    let mut copies: Vec<(PathBuf, Vec<PathBuf>, i64)> = Vec::new();
+    let mut whole = Vec::new();
+    let mut trees = Vec::new();
+    for folder in folders {
+        let mut parted = false;
+        for profile in crate::units::profile_dirs(folder)? {
+            for unit in crate::units::unit::units_in(&profile)?.list {
+                if let Some(used) = unit.last_use()? {
+                    parted = true;
+                    copies.push((folder.clone(), unit.paths(), used));
+                }
+            }
+        }
+        for tree in crate::trees::trees_in(folder)? {
+            parted = true;
+            trees.push(tree.path);
+        }
+        if !parted {
+            whole.push(folder.clone());
+        }
+    }
+    // Every copy's paths measured in one call, then summed for each copy.
+    let paths: Vec<PathBuf> = copies
+        .iter()
+        .flat_map(|(_, paths, _)| paths.iter().cloned())
         .collect();
-    candidates.sort_by(|a, b| {
-        a.measured
-            .newest
-            .unwrap_or(0)
-            .cmp(&b.measured.newest.unwrap_or(0))
-            .then_with(|| a.path.cmp(&b.path))
-    });
+    let mut sizes = crate::usage::measure_many(&paths)?.into_iter();
+    let mut candidates: Vec<Candidate> = copies
+        .into_iter()
+        .map(|(folder, paths, used)| Candidate {
+            kib: sizes
+                .by_ref()
+                .take(paths.len())
+                .map(|measured| measured.kib)
+                .sum(),
+            what: What::Copy { folder, paths },
+            used,
+        })
+        .collect();
+    candidates.extend(folders_whole(tool, &trees, Recreate::No)?);
+    candidates.extend(folders_whole(tool, &whole, Recreate::Yes)?);
     Ok(candidates)
 }
 
-/// The volume's free space as the floor's deletions go: read again after
-/// each deletion, or on a dry run, the first reading plus what each deletion
-/// would free.
+/// <folders>, each a candidate to delete whole, used when last written; none
+/// of a folder that takes 1 MiB or less, such as one the floor emptied.
+fn folders_whole(tool: &Tool, folders: &[PathBuf], recreate: Recreate) -> Result<Vec<Candidate>> {
+    Ok(folders
+        .iter()
+        .zip(tool.measure_all(folders)?)
+        .filter(|(_, measured)| measured.kib > 1024)
+        .map(|(path, measured)| Candidate {
+            what: What::Folder {
+                path: path.clone(),
+                recreate,
+            },
+            kib: measured.kib,
+            used: measured.newest.unwrap_or(0),
+        })
+        .collect())
+}
+
+/// The volume's free space as the floor's deletions go.
 struct Free<'a> {
     tool: &'a Tool,
     run: Run,
@@ -103,218 +194,302 @@ struct Free<'a> {
 }
 
 impl Free<'_> {
-    /// Counts a deletion that freed, or would free, <kib>.
-    fn freed(&mut self, kib: u64) -> Result<()> {
-        self.kib = if self.run.dry() {
-            self.kib + kib
-        } else {
-            self.tool.free_kib()?
+    /// Reads the free space after deletions that took, or on a dry run would
+    /// take, <kib>: empties the trash, sweeps the clone store and reads the
+    /// volume, or on a dry run adds <kib> to the last reading.
+    fn settle(&mut self, kib: u64) -> Result<()> {
+        if self.run.dry() {
+            self.kib += kib;
+            return Ok(());
+        }
+        crate::trash::empty_now(&self.tool.places, &self.tool.deleted)?;
+        crate::rustc_wrapper::clone_store::prune(self.tool, self.run)?;
+        self.kib = self.tool.free_kib()?;
+        Ok(())
+    }
+}
+
+/// What one batch of deletions holds while it deletes: the processes' open
+/// files, and for each build folder it deletes copies in, its checkout's
+/// guard and cargo's locks, or None while a build uses the folder.
+struct Batch {
+    held: HeldPaths,
+    /// Each build root's guard, taken once for the batch.
+    guards: HashMap<PathBuf, Option<crate::units::Guard>>,
+    /// Each build folder's cargo locks, or None while cargo holds one.
+    locks: HashMap<PathBuf, Option<Vec<std::fs::File>>>,
+    /// The copies deleted in each folder and the entries deleted in each
+    /// cache, with what they took.
+    copies: BTreeMap<PathBuf, (usize, u64)>,
+    entries: BTreeMap<PathBuf, (usize, u64)>,
+    in_use: usize,
+}
+
+impl Batch {
+    /// Does no build use <folder>? Holds what keeps builds out of it, its
+    /// checkout's guard and cargo's locks, until the batch ends.
+    fn holds(&mut self, folder: &Path) -> Result<bool> {
+        let root = crate::checkout::Root::holding(folder)?.unwrap_or_else(|| folder.to_path_buf());
+        if !self.guards.contains_key(&root) {
+            let guard = match crate::units::lock_guard_creating(folder)? {
+                crate::units::Guard::Busy => None,
+                guard => Some(guard),
+            };
+            self.guards.insert(root.clone(), guard);
+        }
+        if self.guards[&root].is_none() {
+            return Ok(false);
+        }
+        if !self.locks.contains_key(folder) {
+            self.locks
+                .insert(folder.to_path_buf(), crate::evict::cargo_locks(folder)?);
+        }
+        Ok(self.locks[folder].is_some())
+    }
+}
+
+/// Deletes <candidate>, or on a dry <run> says it would, as part of <batch>;
+/// returns whether it did.
+fn delete(
+    tool: &Tool,
+    retiring: &Retiring,
+    run: Run,
+    batch: &mut Batch,
+    candidate: &Candidate,
+) -> Result<bool> {
+    let last = local_minute(candidate.used);
+    match &candidate.what {
+        What::Free(checkout) => retiring.retire(tool, checkout, run),
+        What::Copy { folder, paths } => {
+            if !batch.holds(folder)? {
+                batch.in_use += 1;
+                return Ok(false);
+            }
+            if !run.dry() {
+                for path in paths {
+                    crate::units::remove(path)?;
+                }
+            }
+            let counts = batch.copies.entry(folder.clone()).or_default();
+            counts.0 += 1;
+            counts.1 += candidate.kib;
+            Ok(true)
+        }
+        What::Folder { path, recreate } => delete_folder(
+            tool,
+            path,
+            run,
+            &format!("{}, last write {last}", human(candidate.kib)),
+            *recreate,
+            Removal::Now,
+            "",
+        ),
+        What::Entry { cache, path } => {
+            match crate::cache_entries::delete(path, &batch.held, run)? {
+                Trimmed::Deleted => {
+                    let counts = batch.entries.entry(cache.clone()).or_default();
+                    counts.0 += 1;
+                    counts.1 += candidate.kib;
+                    Ok(true)
+                }
+                Trimmed::InUse => {
+                    batch.in_use += 1;
+                    Ok(false)
+                }
+            }
+        }
+    }
+}
+
+/// Says what <batch> deleted that it named no path of.
+fn say(run: Run, batch: &Batch) {
+    for (folder, (count, kib)) in &batch.copies {
+        note(format!(
+            "{} {} ({}) in {}, the ones no build used for longest",
+            run.deleted(),
+            counted(*count, "build copy", "build copies"),
+            human(*kib),
+            folder.display()
+        ));
+    }
+    for (cache, (count, kib)) in &batch.entries {
+        note(format!(
+            "{} {} ({}) of the shared cache {}, the least recently written first",
+            run.deleted(),
+            counted(*count, "entry", "entries"),
+            human(*kib),
+            cache.display()
+        ));
+    }
+    if batch.in_use > 0 {
+        note(format!(
+            "kept {} that a build, a process or a writer's lock uses",
+            counted(
+                batch.in_use,
+                "build copy or cache entry",
+                "build copies and cache entries"
+            )
+        ));
+    }
+}
+
+/// Deletes <candidates>, the least recently used first, skipping each used
+/// in the last FLOOR_IDLE_MINUTES, until the volume has <target> free. It
+/// deletes in batches, each of candidates that take what the volume lacks,
+/// and reads the free space again after each (`Free::settle`).
+fn delete_lru(
+    tool: &Tool,
+    retiring: &Retiring,
+    free: &mut Free,
+    target: u64,
+    mut candidates: Vec<Candidate>,
+) -> Result<()> {
+    let since = tool.now - (FLOOR_IDLE_MINUTES * 60) as i64;
+    candidates.retain(|candidate| candidate.used <= since);
+    candidates.sort_by_key(|candidate| candidate.used);
+    let mut left = candidates.into_iter().peekable();
+    while free.kib < target && left.peek().is_some() {
+        let lacks = target - free.kib;
+        let mut batch = Batch {
+            held: HeldPaths::read(&tool.system)?,
+            guards: HashMap::new(),
+            locks: HashMap::new(),
+            copies: BTreeMap::new(),
+            entries: BTreeMap::new(),
+            in_use: 0,
         };
-        Ok(())
-    }
-
-    /// Reads the free space after a deletion that freed, or on a dry run
-    /// would free, <kib> and left what it deleted in the trash, which it
-    /// empties first.
-    fn emptied(&mut self, kib: u64) -> Result<()> {
-        if !self.run.dry() {
-            crate::trash::empty_now(&self.tool.places, &self.tool.deleted)?;
+        let mut chosen = Vec::new();
+        let mut takes = 0;
+        while takes < lacks {
+            let Some(candidate) = left.next() else { break };
+            takes += candidate.kib;
+            chosen.push(candidate);
         }
-        self.freed(kib)
-    }
-
-    /// Deletes <path>, which takes <kib>, for <why>, waiting for the removal
-    /// so the next reading counts it, or on a dry run says it would; a
-    /// folder in use stays.
-    fn delete(&mut self, path: &Path, kib: u64, recreate: Recreate, why: &str) -> Result<()> {
-        let deleted = delete_folder(self.tool, path, self.run, why, recreate, Removal::Now, "");
-        if deleted? {
-            self.freed(kib)?;
-        }
-        Ok(())
-    }
-}
-
-/// Deletes the shared caches' entries (cache_entries.rs) that nothing wrote
-/// to in FLOOR_IDLE_MINUTES, the least recently written first, until the
-/// volume has <target> free, and says how many it deleted from each cache.
-/// It reads the free space again once the entries it deleted since the last
-/// reading took what the volume lacked. An entry in use stays
-/// (`cache_entries::delete`). sccache's cache has no entries: sccache bounds
-/// its own size with its cap (`manifest::Bound::OwnCap`) and counts the files
-/// it holds, so a file deleted behind it leaves its count above the folder's
-/// size.
-fn trim_caches(tool: &Tool, free: &mut Free, target: u64) -> Result<()> {
-    let entries = crate::cache_entries::all_entries(tool)?;
-    let held = crate::evict::HeldPaths::read(&tool.system)?;
-    let mut trimmed: std::collections::BTreeMap<PathBuf, (usize, u64, usize)> = Default::default();
-    let mut unread = 0;
-    for entry in entries {
-        if free.kib + unread >= target {
-            free.freed(unread)?;
-            unread = 0;
-            if free.kib >= target {
-                break;
+        // The copies last: a whole folder's or a worktree's deletion takes
+        // the guard of its checkout, which the batch holds once it deletes a
+        // copy there.
+        chosen.sort_by_key(|candidate| matches!(candidate.what, What::Copy { .. }));
+        let mut deleted = 0;
+        for candidate in &chosen {
+            if delete(tool, retiring, free.run, &mut batch, candidate)? {
+                deleted += candidate.kib;
             }
         }
-        if tool.written_within(&entry.measured, FLOOR_IDLE_MINUTES) {
-            continue;
-        }
-        let counts = trimmed.entry(entry.cache.clone()).or_default();
-        match crate::cache_entries::delete(&entry.path, &held, free.run)? {
-            Trimmed::Deleted => {
-                counts.0 += 1;
-                counts.1 += entry.measured.kib;
-                unread += entry.measured.kib;
-            }
-            Trimmed::InUse => counts.2 += 1,
-        }
-    }
-    free.freed(unread)?;
-    for (cache, (count, kib, in_use)) in trimmed {
-        if count > 0 {
-            note(format!(
-                "{} {} ({}) of the shared cache {} that nothing wrote to in {FLOOR_IDLE_MINUTES}m, the least recently written first",
-                free.run.deleted(),
-                crate::text::counted(count, "entry", "entries"),
-                human(kib),
-                cache.display()
-            ));
-        }
-        if in_use > 0 {
-            note(format!(
-                "kept {} of the shared cache {} that a process or a writer's lock holds",
-                crate::text::counted(in_use, "entry", "entries"),
-                cache.display()
-            ));
-        }
+        say(free.run, &batch);
+        drop(batch);
+        free.settle(deleted)?;
     }
     Ok(())
 }
 
-/// Retires the free side worktrees among <roots>, the least recently built
-/// first, until the volume has <target> free (free_worktrees.rs `Retiring`).
-fn retire_free(tool: &Tool, roots: &[Root], free: &mut Free, target: u64) -> Result<()> {
-    let retiring = Retiring::read(tool, roots)?;
-    for worktree in retiring.free_worktrees(tool, roots)? {
-        if free.kib >= target {
-            break;
-        }
+/// The candidates of the floor's step that no claim, agent or job holds
+/// (module doc, step 2): the <free> side worktrees, DerivedData's entries,
+/// the shared caches' entries and the parts of <worktrees>' unclaimed build
+/// folders.
+fn unclaimed_parts(
+    tool: &Tool,
+    free: Vec<FreeWorktree>,
+    worktrees: &Worktrees,
+) -> Result<Vec<Candidate>> {
+    let mut candidates = Vec::new();
+    for worktree in free {
         let root = worktree.checkout.build_root(&tool.places);
-        let kib = tool.measure(&root)?.kib;
-        if retiring.retire(tool, &worktree.checkout, free.run)? {
-            free.emptied(kib)?;
-        }
+        candidates.push(Candidate {
+            kib: tool.measure(&root)?.kib,
+            used: worktree.built.unwrap_or(0),
+            what: What::Free(worktree.checkout),
+        });
     }
-    Ok(())
+    let (_, entries) = derived_data(tool)?;
+    for entry in entries {
+        candidates.push(Candidate {
+            what: What::Folder {
+                path: entry.path,
+                recreate: Recreate::No,
+            },
+            kib: entry.kib,
+            used: entry.newest,
+        });
+    }
+    for entry in crate::cache_entries::all_entries(tool)? {
+        candidates.push(Candidate {
+            what: What::Entry {
+                cache: entry.cache,
+                path: entry.path,
+            },
+            kib: entry.measured.kib,
+            used: entry.measured.newest.unwrap_or(0),
+        });
+    }
+    candidates.extend(parts_of(tool, &worktrees.unclaimed)?);
+    Ok(candidates)
 }
 
 /// Brings the volume's free space up to the target, the floor plus its
-/// margin, once it is under the target, waiting for each deletion so the
-/// next free-space reading counts it: the trash, the roots of checkouts that
-/// are gone, DerivedData's entries, the free side worktrees (`retire_free`),
-/// then whole build folders of the checkouts, then the shared caches' idle entries (`trim_caches`), each
-/// least recently written first and only when nothing is using it or wrote
-/// to it lately. Says what it deleted and the free space
-/// after. When everything left is in use, freshly written or kept and the
-/// volume is still under the floor, it warns, naming the biggest folders.
-/// Only the cleanup service calls this (cleanup.rs). A dry <run> deletes
-/// nothing and says what it would delete.
+/// margin, once it is under the floor, as the module doc says. Says what it
+/// deleted and the free space after. When everything left is in use, freshly
+/// written or main's and the volume is still under the floor, it warns,
+/// naming the biggest folders. Only the cleanup service calls this
+/// (cleanup.rs). A dry <run> deletes nothing and says what it would delete.
 pub fn keep_floor(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
     let floor = tool.rules.floor_kib;
     let target = tool.rules.floor_target_kib();
-    let start = tool.free_kib()?;
-    if start >= target {
+    let mut free = Free { tool, run, kib: 0 };
+    // Every cleanup sweeps the store, whose unreferenced files are no one's
+    // build output, so the floor reads what deleting build output can free.
+    if !run.dry() {
+        crate::trash::empty_now(&tool.places, &tool.deleted)?;
+    }
+    crate::rustc_wrapper::clone_store::prune(tool, run)?;
+    free.kib = tool.free_kib()?;
+    let start = free.kib;
+    if start >= floor {
         return Ok(());
     }
-    let under = if start < floor {
-        format!("the {} floor", human(floor))
-    } else {
-        format!(
-            "the {} floor plus its {} margin",
-            human(floor),
-            human(tool.rules.floor_margin_kib)
-        )
-    };
-    let doing = if run.dry() {
-        "a real run would delete"
-    } else {
-        "deleting"
-    };
     note(format!(
-        "the build volume has {} free, under {under}; {doing} idle DerivedData entries, then free side worktrees, the least recently built first, then whole idle build folders of the side worktrees and unclaimed job worktrees, least recently written first, then the shared caches' entries that nothing wrote to in {FLOOR_IDLE_MINUTES}m, least recently written first, until it has {} free",
+        "the build volume has {} free, under the {} floor; {} build output, the least recently used first, until it has {} free",
         human(start),
+        human(floor),
+        if run.dry() {
+            "a real run would delete"
+        } else {
+            "deleting"
+        },
         human(target)
     ));
-    let mut free = Free {
-        tool,
-        run,
-        kib: start,
-    };
-    if !run.dry() {
-        // Folders already renamed into the trash still hold their space until
-        // the background removal finishes.
-        crate::trash::empty_now(&tool.places, &tool.deleted)?;
-        free.kib = tool.free_kib()?;
-    }
     let gone: Vec<&Root> = roots.iter().filter(|root| root.live.is_none()).collect();
     let gone_paths: Vec<PathBuf> = gone.iter().map(|root| root.path.clone()).collect();
-    let gone_measures = if free.kib >= target {
-        Vec::new()
-    } else {
-        tool.measure_all(&gone_paths)?
-    };
-    for (root, measured) in gone.into_iter().zip(gone_measures) {
+    for (root, measured) in gone.into_iter().zip(tool.measure_all(&gone_paths)?) {
         if free.kib >= target {
             break;
         }
         let why = format!("{}; its checkout is gone", human(measured.kib));
-        free.delete(&root.path, measured.kib, Recreate::No, &why)?;
+        if delete_folder(tool, &root.path, run, &why, Recreate::No, Removal::Now, "")? {
+            free.settle(measured.kib)?;
+        }
     }
-    let entries = if free.kib >= target {
-        Vec::new()
-    } else {
-        derived_data(tool)?.1
-    };
-    for entry in entries {
-        if free.kib >= target {
-            break;
-        }
-        let measured = Measure {
-            kib: entry.kib,
-            newest: Some(entry.newest),
-        };
-        if tool.written_within(&measured, FLOOR_IDLE_MINUTES) {
-            continue;
-        }
-        let why = format!(
-            "{}, last write {}; a DerivedData entry",
-            human(entry.kib),
-            local_minute(entry.newest)
-        );
-        free.delete(&entry.path, entry.kib, Recreate::No, &why)?;
+    let retiring = Retiring::read(tool, roots)?;
+    let free_worktrees = retiring.free_worktrees(tool, roots)?;
+    let free_tops: Vec<PathBuf> = free_worktrees
+        .iter()
+        .map(|worktree| worktree.checkout.top.clone())
+        .collect();
+    let worktrees = Worktrees::read(roots, &retiring, &free_tops)?;
+    if free.kib < target {
+        let parts = unclaimed_parts(tool, free_worktrees, &worktrees)?;
+        delete_lru(tool, &retiring, &mut free, target, parts)?;
     }
     if free.kib < target {
-        retire_free(tool, roots, &mut free, target)?;
-    }
-    for candidate in floor_candidates(tool, roots)? {
-        if free.kib >= target {
-            break;
-        }
-        if candidate.measured.kib <= 1024
-            || tool.written_within(&candidate.measured, FLOOR_IDLE_MINUTES)
-        {
-            continue;
-        }
-        let why = format!(
-            "{}, last write {}; its next build refills it",
-            human(candidate.measured.kib),
-            local_minute(candidate.measured.newest.unwrap_or(0))
-        );
-        free.delete(&candidate.path, candidate.measured.kib, Recreate::Yes, &why)?;
+        let whole = folders_whole(tool, &worktrees.unclaimed, Recreate::Yes)?;
+        delete_lru(tool, &retiring, &mut free, target, whole)?;
     }
     if free.kib < target {
-        trim_caches(tool, &mut free, target)?;
+        let parts = parts_of(tool, &worktrees.claimed)?;
+        delete_lru(tool, &retiring, &mut free, target, parts)?;
+    }
+    if free.kib < target {
+        let whole = folders_whole(tool, &worktrees.claimed, Recreate::Yes)?;
+        delete_lru(tool, &retiring, &mut free, target, whole)?;
     }
     let free = free.kib;
     note(format!(
@@ -332,42 +507,52 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
     if free >= floor {
         return Ok(());
     }
+    warn_left(tool, roots, &worktrees, free)
+}
+
+/// Warns that the volume has only <free>, under the floor, after the floor's
+/// deletions, naming the biggest build folders left, main's, and the shared
+/// caches.
+fn warn_left(tool: &Tool, roots: &[Root], worktrees: &Worktrees, free: u64) -> Result<()> {
     let mut lines = vec![format!(
-        "builds: warning: the build volume {} {} free after this cleanup, under the {} floor; under {} builds stop.",
-        if run.dry() { "would have" } else { "has" },
+        "builds: warning: the build volume has {} free after this cleanup, under the {} floor; under {} builds stop.",
         human(free),
-        human(floor),
+        human(tool.rules.floor_kib),
         human(tool.rules.hard_floor_kib)
     )];
     lines.push(format!(
-        "Every build folder and DerivedData entry left is in use, was written in the last {FLOOR_IDLE_MINUTES}m, or is main's, which stays warm. The biggest the floor may delete:"
+        "Every build output left is in use, was written in the last {FLOOR_IDLE_MINUTES}m, or is a main checkout's, which stays warm. The biggest build folders of the side and job worktrees:"
     ));
-    let mut biggest = floor_candidates(tool, roots)?;
-    biggest.sort_by(|a, b| {
-        b.measured
-            .kib
-            .cmp(&a.measured.kib)
-            .then_with(|| b.path.cmp(&a.path))
-    });
-    for candidate in biggest.iter().take(8) {
-        lines.push(format!(
-            "    {}  {}",
-            human(candidate.measured.kib),
-            candidate.path.display()
-        ));
+    let folders: Vec<PathBuf> = worktrees
+        .unclaimed
+        .iter()
+        .chain(&worktrees.claimed)
+        .cloned()
+        .collect();
+    let mut biggest: Vec<(PathBuf, u64)> = folders
+        .iter()
+        .cloned()
+        .zip(
+            tool.measure_all(&folders)?
+                .into_iter()
+                .map(|measured| measured.kib),
+        )
+        .collect();
+    biggest.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
+    for (path, kib) in biggest.iter().take(8) {
+        lines.push(format!("    {}  {}", human(*kib), path.display()));
     }
-    let derived = tool.places.derived_data();
-    let mut warm = Vec::new();
-    for root in roots {
-        if root.live.as_ref().is_some_and(Checkout::is_main) {
-            warm.push(root.path.clone());
-        }
-    }
+    let warm: Vec<PathBuf> = roots
+        .iter()
+        .filter(|root| root.live.as_ref().is_some_and(Checkout::is_main))
+        .map(|root| root.path.clone())
+        .collect();
     let caches: Vec<PathBuf> = SHARED_CACHES
         .iter()
         .map(|cache| tool.places.caches().join(cache.name))
         .filter(|dir| dir.is_dir())
         .collect();
+    let derived = tool.places.derived_data();
     let mut asked = vec![derived.clone()];
     asked.extend(warm.iter().cloned());
     asked.extend(caches.iter().cloned());
@@ -391,9 +576,7 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
             path.display()
         ));
     }
-    lines.push(format!(
-        "Shared caches, whose entries the floor deletes once nothing wrote to them for {FLOOR_IDLE_MINUTES}m:"
-    ));
+    lines.push("Shared caches, with the entries in use or written lately:".to_string());
     for dir in &caches {
         lines.push(format!(
             "    {}  {}",
@@ -401,10 +584,7 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
             dir.display()
         ));
     }
-    lines.push(
-        "Retire finished side worktrees (builds retire), or delete idle build folders (builds prune --idle <minutes>)."
-            .to_string(),
-    );
+    lines.push("Retire finished side worktrees (builds retire).".to_string());
     crate::output::warn(lines.join("\n"));
     Ok(())
 }
