@@ -18,8 +18,25 @@ pub use history_dir::HistoryDir;
 
 pub struct Scratch {
     pub dir: PathBuf,
+    /// The folder of the token pool of `places` (`token_pool_dir`), named
+    /// when the scratch folder is made, since a test may point TMPDIR at a
+    /// folder it deletes before the scratch folder drops.
+    token_pool: PathBuf,
     /// The token pool of `places`, once the test runs it (`run_token_pool`).
     pool: std::sync::OnceLock<TokenPool>,
+}
+
+/// The folder of the token pool of the scratch folder <dir>: a folder named
+/// for it in the test run's temporary folder, since the pool's socket's path
+/// must be short (`test_dir`), which the scratch folder's is not.
+fn token_pool_dir(dir: &Path) -> PathBuf {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    dir.hash(&mut hash);
+    std::env::temp_dir()
+        .canonicalize()
+        .expect("the temp dir resolves")
+        .join(format!("tp-{:08x}", hash.finish() as u32))
 }
 
 /// An lsof on a machine where no process holds a file the test made and none
@@ -60,6 +77,7 @@ impl Scratch {
         }
         std::fs::create_dir_all(&dir).expect("the scratch folder is creatable");
         Scratch {
+            token_pool: token_pool_dir(&dir),
             dir,
             pool: std::sync::OnceLock::new(),
         }
@@ -110,18 +128,10 @@ impl Scratch {
         }
     }
 
-    /// The folder of the token pool of this test's places: a folder named
-    /// for this scratch folder in the test run's temporary folder, since the
-    /// pool's socket's path must be short (`test_dir`), which the scratch
-    /// folder's is not. The scratch folder's drop removes it.
+    /// The folder of the token pool of this test's places
+    /// (`token_pool_dir`). The scratch folder's drop removes it.
     fn token_pool(&self) -> PathBuf {
-        use std::hash::{Hash, Hasher};
-        let mut hash = std::collections::hash_map::DefaultHasher::new();
-        self.dir.hash(&mut hash);
-        std::env::temp_dir()
-            .canonicalize()
-            .expect("the temp dir resolves")
-            .join(format!("tp-{:08x}", hash.finish() as u32))
+        self.token_pool.clone()
     }
 
     /// The test's stand-in system (system.rs): the folder `system` in the
