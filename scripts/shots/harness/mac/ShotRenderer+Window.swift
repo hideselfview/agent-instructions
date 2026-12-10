@@ -270,22 +270,32 @@ extension ShotRenderer {
     /// which it tells AppKit through each window's occlusion state: the
     /// window server lists a window it has not shown yet with an empty frame,
     /// and ScreenCaptureKit refuses a capture sized from that frame.
+    /// A sheet that a shown window drawn over it covers whole (`over`, the
+    /// windows drawn over each sheet) is occluded by that window, as macOS
+    /// marks it, and counts as shown.
     static func shownOnScreen(
         _ windows: [NSWindow],
+        over: [ObjectIdentifier: [NSWindow]] = [:],
         scene: ShotScene
     ) async throws {
         let changes = windows.map {
             Wait.Notice(NSWindow.didChangeOcclusionStateNotification, of: $0)
         }
+        func shown(_ window: NSWindow) -> Bool {
+            window.occlusionState.contains(.visible)
+                || (over[ObjectIdentifier(window)] ?? [])
+                    .contains {
+                        $0.occlusionState.contains(.visible)
+                            && $0.frame.contains(window.frame)
+                    }
+        }
         do {
             try await Wait.until(notices: changes) {
-                windows.allSatisfy { $0.occlusionState.contains(.visible) }
+                windows.allSatisfy(shown)
             }
         }
         catch is Wait.TimedOut {
-            let hidden = windows.first {
-                !$0.occlusionState.contains(.visible)
-            }
+            let hidden = windows.first { !shown($0) }
             throw WindowNotDrawn(
                 sceneId: scene.id,
                 frame: hidden?.frame ?? .zero
@@ -347,7 +357,21 @@ extension ShotRenderer {
             CGWindowID(window.windowNumber)
         }
         do {
-            try await shownOnScreen([window] + drawn + overlays, scene: scene)
+            // macOS marks a sheet that a window drawn over it covers whole
+            // as occluded.
+            let over = Dictionary(
+                hung.flatMap { entry in
+                    entry.sheet.drawnWindows.map {
+                        (ObjectIdentifier($0), entry.under)
+                    }
+                },
+                uniquingKeysWith: { first, _ in first }
+            )
+            try await shownOnScreen(
+                [window] + drawn + overlays,
+                over: over,
+                scene: scene
+            )
             try await drawFocus(
                 of: window,
                 shown: shown,

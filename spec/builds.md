@@ -1330,6 +1330,10 @@ The spec uses these words:
   the window itself. A Mac shot shows a sheet that hangs from another sheet the
   same way, with its shadow over the sheet under it. The top sheet takes the
   keyboard.
+- A Mac shot of a sheet that another window drawn over it covers whole, such as
+  a sheet that a larger nested sheet covers, counts the covered sheet as shown,
+  though macOS marks it occluded. A window that is off the screen for any other
+  reason fails the scene.
 - A Mac shot shows a macOS system alert as the screen shows it. macOS draws the
   alert in a glass window of its own, and the Mac shots host captures that
   window with the scene's.
