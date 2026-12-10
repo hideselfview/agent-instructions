@@ -222,15 +222,10 @@ pub fn install(
     let socket = crate::token_pool::socket(&places.token_pool);
     // The install that began replacing the pool before it put its program on
     // PATH passes its hold; any other waits for the old pool's jobs here.
-    let _replacing = match replacing {
+    let replacing_held = match replacing {
         Some(held) => Some(held),
         None => Replacing::begin(places, &|line| crate::output::note(line))?,
     };
-    // A job of a builds that predates the lock may have joined since the wait
-    // ended: the pool stops only once it has none.
-    if _replacing.is_some() {
-        wait_for_jobs_to_end(&socket, &|line| crate::output::note(line))?;
-    }
     let os = Os::here();
     let manager = manager(os);
     let home = places.home.as_path();
@@ -254,6 +249,11 @@ pub fn install(
         return programs.remove_others(&key());
     }
     if loaded {
+        // A job of a builds that predates the lock may have joined since the
+        // first wait: the pool stops only once it has none.
+        if replacing_held.is_some() {
+            wait_for_jobs_to_end(&socket, &|line| crate::output::note(line))?;
+        }
         manager.stop(system, places.uid)?;
     }
     manager.start(system, places.uid, &path)?;
@@ -366,7 +366,7 @@ mod tests {
     /// job, so no job joins that pool meanwhile, and releases it when the
     /// install has replaced the pool.
     #[test]
-    fn the_install_holds_the_replacing_lock_until_it_drops() {
+    fn the_install_holds_thereplacing_held_lock_until_it_drops() {
         let places = crate::testing::Scratch::new("svc-lock").places();
         let lock = crate::token_pool::replacing_file(&places.token_pool);
         std::fs::create_dir_all(&places.token_pool).unwrap();
