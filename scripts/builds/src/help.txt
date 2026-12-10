@@ -972,9 +972,11 @@ Bazel sends every action of a build with `--config=remote` to the NativeLink
 service, which runs it on whichever Mac has room for it. Each part of the
 service runs as a LaunchAgent in the logged-in desktop session of its Mac:
 
-  - This Mac runs the server (local.nativelink-server): the CAS and action
+  - One Mac runs the server (local.nativelink-server): the CAS and action
     cache, which every Bazel build on either Mac reads and writes, and the
     scheduler, on 127.0.0.1, port 50051 for clients and 50061 for workers.
+    `builds host nativelink-server` (HOSTS) says which Mac: this Mac
+    unless a host is recorded.
   - Every Mac runs one worker (local.nativelink-worker), which runs each
     action at nice 5 through action-entry.sh. The script gives the action
     the Xcode its request names, and no worker starts without it. It waits
@@ -993,9 +995,11 @@ service runs as a LaunchAgent in the logged-in desktop session of its Mac:
     worker's log, display/logs/worker.log, says why the Mac cannot show
     windows. While no Mac can show windows, the action waits in the queue,
     and for a system dialog `builds fix` tells you (DISK).
-  - Each Mac runs a relay (local.nativelink-relay) that carries a host's
-    connections over the cable: on this Mac from the cable's address to
-    127.0.0.1, on a host from 127.0.0.1 to this Mac.
+  - Each Mac runs a relay (local.nativelink-relay) that carries the other
+    Macs' connections over the cable: on the server's Mac from its cable
+    address to 127.0.0.1, on every other Mac from 127.0.0.1 to the server's
+    Mac. Every Mac's workers and Bazel clients reach the server on
+    127.0.0.1.
 
 The scheduler runs an action only on a worker whose properties satisfy the
 action's. OSFamily (macos), cpu_arch (arm64), xcode_build (the build of the
@@ -1053,14 +1057,16 @@ kind used and its largest footprint, run
 
 (--tools sums by tool alone; --top N prints N rows).
 
-`builds install` installs the server, this Mac's relay and its workers, and
-`builds host setup` a host's relay and workers; each reloads a job only when
+`builds install` installs this Mac's jobs, and `builds host setup` a host's:
+the server on the server's Mac, and a relay and the workers on every Mac. An
+install on a Mac that does not run the server removes the server's config and
+stores there. Each install reloads a job only when
 its config, its job file or the files its process runs changed, so a change
 to the worker's scripts restarts no server or relay. An install never stops a
 worker that runs an action: it tells the worker to take no new action, says
 that it waits for the worker's running actions, and loads the new worker once
 they end.
-Then it writes /Volumes/Builds/nativelink/READY, which holds the .bazelrc
+Then it writes /Volumes/Builds/nativelink/READY on its Mac, which holds the .bazelrc
 lines of the `remote` config. `builds simulator devices <count>` gives each
 worker its new simulator count the same way. `builds host list` prints a line
 for each worker and display worker: whether it is connected to the
@@ -1122,6 +1128,7 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
   {host simulators}
   {host clear-xcode}
   {host cache-server}
+  {host nativelink-server}
   {host alerts end}
       Manage the hosts. `add` records a host, asking it over ssh for its
       cores. `setup` installs on the host what builds needs (on Linux the
@@ -1169,6 +1176,13 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
       how the cache is used: its size, its files, and the bytes last used over
       1, 6 and 12 hours ago; `none` stops the sharing, and `--here` prints that
       use for this host only, which builds runs on the host.
+      `nativelink-server <name>` records that the Mac <name> (`local` or a
+      recorded Mac host) runs the NativeLink server, then installs the
+      service on that Mac and on every other Mac (NATIVELINK); with no
+      words it says which Mac runs it. The new server starts with the
+      stores its Mac's /Volumes/Builds/nativelink/server holds, and the
+      install on the old server's Mac removes the stores there, so copy
+      them first to keep the cache.
   {host can-show-windows}
       Exits 0 when this Mac can show windows now: its screen is not locked,
       no system alert or loginwindow dialog covers it, Automation Mode asks

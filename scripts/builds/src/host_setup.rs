@@ -31,6 +31,7 @@ pub struct SetUp {
 /// program, there (`install_on_host`).
 pub fn setup_host(
     places: &Places,
+    system: &crate::system::System,
     ssh: &Ssh,
     host: &Host,
     os: Os,
@@ -41,7 +42,7 @@ pub fn setup_host(
     if os == Os::Linux {
         said = crate::host_linux::prepare(places, ssh, host, at_terminal)?;
     }
-    let (root, installed) = install_on_host(places, ssh, host, os, builds)?;
+    let (root, installed) = install_on_host(places, system, ssh, host, os, builds)?;
     said.push(installed);
     let said = said.join("\n");
     Ok(SetUp { root, said })
@@ -95,6 +96,7 @@ pub fn ask_builds_there(
 /// builds' sccache cap reaches each host when it lands.
 pub fn install_on_host(
     places: &Places,
+    system: &crate::system::System,
     ssh: &Ssh,
     host: &Host,
     os: Os,
@@ -108,7 +110,7 @@ pub fn install_on_host(
         places,
         ssh,
         host,
-        &setup_here_words(places, host, os)?,
+        &setup_here_words(places, system, host, os)?,
         "setting up",
     )?;
     Ok((root, said))
@@ -116,11 +118,16 @@ pub fn install_on_host(
 
 /// The words of `builds host setup-here` for <host>, which runs <os>: its
 /// role in the shared compile cache; on a Mac, what its NativeLink worker
-/// needs (nativelink_service.rs): its name and the simulator devices builds
-/// keeps booted there; and the versions of the programs this Mac keeps. The host keeps the folder of each version of the programs that
+/// needs (nativelink_service.rs): its name, the simulator devices builds
+/// keeps booted there and its place in the service (`Place::of`); and the versions of the programs this Mac keeps. The host keeps the folder of each version of the programs that
 /// this Mac keeps, which a build here holds or install just installed
 /// (programs.rs), since a lane of that build may run a step there next.
-pub fn setup_here_words(places: &Places, host: &Host, os: Os) -> Result<String> {
+pub fn setup_here_words(
+    places: &Places,
+    system: &crate::system::System,
+    host: &Host,
+    os: Os,
+) -> Result<String> {
     let mut setup = "host setup-here".to_string();
     let record = crate::shared_cache::read(places)?;
     if let Some(role) = crate::shared_cache::Role::of(record.as_ref(), &host.name, os) {
@@ -133,6 +140,7 @@ pub fn setup_here_words(places: &Places, host: &Host, os: Os) -> Result<String> 
             " --worker {} --simulators {simulators}",
             host::sh_quote(&host.name)
         ));
+        setup.push_str(&crate::nativelink_service::Place::of(places, system, &host.name)?.words());
     }
     for version in crate::programs::versions(&places.home)? {
         setup.push(' ');
@@ -221,7 +229,15 @@ pub fn cmd_setup(tool: &Tool, ssh: &Ssh, name: &str) -> Result<()> {
         },
     };
     if host.target.is_some() {
-        let set_up = setup_host(&tool.places, ssh, &host, os, at_terminal, &tool.program)?;
+        let set_up = setup_host(
+            &tool.places,
+            &tool.system,
+            ssh,
+            &host,
+            os,
+            at_terminal,
+            &tool.program,
+        )?;
         for line in set_up.said.lines() {
             crate::output::answer_line(format!("host {name}: {line}"));
         }

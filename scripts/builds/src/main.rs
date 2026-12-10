@@ -149,6 +149,7 @@ mod migrate;
 mod model_tier;
 mod nativelink_admin;
 mod nativelink_queue;
+mod nativelink_server;
 mod nativelink_service;
 mod nativelink_workers;
 mod orphans;
@@ -743,6 +744,7 @@ fn run(
         Host(host::Simulators) => crate::host::cmd_simulators(&tool(session)?, args),
         Host(host::ClearXcode) => crate::host::cmd_clear_xcode(&tool(session)?, args),
         Host(host::CacheServer) => crate::shared_cache::cmd_cache_server(&tool(session)?, args),
+        Host(host::NativelinkServer) => crate::nativelink_server::cmd(&tool(session)?, args),
         Host(host::AlertsEnd) => {
             with_ssh(session, &|tool, ssh| host_alerts::cmd_end(tool, ssh, args))
         }

@@ -230,14 +230,14 @@ fn the_server_config_caps_its_stores_and_listens_on_loopback() {
 }
 
 /// Each job runs Apple's bash on run.sh through the `current` link, so the
-/// job's file never names a program folder, and a host's relay carries its
-/// connections to this Mac's cable address.
+/// job's file never names a program folder, and the relay of a Mac without
+/// the server carries its connections to the server's Mac's cable address.
 #[test]
 fn the_job_runs_bash_on_the_current_link() {
     let link = Path::new("/h/.local/lib/builds-services/nativelink/current");
     let root = Path::new("/Volumes/Builds/nativelink");
-    let host = here(Place::Host {
-        scheduler: Ipv4Addr::new(10, 77, 0, 1),
+    let host = here(Place::Client {
+        server: Ipv4Addr::new(10, 77, 0, 1),
     });
     let jobs = host.jobs();
     assert_eq!(
@@ -257,8 +257,8 @@ fn the_job_runs_bash_on_the_current_link() {
     assert!(worker.contains("<string>worker</string>\n  </array>"));
 }
 
-/// This Mac runs the server and its worker, and a relay from its cable
-/// address only when it has hosts.
+/// The server's Mac runs the server and its workers, and a relay from its
+/// cable address only when there are other Macs.
 #[test]
 fn this_mac_runs_a_relay_only_with_hosts() {
     let alone = here(Place::Server { relay: None });
@@ -402,15 +402,70 @@ fn finds_the_address_that_faces_a_host() {
     assert!(error.contains("172.16.0.2"), "{error}");
 }
 
-/// A host's relay reaches the server at the address this Mac ran builds
-/// there from.
+/// The record of the server's Mac places every Mac: with no record this Mac
+/// serves on its cable address and a host's relay reaches it there; with
+/// m1 recorded, m1 serves on its address and this Mac's relay reaches it.
+/// setup-here's words give a host its place back.
 #[test]
-fn a_host_reaches_the_server_where_ssh_came_from() {
+fn the_record_places_the_server_and_the_relays() {
+    let scratch = crate::testing::Scratch::new("nativelink-place");
+    let places = scratch.places();
+    let hosts = crate::host::hosts_file(&places);
+    std::fs::create_dir_all(hosts.parent().unwrap()).unwrap();
+    std::fs::write(&hosts, "m1 dmitry@10.77.0.2 10\n").unwrap();
+    let bin = scratch.dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    crate::whole_file::write_executable(
+        &bin.join("networksetup"),
+        "#!/bin/sh\ncase \"$1 $2\" in\n'-listallnetworkservices ') printf 'An asterisk (*) denotes that a network service is disabled.\\nThunderbolt Bridge\\n' ;;\n'-getinfo Thunderbolt Bridge') printf 'Manual Configuration\\nIP address: 10.77.0.1\\nSubnet mask: 255.255.255.0\\n' ;;\n*) exit 4 ;;\nesac\n",
+    )
+    .unwrap();
+    let system = System::StandIn(bin);
+    let cable = Ipv4Addr::new(10, 77, 0, 1);
+    let m1 = Ipv4Addr::new(10, 77, 0, 2);
     assert_eq!(
-        ssh_client("10.77.0.1 52110 10.77.0.2 22").unwrap(),
-        Ipv4Addr::new(10, 77, 0, 1)
+        Place::of(&places, &system, "local").unwrap(),
+        Place::Server { relay: Some(cable) }
     );
-    assert!(ssh_client("").is_err());
+    assert_eq!(
+        Place::of(&places, &system, "m1").unwrap(),
+        Place::Client { server: cable }
+    );
+    crate::nativelink_server::record(&places, "m1").unwrap();
+    assert_eq!(
+        Place::of(&places, &system, "local").unwrap(),
+        Place::Client { server: m1 }
+    );
+    let serving = Place::of(&places, &system, "m1").unwrap();
+    assert_eq!(serving, Place::Server { relay: Some(m1) });
+    assert_eq!(
+        serving.words(),
+        " --nativelink-server 10.77.0.2 --nativelink-serves"
+    );
+    let args = |words: &[&str]| {
+        crate::args::Args::of(
+            crate::command::Command::Host(crate::command::host::SetupHere),
+            &words
+                .iter()
+                .map(|word| word.to_string())
+                .collect::<Vec<_>>(),
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        Place::of_args(&args(&[
+            "--nativelink-server",
+            "10.77.0.2",
+            "--nativelink-serves"
+        ]))
+        .unwrap(),
+        serving
+    );
+    assert_eq!(
+        Place::of_args(&args(&["--nativelink-server", "10.77.0.1"])).unwrap(),
+        Place::Client { server: cable }
+    );
+    assert!(Place::of_args(&args(&[])).is_err());
 }
 
 /// This Mac's relay faces each host at its IPv4 address.

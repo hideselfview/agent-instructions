@@ -797,7 +797,7 @@ fn install_the_rest(
             }
         ));
     }
-    install_on_hosts(&tool.places, &tool.ssh(), &tool.program)
+    install_on_hosts(&tool.places, &tool.system, &tool.ssh(), &tool.program)
 }
 
 /// This Mac's role in the shared compile cache (shared_cache.rs).
@@ -819,7 +819,29 @@ pub fn set_up_sccache(tool: &Tool) -> Result<()> {
         &tool.system,
         this_mac_role(&tool.places)?.as_ref(),
     )?;
-    install_on_hosts(&tool.places, &tool.ssh(), &tool.program)
+    install_on_hosts(&tool.places, &tool.system, &tool.ssh(), &tool.program)
+}
+
+/// Installs the NativeLink service on this Mac and on every host as the
+/// record of the server's Mac says (nativelink_server.rs), first on
+/// <server>, that Mac, so the server runs before the other Macs' relays
+/// carry their connections to it.
+pub fn set_up_nativelink(tool: &Tool, server: &str) -> Result<()> {
+    let here = || {
+        crate::nativelink_service::install(
+            &tool.places,
+            &tool.system,
+            &crate::nativelink_service::Here::this_mac(&tool.places, &tool.system)?,
+        )
+    };
+    let hosts = || install_on_hosts(&tool.places, &tool.system, &tool.ssh(), &tool.program);
+    if server == crate::host::LOCAL {
+        here()?;
+        hosts()
+    } else {
+        hosts()?;
+        here()
+    }
 }
 
 /// Installs <builds>, this build, on every recorded host
@@ -834,6 +856,7 @@ pub fn set_up_sccache(tool: &Tool) -> Result<()> {
 /// setup` fixes it.
 fn install_on_hosts(
     places: &crate::places::Places,
+    system: &crate::system::System,
     ssh: &crate::host::Ssh,
     builds: &Path,
 ) -> Result<()> {
@@ -847,7 +870,7 @@ fn install_on_hosts(
             .map_err(crate::fail::Fail::Message)?
             .platform
             .os;
-        crate::host_setup::install_on_host(places, ssh, host, os, builds)
+        crate::host_setup::install_on_host(places, system, ssh, host, os, builds)
     });
     let mut failed = Vec::new();
     for (host, result) in hosts.iter().zip(installed) {
@@ -1284,12 +1307,14 @@ mod tests {
         let ssh = crate::host::tests::fake_ssh(&scratch, &home);
         let hosts = crate::host::hosts_file(&places);
         std::fs::create_dir_all(hosts.parent().unwrap()).unwrap();
-        std::fs::write(&hosts, "m1 u@m1 10\ngone unreachable 4\n").unwrap();
+        std::fs::write(&hosts, "m1 u@10.77.0.2 10\ngone unreachable 4\n").unwrap();
+        crate::nativelink_server::record(&places, "m1").unwrap();
         // A builds that writes down each command the host runs it with.
         let program = scratch.dir.join("builds");
         std::fs::write(&program, "#!/bin/sh\necho \"$*\" >> \"$HOME/ran.txt\"\n").unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let Err(crate::fail::Fail::Message(message)) = install_on_hosts(&places, &ssh, &program)
+        let Err(crate::fail::Fail::Message(message)) =
+            install_on_hosts(&places, &scratch.system(), &ssh, &program)
         else {
             panic!("expected a failure for the host that does not answer");
         };
@@ -1301,7 +1326,7 @@ mod tests {
         );
         assert_eq!(
             std::fs::read_to_string(home.join("ran.txt")).unwrap(),
-            "host setup-here --worker m1 --simulators 1\n"
+            "host setup-here --worker m1 --simulators 1 --nativelink-server 10.77.0.2 --nativelink-serves\n"
         );
     }
 }

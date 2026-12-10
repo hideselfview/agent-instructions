@@ -218,7 +218,7 @@ declare! {
                 "builds host setup <name>",
                 "builds host setup local",
             ];
-            SetupHere => [["host", "setup-here"]], ["builds host setup-here [--cache <address>] [--serve] [--worker <name>] [--simulators <count>] [<version>...]"];
+            SetupHere => [["host", "setup-here"]], ["builds host setup-here [--cache <address>] [--serve] [--worker <name>] [--simulators <count>] [--nativelink-server <address>] [--nativelink-serves] [<version>...]"];
             List => [["host", "list"]], ["builds host list"];
             Cache => [["host", "cache"]], ["builds host cache"];
             Remove => [["host", "remove"]], ["builds host remove <name>"];
@@ -229,6 +229,10 @@ declare! {
                 "builds host cache-server <name> <address>",
                 "builds host cache-server none",
                 "builds host cache-server --here",
+            ];
+            NativelinkServer => [["host", "nativelink-server"]], [
+                "builds host nativelink-server",
+                "builds host nativelink-server <name>",
             ];
             AlertsEnd => [["host", "alerts", "end"]], ["builds host alerts end <name>"];
             /// The display worker's precondition (host_display.rs).

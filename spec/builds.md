@@ -281,9 +281,12 @@ The spec uses these words:
 ## Builds
 
 - builds runs no compile or test of a Bazel target itself. Bazel turns each
-  build and test into actions, and one NativeLink scheduler on this Mac runs
-  every action on a worker on this Mac or on a build host. Agents still start
-  builds with builds' commands, which hand them to Bazel:
+  build and test into actions, and one NativeLink scheduler runs every action on
+  a worker on this Mac or on a build host. The scheduler and the store run on
+  one Mac, which `builds host nativelink-server <name>` records: this Mac with
+  no record, or a Mac host. Every other Mac reaches them through a relay over
+  the cable, and every Mac's workers and Bazel clients reach them on 127.0.0.1.
+  Agents still start builds with builds' commands, which hand them to Bazel:
   `builds bazel <verb> [<args>...]` runs Bazel in the caller's folder with the
   verbs build, test, run, query, cquery, aquery, info and shutdown, and refuses
   every other verb, such as `clean`, which would throw away the output base that
@@ -655,9 +658,9 @@ The spec uses these words:
   names none: rustc, cargo build scripts, make and Rust's test harness use no
   more cores at once than the action asked for. A worker also offers counted
   resources: the simulator devices its Mac keeps booted, and a display, which
-  each Mac's display worker offers (Shots). Each action names
-  what it needs, and the scheduler runs it only on a worker where that is free,
-  the oldest action first. The other actions wait in the scheduler's queue.
+  each Mac's display worker offers (Shots). Each action names what it needs, and
+  the scheduler runs it only on a worker where that is free, the oldest action
+  first. The other actions wait in the scheduler's queue.
 - Only this Mac's keychain holds the person's signing identity, so an action
   that signs with it asks for signing, and only this Mac's worker offers it.
 - A worker starts no action while its Mac's memory pressure is above normal, so
@@ -675,9 +678,9 @@ The spec uses these words:
   that the action names. No worker runs an action without that step: a worker's
   environment is not part of an action's cache key, so a result made with
   another Xcode would enter the shared cache.
-- The server listens on this Mac's loopback address alone, so it starts and runs
-  whether or not the cable to a host is up. A relay on each Mac carries a host's
-  connections to it over the cable.
+- The server listens on its Mac's loopback address alone, so it starts and runs
+  whether or not the cable between the Macs is up. A relay on each Mac carries
+  the other Macs' connections to it over the cable.
 
 ## Shots
 
@@ -1199,9 +1202,11 @@ The spec uses these words:
   changes, or when the manager has not loaded it (and the token pool also when
   no pool of its code answers), and removes the copies of the service's other
   folders once the job runs the new one.
-- `builds install` installs the NativeLink server, this Mac's relay and its
-  worker, and `builds host setup` a host's relay and worker. The NativeLink
-  release and its scripts go in one folder,
+- `builds install` installs this Mac's NativeLink jobs, and `builds host setup`
+  a host's: the server on the Mac that the record names, and on every Mac a
+  relay and the workers. An install on a Mac that does not run the server
+  removes the server's config and stores there. The NativeLink release and its
+  scripts go in one folder,
   `~/.local/lib/builds-services/nativelink/<release>-<the scripts' hash>/`,
   which an install writes once and never writes over. Each job runs Apple's bash
   on the scripts through a link beside the folders, which names the folder of
@@ -1217,9 +1222,9 @@ The spec uses these words:
 - An install never stops a worker that runs an action. It tells the worker to
   take no new action, says that it waits for the worker's running actions, and
   loads the new worker once they end; no other worker starts on that Mac
-  meanwhile. Once this Mac's jobs run and the server answers, the install writes
-  the client settings, the `.bazelrc` lines of the `remote` config, to
-  /Volumes/Builds/nativelink/READY.
+  meanwhile. Once the Mac's jobs run and its server or relay accepts connections
+  on the client port, the install writes the client settings, the `.bazelrc`
+  lines of the `remote` config, to /Volumes/Builds/nativelink/READY on that Mac.
 - `builds simulator devices <count>` gives each Mac's worker its new simulator
   count in the same way.
 - An install that keeps every store's schema and the format of the stored state
@@ -1244,10 +1249,10 @@ The spec uses these words:
   of its own. Every hook run, review, landing and other command starts and runs
   on the earlier builds meanwhile. Once no app build is left, the waiter waits
   for the reviews and landings that would write the lists with the earlier
-  version, and those that start meanwhile wait for the install. A later
-  install that moves a store or the state replaces the earlier one, and its
-  waiter runs once the earlier waiter ends. When the waiter fails, `builds land`
-  says so until an install succeeds.
+  version, and those that start meanwhile wait for the install. A later install
+  that moves a store or the state replaces the earlier one, and its waiter runs
+  once the earlier waiter ends. When the waiter fails, `builds land` says so
+  until an install succeeds.
 - An app build that holds a step because its host cannot show windows waits for
   a person, not for its own work, so an install never waits for it: the waiter
   wakes the app build, which ends at once and says to run it again once the host

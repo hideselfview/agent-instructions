@@ -248,6 +248,7 @@ impl crate::command::Command {
                 | host::Remove
                 | host::ClearXcode
                 | host::CacheServer
+                | host::NativelinkServer
                 | host::Simulators
                 | host::AlertsEnd
                 | host::CanShowWindows,

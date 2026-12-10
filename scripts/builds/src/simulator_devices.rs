@@ -164,7 +164,7 @@ fn set_worker_count(
     if os != crate::host_platform::Os::Mac {
         return Ok(());
     }
-    let words = crate::host_setup::setup_here_words(places, host, os)?;
+    let words = crate::host_setup::setup_here_words(places, system, host, os)?;
     crate::host_setup::run_builds_there(
         places,
         ssh,

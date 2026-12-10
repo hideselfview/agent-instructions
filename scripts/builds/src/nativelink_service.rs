@@ -1,4 +1,4 @@
-//! The NativeLink service that runs every Bazel action: on this Mac the
+//! The NativeLink service that runs every Bazel action: on one Mac the
 //! server (the CAS, the action cache and the scheduler), and on every Mac two
 //! workers, each a LaunchAgent in the logged-in desktop session (gui/<uid>),
 //! so a worker's actions reach the window server and the simulators: the
@@ -6,16 +6,23 @@
 //! that asks for `display` and takes one only while the Mac can show windows
 //! (`builds host can-show-windows`, host_display.rs, which NativeLink runs as
 //! the worker's precondition through can-show-windows.sh). While no display
-//! worker takes it, such an action waits in the scheduler's queue. A host
-//! reaches the server over the cable: each Mac runs a relay (relay.py), on
-//! this Mac from the cable's address to 127.0.0.1, on a host from 127.0.0.1
-//! to this Mac's cable address, so the server listens on 127.0.0.1 alone and
-//! starts whether or not the cable is up, and on a host the connections come
-//! from Apple's Python, which macOS's local network privacy lets reach the
-//! cable from a LaunchAgent, where it refuses the NativeLink binary.
+//! worker takes it, such an action waits in the scheduler's queue.
 //!
-//! `builds install` installs the server, this Mac's relay and its worker, and
-//! `builds host setup-here` a host's relay and worker (`install`). The files
+//! `builds host nativelink-server <name>` records which Mac runs the server
+//! (nativelink_server.rs): this Mac (`local`), which runs it with no record, or a
+//! recorded host. The other Macs reach the server over the cable: each Mac
+//! runs a relay (relay.py), on the server's Mac from its cable address to
+//! 127.0.0.1, on every other Mac from 127.0.0.1 to the server's Mac's cable
+//! address (`Place`), so the server listens on 127.0.0.1 alone and starts
+//! whether or not the cable is up, every Mac's workers and clients reach it
+//! on 127.0.0.1, and on a Mac without the server the connections come from
+//! Apple's Python, which macOS's local network privacy lets reach the cable
+//! from a LaunchAgent, where it refuses the NativeLink binary.
+//!
+//! `builds install` installs this Mac's jobs, and `builds host setup-here` a
+//! host's (`install`): the server on the server's Mac, and on every Mac its
+//! relay and workers. A Mac that does not run the server keeps no server
+//! stores: its install removes them. The files
 //! are scripts/builds/nativelink/: the scripts, the configs' and the job's
 //! templates, which builds holds in its program.
 //!
@@ -50,9 +57,9 @@
 //! ran an action without it would write wrong results into the shared action
 //! cache.
 //!
-//! Once this Mac's jobs run and the server answers, the install writes the
-//! client settings, the `.bazelrc` lines of the `remote` config, to `READY`
-//! in the service's folder, which `builds bazel` reads.
+//! Once the Mac's jobs run and its server or relay accepts connections on
+//! the client port, the install writes the client settings, the `.bazelrc`
+//! lines of the `remote` config, to `READY` in the service's folder.
 
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
@@ -275,18 +282,76 @@ pub struct Here {
 /// Where the Mac is in the service.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
-    /// This Mac runs the server, and with hosts a relay that listens on
+    /// The Mac runs the server, and with other Macs a relay that listens on
     /// <relay>, its address on the cable to them.
     Server { relay: Option<Ipv4Addr> },
-    /// A host, whose relay carries its connections to the server at
-    /// <scheduler>, this Mac's address on the cable, from which this Mac
-    /// runs builds on the host over ssh.
-    Host { scheduler: Ipv4Addr },
+    /// The Mac's relay carries its connections to the server's Mac at
+    /// <server>, that Mac's address on the cable.
+    Client { server: Ipv4Addr },
+}
+
+impl Place {
+    /// The place of the Mac named <name> (`local` or a recorded host) under
+    /// the record of the server's Mac (nativelink_server.rs).
+    pub fn of(places: &Places, system: &System, name: &str) -> Result<Place> {
+        let server = crate::nativelink_server::host(places)?;
+        let local = crate::host::LOCAL;
+        Ok(match (name == local, server == name) {
+            (true, true) => Place::Server {
+                relay: facing_hosts(places, system)?,
+            },
+            (false, true) => Place::Server {
+                relay: Some(host_address(&crate::host::named(places, name)?)?),
+            },
+            (true, false) => Place::Client {
+                server: host_address(&crate::host::named(places, &server)?)?,
+            },
+            (false, false) if server == local => Place::Client {
+                server: facing(system, host_address(&crate::host::named(places, name)?)?)?,
+            },
+            (false, false) => Place::Client {
+                server: host_address(&crate::host::named(places, &server)?)?,
+            },
+        })
+    }
+
+    /// The words of `builds host setup-here` that give a host this place.
+    pub fn words(&self) -> String {
+        match self {
+            Place::Server {
+                relay: Some(address),
+            } => {
+                format!(" --nativelink-server {address} --nativelink-serves")
+            }
+            Place::Server { relay: None } => " --nativelink-serves".to_string(),
+            Place::Client { server } => format!(" --nativelink-server {server}"),
+        }
+    }
+
+    /// The place that `builds host setup-here --nativelink-server <address>
+    /// [--nativelink-serves]` gives this host.
+    pub fn of_args(args: &crate::args::Args) -> Result<Place> {
+        let serves = args.switch("nativelink-serves");
+        let address =
+            match args.value("nativelink-server")? {
+                Some(address) => Some(address.parse().context(|| {
+                    format!("--nativelink-server needs an IPv4 address, not {address}")
+                })?),
+                None => None,
+            };
+        match (address, serves) {
+            (address, true) => Ok(Place::Server { relay: address }),
+            (Some(server), false) => Ok(Place::Client { server }),
+            (None, false) => {
+                fail!("--worker needs --nativelink-server <address> or --nativelink-serves")
+            }
+        }
+    }
 }
 
 impl Here {
     /// This Mac: its cores, the devices builds keeps booted here and its
-    /// address on the cable to the hosts.
+    /// place in the service.
     pub fn this_mac(places: &Places, system: &System) -> Result<Here> {
         let rule = crate::reservations::Rule::live(places)?;
         Ok(Here {
@@ -294,9 +359,7 @@ impl Here {
             cores: cores(),
             simulators: crate::simulator_devices::kept_on(places, crate::host::LOCAL, &rule)?,
             signing: true,
-            place: Place::Server {
-                relay: facing_hosts(places, system)?,
-            },
+            place: Place::of(places, system, crate::host::LOCAL)?,
         })
     }
 
@@ -314,9 +377,9 @@ impl Here {
                     ));
                 }
             }
-            Place::Host { scheduler } => jobs.push((
+            Place::Client { server } => jobs.push((
                 Role::Relay,
-                vec![Ipv4Addr::LOCALHOST.to_string(), scheduler.to_string()],
+                vec![Ipv4Addr::LOCALHOST.to_string(), server.to_string()],
             )),
         }
         jobs.push((Role::Worker, Vec::new()));
@@ -531,17 +594,6 @@ pub fn facing(system: &System, address: Ipv4Addr) -> Result<Ipv4Addr> {
     fail!("no network service of this Mac has an address on the network of {address}")
 }
 
-/// The address of the Mac that ran this command over ssh, from
-/// <connection>, the value of SSH_CONNECTION (`client port server port`).
-pub fn ssh_client(connection: &str) -> Result<Ipv4Addr> {
-    let client = connection.split_whitespace().next().unwrap_or("");
-    client.parse().context(|| {
-        format!(
-            "SSH_CONNECTION is {connection:?}, which names no IPv4 address of the Mac that runs the NativeLink server: builds runs host setup-here over ssh from that Mac"
-        )
-    })
-}
-
 /// The IPv4 address of <host>'s ssh target.
 pub fn host_address(host: &crate::host::Host) -> Result<Ipv4Addr> {
     let Some(target) = &host.target else {
@@ -604,7 +656,7 @@ fn output(system: &System, program: Program, args: &[&str]) -> Result<String> {
 
 /// Installs the service on this machine as <here> says, as the module doc
 /// says: the program folder, the link, the configs and the jobs, each written
-/// and loaded again only when it changed. On this Mac it then writes `READY`.
+/// and loaded again only when it changed. It then writes `READY`.
 pub fn install(places: &Places, system: &System, here: &Here) -> Result<()> {
     let root = root(places);
     let mut dirs = Vec::new();
@@ -633,7 +685,7 @@ pub fn install(places: &Places, system: &System, here: &Here) -> Result<()> {
     }
     let server_changed = match here.place {
         Place::Server { .. } => write(&root.join("conf/server.json5"), &server_config(&root))?,
-        Place::Host { .. } => false,
+        Place::Client { .. } => false,
     };
     let inputs = worker_inputs(&folder, &root)?;
     let builds = home.join(".local/bin/builds");
@@ -700,19 +752,39 @@ pub fn install(places: &Places, system: &System, here: &Here) -> Result<()> {
     }
     let kept: Vec<&str> = kept.iter().map(String::as_str).collect();
     programs.remove_others(&kept)?;
-    if matches!(here.place, Place::Server { .. }) {
-        wait_for_port(CLIENT_PORT)?;
-        let ready = ready_file(places);
-        if crate::install::write_if_changed(&ready, &ready_text(xcode_build(&inputs)?))? {
-            note(format!(
-                "wrote {}: the NativeLink service runs",
-                ready.display()
-            ));
-        }
+    if matches!(here.place, Place::Client { .. }) {
+        remove_server_stores(&root)?;
+    }
+    wait_for_port(CLIENT_PORT)?;
+    let ready = ready_file(places);
+    if crate::install::write_if_changed(&ready, &ready_text(xcode_build(&inputs)?))? {
+        note(format!(
+            "wrote {}: the NativeLink service runs",
+            ready.display()
+        ));
     }
     if !changed {
         note(format!(
             "NativeLink {VERSION} already runs this builds' programs and configs; nothing reloaded"
+        ));
+    }
+    Ok(())
+}
+
+/// Removes the server's config and stores from the service's folder <root>
+/// of a Mac that does not run the server, as when the server moved to
+/// another Mac (nativelink_server.rs): no process reads them.
+fn remove_server_stores(root: &Path) -> Result<()> {
+    let config = root.join("conf/server.json5");
+    if crate::whole_file::remove_if_present(&config)? {
+        note(format!("removed {}", config.display()));
+    }
+    let stores = root.join("server");
+    if stores.exists() {
+        std::fs::remove_dir_all(&stores).context(|| format!("removing {}", stores.display()))?;
+        note(format!(
+            "removed {}: another Mac runs the NativeLink server",
+            stores.display()
         ));
     }
     Ok(())
@@ -1028,14 +1100,15 @@ fn runs_from(pid: u32, folder: &Path) -> Result<bool> {
     Ok(args.trim_start().starts_with(&*folder.to_string_lossy()))
 }
 
-/// Waits until the server accepts a connection on 127.0.0.1:<port>.
+/// Waits until the server, or on a Mac without it the relay, accepts a
+/// connection on 127.0.0.1:<port>.
 fn wait_for_port(port: u16) -> Result<()> {
     let start = Instant::now();
     let address = std::net::SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     while std::net::TcpStream::connect_timeout(&address, Duration::from_secs(1)).is_err() {
         if start.elapsed() >= START_LIMIT {
             fail!(
-                "the NativeLink server accepts no connection on {address} {} seconds after it started",
+                "neither the NativeLink server nor its relay accepts a connection on {address} {} seconds after the install",
                 START_LIMIT.as_secs()
             );
         }

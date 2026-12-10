@@ -1,10 +1,12 @@
-// NativeLink server on this Mac: the CAS, the action cache and the scheduler.
-// builds install writes it to @ROOT@/conf/server.json5 (nativelink_service.rs).
+// NativeLink server on the Mac that runs it (nativelink_server.rs): the CAS, the
+// action cache and the scheduler. builds install or builds host setup-here
+// writes it to @ROOT@/conf/server.json5 (nativelink_service.rs).
 //
 // Clients: grpc://127.0.0.1:50051, instance name "main". Workers: port 50061.
 // The admin endpoint lists the workers: http://127.0.0.1:50061/admin/scheduler/MAIN/workers.
 // The server listens on 127.0.0.1 alone, so it starts and runs whether or not
-// the cable is up; relay.py carries the hosts' connections from the cable address.
+// the cable is up; relay.py carries the other Macs' connections from the cable
+// address.
 {
   stores: [
     {

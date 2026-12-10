@@ -716,6 +716,7 @@ impl Args {
                 | host::Remove
                 | host::ClearXcode
                 | host::CacheServer
+                | host::NativelinkServer
                 | host::Simulators
                 | host::AlertsEnd
                 | host::CanShowWindows,

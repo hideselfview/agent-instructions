@@ -1028,11 +1028,10 @@ pub fn cmd_setup_here(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     crate::token_pool_service::install(&tool.places, &tool.system, None)
 }
 
-/// The NativeLink worker that `builds host setup-here --worker <name>
-/// --simulators <count>` gives this host; None without `--worker`. Its relay
-/// reaches the scheduler at the address this Mac reached the host from,
-/// which ssh gives the command in SSH_CONNECTION: this Mac's end of the
-/// cable that the host's recorded target names.
+/// The NativeLink jobs that `builds host setup-here --worker <name>
+/// --simulators <count> --nativelink-server <address> [--nativelink-serves]`
+/// give this host; None without `--worker`. The words come from this Mac
+/// (host_setup.rs `setup_here_words`), which reads which Mac runs the server.
 fn nativelink_of_args(args: &crate::args::Args) -> Result<Option<crate::nativelink_service::Here>> {
     let given = [args.value("worker")?, args.value("simulators")?];
     let [Some(name), Some(simulators)] = given else {
@@ -1041,7 +1040,6 @@ fn nativelink_of_args(args: &crate::args::Args) -> Result<Option<crate::nativeli
         }
         return Ok(None);
     };
-    let connection = std::env::var("SSH_CONNECTION").unwrap_or_default();
     Ok(Some(crate::nativelink_service::Here {
         host: name.to_string(),
         cores: crate::nativelink_service::cores(),
@@ -1049,9 +1047,7 @@ fn nativelink_of_args(args: &crate::args::Args) -> Result<Option<crate::nativeli
             .parse()
             .context(|| format!("--simulators needs a count, not {simulators}"))?,
         signing: false,
-        place: crate::nativelink_service::Place::Host {
-            scheduler: crate::nativelink_service::ssh_client(&connection)?,
-        },
+        place: crate::nativelink_service::Place::of_args(args)?,
     }))
 }
 
