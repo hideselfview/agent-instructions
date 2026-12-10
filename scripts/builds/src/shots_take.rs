@@ -57,8 +57,8 @@ pub struct Asked {
     /// Whether to add the shots of the boards and components the commit's
     /// branch changes.
     pub design: bool,
-    /// The apps to take every shot of.
-    pub all: Vec<String>,
+    /// The app to take every shot of.
+    pub all: Option<String>,
     /// Whether to run each test again where Bazel has its result.
     pub fresh: bool,
     /// Whether the take makes pictures for `builds shots picture`, whose
@@ -88,6 +88,8 @@ enum Before {
     Empty(String),
     /// The run is the merge base's own.
     Base,
+    /// The commit is on origin/main, which compares with nothing.
+    Nothing,
 }
 
 /// What the prefixes of a branch's take compare with.
@@ -151,7 +153,7 @@ fn wanted(
     declared: &mut ShotDeclarations<'_>,
 ) -> Result<BTreeMap<Lane, Vec<String>>> {
     let mut prefixes = asked.prefixes.clone();
-    for app in &asked.all {
+    if let Some(app) = &asked.all {
         prefixes.push(format!("{app}."));
     }
     if asked.design {
@@ -159,11 +161,7 @@ fn wanted(
             fail!("{commit} is on origin/main, so it changes no board: name the shots to take");
         };
         let changed = crate::git::paths_between(source, base, commit)?;
-        let mut lists = Vec::new();
-        for path in crate::lists::store::databases_holding(&tool.places, repo)? {
-            let db = crate::db::open(&path, crate::db::Make::Never)?;
-            lists.push(crate::lists::store::read(&db)?);
-        }
+        let lists = crate::lists::store::lists_holding(&tool.places, repo)?;
         let picked = crate::shots_design::picked_in_apps(
             &lists,
             repo,
@@ -182,7 +180,7 @@ fn wanted(
     }
     let mut wanted: BTreeMap<Lane, Vec<String>> = BTreeMap::new();
     for prefix in prefixes {
-        let lane = lane_of(lanes, &prefix)?;
+        let lane = crate::shots_config::lane_of(lanes, &prefix)?;
         crate::shots_declared::refuse_unselecting_prefix(source, commit, lane, &prefix)?;
         let of_lane = wanted.entry(lane).or_default();
         if !of_lane.contains(&prefix) {
@@ -190,13 +188,6 @@ fn wanted(
         }
     }
     Ok(wanted)
-}
-
-/// The app of <lanes> that the shots prefix <prefix> starts with.
-pub fn lane_of(lanes: &[Lane], prefix: &str) -> Result<Lane> {
-    shots::Prefix::parse(prefix).map_err(|error| Fail::Message(error.to_string()))?;
-    let first = prefix.split('.').next().unwrap_or_default();
-    Lane::parse_in_or_fail(lanes, first)
 }
 
 impl Taking<'_> {
@@ -219,19 +210,24 @@ impl Taking<'_> {
                 lane.word()
             );
         };
+        // Held from the lookup of each of the merge base's runs until the
+        // comparisons have read them, so no prune deletes one in between.
+        let _reading = shots_cache::writing(&self.tool.places)?;
         let compared = match base {
             Some(base) => {
                 Some(self.base_runs(lane, (&host, &environment), prefixes, base, declared)?)
             }
             None => None,
         };
-        let _reading = shots_cache::writing(&self.tool.places)?;
+        // One checker process for each prefix: each prefix is a run of its
+        // own, cached under its own key with its own report and findings, and
+        // a checker process writes one report.
         let mut outcomes = Vec::new();
         for prefix in prefixes {
             // A commit on origin/main compares with nothing.
             let compared_with = match &compared {
                 Some(compared) => &compared.befores[prefix],
-                None => &Before::Base,
+                None => &Before::Nothing,
             };
             let key = self.key(commit, lane, &environment, prefix);
             let run = self.compare(&branch.dir, &key, &taken, compared_with)?;
@@ -276,11 +272,21 @@ impl Taking<'_> {
         match cached {
             Some(run) if run.key.environment != environment => {
                 for host in crate::host::all(places)? {
-                    if host.target.is_some()
-                        && crate::shots_environment::of(self.tool, &host, platform)?
-                            == run.key.environment
-                    {
-                        return Ok((host, run.key.environment));
+                    if host.target.is_none() {
+                        continue;
+                    }
+                    match crate::shots_environment::of(self.tool, &host, platform) {
+                        Ok(drawn) if drawn == run.key.environment => {
+                            return Ok((host, run.key.environment));
+                        }
+                        Ok(_) => {}
+                        // A Mac that does not answer, or cannot draw the
+                        // platform's shots, takes none of this run.
+                        Err(error) => note(format!(
+                            "builds could not read what {} draws shots in: {}",
+                            host.name,
+                            error.text()
+                        )),
                     }
                 }
                 note(format!(
@@ -474,6 +480,9 @@ impl Taking<'_> {
         match code {
             BUILD_FAILED => Ok(None),
             0 | TESTS_FAILED => {
+                let Some(folders) = folders else {
+                    fail!("Bazel wrote no event file for the test of {target}");
+                };
                 let Some((_, folder)) = folders.iter().find(|(label, _)| *label == target) else {
                     fail!(
                         "Bazel ran no test of {target}, so it took no {} shots",
@@ -602,7 +611,7 @@ impl Taking<'_> {
             Before::Empty(commit) => {
                 command.args(["--empty-before", commit]);
             }
-            Before::Base => {}
+            Before::Base | Before::Nothing => {}
         }
         let output = command
             .output()
@@ -675,7 +684,7 @@ pub fn cmd(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     let asked = Asked {
         prefixes: prefixes.to_vec(),
         design: args.switch("design"),
-        all: args.value("all")?.map(str::to_string).into_iter().collect(),
+        all: args.value("all")?.map(str::to_string),
         fresh: args.switch("fresh"),
         for_picture: false,
     };

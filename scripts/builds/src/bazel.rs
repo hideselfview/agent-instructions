@@ -514,16 +514,18 @@ pub fn run(invocation: &Invocation) -> Result<i32> {
     start(invocation, false, |_| Ok(())).map(|(code, _, ())| code)
 }
 
-/// `run` of a test, which also returns, for each test it ran, where that
-/// test's folder is, relative to Bazel's output path (`bazel info
-/// output_path`).
-pub fn test(invocation: &Invocation) -> Result<(i32, Vec<(String, PathBuf)>)> {
+/// Of each test an invocation ran, its label and its folder, relative to
+/// Bazel's output path (`bazel info output_path`).
+pub type TestFolders = Vec<(String, PathBuf)>;
+
+/// `run` of a test, which also returns where its tests' folders are; None when
+/// Bazel wrote no event file, as when it refuses the command line.
+pub fn test(invocation: &Invocation) -> Result<(i32, Option<TestFolders>)> {
     start(invocation, false, |events| {
-        if events.is_file() {
-            crate::bazel_events::test_folders(events)
-        } else {
-            Ok(Vec::new())
-        }
+        events
+            .is_file()
+            .then(|| crate::bazel_events::test_folders(events))
+            .transpose()
     })
     .map(|(code, _, folders)| (code, folders))
 }

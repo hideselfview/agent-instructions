@@ -1,17 +1,6 @@
 use super::*;
 use crate::testing::{Scratch, git, git_out, repo};
 
-#[test]
-fn a_prefix_starts_with_the_app_whose_shots_it_selects() {
-    let lanes = [Lane::MAC, Lane::ANDROID];
-    assert_eq!(lane_of(&lanes, "android.seek.").unwrap(), Lane::ANDROID);
-}
-
-#[test]
-fn a_prefix_of_an_app_the_repo_gives_no_shots_is_refused() {
-    assert!(lane_of(&[Lane::MAC], "ios.seek.").is_err());
-}
-
 /// What `wanted` selects for <asked> in a repo whose mac app declares the
 /// scenes mac.seek.knob and mac.welcome.empty.
 fn selected(tag: &str, asked: &Asked) -> Result<Vec<(Lane, Vec<String>)>> {
@@ -45,7 +34,7 @@ fn selected(tag: &str, asked: &Asked) -> Result<Vec<(Lane, Vec<String>)>> {
 fn a_take_selects_each_named_prefix_once_and_every_shot_of_an_app() {
     let asked = Asked {
         prefixes: vec!["mac.seek.".to_string(), "mac.seek.".to_string()],
-        all: vec!["mac".to_string()],
+        all: Some("mac".to_string()),
         ..Asked::default()
     };
     assert_eq!(

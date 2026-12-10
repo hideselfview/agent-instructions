@@ -26,3 +26,14 @@ fn a_simulator_line_names_one_device_type_id() {
     assert_eq!(simulator_types(&text).unwrap(), [phone]);
     assert!(simulator_types("simulator ios iPhone 17\n").is_err());
 }
+
+#[test]
+fn a_prefix_starts_with_the_app_whose_shots_it_selects() {
+    let lanes = [Lane::MAC, Lane::ANDROID];
+    assert_eq!(lane_of(&lanes, "android.seek.").unwrap(), Lane::ANDROID);
+}
+
+#[test]
+fn a_prefix_of_an_app_the_repo_gives_no_shots_is_refused() {
+    assert!(lane_of(&[Lane::MAC], "ios.seek.").is_err());
+}

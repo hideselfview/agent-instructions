@@ -473,7 +473,7 @@ The spec uses these words:
   boards on this Mac. A prefix starts with its app's name. Bazel keeps each
   test's result, so a take of files that did not change takes no shot again. The
   target's `timeout` limits the test, and a Mac harness gives each scene 90
-  seconds. builds takes no web shots yet.
+  seconds. builds takes no web shots.
 - The shots of a branch and of its merge base are drawn in one environment: a
   Mac's macOS and Xcode builds for mac, its Xcode and iOS simulator runtime
   builds for ios, its system and architecture for android. Each worker offers

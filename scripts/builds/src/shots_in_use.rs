@@ -18,6 +18,7 @@ use rusqlite::Connection;
 use crate::fail;
 use crate::fail::Result;
 use crate::lane::Lane;
+use crate::output::note;
 use crate::places::Places;
 use crate::side_git::MainCopies;
 
@@ -65,6 +66,13 @@ pub fn named_in(places: &Places, repo: &str, source: &Path, conn: &Connection) -
         }
         // Land counts no take of a commit git does not have.
         if !crate::git::commit_exists(source, &take.commit)? {
+            note(format!(
+                "the take of {} of {} built {}, which git does not have in {}, so no run is kept for it",
+                take.prefix,
+                take.branch,
+                take.commit,
+                source.display()
+            ));
             continue;
         }
         if !taken.contains_key(&take.commit) {
@@ -74,7 +82,7 @@ pub fn named_in(places: &Places, repo: &str, source: &Path, conn: &Connection) -
             taken.insert(take.commit.clone(), (base, lanes));
         }
         let (base, lanes) = &taken[&take.commit];
-        let lane = crate::shots_take::lane_of(lanes, &take.prefix)?;
+        let lane = crate::shots_config::lane_of(lanes, &take.prefix)?;
         let versions = crate::shots_program::versions(lane.platform());
         for commit in std::iter::once(&take.commit).chain(base.as_ref()) {
             for folder in crate::shots_cache::covering_folders(

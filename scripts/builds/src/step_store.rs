@@ -1,7 +1,7 @@
 //! Steps whose outputs app builds kept by their inputs, so that a step whose
 //! inputs another checkout on the same host had already built put that
-//! build's outputs in place instead of running. No app build runs now: builds
-//! keeps the store's prune and its floor units until the store goes.
+//! build's outputs in place instead of running. No app build runs: builds
+//! prunes the store and gives the floor its units to delete.
 //!
 //! The store is `caches/steps/<step>/<key>` on the build volume, a store of
 //! units (capped_store.rs) with no cap, each key a unit. It keeps every key

@@ -126,7 +126,7 @@ pub fn picked_in_apps(
     let shots = found
         .prefixes
         .into_iter()
-        .map(|prefix| Ok((crate::shots_take::lane_of(lanes, &prefix)?, prefix)))
+        .map(|prefix| Ok((crate::shots_config::lane_of(lanes, &prefix)?, prefix)))
         .collect::<Result<_>>()?;
     Ok(AppPicks {
         shots,

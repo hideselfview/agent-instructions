@@ -337,10 +337,7 @@ fn the_store_touches_only_its_own_folder() {
         })
         .unwrap();
     assert_eq!(names_in(&places.lists), vec!["demo"]);
-    assert_eq!(
-        names_in(&scratch.dir),
-        vec!["lists", "tmp", "token-builds", "volume"]
-    );
+    assert_eq!(names_in(&scratch.dir), vec!["lists", "tmp", "volume"]);
 }
 
 #[test]

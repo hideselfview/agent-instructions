@@ -647,6 +647,18 @@ pub fn databases_holding(places: &Places, repo: &str) -> Result<Vec<std::path::P
         .collect())
 }
 
+/// The lists of each project whose repos include <repo>, in project name
+/// order.
+pub fn lists_holding(places: &Places, repo: &str) -> Result<Vec<crate::lists::Lists>> {
+    databases_holding(places, repo)?
+        .iter()
+        .map(|path| {
+            let db = crate::db::open(path, crate::db::Make::Never)?;
+            read(&db)
+        })
+        .collect()
+}
+
 /// The project <checkout>'s work is in, or None when its repo is in none:
 /// the project its worktree's claim names (`builds claim --project`), else
 /// <flag>, the project a command's `--project` names, else the one project

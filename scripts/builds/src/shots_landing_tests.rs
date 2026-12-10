@@ -64,6 +64,16 @@ fn a_board_edit_needs_a_passing_take_of_its_board() {
 }
 
 #[test]
+fn a_take_that_ran_again_covers_once() {
+    let takes = [
+        take("built", "mac.seek.", true),
+        take("built", "mac.nowplaying.", true),
+        take("built", "mac.seek.", true),
+    ];
+    assert_eq!(cover(&takes, &[]).covering, takes[..2]);
+}
+
+#[test]
 fn every_prefix_a_take_ran_is_required_until_it_is_dropped() {
     let takes = [
         take("built", "mac.nowplaying.", false),

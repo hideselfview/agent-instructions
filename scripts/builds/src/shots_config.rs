@@ -44,6 +44,13 @@ pub fn lanes_at(top: &Path, rev: &str) -> Result<Vec<Lane>> {
     }
 }
 
+/// The app of <lanes> that the shots prefix <prefix> starts with.
+pub fn lane_of(lanes: &[Lane], prefix: &str) -> Result<Lane> {
+    shots::Prefix::parse(prefix).map_err(|error| Fail::Message(error.to_string()))?;
+    let first = prefix.split('.').next().unwrap_or_default();
+    Lane::parse_in_or_fail(lanes, first)
+}
+
 /// The device types that <text>'s `simulator <app> <device type id>` lines
 /// name, each once.
 pub fn simulator_types(text: &str) -> Result<Vec<String>> {

@@ -457,7 +457,7 @@ tagged `shots-<platform>`, which takes the shots: `builds shots take` runs it
 on NativeLink and compares what it wrote on this Mac. A run is of one app and
 one prefix of the scenes' names: a prefix with a trailing dot selects the
 scene of its own name too, so mac.welcome. holds mac.welcome and every scene
-under mac.welcome.. builds takes no web shots yet.
+under mac.welcome.. builds takes no web shots.
 
 builds caches each shots run by commit, app, prefix and the host software
 that took the shots. A shots run of a commit that origin/main lacks compares

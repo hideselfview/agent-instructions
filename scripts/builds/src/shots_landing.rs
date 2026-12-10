@@ -163,14 +163,15 @@ pub fn coverage(
             found.missing.push(prefix);
         }
     }
+    let mut listed = BTreeSet::new();
     found.covering = passing
         .iter()
-        .filter(|take| covering.contains(&(take.commit.as_str(), take.prefix.as_str())))
+        .filter(|take| {
+            let key = (take.commit.as_str(), take.prefix.as_str());
+            covering.contains(&key) && listed.insert(key)
+        })
         .map(|take| (*take).clone())
         .collect();
-    found
-        .covering
-        .dedup_by(|a, b| a.commit == b.commit && a.prefix == b.prefix);
     Ok(found)
 }
 
@@ -272,11 +273,7 @@ pub fn landing(
     };
     let lanes = crate::shots_config::lanes(&config)?;
     let repo = checkout.repo();
-    let mut lists = Vec::new();
-    for path in crate::lists::store::databases_holding(places, &repo)? {
-        let db = crate::db::open(&path, crate::db::Make::Never)?;
-        lists.push(crate::lists::store::read(&db)?);
-    }
+    let lists = crate::lists::store::lists_holding(places, &repo)?;
     if lists.is_empty() {
         return Ok(Ok(Vec::new()));
     }
@@ -326,7 +323,7 @@ pub fn landing(
             Ok(target.as_ref() == Some(&own_patches(commit)?))
         },
         &mut |prefix| {
-            let lane = crate::shots_take::lane_of(&lanes, prefix)?;
+            let lane = crate::shots_config::lane_of(&lanes, prefix)?;
             declarations.names(lane, branch).ok_or_else(|| {
                 crate::fail::Fail::Message(format!(
                     "land could not read the {} shots declared at {branch}",
@@ -340,7 +337,7 @@ pub fn landing(
     }
     let mut lines = dropped_lines(&found.dropped);
     for take in &found.covering {
-        let lane = crate::shots_take::lane_of(&lanes, &take.prefix)?;
+        let lane = crate::shots_config::lane_of(&lanes, &take.prefix)?;
         lines.extend(unrendered_lines_of(places, &repo, lane, take)?);
     }
     Ok(Ok(lines))
