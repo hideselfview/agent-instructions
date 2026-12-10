@@ -67,18 +67,18 @@ fn the_person_s_build_goes_first_and_a_download_keeps_bazel_s_default() {
 }
 
 /// NativeLink runs a higher number first: the person's actions, then the
-/// checks a commit waits on, then items placed first, then the rest.
+/// checks a commit or a landing waits on, then items placed first, then the rest.
 #[test]
-fn a_commit_s_checks_go_after_the_person_s_and_before_every_agent_s() {
+fn blocking_checks_go_after_the_person_s_and_before_every_agent_s() {
     let order = [
         priority_number(Priority::Person, Queue::InTurn),
-        priority_number(Priority::Normal, Queue::Commit),
+        priority_number(Priority::Normal, Queue::Blocking),
         priority_number(Priority::First, Queue::InTurn),
         priority_number(Priority::Normal, Queue::InTurn),
     ];
     assert_eq!(order, [3, 2, 1, 0]);
-    assert_eq!(priority_number(Priority::Person, Queue::Commit), 3);
-    assert_eq!(priority_number(Priority::First, Queue::Commit), 2);
+    assert_eq!(priority_number(Priority::Person, Queue::Blocking), 3);
+    assert_eq!(priority_number(Priority::First, Queue::Blocking), 2);
 }
 
 /// A verb that reads Bazel's graph or its server gets none of what an

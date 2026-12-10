@@ -105,7 +105,7 @@ fn the_queue_reads_as_one_row_for_each_request() {
     assert_eq!(
         rows,
         vec![
-            row("commit", "1 core", 2, 1_796_930_055_855),
+            row("check", "1 core", 2, 1_796_930_055_855),
             row("normal", "1 core, 1 display", 1, 1_796_930_064_469),
             row("100", "", 1, 1_796_930_062_648),
         ]

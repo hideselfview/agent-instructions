@@ -20,7 +20,7 @@
 //!    output passed through and its result the hook's.
 //!
 //! The hook's Bazel actions go before every agent's other actions in
-//! NativeLink's queue (`Queue::Commit`), since a commit waits on them.
+//! NativeLink's queue (`Queue::Blocking`), since a commit waits on them.
 //!
 //! Then the hook runs the checkout's own `scripts/hooks/pre-commit`, when it
 //! is executable, for a check that no Bazel target can be, such as one that
@@ -28,7 +28,8 @@
 //!
 //! The landing check (`landing`) runs `bazel test --config=check
 //! --keep_going` on the landing's result over every target that depends on a
-//! file the result changes against origin/main.
+//! file the result changes against origin/main. Its actions have the hook's
+//! place in the queue, since the branch cannot land until they finish.
 
 use std::path::Path;
 use std::process::Stdio;
@@ -224,7 +225,7 @@ fn format(top: &Path, staged: &[String], priority: Priority) -> Result<()> {
         verb: Verb::Run,
         args,
         priority,
-        queue: Queue::Commit,
+        queue: Queue::Blocking,
         download: Download::TopLevel,
         project: None,
     })?;
@@ -279,7 +280,7 @@ fn check_staged(top: &Path, staged: &[String], priority: Priority) -> Result<()>
         verb: Verb::Test,
         args: check_words(&picked),
         priority,
-        queue: Queue::Commit,
+        queue: Queue::Blocking,
         download: Download::Reports,
         project: None,
     })?;
@@ -340,15 +341,12 @@ pub fn landing(
         "checking the {} targets that the landing's changes reach",
         found.targets.len()
     ));
-    let (code, kept) = crate::bazel::output(&Invocation {
-        checkout: top.to_path_buf(),
-        verb: Verb::Test,
-        args: check_words(&found.targets),
-        priority: priority(top)?,
-        queue: Queue::InTurn,
-        download: Download::Reports,
-        project: project.map(str::to_string),
-    })?;
+    let (code, kept) = crate::bazel::output(&landing_invocation(
+        top,
+        &found.targets,
+        priority(top)?,
+        project,
+    ))?;
     Ok(match code {
         0 | NO_TESTS => Ok(()),
         code => Err(format!(
@@ -357,6 +355,24 @@ pub fn landing(
             kept.stderr.trim_end()
         )),
     })
+}
+
+/// The Bazel run of a landing's check of <targets>.
+fn landing_invocation(
+    top: &Path,
+    targets: &[String],
+    priority: Priority,
+    project: Option<&str>,
+) -> Invocation {
+    Invocation {
+        checkout: top.to_path_buf(),
+        verb: Verb::Test,
+        args: check_words(targets),
+        priority,
+        queue: Queue::Blocking,
+        download: Download::Reports,
+        project: project.map(str::to_string),
+    }
 }
 
 #[cfg(test)]

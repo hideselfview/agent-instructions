@@ -394,9 +394,9 @@ list`). builds gives each build, test or run its priority and an invocation
 id. The scheduler runs a higher priority first, and the priority is part of no action's cache key, so
 every build shares the cache: 3 for the person (`--person`, and the
 dashboard's builds) and for a main checkout, 2 for the checks a commit's hook
-runs in a worktree, since the commit waits on them, 1 in a worktree whose
-running item is placed first in the queue (`--priority first`), and 0
-otherwise.
+or `builds land` runs in a worktree, since the commit or the landing waits on
+them, 1 in a worktree whose running item is placed first in the queue
+(`--priority first`), and 0 otherwise.
 
 No build output comes to this Mac unless the command asks for it: builds
 downloads only each test's test.log and test.xml. `--download` downloads the

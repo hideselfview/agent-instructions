@@ -11,8 +11,8 @@
 //! is the person's (pause.rs); an invocation that has started finishes. It
 //! passes the run's priority (`--remote_execution_priority`), which orders
 //! NativeLink's queue and is no part of an action's cache key: the person's
-//! first, then the checks a commit waits on (`Queue::Commit`), then items
-//! placed first, then the rest. It passes an invocation id. It downloads only
+//! first, then the checks that a commit or a landing waits on
+//! (`Queue::Blocking`), then items placed first, then the rest. It passes an invocation id. It downloads only
 //! each test's log and report, unless the caller asks for more (`Download`).
 //! Bazel prints the rest: each failed test's log and the test times.
 //!
@@ -130,9 +130,10 @@ pub enum Download {
 pub enum Queue {
     /// In turn: behind every action of a higher priority.
     InTurn,
-    /// The checks a commit waits on: their few short actions go before every
-    /// agent's other actions, and after the person's.
-    Commit,
+    /// The checks a commit's hook or a landing runs, which block their
+    /// agent: their actions go before every agent's other actions, and after
+    /// the person's.
+    Blocking,
 }
 
 /// One invocation of Bazel.
@@ -157,16 +158,16 @@ pub struct Invocation {
 pub fn priority_number(priority: Priority, queue: Queue) -> u8 {
     match (priority, queue) {
         (Priority::Person, _) => 3,
-        (_, Queue::Commit) => 2,
+        (_, Queue::Blocking) => 2,
         (Priority::First, Queue::InTurn) => 1,
         (Priority::Normal, Queue::InTurn) => 0,
     }
 }
 
 /// The word for the priority number <number> that NativeLink gives an action:
-/// its Priority's word, or "commit" for a commit's checks.
+/// its Priority's word, or "check" for a commit's or a landing's check.
 pub fn priority_word(number: i64) -> Option<&'static str> {
-    [Queue::InTurn, Queue::Commit]
+    [Queue::InTurn, Queue::Blocking]
         .into_iter()
         .flat_map(|queue| {
             Priority::ALL
@@ -176,7 +177,7 @@ pub fn priority_word(number: i64) -> Option<&'static str> {
         .find(|(priority, queue)| i64::from(priority_number(*priority, *queue)) == number)
         .map(|(priority, queue)| match (priority, queue) {
             (Priority::Person, _) | (_, Queue::InTurn) => priority.word(),
-            (_, Queue::Commit) => "commit",
+            (_, Queue::Blocking) => "check",
         })
 }
 

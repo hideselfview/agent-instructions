@@ -287,12 +287,14 @@ The spec uses these words:
   Cargo.lock and cargo's subcommands that only read the workspace run as cargo
   itself, and a command that uses many cores runs as itself.
 - The person's own build goes first: `builds bazel --person`, and every
-  `builds bazel` in a main checkout, passes the highest priority (2) to the
-  scheduler, which runs each of its actions before every other waiting action. A
-  build in a worktree whose running item is placed first in the queue passes 1,
-  and every other build 0. The scheduler never stops a running action, for the
-  person's build or any other. The priority is part of no action's cache key, so
-  the person's builds and the agents' builds share every cached action.
+  `builds bazel` in a main checkout, passes the highest priority (3) to the
+  scheduler, which runs each of its actions before every other waiting action.
+  The checks that a commit's hook or `builds land` runs in a worktree pass 2,
+  since the commit or the landing waits on them. Any other build in a worktree
+  whose running item is placed first in the queue passes 1, and every other
+  build 0. The scheduler never stops a running action, for the person's build or
+  any other. The priority is part of no action's cache key, so the person's
+  builds and the agents' builds share every cached action.
 - Each time a waiting job looks at the hosts, builds takes for each host the
   first reason of these that keeps the job off it: builds is paused; a job there
   holds the windows the job needs; a stop of idle Gradle daemons holds them
