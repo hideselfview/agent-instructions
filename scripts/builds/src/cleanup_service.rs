@@ -12,23 +12,25 @@ use crate::service_manager::{Manager, run};
 use crate::system::{Program, System};
 
 /// The job's launchd label.
-pub const LABEL: &str = "local.builds-cleanup";
+const LABEL: &str = "local.builds-cleanup";
 
 /// How often the timer starts the job.
-pub const CLEANUP_HOURS: u64 = 6;
+const CLEANUP_HOURS: u64 = 6;
 
 /// The job.
 pub const MANAGER: Manager = Manager { label: LABEL };
 
 /// The file the job's output goes to, relative to the home folder.
-pub const LOG_FILE: &str = "Library/Logs/builds-cleanup.log";
+const LOG_FILE: &str = "Library/Logs/builds-cleanup.log";
 
 /// The job's file, relative to the home folder.
-pub const JOB_FILE: &str = "Library/LaunchAgents/local.builds-cleanup.plist";
+fn job_file() -> String {
+    format!("Library/LaunchAgents/{LABEL}.plist")
+}
 
 /// Loads the job from its file <file>, replacing the loaded one, which
 /// launchd stops first.
-pub fn load(system: &System, uid: u32, file: &Path) -> Result<()> {
+fn load(system: &System, uid: u32, file: &Path) -> Result<()> {
     if MANAGER.read_job(system, uid)?.is_some() {
         MANAGER.stop(system, uid)?;
     }
@@ -65,7 +67,7 @@ pub fn install(places: &crate::places::Places, system: &System) -> Result<()> {
     let programs = crate::service_program::hold(home, SERVICE)?;
     let builds = programs.put(version, &crate::this_program()?, version)?;
     let log = home.join(LOG_FILE);
-    let path = home.join(JOB_FILE);
+    let path = home.join(job_file());
     let dir = path.parent().expect("the job file has a folder");
     std::fs::create_dir_all(dir).context(|| format!("creating {}", dir.display()))?;
     let changed = crate::install::write_if_changed(&path, &plist(&builds, &log))?;
@@ -89,7 +91,7 @@ pub fn install(places: &crate::places::Places, system: &System) -> Result<()> {
 
 /// launchd's job: runs `<builds> cleanup` every CLEANUP_HOURS hours, at
 /// fixed times of day (`calendar_times`), and when `kickstart` asks. It has no KeepAlive, so it runs only then.
-pub fn plist(builds: &Path, log: &Path) -> String {
+fn plist(builds: &Path, log: &Path) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

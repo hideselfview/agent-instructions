@@ -796,9 +796,9 @@ pub fn cmd_setup(tool: &Tool, ssh: &Ssh, args: &crate::args::Args) -> Result<()>
 }
 
 /// `builds host setup-here`, which `host setup` runs on the host with the
-/// versions of the programs it keeps, the host's role in the shared
-/// compile cache (shared_cache.rs) and, on a Mac, what its NativeLink worker
-/// needs (host_setup.rs `setup_here_words`).
+/// versions of the programs it keeps and what its NativeLink worker needs
+/// (host_setup.rs `setup_here_words`): installs the cleanup service and the
+/// NativeLink jobs, and unloads the retired jobs (retired_services.rs).
 pub fn cmd_setup_here(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     let kept = args.positional();
     let nativelink = nativelink_of_args(args)?;

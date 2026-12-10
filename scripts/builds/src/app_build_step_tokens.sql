@@ -1,12 +1,12 @@
 -- The token time of each measured step's job, as the step's hold read it from
--- its host's token pool (step_tokens.rs `TokenTime`): `held_ms`, the
+-- its host's token pool (app_build_step_tokens.rs `TokenTime`): `held_ms`, the
 -- token-milliseconds the job's processes held while the step ran, the hold's
 -- own included, and `taken_ms`, those the hold held for the work of the step's
 -- processes that held no token, such as an app under test. Beside the step's
 -- CPU time (app_build_step_usage.sql), they show whether the step used more
--- cores than it held. app_build_step_tokens.rs owns this table and is the only
--- code that writes it, which app_build_step_usage.rs calls with the step's
--- usage. A step whose job had no pool, and one with no usage row, have no row.
+-- cores than it held. app_build_step_tokens.rs owns this table, and only tests
+-- write it, through app_build_step_usage.rs with the step's usage. A step
+-- whose job had no pool, and one with no usage row, have no row.
 
 CREATE TABLE app_build_step_tokens (
     run_id INTEGER NOT NULL,
