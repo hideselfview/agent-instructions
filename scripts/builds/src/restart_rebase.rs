@@ -11,13 +11,17 @@ use crate::fail;
 use crate::fail::Result;
 use boards::{git, git_text};
 
-/// How many commits of origin/main the branch checked out in the worktree
+/// How many commits of origin/main the branch <branch> of the worktree
 /// <top> lacks, once it fetched origin. Fails with what git said.
-pub fn lacking(top: &Path) -> Result<usize> {
+pub fn lacking(top: &Path, branch: &str) -> Result<usize> {
     git_text(git(top).args(["fetch", "-q", "origin"]), "fetch origin")?;
     let count = git_text(
-        git(top).args(["rev-list", "--count", "HEAD..origin/main"]),
-        "count the commits of origin/main that HEAD lacks",
+        git(top).args([
+            "rev-list",
+            "--count",
+            &format!("refs/heads/{branch}..refs/remotes/origin/main"),
+        ]),
+        "count the commits of origin/main that the branch lacks",
     )?;
     match count.trim().parse() {
         Ok(lacking) => Ok(lacking),
@@ -45,7 +49,11 @@ pub fn line(worktree: &str, branch: &str, lacking: usize) -> Option<String> {
 pub fn lines<'a>(places: impl IntoIterator<Item = (&'a str, &'a str)>) -> Result<Vec<String>> {
     let mut said = Vec::new();
     for (worktree, branch) in places {
-        said.extend(line(worktree, branch, lacking(Path::new(worktree))?));
+        said.extend(line(
+            worktree,
+            branch,
+            lacking(Path::new(worktree), branch)?,
+        ));
     }
     Ok(said)
 }
