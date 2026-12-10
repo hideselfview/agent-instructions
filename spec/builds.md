@@ -1147,7 +1147,9 @@ The spec uses these words:
   them. While it stops them, it holds the host's Gradle daemons alone in the
   host's record, so a Gradle step that asks for that host waits for the stop and
   then starts a daemon of its own. The person's own daemons, which carry no
-  reservation id, stay.
+  reservation id, stay. A daemon keeps what it resolved from Gradle's cache for
+  its next build, so while a daemon that a job of builds started runs on a host,
+  the floor there deletes no entry of Gradle's cache (Disk).
 - builds keeps exactly the number of simulator devices booted that the person
   sets, one unless they change it, and never boots or shuts one down on its own
   account: no wait, idle time or load changes the number.
@@ -1780,8 +1782,9 @@ The spec uses these words:
   An entry that a process holds a file in, whose lock a writer holds, or that
   something wrote in the last 30 minutes stays, and so does every entry while
   any build runs on the host, since a build may read in a later step what an
-  earlier step fetched. sccache keeps its own cache under its cap of 30 GiB, and
-  the floor deletes none of it.
+  earlier step fetched, and every entry of Gradle's cache while a Gradle or
+  Kotlin daemon that a job of builds started runs on the host. sccache keeps its
+  own cache under its cap of 30 GiB, and the floor deletes none of it.
 - The step store, the hit store, the review texts and the web pictures each stay
   under their cap as they grow, with no cleanup: before a writer puts a unit in
   the store, it deletes the store's least recently used units until the store

@@ -40,3 +40,9 @@ fn the_scripts_match_only_the_daemons_that_a_job_of_builds_started() {
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "101\n103\n");
     assert!(stop_script().contains("kill $pids"));
 }
+
+/// The floor's question runs on this host's `ps`.
+#[test]
+fn the_floor_can_ask_whether_gradle_daemons_of_builds_run_here() {
+    run_here().unwrap();
+}

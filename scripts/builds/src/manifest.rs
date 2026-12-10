@@ -376,6 +376,9 @@ impl SharedCache {
 
 const GIB: u64 = 1024 * 1024;
 
+/// The name of Gradle's shared cache, the Gradle user home.
+pub const GRADLE: &str = "gradle";
+
 /// The shared caches. sccache's cap is the size `install` writes into its
 /// config, and sccache evicts within it itself; its own accounting reads
 /// about 0.2 GiB under the folder's size on disk, so status may show it a
@@ -404,7 +407,7 @@ const GIB: u64 = 1024 * 1024;
 /// scripts, NuGet.Config); no entry holds one.
 pub const SHARED_CACHES: &[SharedCache] = &[
     SharedCache {
-        name: "gradle",
+        name: GRADLE,
         link: Some(".gradle"),
         bound: Bound::Entries(&[
             "caches/modules-2/files-2.1/*/*/*/*",

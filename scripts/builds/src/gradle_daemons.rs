@@ -16,8 +16,12 @@
 //! `hold_gradle_daemons`), so no step builds in a daemon it stops, and stops
 //! each such daemon. A Gradle step that asks for the host meanwhile waits for
 //! the stop, and starts its own daemon after it.
+//!
+//! A daemon keeps what it resolved from Gradle's cache for its next build, so
+//! the floor deletes no entry of that cache while a daemon of builds runs on
+//! its host (`run_here`, floor.rs).
 
-use crate::fail::{Fail, Result};
+use crate::fail::{Context, Fail, Result};
 use crate::host_memory::{Memory, Pressure};
 use crate::host_platform::Os;
 use crate::places::Places;
@@ -68,6 +72,23 @@ fn read_look(text: &str) -> Result<(Pressure, Vec<i32>)> {
         }
     }
     Ok((memory.pressure, daemons))
+}
+
+/// Whether a Gradle or Kotlin daemon that a job of builds started runs on
+/// this host, as `ps` lists the processes. The floor reads it (floor.rs).
+pub fn run_here() -> Result<bool> {
+    let listed = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(daemons_script("print $1"))
+        .output()
+        .context(|| "listing the Gradle daemons of builds".to_string())?;
+    if !listed.status.success() {
+        crate::fail!(
+            "listing the Gradle daemons of builds failed: {}",
+            String::from_utf8_lossy(&listed.stderr).trim()
+        );
+    }
+    Ok(!listed.stdout.trim_ascii().is_empty())
 }
 
 /// Stops builds' Gradle and Kotlin daemons on <host>, reached with <ssh>,

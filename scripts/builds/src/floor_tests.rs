@@ -206,7 +206,12 @@ fn the_least_recently_used_goes_first_and_the_floor_stops_at_the_target() {
         run: Run::Real,
         kib: 0,
     };
-    delete_lru(&tool, (&retiring, &[]), &mut free, 2048, candidates).unwrap();
+    let users = Users {
+        retiring: &retiring,
+        roots: &[],
+        gradle_daemons: &|| Ok(false),
+    };
+    delete_lru(&tool, &users, &mut free, 2048, candidates).unwrap();
     assert!(!oldest.exists(), "the least recently used folder was kept");
     assert!(older.exists(), "the floor deleted past its target");
     assert!(recent.exists());
@@ -273,7 +278,7 @@ fn under_the_floor_idle_cache_entries_go_but_settings_and_sccache_stay() {
     fill(&caches.join("sccache/a/c/new"), 64);
     let tool = scratch.tool(1 << 30);
     let roots = all_roots(&tool.places).unwrap();
-    keep_floor(&tool, &roots, Run::Real).unwrap();
+    keep_floor_with(&tool, &roots, Run::Real, &|| Ok(false)).unwrap();
     assert!(!module.exists(), "an idle cache entry was kept");
     assert!(
         caches.join("gradle/gradle.properties").exists(),
@@ -352,13 +357,13 @@ fn cache_entries_stay_while_a_build_runs() {
     let roots = all_roots(&tool.places).unwrap();
     let guard = crate::units::hold_guard(&tool.places, Some(&checkout)).unwrap();
     assert!(guard.is_some());
-    keep_floor(&tool, &roots, Run::Real).unwrap();
+    keep_floor_with(&tool, &roots, Run::Real, &|| Ok(false)).unwrap();
     assert!(
         module.exists(),
         "the floor deleted an entry while a build ran"
     );
     drop(guard);
-    keep_floor(&tool, &roots, Run::Real).unwrap();
+    keep_floor_with(&tool, &roots, Run::Real, &|| Ok(false)).unwrap();
     assert!(
         !module.exists(),
         "the floor kept an idle entry once no build ran"
@@ -399,4 +404,30 @@ fn a_free_worktrees_builds_go_before_the_worktree() {
             ..
         }]
     ));
+}
+
+/// Under the floor, Gradle's cache keeps its entries while a Gradle daemon of
+/// builds runs on the host, and another cache's idle entry goes.
+#[test]
+fn gradle_entries_stay_while_a_gradle_daemon_of_builds_runs() {
+    let scratch = Scratch::new("floor-gradle-daemons");
+    let tool = scratch.tool(0);
+    repo(&scratch.dir.join("demo"), "target 1G\n");
+    let caches = tool.places.caches();
+    let module = caches.join("gradle/caches/modules-2/files-2.1/g/m/1.0/sha");
+    fill(&module.join("m.jar"), 2048);
+    let packages = caches.join("swift-packages/demo-0123");
+    fill(&packages.join("p"), 2048);
+    age_all(&caches, 2);
+    let tool = scratch.tool(1 << 30);
+    let roots = all_roots(&tool.places).unwrap();
+    keep_floor_with(&tool, &roots, Run::Real, &|| Ok(true)).unwrap();
+    assert!(
+        module.exists(),
+        "the floor deleted Gradle's entry under a daemon"
+    );
+    assert!(
+        !packages.exists(),
+        "the floor kept another cache's idle entry"
+    );
 }

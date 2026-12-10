@@ -1790,7 +1790,8 @@ such as a Gradle module version or a Swift packages folder: builds never
 replaces a cache with an empty folder, and sccache keeps its own cache under
 its cap. The floor never deletes what something wrote or used in the last 30
 minutes, what a build or a process uses, a shared cache's entry while any
-build runs on the host, or a main checkout's builds, which
+build runs on the host, an entry of Gradle's cache while a Gradle daemon of
+builds runs there, or a main checkout's builds, which
 include each DerivedData entry whose info.plist names a workspace there. When it
 can't reach the floor it warns, naming the biggest folders: start no more
 agents until it can. Only under the hard floor of 10 GiB
