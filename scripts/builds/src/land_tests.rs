@@ -6,7 +6,7 @@ use crate::testing::{Scratch, git_out};
 fn land(f: &Fixture, program: &Path, args: &[String], out: &mut dyn Write) -> Result<()> {
     let places = f.scratch.places();
     land_recorded(
-        crate::checks::Machine { places: &places },
+        &places,
         program,
         &crate::args::Args::of(crate::command::Command::Land, args).unwrap(),
         &mut Report::to(out),
@@ -202,7 +202,7 @@ fn profiled(f: &Fixture, dir: &Path, args: &[&str], cues: Cues) -> (i32, Option<
     let mut out = Vec::new();
     let places = f.scratch.places();
     let Ended { result, run, .. } = land_profiled(
-        crate::checks::Machine { places: &places },
+        &places,
         &stub,
         &crate::args::Args::of(crate::command::Command::Land, &all).unwrap(),
         &mut Report::to(&mut out),
@@ -1281,7 +1281,7 @@ read -t 60 mark <&4 || { echo "the landing in $other did not reach its check"; e
         std::thread::spawn(move || {
             let mut out = Vec::new();
             let result = land_recorded(
-                crate::checks::Machine { places: &places },
+                &places,
                 &stub,
                 &crate::args::Args::of(crate::command::Command::Land, &args).unwrap(),
                 &mut Report::to(&mut out),
@@ -1315,7 +1315,7 @@ fn two_landings_started_together_in_one_worktree_run_one_after_the_other() {
         std::thread::spawn(move || {
             let mut out = Vec::new();
             let result = land_recorded(
-                crate::checks::Machine { places: &places },
+                &places,
                 &stub,
                 &crate::args::Args::of(crate::command::Command::Land, &args).unwrap(),
                 &mut Report::to(&mut out),
@@ -1728,7 +1728,7 @@ fn an_install_that_moves_the_store_waits_until_the_landing_records_its_run() {
     ];
     let mut out = Vec::new();
     let result = land_recorded(
-        crate::checks::Machine { places: &places },
+        &places,
         &stub,
         &crate::args::Args::of(crate::command::Command::Land, &args).unwrap(),
         &mut Report::to(&mut out),
@@ -1811,7 +1811,7 @@ read -t 60 mark <&4 || { echo "the landing in $other did not reach its check"; e
         std::thread::spawn(move || {
             let mut out = Vec::new();
             let result = land_recorded(
-                crate::checks::Machine { places: &places },
+                &places,
                 &stub,
                 &crate::args::Args::of(crate::command::Command::Land, &args).unwrap(),
                 &mut Report::to(&mut out),

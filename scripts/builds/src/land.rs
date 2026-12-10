@@ -156,9 +156,7 @@ pub fn cmd_land(tool: &crate::tool::Tool, args: &crate::args::Args) -> Result<()
     let stores = hold_stores()?;
     let mut stdout = crate::output::answer_handle().lock();
     land_recorded(
-        crate::checks::Machine {
-            places: &tool.places,
-        },
+        &tool.places,
         &tool.program,
         args,
         &mut Report::to(&mut stdout),
@@ -181,15 +179,14 @@ fn hold_stores() -> Result<Option<crate::install_gate::Holding<'static>>> {
 }
 
 /// Lands <args> with <program> answering the `builds` commands the landing
-/// runs and <machine> running its checks, writes the record of the run to its
-/// project's store in the machine's places,
+/// runs, writes the record of the run to its project's store in <places>,
 /// ends <stores>, the landing's use of the stores, and then fast-forwards the
 /// repo's main checkout when the landing pushed. In agent-instructions the
 /// main checkout's post-merge hook installs the landed builds, which may move
 /// the store to another schema, so every record comes before it, and the use
 /// ends first because install waits for every use.
 fn land_recorded(
-    machine: crate::checks::Machine,
+    places: &crate::places::Places,
     program: &Path,
     args: &crate::args::Args,
     out: &mut Report,
@@ -199,13 +196,13 @@ fn land_recorded(
         result,
         run,
         pushed_to,
-    } = land_profiled(machine, program, args, out);
+    } = land_profiled(places, program, args, out);
     if let Some(run) = &run {
-        record_run(machine.places, run);
+        record_run(places, run);
     }
     drop(stores);
     if let Some(pushed) = &pushed_to {
-        forward_main_checkout(machine.places, pushed, out);
+        forward_main_checkout(places, pushed, out);
     }
     result
 }
@@ -549,8 +546,8 @@ struct Recording {
 }
 
 struct Landing<'a> {
-    /// What runs the checks of the landing's result.
-    machine: crate::checks::Machine<'a>,
+    /// The places of this Mac, whose stores the landing reads and writes.
+    places: &'a crate::places::Places,
     program: &'a Path,
     workdir: PathBuf,
     /// The repo's main checkout, read when the landing opened: the worktree's
@@ -712,7 +709,7 @@ impl Landing<'_> {
         }
         let branch = self.request.shas.last().expect("a landing names a commit");
         let checked = crate::app_landing::landing(
-            self.machine.places,
+            self.places,
             &self.workdir,
             branch,
             self.start.rev(),
@@ -1035,7 +1032,7 @@ impl Ended {
 /// (this program; tests pass a stand-in) and <out> for what it says. Land
 /// holds the worktree's lock only until it has run.
 fn land_profiled(
-    machine: crate::checks::Machine,
+    places: &crate::places::Places,
     program: &Path,
     args: &crate::args::Args,
     out: &mut Report,
@@ -1059,7 +1056,7 @@ fn land_profiled(
         started_at: waiting.0,
         ms: waiting.1.elapsed().as_millis() as u64,
     };
-    let mut landing = match open_landing(machine, program, workdir, args, out) {
+    let mut landing = match open_landing(places, program, workdir, args, out) {
         Ok(landing) => landing,
         Err(error) => return Ended::before_landing(Err(error)),
     };
@@ -1093,7 +1090,7 @@ fn land_profiled(
 
 /// The landing of <args>, once the worktree is clean and on the commits.
 fn open_landing<'a>(
-    machine: crate::checks::Machine<'a>,
+    places: &'a crate::places::Places,
     program: &'a Path,
     workdir: PathBuf,
     args: &crate::args::Args,
@@ -1112,7 +1109,7 @@ fn open_landing<'a>(
         resolve_on_head(&workdir, &start, &request.shas, out)?
     };
     Ok(Landing {
-        machine,
+        places,
         program,
         workdir,
         main: checkout.main,

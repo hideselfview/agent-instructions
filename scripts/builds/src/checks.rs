@@ -23,7 +23,6 @@ use std::process::Command;
 use crate::fail;
 use crate::fail::{Context, Result};
 use crate::glob::{Question, segment_matches, segments_match};
-use crate::places::Places;
 
 pub const CONFIG: &str = ".checks";
 
@@ -186,12 +185,6 @@ impl Line {
     fn uses(&self, placeholder: &str) -> bool {
         self.command.iter().any(|arg| arg == placeholder)
     }
-}
-
-/// The machine the checks run on.
-#[derive(Clone, Copy)]
-pub struct Machine<'a> {
-    pub places: &'a Places,
 }
 
 /// The lines of <kinds> that some of <files> match, each with its command
