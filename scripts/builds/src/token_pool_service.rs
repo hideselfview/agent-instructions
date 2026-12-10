@@ -226,6 +226,11 @@ pub fn install(
         Some(held) => Some(held),
         None => Replacing::begin(places, &|line| crate::output::note(line))?,
     };
+    // A job of a builds that predates the lock may have joined since the wait
+    // ended: the pool stops only once it has none.
+    if _replacing.is_some() {
+        wait_for_jobs_to_end(&socket, &|line| crate::output::note(line))?;
+    }
     let os = Os::here();
     let manager = manager(os);
     let home = places.home.as_path();
