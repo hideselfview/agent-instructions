@@ -527,12 +527,15 @@ fn a_store_from_before_job_tokens_gains_their_tables() {
 }
 
 #[test]
-fn a_store_from_before_shots_takes_gains_their_table() {
+fn a_store_from_before_shots_takes_gains_their_table_and_loses_the_reused_shots() {
     let scratch = Scratch::new("move-shots-take");
     let places = scratch.places();
     let path = store_at(
         &places.lists.join("bae"),
-        &db::schema_before_shots_take(),
+        &format!(
+            "{}CREATE TABLE app_build_reused_shots (run_id INTEGER);",
+            db::schema_before_shots_take()
+        ),
         BEFORE_SHOTS_TAKE_STAMP,
     );
     migrate_stores(&places).unwrap();

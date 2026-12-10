@@ -101,7 +101,7 @@ pub(crate) const BEFORE_SHOTS_TAKE_STAMP: i64 = 708_881_807;
 /// change adds the move, puts that stamp in `STAMPS` under a name that says
 /// what the schema lacked, and sets this to the new schema's stamp, which the
 /// compiler's error names.
-const SCHEMA_STAMP: i64 = 375_846_500;
+const SCHEMA_STAMP: i64 = 619_970_105;
 
 // The compiler refuses a schema whose stamp is not SCHEMA_STAMP. A const
 // assert could not print the new stamp, so the check compares two array
@@ -242,11 +242,15 @@ pub fn move_store(path: &Path) -> Result<()> {
             path.display()
         );
     }
-    // A store of the schema before this one lacks only the shots takes.
+    // A store of the schema before this one lacks only the shots takes, and
+    // has the table of the shots that app builds reused.
     if found != BEFORE_SHOTS_TAKE_STAMP {
         move_to_job_tokens(&tx, found)?;
     }
     tx.execute_batch(db::SHOTS_TAKE_PART).sql()?;
+    // No table of today's schema keeps what app builds reused.
+    tx.execute_batch("DROP TABLE IF EXISTS app_build_reused_shots;")
+        .sql()?;
     tx.pragma_update(None, "user_version", db::stamp()).sql()?;
     let broken: Option<String> = tx
         .query_row("PRAGMA foreign_key_check", [], |row| row.get(0))

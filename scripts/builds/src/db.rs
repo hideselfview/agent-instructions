@@ -156,8 +156,6 @@ pub const REVIEW_FINDING_SITE_PART: &str = include_str!("review/finding_site.sql
 /// The resolved target each app build run was asked to build.
 pub const APP_BUILD_REQUESTED_COMMIT_PART: &str = include_str!("app_build_requested_commit.sql");
 
-/// The cached shots comparisons reused by app builds.
-pub const APP_BUILD_REUSED_SHOTS_PART: &str = include_str!("app_build_reused_shots.sql");
 /// The prefixes `builds shots take` ran of each branch (shots_records.rs).
 pub const SHOTS_TAKE_PART: &str = include_str!("shots_records.sql");
 
@@ -248,7 +246,7 @@ pub const COMPILE_REASON_PARTS: [&str; 2] = [CARGO_RUN_UNIT_PART, APP_BUILD_STEP
 /// takes. A table points at ones earlier or
 /// later (SQLite resolves foreign keys when rows are written), but the order is
 /// the one to read the schema in. A part that joins the schema goes at the end.
-const SCHEMA_PARTS: [&str; 59] = [
+const SCHEMA_PARTS: [&str; 58] = [
     include_str!("lists/project.sql"),
     include_str!("lists/area.sql"),
     include_str!("lists/record.sql"),
@@ -289,7 +287,6 @@ const SCHEMA_PARTS: [&str; 59] = [
     REVIEW_KEPT_OPEN_PART,
     REVIEW_FINDING_SITE_PART,
     APP_BUILD_REQUESTED_COMMIT_PART,
-    APP_BUILD_REUSED_SHOTS_PART,
     REVIEW_KEPT_CORRECTION_PART,
     AGENT_RECORD_PART,
     ITEM_CHANGE_PART,

@@ -256,14 +256,13 @@ fn every_table_is_written_only_by_the_file_that_owns_it() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let owners = table_owners(&src);
     assert!(owners.len() > 30, "{owners:?}");
-    // The tables of the cargo runs, of the hook runs and of the shots that
-    // app builds reused stay in the schema with no owner left, which no file writes (`foreign_writes` below finds
+    // The tables of the cargo runs and of the hook runs stay in the schema
+    // with no owner left, which no file writes (`foreign_writes` below finds
     // any that does).
     let retired = [
         "hook_stats.rs",
         "hook_check_starts.rs",
         "hook_check_failure.rs",
-        "app_build_reused_shots.rs",
     ];
     for (table, files) in &owners {
         for file in files {
