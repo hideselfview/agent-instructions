@@ -51,12 +51,6 @@ impl Lanes {
 }
 
 impl BuildDir {
-    /// The cap that builds applies to the folder: its cap (`cap_kib`), at
-    /// most `BUILD_FOLDER_CAP_KIB`.
-    pub fn cap(&self) -> u64 {
-        self.cap_kib.min(crate::places::BUILD_FOLDER_CAP_KIB)
-    }
-
     /// The folder's cap as the manifest gives it.
     pub fn cap_kib(&self) -> u64 {
         self.cap_kib
@@ -514,7 +508,6 @@ mod tests {
             ]
         );
         assert_eq!(entries[0].cap_kib(), 30 * GIB);
-        assert_eq!(entries[1].cap(), 2 * GIB);
         for (bad, says) in [
             (
                 "target 1G extra\n",

@@ -16,7 +16,6 @@ use std::fs::File;
 use std::sync::Mutex;
 
 use crate::app_place::{Hosts, StepAsk, Takes, job_what};
-use crate::fail;
 use crate::fail::Result;
 use crate::host::{self, Host, Ssh};
 use crate::lane::Lane;
@@ -28,7 +27,7 @@ pub struct AppJob {
     /// The shared hold on the tree's build guard (`units::hold_guard_of`),
     /// declared first so it drops first: no deletion of the tree's build
     /// files may start while the build uses them. None for a tree on another
-    /// Mac, and while the tree here has no build root; `make_room` takes it
+    /// Mac, and while the tree here has no build root; `hold_guard` takes it
     /// once a step of the build made the root.
     guard: Mutex<Option<File>>,
     places: Places,
@@ -155,53 +154,22 @@ impl AppJob {
             }))
     }
 
-    /// Makes room in the tree's build folders for this build, by the caps of
-    /// the `.build-dirs` of the commit the tree now holds (units/room.rs): on
-    /// this Mac under this build's shared hold on its guard, and on another
-    /// Mac with `builds units room` there. A tree here with no build root has
-    /// no folders to make room in; once one of the build's steps made the
-    /// root, the build takes its guard here.
-    pub fn make_room(&self) -> Result<()> {
-        let said = match &self.host.target {
-            Some(_) => {
-                let words = format!(
-                    "units room {} {}",
-                    host::sh_quote(&self.repo),
-                    host::sh_quote(&self.name)
-                );
-                match crate::host_setup::ask_builds_there(
-                    &self.places,
-                    &self.ssh,
-                    &self.host,
-                    &words,
-                    "making room in the tree's build folders",
-                )? {
-                    Ok(said) => said.lines().map(str::to_string).collect(),
-                    Err(said) => fail!(
-                        "host {} could not make room in {}'s build folders: {said}",
-                        self.host.name,
-                        self.name
-                    ),
-                }
-            }
-            None => {
-                let mut guard = self
-                    .guard
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if guard.is_none() {
-                    *guard = crate::units::hold_guard_of(&self.places, &self.repo, &self.name)?;
-                }
-                match &*guard {
-                    Some(_) => {
-                        crate::units::room::make_room_holding(&self.places, &self.repo, &self.name)?
-                    }
-                    None => Vec::new(),
-                }
-            }
-        };
-        for line in said.iter().filter(|line| !line.is_empty()) {
-            note(line.strip_prefix("builds: ").unwrap_or(line));
+    /// Takes the shared hold on the tree's build guard on this Mac once the
+    /// tree has a build root, so that no deletion of the tree's build files
+    /// starts while the build uses them. A tree on another Mac holds its
+    /// guard there (host_guard.rs). A tree here with no build root has no
+    /// guard yet; once one of the build's steps made the root, the next
+    /// check-out takes it.
+    pub fn hold_guard(&self) -> Result<()> {
+        if self.host.target.is_some() {
+            return Ok(());
+        }
+        let mut guard = self
+            .guard
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.is_none() {
+            *guard = crate::units::hold_guard_of(&self.places, &self.repo, &self.name)?;
         }
         Ok(())
     }

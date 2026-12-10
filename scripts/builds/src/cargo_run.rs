@@ -1,8 +1,6 @@
 //! `builds cargo`: running the checkout's `prepare` programs on the Mac that
-//! runs cargo, recording the build copies cargo used, so setup and prune keep
-//! those while they delete the ones no build used for days, holding the
-//! checkout's guard while the build runs, and pruning the copies it replaced
-//! once it ends.
+//! runs cargo, recording the build copies cargo used (units/record.rs), and
+//! holding the checkout's guard while the build runs.
 //!
 //! When cargo exits, builds records the run in the project's database
 //! (cargo_run.sql): when it started, cargo's subcommand, the host it ran on
@@ -1252,7 +1250,6 @@ fn run_here(
 ) -> Result<Exited> {
     // Held until cargo has exited and the recorder has read its last line.
     let guard = crate::units::hold_guard(places, checkout)?;
-    let started = crate::clock::now_seconds();
     let metered = measure.and_then(Measure::start);
     // SAFETY: isatty(2) reads nothing but the descriptor's kind.
     let relayed = unsafe { libc::isatty(libc::STDERR_FILENO) } == 0;
@@ -1317,18 +1314,10 @@ fn run_here(
             watch.clone(),
         ),
         messages,
-        Some(&crate::units::runs::kind_key(subcommand)),
     );
     let status = child.wait().context(|| "waiting for cargo".to_string())?;
     let lock_wait = relay.map(|relay| relay.join().expect("the relay does not panic"));
     drop(guard);
-    forget_unused_copies(
-        places,
-        checkout,
-        subcommand,
-        started,
-        matches!(recorded, Ok(0)),
-    );
     // cargo and the recorder print their own failures.
     let recorded = match recorded {
         Ok(code) | Err(Fail::Exit(code)) => code,
@@ -1348,41 +1337,6 @@ fn run_here(
         used: finished(metered),
         units: crate::cargo_run_unit::read_from(watch, None),
     })
-}
-
-/// Counts the run of cargo's <subcommand> that began at <started> in
-/// <checkout> and deletes the build copies no kind of run used lately
-/// (units/runs.rs). A failure is said on stderr and never
-/// changes how the run ended. A run whose recording did not mark every unit
-/// it used (<marked>) is counted but deletes nothing: a copy no kind marked
-/// is one no run used.
-fn forget_unused_copies(
-    places: &Places,
-    checkout: Option<&Checkout>,
-    subcommand: &[String],
-    started: i64,
-    marked: bool,
-) {
-    let Some(checkout) = checkout else { return };
-    // An install builds in a target folder of its own.
-    if subcommand[0] == "install" {
-        return;
-    }
-    let done = crate::units::runs::after_run(
-        places,
-        checkout,
-        &crate::units::runs::kind_key(subcommand),
-        started,
-        marked,
-    );
-    match done {
-        Ok(Some(said)) => crate::output::note(said),
-        Ok(None) => {}
-        Err(error) => crate::output::note(format!(
-            "builds could not delete the build copies no recent run used: {}",
-            error.text()
-        )),
-    }
 }
 
 /// The FIFO a run takes its core tokens from when the step or the host's job

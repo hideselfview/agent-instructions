@@ -253,7 +253,6 @@ pub fn fingerprint_values(fingerprint_dir: &Path) -> Result<HashSet<u64>> {
             || name.starts_with("dep-")
             || name.starts_with("output-")
             || name == "invoked.timestamp"
-            || name.starts_with(MARKER)
         {
             continue;
         }
@@ -555,39 +554,17 @@ fn now() -> libc::timeval {
     }
 }
 
-/// The start of the name of the file a run of a kind leaves in a unit's
-/// fingerprint folder, with the kind (`Kind::key`) after it, and the time the
-/// run used the unit as its modification time.
-pub const MARKER: &str = "builds-used-";
-
-/// Sets the time the run of the kind <kind> used the unit whose fingerprint
-/// folder is <dir>, in the file that kind keeps there.
-fn mark_kind(dir: &Path, kind: &str, when: &libc::timeval) -> std::io::Result<()> {
-    let file = dir.join(format!("{MARKER}{kind}"));
-    std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&file)?;
-    touch(&file, when)
-}
-
-/// Marks the fingerprint folders <found> of <message> used at <when>, and by
-/// the kind of run <kind> when it names one.
+/// Marks the fingerprint folders <found> of <message> used at <when>.
 fn mark(
     message: &Value,
     found: Vec<PathBuf>,
     mut missing: Vec<String>,
     when: &libc::timeval,
-    kind: Option<&str>,
     touched: &mut Vec<PathBuf>,
     failures: &mut Vec<String>,
 ) -> Result<()> {
     for dir in found {
-        let marked = touch(&dir, when).and_then(|()| match kind {
-            Some(kind) => mark_kind(&dir, kind, when),
-            None => Ok(()),
-        });
-        match marked {
+        match touch(&dir, when) {
             Ok(()) => touched.push(dir),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 missing.push(dir.display().to_string())
@@ -628,12 +605,11 @@ pub trait Messages {
 /// a reported unit could not be recorded, else 0. An error while recording
 /// stops the recording, but this reads the rest of cargo's output, passing
 /// it through, before it returns the error, so cargo never waits on a full
-/// pipe. A <kind> also marks each unit as used by that kind of run (`MARKER`).
+/// pipe.
 pub fn record(
     mut input: impl BufRead,
     output: &mut impl Write,
     messages: &mut dyn Messages,
-    kind: Option<&str>,
 ) -> Result<i32> {
     let mut error: Option<crate::fail::Fail> = None;
     let mut fingerprints = Fingerprints::default();
@@ -668,17 +644,7 @@ pub fn record(
         }
         let when = *began.get_or_insert_with(now);
         let recorded = units_of(&message, &mut fingerprints, &mut late, &mut failures).and_then(
-            |(found, missing)| {
-                mark(
-                    &message,
-                    found,
-                    missing,
-                    &when,
-                    kind,
-                    &mut touched,
-                    &mut failures,
-                )
-            },
+            |(found, missing)| mark(&message, found, missing, &when, &mut touched, &mut failures),
         );
         if let Err(failed) = recorded {
             error = Some(failed);
@@ -704,15 +670,7 @@ pub fn record(
         for dir in &found {
             used.extend(fingerprint_values(dir)?);
         }
-        mark(
-            &message,
-            found,
-            missing,
-            &when,
-            kind,
-            &mut touched,
-            &mut failures,
-        )?;
+        mark(&message, found, missing, &when, &mut touched, &mut failures)?;
     }
     for failure in &failures {
         note(failure);
@@ -800,7 +758,6 @@ mod tests {
             std::io::BufReader::new(input),
             &mut Vec::new(),
             &mut NoMessages,
-            None,
         )
         .unwrap();
         assert_eq!(code, 0);
@@ -893,36 +850,9 @@ mod tests {
             std::io::Cursor::new(message),
             &mut Vec::new(),
             &mut NoMessages,
-            None,
         )
         .unwrap();
         assert_eq!(code, 1);
-    }
-
-    /// A run of a kind leaves the kind's file in the fingerprint folder of
-    /// each unit it reports, and a run of no kind leaves none.
-    #[test]
-    fn a_run_of_a_kind_leaves_its_file_in_each_unit_it_reports() {
-        let scratch = crate::testing::Scratch::new("record-kind");
-        let unit = scratch.dir.join("debug/build/x/0123456789abcdef");
-        crate::testing::fill(&unit.join("fingerprint/lib-x"), 1);
-        let message = format!(
-            "{{\"reason\":\"build-script-executed\",\"package_id\":\"x\",\"out_dir\":\"{}\"}}\n",
-            unit.join("out").display()
-        );
-        for kind in [None, Some("nextest-run")] {
-            let code = record(
-                std::io::Cursor::new(message.clone()),
-                &mut Vec::new(),
-                &mut NoMessages,
-                kind,
-            )
-            .unwrap();
-            assert_eq!(code, 0);
-        }
-        let mut names = names_if_present(&unit.join("fingerprint")).unwrap();
-        names.sort();
-        assert_eq!(names, ["builds-used-nextest-run", "lib-x"]);
     }
 
     /// An error while recording fails the recording, after the rest of
@@ -939,12 +869,7 @@ mod tests {
         );
         std::fs::set_permissions(&unit, std::fs::Permissions::from_mode(0o000)).unwrap();
         let mut output = Vec::new();
-        let result = record(
-            std::io::Cursor::new(message),
-            &mut output,
-            &mut NoMessages,
-            None,
-        );
+        let result = record(std::io::Cursor::new(message), &mut output, &mut NoMessages);
         std::fs::set_permissions(&unit, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(
             result.is_err(),
@@ -987,7 +912,6 @@ mod tests {
                 std::io::Cursor::new(input.clone()),
                 &mut output,
                 &mut messages,
-                None,
             )
             .unwrap();
             assert_eq!(code, 0);
@@ -1032,7 +956,6 @@ mod tests {
             std::io::Cursor::new(message),
             &mut Vec::new(),
             &mut NoMessages,
-            None,
         )
         .unwrap();
         assert_eq!(

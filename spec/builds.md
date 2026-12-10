@@ -1723,28 +1723,6 @@ The spec uses these words:
   folders.
 - App build placement passes another Mac over for its disk only under that
   floor, the same figure under which `builds fix` asks that Mac for a cleanup.
-- Each build folder of a worktree stays within the cap its `.build-dirs` line
-  gives across the app builds that run in it. Once an app build has the worktree
-  on the commit it builds, before its first step, builds takes each folder's cap
-  from that commit's `.build-dirs`, books the most that one of the last 10
-  room-makings saw the folder grow since the one before, leaving out a growth
-  that refilled a folder builds had emptied, and when the folder and that growth
-  pass the cap, builds deletes the build copies in it that no build used for
-  longest until they fit, or the folder whole when those are not enough.
-- Each kind of `builds cargo` run in a worktree, an app build's own runs
-  included, keeps its own record of its last 10 runs: a kind is cargo's
-  subcommand (`check`, `clippy`, `test`, `doc`, `build`, `bench`, `run`,
-  `rustc`, `rustdoc`) or `nextest` with its own subcommand (`nextest run`,
-  `nextest list`). `install` and `mutants` runs are no kind. Each run marks the
-  units it used with its kind and the time. After each such run, builds deletes,
-  in each folder of the worktree's `.build-dirs`, every build copy that each
-  kind which used it last used before that kind's oldest recorded run. A kind
-  with fewer than 10 runs recorded keeps every copy it used, and a rare kind
-  never holds back the deletion of copies other kinds used. A copy that no kind
-  marked goes, so a run that could not mark every unit it used counts as a run
-  but deletes nothing, and says so. While another `builds cargo` run holds the
-  worktree's build guard, builds deletes nothing, says so, and leaves the copies
-  to a later run. A run that fails or is stopped counts as a run.
 - Each host's cleanup service runs a cleanup every 6 hours, at the same times of
   day (0:00, 6:00, 12:00 and 18:00), and whenever a builds command asks for one.
   An install that loads the service again moves none of those times. A Mac that

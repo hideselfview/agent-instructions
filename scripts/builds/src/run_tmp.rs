@@ -291,7 +291,7 @@ impl crate::command::Command {
                 | host::Simulators
                 | host::AlertsEnd,
             )
-            | Units(units::GitCheckouts | units::Room)
+            | Units(units::GitCheckouts)
             | Dashboard(dashboard::Stage | dashboard::Serve)
             | TokenPool(pool::Serve | pool::Join | pool::Jobs | pool::Place | pool::Size)
             | Checks(

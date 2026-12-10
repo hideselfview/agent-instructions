@@ -725,7 +725,7 @@ impl Args {
                 | host::AlertsEnd,
             )
             | Remote(remote::Run | remote::Step)
-            | Units(units::GitCheckouts | units::Room)
+            | Units(units::GitCheckouts)
             | Dashboard(dashboard::Stage | dashboard::Serve)
             | TokenPool(pool::Serve | pool::Join | pool::Jobs | pool::Place | pool::Size)
             | Checks(

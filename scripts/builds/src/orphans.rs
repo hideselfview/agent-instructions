@@ -267,7 +267,7 @@ impl crate::command::Command {
             | Brief
             | BuildApp
             | Dashboard(dashboard::Serve | dashboard::Stage)
-            | Units(units::GitCheckouts | units::Room)
+            | Units(units::GitCheckouts)
             | Install
             | Version
             | Token

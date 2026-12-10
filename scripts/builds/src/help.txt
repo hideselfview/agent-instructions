@@ -241,27 +241,6 @@ other lines:
                             for macOS, which `builds cargo` builds on no
                             Linux host
 
-A worktree's build folders stay within their caps across its app builds.
-Once an app build has its worktree on the commit it builds, before its first
-step, builds reads each folder's cap from that commit's `.build-dirs`,
-measures each of the worktree's folders on the worktree's Mac and books the
-most that one of the last 10 room-makings saw it grow since the one before,
-leaving out a growth that refilled a folder builds had emptied. When the
-folder and that growth pass the folder's cap, builds deletes cargo's build
-copies in it, in either of cargo's layouts, the one no build used for longest
-first, until they fit, and deletes the folder whole when those copies are not
-enough. The build then refills what it needs, mostly from the hit store and
-sccache, and says what builds deleted.
-
-Each kind of `builds cargo` run in a worktree (cargo's subcommand, or nextest
-with its own), an app build's own runs included, keeps the
-starts of its last 10 runs in the build root's .builds-runs.json, and marks the
-units it used with its kind. After each such run, builds deletes every build
-copy in the worktree's build folders that each kind which used it last used
-before that kind's oldest recorded run: a kind with fewer than 10 runs keeps
-every copy it used, and a copy that no kind marked goes, so a run that could not mark every unit it
-used counts as a run but deletes nothing, and says so. builds deletes nothing, and says so, while another `builds cargo` run holds the worktree's build guard.
-
 Every build follows these rules:
 
   - Never set CARGO_TARGET_DIR, in the shell profile or on a command: the
@@ -1759,11 +1738,9 @@ DISK
 builds keeps every build's output, so that each folder on each Mac starts warm
 and stays warm, and deletes build output only when the volume is under the
 floor (below). One cleanup service on each host runs every 6 hours and
-whenever a builds command finds the volume under the floor. Builds also
-delete, to make room for what they write: builds deletes cargo's build copies
-in a worktree's folders after each `builds cargo` run and before an app build
-(BUILD FOLDERS), and a capped store's writer deletes the store's least
-recently used units (below).
+whenever a builds command finds the volume under the floor. A capped store's
+writer also deletes the store's least recently used units, to make room for
+what it writes (below).
 
 The cleanup walks folders on its own threads and deletes them with `rm`, and
 none of these takes a core token, so while it runs it joins the host's token
@@ -1772,8 +1749,7 @@ holds a token for each core its threads and processes kept busy over the last
 5 seconds. It starts at once, never waits for a token, and gives its tokens
 back when it ends.
 
-An app build makes room in its worktree's folders first (BUILD FOLDERS). The
-shots runs and pictures have caps, which the cleanup holds them to. The
+The shots runs and pictures have caps, which the cleanup holds them to. The
 stored steps, the hit store, the review texts and the web pictures each stay
 under their cap as they grow: each add first deletes the store's least
 recently used units until it fits. A command that needs a deleted review text
@@ -1854,11 +1830,6 @@ after a toolchain upgrade is fine.
       only to test the service.
   {units git-checkouts}
       A step of the cleanup; no one runs it by hand.
-  {units room}
-      Makes room in the build folders of <repo>'s worktree <checkout> on this
-      host, by the caps of the commit it holds, for the app build that has
-      that commit checked out there (BUILD FOLDERS); an app build on this Mac
-      runs it on the worktree's host, and no one runs it by hand.
   {du}                        the KiB each path takes, counting blocks that
                               APFS clones and hard links share once
 

@@ -81,26 +81,6 @@ impl Unit {
         Ok(newest)
     }
 
-    /// When each kind of run last used the unit, by the kind's key, from the
-    /// files those runs left in its fingerprint folder (`record::MARKER`);
-    /// none for a unit that no kind's run has used since builds began leaving
-    /// them.
-    pub fn kind_uses(&self) -> Result<Vec<(String, i64)>> {
-        use std::os::unix::fs::MetadataExt;
-        let Some(fingerprint) = &self.fingerprint else {
-            return Ok(Vec::new());
-        };
-        let mut uses = Vec::new();
-        for name in names_if_present(fingerprint)? {
-            if let Some(kind) = name.strip_prefix(super::record::MARKER)
-                && let Some(meta) = lstat(&fingerprint.join(&name))?
-            {
-                uses.push((kind.to_string(), meta.mtime()));
-            }
-        }
-        Ok(uses)
-    }
-
     /// The file a build script's run wrote its `cargo:` lines to, in either
     /// layout; None for a unit that is no run.
     pub fn printed(&self) -> Option<PathBuf> {

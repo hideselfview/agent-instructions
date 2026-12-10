@@ -14,9 +14,6 @@ use crate::lane::Lane;
 /// between two of its steps, holding no lock or open file: the floor and the
 /// prune of the temporary folders leave it alone.
 pub const FLOOR_IDLE_MINUTES: u64 = 30;
-/// The most room-making (units/room.rs) lets a build folder reach, whatever
-/// cap the repo's `.build-dirs` gives it (`BuildDir::cap`).
-pub const BUILD_FOLDER_CAP_KIB: u64 = 20 * 1024 * 1024;
 /// The port `dashboard` serves on unless `--port` names another.
 pub const DASHBOARD_PORT: u16 = 7787;
 pub const ROOT_VARIABLE: &str = "BUILDS_ROOT";

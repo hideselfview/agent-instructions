@@ -2163,9 +2163,8 @@ impl Site {
 
     /// Puts the tree on <commit> and reads the repo's `.app-build` there,
     /// has the tree's Mac install the toolchain the commit pins when it lacks
-    /// it, and makes room in the tree's build folders by the caps of the
-    /// commit's `.build-dirs` for <job>, the build in the tree
-    /// (`AppJob::make_room`), before any step runs. A job worktree switches
+    /// it, and takes the tree's build guard for <job>, the build in the tree
+    /// (`AppJob::hold_guard`), before any step runs. A job worktree switches
     /// to the commit; the worktree the build was asked from must be on it
     /// with nothing changed (app_site.rs `why_not_own`).
     pub fn check_out(
@@ -2176,11 +2175,11 @@ impl Site {
         job: &AppJob,
     ) -> Result<CheckedOut> {
         let checked = self.switch(places, repo, commit)?;
-        job.make_room()?;
+        job.hold_guard()?;
         Ok(checked)
     }
 
-    /// `check_out` up to the room-making.
+    /// `check_out` before it takes the build guard.
     fn switch(&mut self, places: &Places, repo: &str, commit: &str) -> Result<CheckedOut> {
         let switches = self.switches();
         match self {

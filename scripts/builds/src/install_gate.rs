@@ -1332,7 +1332,7 @@ impl crate::command::Command {
                 | host::AlertsEnd,
             )
             | Remote(remote::Run | remote::Step)
-            | Units(units::GitCheckouts | units::Room)
+            | Units(units::GitCheckouts)
             | Checks(
                 checks::Whole | checks::Stats | checks::List | checks::Tests | checks::Changelog,
             )

@@ -285,7 +285,6 @@ declare! {
             GitCheckouts => [["units", "git-checkouts"]], [
                 "builds units git-checkouts <cargo home> <dry 0|1> <Cargo.lock>...",
             ];
-            Room => [["units", "room"]], ["builds units room <repo> <checkout>"];
         }
         Dashboard(dashboard::Dashboard) {
             Stage => [["dashboard", "stage"]], [

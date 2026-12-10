@@ -812,7 +812,6 @@ fn run(
         Cleanup => cleanup::cmd_cleanup(&tool(session)?, args),
         Install => install::cmd_install(&tool(session)?, args.switch("after-app-builds")),
         Units(units::GitCheckouts) => crate::units::cmd_git_checkouts(args),
-        Units(units::Room) => crate::units::room::cmd_room(&tool(session)?.places, args),
         Du => usage::cmd_du(args),
         Fix => fix::cmd_fix(&tool(session)?, args),
         Lists(command) => crate::lists::cmd_lists(&tool(session)?, command, args),

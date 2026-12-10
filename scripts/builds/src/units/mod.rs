@@ -28,8 +28,6 @@
 pub mod git_checkouts;
 pub mod other_checkouts;
 pub mod record;
-pub mod room;
-pub mod runs;
 pub mod unit;
 
 use std::fs::File;
@@ -206,10 +204,8 @@ fn names_of(dir: &Path, entries: std::fs::ReadDir) -> Result<Vec<String>> {
 /// whole use of its folder: `cargo test` releases it once it has compiled,
 /// then runs each test binary and rustdoc on the doctests, which reads the
 /// rlibs; and the recorder may still be reading cargo's report after cargo
-/// let go. A prune, the floor or a relief deletes build copies, or a whole
-/// folder, only once it takes it exclusively without waiting, beside
-/// cargo's; room-making deletes them under the shared hold of the build
-/// that holds the checkout (units/room.rs).
+/// let go. A prune, the floor or a relief deletes a whole folder only once
+/// it takes the guard exclusively without waiting, beside cargo's.
 pub const GUARD: &str = ".builds-cargo.lock";
 
 /// Takes <checkout>'s guard shared, waiting while a deletion holds it, and

@@ -2,10 +2,8 @@
 //! build volume, and only while the volume is under the floor (floor.rs),
 //! besides what nothing references, such as the build roots of gone
 //! checkouts and the clone store's files that no other file is a clone of.
-//! Builds delete too, to make room for what they write: a capped store's
-//! writer deletes the store's least recently used units (store_room.rs), and
-//! builds deletes cargo's build copies in a worktree's folders after each
-//! `builds cargo` run and before an app build (units/runs.rs, units/room.rs).
+//! A capped store's writer deletes too, to make room for what it writes: it
+//! deletes the store's least recently used units (store_room.rs).
 //! The service manager (launchd or systemd, cleanup_service.rs) runs `builds
 //! cleanup` every CLEANUP_HOURS hours and when a command asks it to (`ask`).
 //! The cleanup renames each folder it deletes into the trash and removes the
