@@ -3,16 +3,16 @@
 //! (daemon/fixes.rs). It releases idle claims, brings the main checkouts
 //! forward, closes review landings with nothing left to land, tells the judges
 //! of findings that wait, starts a prune on a host under the free-disk floor,
-//! deletes the run folders of ended runs, stops processes whose caller is
-//! gone, releases claims on worktrees that stood still, loads again each
-//! NativeLink server or worker job that launchd has loaded with no process
-//! (nativelink_service.rs `revive`), tells the person of a system dialog
-//! that keeps a Mac's display worker from the actions that wait in
-//! NativeLink's queue for a display (`ask_for_dialogs`), and puts the stack
-//! question for a missing UI test setting. Each fix writes one line to the
-//! log (`fix_log`). A host that does not answer, a host whose git fails and
-//! a worktree with uncommitted work stay as they are, since they need a
-//! person.
+//! deletes the run folders and the Bazel invocations' files of ended runs,
+//! stops processes whose caller is gone, releases claims on worktrees that
+//! stood still, loads again each NativeLink server or worker job that launchd
+//! has loaded with no process (nativelink_service.rs `revive`), tells the
+//! person of a system dialog that keeps a Mac's display worker from the
+//! actions that wait in NativeLink's queue for a display (`ask_for_dialogs`),
+//! and puts the stack question for a missing UI test setting. Each fix writes
+//! one line to the log (`fix_log`). A host that does not answer, a host whose
+//! git fails and a worktree with uncommitted work stay as they are, since they
+//! need a person.
 //! `builds fix --stop-junk` also stops the junk agent shells and the zombie
 //! processes of a host that nothing else stops.
 
@@ -228,6 +228,30 @@ fn fix_pass(tool: &Tool, timing: &mut crate::fix_timing::Timing) -> Result<()> {
             }
             Err(fault) => crate::output::note(fault.text()),
         }
+    }
+    match crate::bazel::sweep(&tool.places, &holders) {
+        Ok(swept) => {
+            for file in swept.deleted {
+                routine(
+                    &tool.places.home,
+                    tool.now,
+                    format!("deleted the invocation file {file}: the run that made it ended"),
+                );
+            }
+            for error in swept.undeleted {
+                routine(&tool.places.home, tool.now, error);
+            }
+            for entry in swept.unexpected {
+                routine(
+                    &tool.places.home,
+                    tool.now,
+                    format!(
+                        "the invocations' folder has a file that names no run of builds: {entry}"
+                    ),
+                );
+            }
+        }
+        Err(fault) => crate::output::note(fault.text()),
     }
     timing.done("sweep run folders");
     let scans: Vec<_> = hosts.iter().cloned().zip(scans).collect();

@@ -81,12 +81,36 @@ fn the_queries_name_every_label_quoted() {
         r#"rdeps(//..., set("//a:x.rs" "//b:all"), 2)"#
     );
     assert_eq!(
-        checks_query(&labels),
-        r#"attr(tags, "[\[ ]check[,\]]", tests(rdeps(//..., set("//a:x.rs" "//b:all"))))"#
+        pattern_rdeps(&labels, Some(1)),
+        r#"rdeps(//..., set("//a:x.rs" "//b:all"), 1) except attr(tags, "[\[ ]manual[,\]]", //...)"#
     );
+}
+
+/// The branch's changes are what it committed since its merge base with
+/// origin/main, its uncommitted and deleted files, and its untracked ones,
+/// each once; main's own later commits are none of them.
+#[test]
+fn the_branch_s_changes_are_its_commits_its_edits_and_its_new_files() {
+    use crate::testing::git;
+    let scratch = Scratch::new("affected-changed");
+    let top = scratch.dir.join("ws");
+    for path in ["a/kept.rs", "a/gone.rs", "b/main.rs"] {
+        write(&top, path);
+    }
+    git(&top, &["init", "-q", "-b", "main"]);
+    git(&top, &["add", "-A"]);
+    git(&top, &["commit", "-q", "-m", "base"]);
+    git(&top, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(&top, &["checkout", "-q", "-b", "work"]);
+    write(&top, "a/committed.rs");
+    git(&top, &["add", "-A"]);
+    git(&top, &["commit", "-q", "-m", "work"]);
+    std::fs::write(top.join("a/kept.rs"), "edited").unwrap();
+    std::fs::remove_file(top.join("a/gone.rs")).unwrap();
+    write(&top, "c/new.rs");
     assert_eq!(
-        owners_query(&labels),
-        r#"kind(rule, rdeps(//..., set("//a:x.rs" "//b:all"), 1))"#
+        changed_paths(&top).unwrap(),
+        ["a/committed.rs", "a/gone.rs", "a/kept.rs", "c/new.rs"]
     );
 }
 

@@ -353,7 +353,6 @@ impl crate::command::Command {
             | Main(main_sync::Sync)
             | Cargo
             | Run
-            | Affected
             | AppBuild(app_build::Build | app_build::LandingCoverage | app_build::DropShots)
             | BuildApp
             | Programs

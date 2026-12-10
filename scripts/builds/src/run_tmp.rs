@@ -237,7 +237,6 @@ impl crate::command::Command {
             | Shots(shots::Checker)
             | Web(web::Picture) => true,
             Help
-            | Affected
             | Ack
             | RulesOnEdit
             | Setup

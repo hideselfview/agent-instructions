@@ -319,20 +319,22 @@ The spec uses these words:
   every other verb, such as `clean`, which would throw away the output base that
   every later build in the checkout reads. The repo's .bazelrc sends every
   action of a build, test or run to NativeLink. A build, test or run gets its
-  priority, an invocation id and a file of Bazel's events, and fails before
-  Bazel starts when the scheduler is not ready
-  (`/Volumes/Builds/nativelink/READY` is missing, or the scheduler gives no
-  answer to its health check on 127.0.0.1:50051 within 2 seconds); nothing runs
-  locally instead. No build output comes to this Mac unless the command asks for
-  it: builds downloads only each test's test.log and test.xml, and `--download`
-  downloads the outputs of the targets the command names. After a test, builds
-  prints the path of the test.log of each test target that failed or was flaky,
-  and the test times: the count of test targets and their total time, the five
-  slowest targets, and the five slowest test cases that the targets' test.xml
-  files list with times. builds records each invocation in the project's store
-  (`bazel_runs`), which `builds waits` and `builds item times` read.
-  `builds affected <path>...` prints the targets that depend on the files at the
-  paths.
+  priority and an invocation id, and fails before Bazel starts when the
+  scheduler is not ready (`/Volumes/Builds/nativelink/READY` is missing, or the
+  scheduler gives no answer to its health check on 127.0.0.1:50051 within 2
+  seconds); nothing runs locally instead. No build output comes to this Mac
+  unless the command asks for it: builds downloads only each test's test.log and
+  test.xml, and `--download` downloads the outputs of the targets the command
+  names. Bazel prints each failed test's log and each test target's time. While
+  Bazel runs, a file in `/Volumes/Builds/.invocations` named for the invocation
+  id names its checkout, repo, project, claim and agent; the invocation deletes
+  it when Bazel ends, and `builds fix` deletes one whose builds process is gone.
+- `builds bazel build|test --affected` builds or tests every target of `//...`
+  that the branch's changes reach: the files it changed since its merge base
+  with origin/main, committed or not, and its untracked files. A file's label is
+  its nearest package's, and a deleted file's is its package's `:all`. builds
+  skips each target this Mac's platform cannot build, as `//...` does, names
+  each file no target reads, and runs no Bazel when the changes reach no target.
 - `builds cargo` builds and tests nothing: it keeps cargo's update of Cargo.lock
   and the subcommands that only read the workspace, which run as given on this
   Mac, and every other subcommand fails, naming `builds bazel`. `builds lake`

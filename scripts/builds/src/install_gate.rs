@@ -1247,7 +1247,6 @@ impl crate::command::Command {
             self,
             Cargo
                 | Bazel
-                | Affected
                 | Run
                 | Lake
                 | Pause
@@ -1305,7 +1304,6 @@ impl crate::command::Command {
             | Main(main_sync::Sync)
             | Cargo
             | Bazel
-            | Affected
             | Run
             | AppBuild(app_build::Build | app_build::LandingCoverage | app_build::DropShots)
             | BuildApp

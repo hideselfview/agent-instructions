@@ -1,5 +1,5 @@
-//! What a card's steps caught: each run of a hook check, a Bazel run or an
-//! app build step that failed, linked to what followed it on the same card,
+//! What a card's steps caught: each run of a hook check or an app build step
+//! that failed, linked to what followed it on the same card,
 //! and each review finding with how it was settled. `builds item times`
 //! counts them over the cards that landed lately (card_profile.rs).
 
@@ -13,8 +13,6 @@ use crate::step_failure::RunResult;
 pub enum StepKind {
     /// A check of a commit hook run.
     Hook,
-    /// A `builds bazel` build, test or run.
-    Bazel,
     /// A step of an app build.
     AppBuild,
 }
@@ -23,7 +21,6 @@ impl StepKind {
     pub fn words(self) -> &'static str {
         match self {
             StepKind::Hook => "hook checks",
-            StepKind::Bazel => "bazel runs",
             StepKind::AppBuild => "app build steps",
         }
     }
@@ -32,7 +29,6 @@ impl StepKind {
     pub fn failed_words(self) -> &'static str {
         match self {
             StepKind::Hook => "staged files that hook checks failed on",
-            StepKind::Bazel => "targets that bazel runs reported failed",
             StepKind::AppBuild => "shots that app build steps failed",
         }
     }
@@ -42,15 +38,14 @@ impl StepKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Attempt {
     pub kind: StepKind,
-    /// The step, the same for each of its runs: a hook check's name, Bazel's verb
-    /// with the targets it named, or an app build's lane and step.
+    /// The step, the same for each of its runs: a hook check's name or an app
+    /// build's lane and step.
     pub name: String,
     /// When it started, seconds since 1970.
     pub at: i64,
     /// How it ended. A failed run carries what it said: the excerpt of its
-    /// output, and the targets a Bazel run reported failed, the staged files a
-    /// hook check's output named, or the shots an app build's shots run said
-    /// fail it.
+    /// output, and the staged files a hook check's output named or the shots
+    /// an app build's shots run said fail it.
     pub result: RunResult,
     /// What the step ran on: the commit and the uncommitted changes, or for a
     /// hook check the commit and the staged files; None when builds did not
@@ -147,7 +142,7 @@ pub fn text(cards: &[(&[Attempt], &[Finding])]) -> String {
         out,
         "steps that failed (runs, failures, then failures a fix followed, that passed again on the same commit and changes, and that stood, then failures with no output kept)"
     );
-    for kind in [StepKind::Hook, StepKind::Bazel, StepKind::AppBuild] {
+    for kind in [StepKind::Hook, StepKind::AppBuild] {
         let all: usize = runs
             .iter()
             .filter(|((k, _), _)| *k == kind)
@@ -188,7 +183,7 @@ pub fn text(cards: &[(&[Attempt], &[Finding])]) -> String {
             );
         }
     }
-    for kind in [StepKind::Hook, StepKind::Bazel, StepKind::AppBuild] {
+    for kind in [StepKind::Hook, StepKind::AppBuild] {
         let mut names: Vec<(&str, usize)> = names_failed
             .iter()
             .filter(|((k, _), _)| *k == kind)

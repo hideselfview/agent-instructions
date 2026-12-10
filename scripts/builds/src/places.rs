@@ -290,6 +290,12 @@ impl Places {
             .join(format!(".last-app-build-{}", lane.word()))
     }
 
+    /// The files of the Bazel invocations that run now, one named for each
+    /// invocation's id (bazel.rs `Owner`).
+    pub fn invocations(&self) -> PathBuf {
+        self.root.join(".invocations")
+    }
+
     /// The records of the apps' builds that run now, one for each tree of
     /// each process (app_jobs.rs).
     pub fn app_jobs_dir(&self) -> PathBuf {

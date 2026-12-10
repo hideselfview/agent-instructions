@@ -66,11 +66,9 @@ fn rows_count_each_kind_per_day_for_all_loads_then_per_band() {
     );
 }
 
-/// A store holds a hook run, a Bazel test the hook started, an agent's and
-/// the person's Bazel tests, an agent's Bazel build and an app build run with
-/// two steps.
+/// A store holds a hook run and an app build run with two steps.
 #[test]
-fn a_store_gives_each_kind_its_own_rows_and_leaves_out_other_bazel_runs() {
+fn a_store_gives_each_kind_its_own_rows() {
     use crate::hook_stats::{CheckRecord, Outcome, Run};
     let scratch = Scratch::new("waits-read");
     let path = scratch.dir.join(crate::db::DATABASE);
@@ -102,29 +100,6 @@ fn a_store_gives_each_kind_its_own_rows_and_leaves_out_other_bazel_runs() {
         },
     )
     .unwrap();
-    let bazel = |verb: &str, ms: i64, purpose: &str| crate::bazel_run::Row {
-        repo: "bae".into(),
-        checkout: "/d/bae".into(),
-        branch: None,
-        head: None,
-        verb: verb.into(),
-        targets: vec!["//bae-store:unit_tests".into()],
-        priority: 0,
-        purpose: purpose.into(),
-        invocation_id: format!("{verb}-{ms}"),
-        started_at: 1_001,
-        ms,
-        exit_code: 0,
-        failed_targets: Vec::new(),
-    };
-    for row in [
-        bazel("test", 40_000, "hook"),
-        bazel("test", 90_000, "person"),
-        bazel("test", 30_000, "agent"),
-        bazel("build", 20_000, "agent"),
-    ] {
-        crate::bazel_run::insert(&path, &row).unwrap();
-    }
     let step = |name: &str, wall_ms: u64| crate::app_timing::StepRecord {
         at_merge_base: None,
         name: name.into(),
@@ -165,8 +140,6 @@ fn a_store_gives_each_kind_its_own_rows_and_leaves_out_other_bazel_runs() {
         seen,
         vec![
             (Kind::Hook, 50_000, Band::From2To4),
-            (Kind::TestRun, 30_000, Band::NotRecorded),
-            (Kind::TestRun, 90_000, Band::NotRecorded),
             (Kind::AppBuildWait, 7_000, Band::From2To4),
             (Kind::AppBuildStep, 100_000, Band::From2To4),
             (Kind::AppBuildStep, 300_000, Band::From2To4),
@@ -190,15 +163,15 @@ fn the_report_prints_a_line_per_row_with_counts_medians_and_totals() {
     let day_of = |_: i64| "2026-11-16".to_string();
     let rows = rows(
         vec![
-            wait(Kind::TestRun, 1, 90_000, load(14, 7.0)),
-            wait(Kind::TestRun, 1, 4_000_000, load(14, 7.0)),
+            wait(Kind::Hook, 1, 90_000, load(14, 7.0)),
+            wait(Kind::Hook, 1, 4_000_000, load(14, 7.0)),
         ],
         &day_of,
     );
     let text = report("bae", Some("2026-11-16"), &rows);
     assert!(text.starts_with("project bae, since 2026-11-16:"), "{text}");
     assert!(
-        text.contains("test run  2026-11-16  all loads          2  34m 05s   1h 08m"),
+        text.contains("commit hook  2026-11-16  all loads          2  34m 05s   1h 08m"),
         "{text}"
     );
     assert!(text.contains("under 1"), "{text}");

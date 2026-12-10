@@ -156,7 +156,6 @@ impl crate::command::Command {
                 | item::Times,
             ) => true,
             Help
-            | Affected
             | Ack
             | RulesOnEdit
             | Setup

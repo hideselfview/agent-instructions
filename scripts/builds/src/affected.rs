@@ -1,6 +1,6 @@
-//! The Bazel targets that changed files reach: the hook, landing, app builds
-//! and shots pick what to build and test with them, and `builds affected`
-//! prints them.
+//! The Bazel targets that changed files reach: `builds bazel --affected`
+//! builds or tests those of the branch's changes (`of_branch`), and the hook
+//! and landing pick what to check with them.
 //!
 //! A changed file's label is its package's `//<package>:<path from the
 //! package>` (`labels_of`), and a deleted file's is its package's `:all`.
@@ -12,9 +12,9 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::bazel::{Download, Invocation, Purpose, Verb};
+use crate::bazel::{Download, Invocation, Verb};
 use crate::fail;
-use crate::fail::{Context, Result};
+use crate::fail::Result;
 use crate::reservations::Priority;
 
 /// The files Bazel ignores under <top>: the folders its `.bazelignore`
@@ -107,45 +107,53 @@ pub fn rdeps(labels: &[String], depth: Option<u32>) -> String {
     }
 }
 
-/// The query of the tests tagged `check` among the targets that depend on
-/// <labels>.
-pub fn checks_query(labels: &[String]) -> String {
+/// The query of the targets that `//...` names among those that depend on
+/// <labels>, within <depth> steps when it is given: those not tagged
+/// `manual`.
+pub fn pattern_rdeps(labels: &[String], depth: Option<u32>) -> String {
     format!(
-        r#"attr(tags, "[\[ ]check[,\]]", tests({}))"#,
-        rdeps(labels, None)
+        r#"{} except attr(tags, "[\[ ]manual[,\]]", //...)"#,
+        rdeps(labels, depth)
     )
 }
 
-/// The query of the rules among the targets within one step of <labels>:
-/// those whose own sources or data name a changed file.
-pub fn owners_query(labels: &[String]) -> String {
-    format!("kind(rule, {})", rdeps(labels, Some(1)))
+/// The targets of `//...` that depend on <labels>, within <depth> steps when
+/// it is given, without <labels> themselves (`pattern_rdeps`).
+pub fn affected(top: &Path, labels: &[String], depth: Option<u32>) -> Result<Found> {
+    query(top, labels, &pattern_rdeps(labels, depth))
 }
 
-/// The targets that depend on <labels>, within <depth> steps when it is
-/// given, without <labels> themselves.
-pub fn affected(
-    top: &Path,
-    labels: &[String],
-    depth: Option<u32>,
-    purpose: Purpose,
-) -> Result<Found> {
-    query(top, labels, &rdeps(labels, depth), purpose)
+/// The paths, relative to <top>, that the branch checked out there changed
+/// since its merge base with origin/main, committed or not, deleted ones
+/// included, then its untracked files.
+pub fn changed_paths(top: &Path) -> Result<Vec<String>> {
+    let base = crate::git::text(top, &["merge-base", "HEAD", "origin/main"])?;
+    let mut paths: Vec<String> = Vec::new();
+    for listed in [
+        crate::git::text(top, &["diff", "--name-only", "--no-renames", base.trim()])?,
+        crate::git::text(top, &["ls-files", "--others", "--exclude-standard"])?,
+    ] {
+        for path in listed.lines().filter(|line| !line.is_empty()) {
+            if !paths.iter().any(|known| known == path) {
+                paths.push(path.to_string());
+            }
+        }
+    }
+    Ok(paths)
 }
 
-/// The tests tagged `check` among every target that depends on <labels>.
-pub fn checks(top: &Path, labels: &[String], purpose: Purpose) -> Result<Found> {
-    query(top, labels, &checks_query(labels), purpose)
-}
-
-/// The rules among the targets within one step of <labels>.
-pub fn owners(top: &Path, labels: &[String], purpose: Purpose) -> Result<Found> {
-    query(top, labels, &owners_query(labels), purpose)
+/// The targets that `--affected` stands for in the checkout that holds
+/// <dir>: those of `//...` that the branch's changes reach (`changed_paths`,
+/// `affected`).
+pub fn of_branch(dir: &Path) -> Result<Found> {
+    let top = PathBuf::from(crate::git::text(dir, &["rev-parse", "--show-toplevel"])?.trim());
+    let labels = labels_of(&top, &changed_paths(&top)?)?;
+    affected(&top, &labels, None)
 }
 
 /// Runs <expression>, a query over <labels>, in <top> with `--keep_going`,
 /// and reads its answer (`found`).
-fn query(top: &Path, labels: &[String], expression: &str, purpose: Purpose) -> Result<Found> {
+fn query(top: &Path, labels: &[String], expression: &str) -> Result<Found> {
     if labels.is_empty() {
         return Ok(Found::default());
     }
@@ -158,15 +166,13 @@ fn query(top: &Path, labels: &[String], expression: &str, purpose: Purpose) -> R
             expression.to_string(),
         ],
         priority: Priority::Normal,
-        purpose,
         download: Download::Reports,
     };
-    let (outcome, kept) = crate::bazel::output(&invocation)?;
+    let (code, kept) = crate::bazel::output(&invocation)?;
     // 3: the query ran with --keep_going, and some labels named no target.
-    if !matches!(outcome.code, 0 | 3) {
+    if !matches!(code, 0 | 3) {
         fail!(
-            "bazel query {expression} failed (exit {}):\n{}",
-            outcome.code,
+            "bazel query {expression} failed (exit {code}):\n{}",
             kept.stderr.trim_end()
         );
     }
@@ -195,45 +201,6 @@ pub fn found(labels: &[String], stdout: &str, stderr: &str) -> Found {
         targets,
         read_by_none,
     }
-}
-
-/// `builds affected [--checks | --owners | --depth N] <path>...`: prints the
-/// targets that the files at <path>, relative to the working folder, reach,
-/// one a line, and names on stderr each file that no target reads.
-pub fn cmd_affected(args: &crate::args::Args) -> Result<()> {
-    let dir = crate::args::current_dir()?;
-    let top = PathBuf::from(crate::git::text(&dir, &["rev-parse", "--show-toplevel"])?.trim());
-    let prefix = crate::git::text(&dir, &["rev-parse", "--show-prefix"])?;
-    let paths: Vec<String> = args
-        .positional()
-        .iter()
-        .map(|path| format!("{}{path}", prefix.trim()))
-        .collect();
-    let labels = labels_of(&top, &paths)?;
-    let purpose = Purpose::Agent;
-    let found = match (
-        args.switch("checks"),
-        args.switch("owners"),
-        args.value("depth")?,
-    ) {
-        (true, false, None) => checks(&top, &labels, purpose)?,
-        (false, true, None) => owners(&top, &labels, purpose)?,
-        (false, false, depth) => {
-            let depth = depth
-                .map(|depth| depth.parse::<u32>())
-                .transpose()
-                .context(|| "reading --depth".to_string())?;
-            affected(&top, &labels, depth, purpose)?
-        }
-        _ => fail!("{}", crate::command::Command::Affected.usage_text()),
-    };
-    for label in &found.read_by_none {
-        crate::output::note(format!("read by no target: {label}"));
-    }
-    for target in &found.targets {
-        crate::output::answer_line(target);
-    }
-    Ok(())
 }
 
 #[cfg(test)]

@@ -12,37 +12,6 @@ fn sha(c: char) -> String {
     c.to_string().repeat(40)
 }
 
-/// Records a `bazel test //scripts/builds:tests` in WORKTREE on branch work at
-/// commit <head>, which <purpose> started at <at>, which took <ms> and ended
-/// with <code>, naming <failed>.
-fn bazel(
-    path: &std::path::Path,
-    (at, ms, head): (i64, i64, char),
-    purpose: &str,
-    code: i32,
-    failed: &[&str],
-) {
-    crate::bazel_run::insert(
-        path,
-        &crate::bazel_run::Row {
-            repo: "bae".into(),
-            checkout: WORKTREE.into(),
-            branch: Some("work".into()),
-            head: Some(sha(head)),
-            verb: "test".into(),
-            targets: vec!["//scripts/builds:tests".into()],
-            priority: 0,
-            purpose: purpose.into(),
-            invocation_id: format!("id-{at}"),
-            started_at: at,
-            ms,
-            exit_code: code,
-            failed_targets: failed.iter().map(|label| label.to_string()).collect(),
-        },
-    )
-    .unwrap();
-}
-
 /// A card that was ready at T0, taken 60s later, committed at +300s, reviewed
 /// from +330s to +390s, fixed until +450s, reviewed again, landed from +600s to
 /// +640s, and closed at +640s, with one record of every kind the card's steps
@@ -71,9 +40,6 @@ fn landed_card(scratch: &Scratch) -> (crate::lists::store::Store, Id) {
         })
         .unwrap();
     let path = store.database();
-    // A Bazel test the agent ran, and one a hook ran.
-    bazel(&path, (T0 + 100, 40_000, 'b'), "agent", 0, &[]);
-    bazel(&path, (T0 + 200, 10_000, 'b'), "hook", 0, &[]);
     crate::hook_stats::record(
         &path,
         &crate::hook_stats::Run {
@@ -316,9 +282,7 @@ fn a_landed_card_gives_every_second_to_one_kind() {
     let kinds = attribute(&card);
     assert_eq!(kinds.values().sum::<i64>(), 640, "{kinds:?}");
     assert_eq!(seconds_of(&kinds, Kind::Queued), 60, "{kinds:?}");
-    // The hook's 30s hold its own Bazel run, which counts once.
     assert_eq!(seconds_of(&kinds, Kind::Hook), 30, "{kinds:?}");
-    assert_eq!(seconds_of(&kinds, Kind::Bazel), 40, "{kinds:?}");
     assert_eq!(
         seconds_of(&kinds, Kind::Review),
         59 + 1 + 20 + 1,
@@ -362,11 +326,6 @@ fn the_timeline_shows_each_step_and_the_time_by_kind() {
     let lists = store.load().unwrap();
     let db = store.open_existing().unwrap();
     let text = text(&db, &lists, &[id], T0 + 9_999).unwrap();
-    assert!(text.contains("bazel test took 40.0s"), "{text}");
-    assert!(
-        text.contains("//scripts/builds:tests; priority 0; passed; on bbbbbbbbbb"),
-        "{text}"
-    );
     assert!(!text.contains("off their run's branch"), "{text}");
     assert!(text.contains("hook check clippy took 25.0s"), "{text}");
     assert!(
@@ -404,10 +363,7 @@ fn the_totals_count_each_kind_and_step_over_the_cards_that_landed_lately() {
         totals.contains("1 card that landed in the last 14 days, 10m in all"),
         "{totals}"
     );
-    assert!(
-        totals.contains("1 cards  bazel runs") || totals.contains("1 cards  commit hooks"),
-        "{totals}"
-    );
+    assert!(totals.contains("1 cards  commit hooks"), "{totals}");
     assert!(totals.contains("review Errors"), "{totals}");
     assert!(totals.contains("1 cards  open-findings"), "{totals}");
     assert!(!totals.contains("hook check clippy  "), "{totals}");
@@ -433,38 +389,6 @@ fn an_item_that_never_ran_is_queued_from_its_first_event_and_a_closed_record_tha
     let card = gather(&db, &lists, id, T0 + 120).unwrap();
     assert_eq!(attribute(&card), BTreeMap::from([(Kind::Queued, 120)]));
     assert!(gather(&db, &lists, Id(999), T0).is_err());
-}
-
-#[test]
-fn a_failed_bazel_run_that_a_later_run_passed_after_a_fix_shows_as_fixed() {
-    let scratch = Scratch::new("card-profile-failures");
-    let (store, id) = landed_card(&scratch);
-    bazel(
-        &store.database(),
-        (T0 + 90, 5_000, 'a'),
-        "agent",
-        3,
-        &["//scripts/builds:tests"],
-    );
-    let lists = store.load().unwrap();
-    let db = store.open_existing().unwrap();
-    let text = text(&db, &lists, &[id], T0 + 9_999).unwrap();
-    assert!(text.contains("exit 3: //scripts/builds:tests"), "{text}");
-    assert!(
-        text.contains(
-            "bazel runs bazel test //scripts/builds:tests (//scripts/builds:tests): a later run passed after a fix"
-        ),
-        "{text}"
-    );
-    let totals = super::text(&db, &lists, &[], T0 + 3_600).unwrap();
-    assert!(
-        totals.contains("bazel runs: 2 runs, 1 failed, 1 fixed, 0 flaky, 0 stood"),
-        "{totals}"
-    );
-    assert!(
-        totals.contains("   2 confirmed     0 dropped     0 not settled     0 closed  Errors"),
-        "{totals}"
-    );
 }
 
 #[test]

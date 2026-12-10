@@ -50,7 +50,6 @@ mod args;
 mod awake;
 mod bazel;
 mod bazel_outputs;
-mod bazel_run;
 mod branch_end;
 mod brief;
 mod build_app;
@@ -692,7 +691,6 @@ fn run(
         // These run in the caller's environment as it is, which cargo and
         // Bazel inherit; each asks git about its checkout without changing it.
         Bazel => bazel::cmd_bazel(args),
-        Affected => affected::cmd_affected(args),
         Cargo => cargo::cmd_cargo(system, args.positional()),
         Run => Err(bazel::no_longer_builds(
             "run",

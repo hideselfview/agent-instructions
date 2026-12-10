@@ -127,10 +127,7 @@ declare! {
             "builds discard <repo> --branch B --why TEXT [--by WHO] [--project P]",
         ];
         Bazel => [["bazel"]], [
-            "builds bazel [--person] [--download] <verb> [<args>...]",
-        ];
-        Affected => [["affected"]], [
-            "builds affected [--checks | --owners | --depth N] <path>...",
+            "builds bazel [--person] [--download] <verb> [--affected] [<args>...]",
         ];
         Cargo => [["cargo"]], [
             "builds cargo update (-p <package>... | -w) [<args>...]",

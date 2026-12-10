@@ -6,16 +6,14 @@ fn invocation(verb: Verb, args: &[&str], priority: Priority, download: Download)
         verb,
         args: args.iter().map(|arg| arg.to_string()).collect(),
         priority,
-        purpose: Purpose::Agent,
         download,
     }
 }
 
-/// A test runs on the scheduler at its priority, downloads only the test
-/// reports, and writes its events to the run's BEP file; the caller's words
-/// come last.
+/// A test runs at its priority and downloads only the test reports; the
+/// caller's words come last.
 #[test]
-fn a_test_gets_the_remote_config_its_priority_and_a_bep_file() {
+fn a_test_gets_its_priority_and_downloads_only_the_test_reports() {
     let words = words(
         &invocation(
             Verb::Test,
@@ -24,7 +22,6 @@ fn a_test_gets_the_remote_config_its_priority_and_a_bep_file() {
             Download::Reports,
         ),
         "id-1",
-        Path::new("/v/.tmp/run/bep-id-1.json"),
     );
     assert_eq!(
         words,
@@ -34,7 +31,6 @@ fn a_test_gets_the_remote_config_its_priority_and_a_bep_file() {
             "--remote_download_minimal",
             r"--remote_download_regex=.*/test\.(xml|log)$",
             "--invocation_id=id-1",
-            "--build_event_json_file=/v/.tmp/run/bep-id-1.json",
             "//bae-store:unit_tests",
             "--test_filter=opens",
         ]
@@ -51,7 +47,6 @@ fn the_person_s_build_goes_first_and_a_download_keeps_bazel_s_default() {
             Download::TopLevel,
         ),
         "id-2",
-        Path::new("/b.json"),
     );
     assert_eq!(
         words,
@@ -59,7 +54,6 @@ fn the_person_s_build_goes_first_and_a_download_keeps_bazel_s_default() {
             "build",
             "--remote_execution_priority=2",
             "--invocation_id=id-2",
-            "--build_event_json_file=/b.json",
             "//:app",
         ]
     );
@@ -80,7 +74,6 @@ fn a_query_info_or_shutdown_gets_only_the_caller_s_words() {
         let words = words(
             &invocation(verb, &["deps(//a)"], Priority::Normal, Download::Reports),
             "id",
-            Path::new("/b.json"),
         );
         assert_eq!(words, [verb.word(), "deps(//a)"], "{verb:?}");
         assert!(!verb.executes());
@@ -104,22 +97,6 @@ fn builds_refuses_every_other_verb_and_names_it() {
             "{said}"
         );
     }
-}
-
-#[test]
-fn the_targets_are_the_words_that_are_no_flags_before_a_double_dash() {
-    let args: Vec<String> = [
-        "//a:t",
-        "--test_filter=x",
-        "-//a:skip",
-        "//b/...",
-        "--",
-        "arg",
-    ]
-    .iter()
-    .map(|word| word.to_string())
-    .collect();
-    assert_eq!(targets(&args), ["//a:t", "//b/..."]);
 }
 
 /// A fake clock: each sleep moves it on.
@@ -210,100 +187,63 @@ fn the_commands_that_built_before_bazel_name_builds_bazel() {
     );
 }
 
-/// The events of a real `bazel test` of one target with a failing test, run
-/// on the scheduler with only the test reports downloaded.
-const FAILED_TEST: &str = include_str!("testing/bep-failed-test.json");
-
-const EXEC_ROOT: &str =
-    "/Volumes/Builds/bazel/root/f9869c892930a12dca51d0c320e5ae15/execroot/_main";
-
+/// An invocation's file names who runs it while it runs and goes when it
+/// ends; `sweep` deletes one whose process is gone, keeps a running one, and
+/// names a file that is no invocation's.
 #[test]
-fn a_remote_test_s_log_is_where_bazel_downloads_it() {
-    let events = parse_events(FAILED_TEST).unwrap();
-    let reports = format!("{EXEC_ROOT}/bazel-out/darwin_arm64-dbg/testlogs/bae-types/unit_tests");
-    assert_eq!(
-        events.tests,
-        [TestTarget {
-            label: "//bae-types:unit_tests".to_string(),
-            status: "FAILED".to_string(),
-            ms: 205,
-            log: Some(PathBuf::from(format!("{reports}/test.log"))),
-            xml: Some(PathBuf::from(format!("{reports}/test.xml"))),
-        }]
-    );
-    // The target built; its test failed.
-    assert!(events.failed_builds.is_empty());
-    assert_eq!(events.failed_targets(), ["//bae-types:unit_tests"]);
-}
-
-#[test]
-fn a_failed_test_prints_its_log_then_the_test_times() {
-    let events = parse_events(FAILED_TEST).unwrap();
-    assert_eq!(
-        report(&events),
-        [
-            format!(
-                "test log: {EXEC_ROOT}/bazel-out/darwin_arm64-dbg/testlogs/bae-types/unit_tests/test.log (//bae-types:unit_tests)"
-            ),
-            "test times: 1 test target in 0.2 s in all".to_string(),
-            "test times: slowest target 1: 0.2 s //bae-types:unit_tests (failed)".to_string(),
-        ]
-    );
-}
-
-/// A local test's reports have `file://` URIs; a target that failed to build
-/// has no test summary.
-#[test]
-fn a_local_test_s_log_is_its_file_and_a_failed_build_is_a_failed_target() {
-    let text = [
-        r#"{"id":{"targetCompleted":{"label":"//a:lib","configuration":{"id":"c"}}},"completed":{}}"#,
-        r#"{"id":{"testResult":{"label":"//a:t","run":1,"shard":1,"attempt":1,"configuration":{"id":"c"}}},"testResult":{"testActionOutput":[{"name":"test.log","uri":"file:///out/a%20b/test.log"}],"status":"PASSED"}}"#,
-        r#"{"id":{"testSummary":{"label":"//a:t","configuration":{"id":"c"}}},"testSummary":{"overallStatus":"FLAKY","totalRunDurationMillis":"1500"}}"#,
-    ]
-    .join("\n");
-    let events = parse_events(&text).unwrap();
-    assert_eq!(events.failed_builds, ["//a:lib"]);
-    assert_eq!(
-        events.tests[0].log,
-        Some(PathBuf::from("/out/a b/test.log"))
-    );
-    // A flaky test passed in the end.
-    assert_eq!(events.failed_targets(), ["//a:lib"]);
-}
-
-/// The slowest targets and test cases are listed, at most five of each.
-#[test]
-fn the_test_times_list_the_slowest_targets_and_cases() {
-    let tests: Vec<TestTarget> = (1..=7)
-        .map(|n| TestTarget {
-            label: format!("//a:t{n}"),
-            status: "PASSED".to_string(),
-            ms: n * 1000,
-            ..TestTarget::default()
-        })
-        .collect();
-    let scratch = crate::testing::Scratch::new("bazel-test-times");
-    let xml = scratch.dir.join("test.xml");
-    std::fs::write(
-        &xml,
-        r#"<testsuites><testsuite name="a/t1">
-<testcase name="opens" classname="store" time="0.3"></testcase>
-<testcase name="closes" classname="store" time="1.5"><failure message="no"></failure></testcase>
-</testsuite></testsuites>"#,
+fn an_invocation_s_file_lives_while_it_runs_and_a_sweep_deletes_an_ended_one() {
+    let scratch = crate::testing::Scratch::new("bazel-owner");
+    let places = scratch.places();
+    let owner = |run: String| Owner {
+        run,
+        checkout: "/w/side-1".into(),
+        repo: Some("bae".into()),
+        project: Some("bae".into()),
+        claim: Some("a1".into()),
+        agent: Some("a1".into()),
+    };
+    let running = own(&places, "id-1", &owner(crate::remote::job_id())).unwrap();
+    let file = places.invocations().join("id-1");
+    let read: Owner = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(read, owner(read.run.clone()));
+    let ended = own(
+        &places,
+        "id-2",
+        &owner(format!("{}-1", crate::testing::gone_pid())),
     )
     .unwrap();
-    let lines = test_times(&tests, cases_of("//a:t1", &xml));
+    // A process that ends does not delete its file.
+    std::mem::forget(ended);
+    std::fs::write(places.invocations().join("junk"), "{").unwrap();
+    let holders = crate::job_claim::Holders::read().unwrap();
+    let swept = sweep(&places, &holders).unwrap();
+    let gone = places.invocations().join("id-2").display().to_string();
+    let junk = places.invocations().join("junk").display().to_string();
     assert_eq!(
-        lines,
+        (swept.deleted, swept.unexpected, swept.undeleted),
+        (vec![gone], vec![junk], Vec::<String>::new())
+    );
+    assert!(file.is_file());
+    drop(running);
+    assert!(!file.exists());
+}
+
+/// `--affected` gives build and test the targets, which skip what this Mac
+/// cannot build as `//...` does, and is refused for the other verbs.
+#[test]
+fn affected_stands_for_targets_only_in_a_build_or_test() {
+    let targets = vec!["//a:a".to_string(), "//b:b_test".to_string()];
+    assert_eq!(
+        affected_words(Verb::Test, targets.clone()).unwrap(),
         [
-            "test times: 7 test targets in 28.0 s in all",
-            "test times: slowest target 1: 7.0 s //a:t7",
-            "test times: slowest target 2: 6.0 s //a:t6",
-            "test times: slowest target 3: 5.0 s //a:t5",
-            "test times: slowest target 4: 4.0 s //a:t4",
-            "test times: slowest target 5: 3.0 s //a:t3",
-            "test times: slowest case 1: 1.5 s store closes (failed)",
-            "test times: slowest case 2: 0.3 s store opens",
+            "--skip_incompatible_explicit_targets",
+            "//a:a",
+            "//b:b_test"
         ]
+    );
+    let said = affected_words(Verb::Run, targets).unwrap_err().text();
+    assert!(
+        said.contains("builds bazel run takes no --affected"),
+        "{said}"
     );
 }

@@ -447,16 +447,15 @@ tests of what you changed. A Rust test target takes its filter from
 --test_arg=opens_a_library`: rules_rust passes `--test_filter` to no Rust
 test.
 
-Never run bazel or bazelisk yourself: builds adds what every build needs,
-waits while builds is paused, and records the run.
+Never run bazel or bazelisk yourself: builds adds the run's priority,
+waits while builds is paused, and names who runs it.
 
 The repo's .bazelrc sends every action of a build, test or run to
 NativeLink, with no local fallback. When /Volumes/Builds/nativelink/READY is
 missing or the scheduler gives no answer on 127.0.0.1:50051 within 2
 seconds, builds refuses the command and names the service (`builds host
-list`). builds gives each build, test or run its priority, an invocation id
-and a file of Bazel's events in the run's temporary folder. The scheduler runs a
-higher priority first, and the priority is part of no action's cache key, so
+list`). builds gives each build, test or run its priority and an invocation
+id. The scheduler runs a higher priority first, and the priority is part of no action's cache key, so
 every build shares the cache: 2 for the person (`--person`, and the
 dashboard's builds) and for a main checkout, 1 in a worktree whose running
 item is placed first in the queue (`--priority first`), and 0 otherwise.
@@ -471,29 +470,29 @@ Bazel starts, unless it is the person's, and says once a minute who paused
 builds, since when and why. It never fails or times out for the pause, and an
 invocation that has started finishes (CORES).
 
-After `builds bazel test`, builds prints `test log: <path>` for each test
-target that failed or was flaky: its test.log under the output base. Then it
-prints `test times:` lines: the count of test targets and their total time,
-the five slowest targets and, when a target's test.xml lists its test cases
-with times, the five slowest cases. Read them after every test run and fix a
-test that runs badly.
+Bazel prints the path of each failed test's test.log and each test
+target's time; `--test_summary=detailed` adds each test case that a
+target's test.xml lists. Read them after every test run and fix a test that
+runs badly.
 
-builds records each invocation in the project's store (`builds waits`,
-`builds item times`).
+`--affected`, in place of the targets, stands for every target of //...
+that the branch's changes reach: the files it changed since its merge base
+with origin/main, committed or not, and its untracked files. A file's label
+is its nearest package's, and a deleted file's is its package's :all.
+builds skips each target this Mac's platform cannot build, as //... does,
+and names on stderr each file that no target reads, which is no failure.
+When the changes reach no target, builds says so and runs no Bazel.
+
+While Bazel runs, builds keeps a file for the invocation in
+/Volumes/Builds/.invocations that names its checkout, repo, project, claim
+and agent, so the dashboard can name who runs each action.
 
   {bazel}
       Runs Bazel's build, test, run, query, cquery, aquery, info or shutdown
       with these arguments and passes its output through; exits with Bazel's
       code. builds refuses every other verb, such as clean, which throws away
       the output base that every later build in the checkout reads, and sync,
-      fetch, mod, vendor and coverage.
-  {affected}
-      Prints the targets that depend on the files at the paths, one a line:
-      every one, or those within --depth N steps, the tests tagged check
-      among them (--checks), or the rules within one step, whose own sources
-      or data name a file (--owners). A file's label is its nearest
-      package's; a deleted file's is its package's :all. builds names on
-      stderr each file that no target reads, which is no failure.
+      fetch, mod, vendor and coverage. --affected is for build and test.
 
 `builds cargo` builds and tests nothing. It keeps cargo's update of
 Cargo.lock: run it after you change a dependency's version, or a git
