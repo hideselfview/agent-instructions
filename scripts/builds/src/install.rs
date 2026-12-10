@@ -447,6 +447,26 @@ pub fn move_host_state(places: &crate::places::Places, say: &mut dyn FnMut(Strin
     Ok(())
 }
 
+/// Moves this Mac's stored state to format 18 (install_gate.rs `FORMAT`):
+/// deletes the Gradle lock files (`.app-gradle` at the volume's root), which
+/// no build reads since the ledger alone records who holds a host's Gradle
+/// daemons, and the room ledgers and room locks of the step store and the
+/// hit store (store_room.rs), which have no cap now.
+fn move_to_format_18(places: &crate::places::Places) -> Result<()> {
+    let mut paths = vec![places.root.join(".app-gradle")];
+    for store in [
+        crate::step_store::root(places),
+        crate::rustc_wrapper::compile_hits::root(places),
+    ] {
+        paths.push(store.join(crate::store_room::LEDGER));
+        paths.push(store.join(crate::store_room::LOCK));
+    }
+    for path in paths {
+        crate::units::remove(&path)?;
+    }
+    Ok(())
+}
+
 /// Moves this Mac's stored state to format 16 (install_gate.rs `FORMAT`),
 /// where each app's build runs in a worktree: takes the app checkout counts
 /// out of the live rule's file (reservations.rs `drop_checkout_words`) and
@@ -457,18 +477,6 @@ pub fn move_host_state(places: &crate::places::Places, say: &mut dyn FnMut(Strin
 /// the daemon's runs folder): the dashboard starts only shots runs now, and
 /// their record names its commit `commit` (daemon/runs.rs). The worktrees of
 /// the app checkouts stay until the person removes them.
-/// Deletes the Gradle lock files (`.app-gradle` at the volume's root), which
-/// no build reads since the ledger alone records who holds a host's Gradle
-/// daemons (install_gate.rs `FORMAT`).
-fn move_to_format_18(places: &crate::places::Places) -> Result<()> {
-    let locks = places.root.join(".app-gradle");
-    match std::fs::remove_dir_all(&locks) {
-        Ok(()) => Ok(()),
-        Err(error) if crate::fail::gone(&error) => Ok(()),
-        Err(error) => crate::fail!("deleting {}: {error}", locks.display()),
-    }
-}
-
 fn move_to_format_16(places: &crate::places::Places) -> Result<()> {
     crate::reservations::drop_checkout_words(places)?;
     let runs = places.daemon_dir().join("runs");
@@ -1191,17 +1199,33 @@ mod tests {
         assert_eq!(std::fs::read_dir(&runs).unwrap().count(), 0);
     }
 
-    /// The move to format 18 deletes the Gradle lock files, and finds
-    /// nothing to do when they are gone.
+    /// The move to format 18 deletes the Gradle lock files and the room
+    /// files of the stores that have no cap, and finds nothing to do when
+    /// they are gone.
     #[test]
-    fn the_move_to_format_18_deletes_the_gradle_lock_files() {
+    fn the_move_to_format_18_deletes_the_gradle_locks_and_the_stores_room_files() {
         let scratch = crate::testing::Scratch::new("install-format-18");
         let places = scratch.places();
         let locks = places.root.join(".app-gradle");
         std::fs::create_dir_all(&locks).unwrap();
         std::fs::write(locks.join("local"), "").unwrap();
+        let steps = crate::step_store::root(&places);
+        let hits = crate::rustc_wrapper::compile_hits::root(&places);
+        for store in [&steps, &hits] {
+            std::fs::create_dir_all(store).unwrap();
+            std::fs::write(store.join(".room"), "12\n").unwrap();
+            std::fs::write(store.join(".room.lock"), "").unwrap();
+        }
+        std::fs::create_dir_all(steps.join("bridge")).unwrap();
         move_to_format_18(&places).unwrap();
         assert!(!locks.exists());
+        for store in [&steps, &hits] {
+            assert!(!store.join(".room").exists() && !store.join(".room.lock").exists());
+        }
+        assert!(
+            steps.join("bridge").is_dir(),
+            "the move deleted a stored step"
+        );
         move_to_format_18(&places).unwrap();
     }
 

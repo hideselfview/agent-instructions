@@ -471,9 +471,10 @@ The spec uses these words:
   `-C save-temps`, incremental compile or source on stdin, whose folders' paths
   have no space or backslash. A record that cannot be placed or made prints one
   line why, and the compile runs as if the store had none. It does this only on
-  macOS. The store holds at most 16 GiB on each host, and stays under that cap
-  as it grows (below). A record whose outputs a compile puts in place stays
-  while that happens.
+  macOS. The store has no cap: it keeps every record until the host's build
+  volume is under its floor, which deletes the least recently used records with
+  the rest of the build output (Disk). A record whose outputs a compile puts in
+  place stays while that happens.
 - Files that `builds cargo` has rustc write share disk blocks with every file of
   the same bytes that it wrote before on the host. builds' compiler wrapper runs
   sccache, and after a successful compile it hashes each output file of the
@@ -1211,11 +1212,11 @@ The spec uses these words:
   runs and builds keeps nothing, since its key would not describe what it read.
   A step that read a file of the checkout that git does not ignore and that no
   input covers, as its declared dependency files say, fails, so a key never
-  leaves out a file the outputs depend on. The store holds at most 64 GiB on
-  each host: a run that keeps a key first deletes the least recently used keys
-  of every step until the store and the new key fit (below). A key is used when
-  a run keeps it or puts its outputs in place, and a key whose outputs a run
-  puts in place now stays.
+  leaves out a file the outputs depend on. The store has no cap: it keeps every
+  key until the host's build volume is under its floor, which deletes the least
+  recently used keys with the rest of the build output (Disk). A key is used
+  when a run keeps it or puts its outputs in place, and a key whose outputs a
+  run puts in place now stays.
 - An app build is a job of the Mac it runs on, like any other job: each step
   asks the Mac's record for the things it uses, and the step's processes take
   their cores from the Mac's token pool as the job
@@ -1740,9 +1741,10 @@ The spec uses these words:
   - the build roots of checkouts that are gone;
   - among what no claim, agent or job holds, the least recently used first: each
     DerivedData entry; each file of the shared compile cache and of the compile
-    mirrors; each shared cache's entry; and in each side or job worktree, free
-    side worktrees included, each of cargo's build copies, each Xcode tree or
-    SwiftPM build inside a build folder, and each build folder that holds
+    mirrors; each key of the step store and record of the hit store, unless a
+    run reads it; each shared cache's entry; and in each side or job worktree,
+    free side worktrees included, each of cargo's build copies, each Xcode tree
+    or SwiftPM build inside a build folder, and each build folder that holds
     neither;
   - what is left of those worktrees' build folders, each folder whole, the least
     recently written first;
@@ -1790,16 +1792,14 @@ The spec uses these words:
   earlier step fetched, and every entry of Gradle's cache while a Gradle or
   Kotlin daemon that a job of builds started runs on the host. sccache keeps its
   own cache under its cap of 30 GiB, and the floor deletes none of it.
-- The step store, the hit store, the review texts and the web pictures each stay
-  under their cap as they grow, with no cleanup: before a writer puts a unit in
-  the store, it deletes the store's least recently used units until the store
-  and the new unit fit, and puts the unit in place, in one operation that no
-  other add of the store runs beside. A step store key whose outputs a run puts
-  in place, a hit store record whose outputs a compile puts in place, and a
-  review run whose text a command reads, stay while that happens, and the next
-  least recently used goes instead. A web picture stays only until newer ones
-  fill the cap: the agent that asked for it reads it by its path later, and
-  builds cannot tell when. A unit larger than the cap is not kept.
+- The review texts and the web pictures each stay under their cap as they grow,
+  with no cleanup: before a writer puts a unit in the store, it deletes the
+  store's least recently used units until the store and the new unit fit, and
+  puts the unit in place, in one operation that no other add of the store runs
+  beside. A review run whose text a command reads stays while that happens, and
+  the next least recently used goes instead. A web picture stays only until
+  newer ones fill the cap: the agent that asked for it reads it by its path
+  later, and builds cannot tell when. A unit larger than the cap is not kept.
 - The shots runs and pictures of each repo keep their cap in the cleanup, which
   deletes their least recently used runs, pictures and app source trees' shots
   while the repo's folder is over its cap. A shots step reads earlier runs, such

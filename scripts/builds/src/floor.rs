@@ -23,8 +23,8 @@
 //!   1. the build roots of checkouts that are gone, which nothing builds in;
 //!   2. among what no claim, agent or job holds, the least recently used
 //!      first, each on its own: a DerivedData entry; a file of the shared
-//!      compile cache or of a compile mirror (`StoreFile`); a shared cache's
-//!      entry
+//!      compile cache or of a compile mirror (`StoreFile`); a key of the step
+//!      store or a record of the hit store; a shared cache's entry
 //!      (cache_entries.rs); and, in each side or job worktree, the free ones
 //!      among them, each of cargo's build copies, each Xcode tree or SwiftPM
 //!      build inside a folder (trees.rs), and each build folder that holds
@@ -105,6 +105,13 @@ enum What {
     Entry { cache: PathBuf, path: PathBuf },
     /// A file of the store <store> (`StoreFile`).
     File { store: PathBuf, path: PathBuf },
+    /// A unit of the store <store>, which has no cap: a key of the step store
+    /// (step_store.rs) or a record of the hit store (compile_hits.rs),
+    /// deleted whole unless a reader holds it.
+    Unit {
+        store: PathBuf,
+        folder: crate::capped_store::Folder,
+    },
 }
 
 /// The build folders of the side and job worktrees among <roots>, which the
@@ -260,8 +267,9 @@ struct Batch<'a> {
     /// cache, with what they took.
     copies: BTreeMap<PathBuf, (usize, u64)>,
     entries: BTreeMap<PathBuf, (usize, u64)>,
-    /// The files deleted in each store, with what they took.
+    /// The files and the units deleted in each store, with what they took.
     files: BTreeMap<PathBuf, (usize, u64)>,
+    units: BTreeMap<PathBuf, (usize, u64)>,
     in_use: usize,
 }
 
@@ -377,6 +385,18 @@ fn delete(tool: &Tool, run: Run, batch: &mut Batch, candidate: &Candidate) -> Re
             counts.1 += candidate.kib;
             Ok(true)
         }
+        What::Unit { store, folder } => {
+            if batch.held.holds(&folder.path)
+                || !crate::capped_store::delete_unit(store, folder, run)?
+            {
+                batch.in_use += 1;
+                return Ok(false);
+            }
+            let counts = batch.units.entry(store.clone()).or_default();
+            counts.0 += 1;
+            counts.1 += candidate.kib;
+            Ok(true)
+        }
     }
 }
 
@@ -409,13 +429,22 @@ fn say(run: Run, batch: &Batch) {
             store.display()
         ));
     }
+    for (store, (count, kib)) in &batch.units {
+        note(format!(
+            "{} {} ({}) of the store {}, the least recently used first",
+            run.deleted(),
+            counted(*count, "unit", "units"),
+            human(*kib),
+            store.display()
+        ));
+    }
     if batch.in_use > 0 {
         note(format!(
-            "kept {} that a build, a process or a writer's lock uses",
+            "kept {} that a build, a process, a reader or a writer's lock uses",
             counted(
                 batch.in_use,
-                "build copy, cache entry or file",
-                "build copies, cache entries and files"
+                "build copy, cache entry, file or stored unit",
+                "build copies, cache entries, files and stored units"
             )
         ));
     }
@@ -447,6 +476,7 @@ fn delete_lru(
             copies: BTreeMap::new(),
             entries: BTreeMap::new(),
             files: BTreeMap::new(),
+            units: BTreeMap::new(),
             in_use: 0,
         };
         let mut chosen = Vec::new();
@@ -478,7 +508,8 @@ fn delete_lru(
 /// The candidates of the floor's step that no claim, agent or job holds
 /// (module doc, step 2): DerivedData's entries but those of a workspace in
 /// one of the main checkouts <mains>, the files of the shared compile cache
-/// and the compile mirrors, the shared caches' entries and the parts of <worktrees>' unclaimed build
+/// and the compile mirrors, the units of the step store and the hit store,
+/// the shared caches' entries and the parts of <worktrees>' unclaimed build
 /// folders.
 fn unclaimed_parts(
     tool: &Tool,
@@ -527,6 +558,7 @@ fn unclaimed_parts(
             });
         }
     }
+    candidates.extend(store_units(tool)?);
     for entry in crate::cache_entries::all_entries(tool)? {
         candidates.push(Candidate {
             what: What::Entry {
@@ -538,6 +570,41 @@ fn unclaimed_parts(
         });
     }
     candidates.extend(parts_of(tool, &worktrees.unclaimed)?);
+    Ok(candidates)
+}
+
+/// The units of the stores that have no cap, the step store and the hit
+/// store, each measured and last used when its store says.
+fn store_units(tool: &Tool) -> Result<Vec<Candidate>> {
+    let places = &tool.places;
+    let stores = [
+        (
+            crate::step_store::root(places),
+            crate::step_store::units(places)?,
+        ),
+        (
+            crate::rustc_wrapper::compile_hits::root(places),
+            crate::rustc_wrapper::compile_hits::units(places)?,
+        ),
+    ];
+    let mut candidates = Vec::new();
+    for (store, units) in stores {
+        let paths: Vec<PathBuf> = units.iter().map(|unit| unit.folder.path.clone()).collect();
+        for (unit, measured) in units.into_iter().zip(tool.measure_all(&paths)?) {
+            // A unit gone since the listing holds nothing.
+            let Some(used) = crate::capped_store::used_at(unit.last_use, measured.newest) else {
+                continue;
+            };
+            candidates.push(Candidate {
+                kib: measured.kib,
+                used,
+                what: What::Unit {
+                    store: store.clone(),
+                    folder: unit.folder,
+                },
+            });
+        }
+    }
     Ok(candidates)
 }
 

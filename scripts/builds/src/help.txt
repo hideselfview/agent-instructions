@@ -1102,8 +1102,8 @@ A repo's `.app-build` at its root says what its app builds run, one line each:
                     format, as cargo writes) names in the checkout, that git
                     does not ignore and that no input covers, fails the step.
                     The store is caches/steps on the build volume, which
-                    holds 64 GiB: keeping a key deletes the least recently
-                    used keys until it fits
+                    has no cap: the floor deletes its least recently used
+                    keys (DISK)
   test-time <app>[:<program>] <time> [<step time>]
   test-time <app>[:<program>] <part of a test's name> <time>
                     how long each test of the test line may take, and
@@ -1760,9 +1760,10 @@ holds a token for each core its threads and processes kept busy over the last
 back when it ends.
 
 The shots runs and pictures have caps, which the cleanup holds them to. The
-stored steps, the hit store, the review texts and the web pictures each stay
-under their cap as they grow: each add first deletes the store's least
-recently used units until it fits. A command that needs a deleted review text
+review texts and the web pictures each stay under their cap as they grow:
+each add first deletes the store's least recently used units until it fits.
+The stored steps and the hit store have no cap, and only the floor deletes
+their units. A command that needs a deleted review text
 (`builds review audit`, `propose`) says so and goes on.
 
 Files of the same bytes share disk blocks through the clone store
@@ -1781,7 +1782,8 @@ each batch of deletions, so it reads what each deletion really freed. It
 deletes the build roots of checkouts that are gone first. Then, among what no
 claim, agent or job holds, the least recently used first: DerivedData
 entries; the files of the shared compile cache and the compile mirrors; the
-shared caches' entries; and in the side and job worktrees, free
+keys of the stored steps and the records of the hit store; the shared
+caches' entries; and in the side and job worktrees, free
 ones included, cargo's build copies, the Xcode trees and SwiftPM builds
 inside a folder, and the folders that hold neither. Then the rest of those
 worktrees' folders, each whole. Then the free side worktrees, each retired

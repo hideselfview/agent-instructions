@@ -499,3 +499,43 @@ fn under_the_floor_idle_files_of_the_compile_mirrors_go() {
         "the floor deleted a file of a staging folder"
     );
 }
+
+/// Under the floor, the step store and the hit store lose their units that
+/// no build used lately, each whole, and a unit that a reader holds stays.
+#[test]
+fn under_the_floor_idle_units_of_the_step_and_hit_stores_go() {
+    let scratch = Scratch::new("floor-store-units");
+    let tool = scratch.tool(0);
+    repo(&scratch.dir.join("demo"), "target 1G\n");
+    let steps = crate::step_store::root(&tool.places);
+    let unit = |folder: std::path::PathBuf, file: &str| {
+        fill(&folder.join("files/blob"), 2048);
+        fill(&folder.join(file), 1);
+        age_all(&folder, 2);
+        folder
+    };
+    let idle = unit(steps.join("bridge/0123456789abcdef"), "used");
+    let read = unit(steps.join("bridge/fedcba9876543210"), "used");
+    let record = unit(
+        crate::rustc_wrapper::compile_hits::root(&tool.places).join("ab/abcdef/012345"),
+        "compile.json",
+    );
+    let reader = std::fs::File::open(read.join("used")).unwrap();
+    assert!(crate::flock::try_lock(&reader, libc::LOCK_SH, &read.join("used")).unwrap());
+    let tool = scratch.tool(1 << 30);
+    let roots = all_roots(&tool.places).unwrap();
+    keep_floor_with(&tool, &roots, Run::Real, &|| Ok(false)).unwrap();
+    assert!(
+        !idle.exists(),
+        "the floor kept an idle key of the step store"
+    );
+    assert!(
+        !record.exists(),
+        "the floor kept an idle record of the hit store"
+    );
+    assert!(
+        read.join("files/blob").exists(),
+        "the floor deleted a key a reader holds"
+    );
+    drop(reader);
+}

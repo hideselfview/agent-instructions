@@ -32,9 +32,9 @@ use crate::capped_store::{Folder, Staging, Use, used_at};
 use crate::fail::{Context, Result};
 
 /// The lock adds of one store take turns on.
-const LOCK: &str = ".room.lock";
+pub const LOCK: &str = ".room.lock";
 /// The store's ledger.
-const LEDGER: &str = ".room";
+pub const LEDGER: &str = ".room";
 
 /// A store and its cap.
 pub struct Room<'a> {
@@ -43,7 +43,8 @@ pub struct Room<'a> {
     pub cap_kib: u64,
 }
 
-/// A unit of the store that an add may delete: its folder and its last use.
+/// A unit of a store that an add, or the floor in an uncapped store, may
+/// delete: its folder and its last use.
 pub struct Unit {
     pub folder: Folder,
     pub last_use: Use,
@@ -201,7 +202,7 @@ impl Room<'_> {
             // A reader that holds the unit keeps it; the lock is held until
             // the folder is out of the store.
             let _alone = match &reader_lock {
-                Some(lock) => match lock_alone(lock)? {
+                Some(lock) => match crate::capped_store::lock_alone(lock)? {
                     Some(alone) => alone,
                     None => continue,
                 },
@@ -225,18 +226,6 @@ impl Room<'_> {
         self.write_ledger(held + if fits { kib } else { 0 })?;
         Ok((turn, fits))
     }
-}
-
-/// The lock file <lock> of a unit, held alone, or None while a reader holds
-/// it; Some(None) when the lock is gone, which no reader then holds. A unit's
-/// lock may be a folder, so it is opened for reading.
-fn lock_alone(lock: &Path) -> Result<Option<Option<std::fs::File>>> {
-    let file = match std::fs::File::open(lock) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Some(None)),
-        Err(error) => crate::fail!("opening {}: {error}", lock.display()),
-    };
-    Ok(crate::flock::try_lock(&file, libc::LOCK_EX, lock)?.then_some(Some(file)))
 }
 
 /// Each of <units> with its size and last use; a folder gone since it was

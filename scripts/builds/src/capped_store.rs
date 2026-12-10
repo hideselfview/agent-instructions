@@ -21,6 +21,11 @@
 //! FLOOR_IDLE_MINUTES stays, and so does a unit marked in use (`Kept::InUse`).
 //! One unit may be thousands of files, so the prune says what it deleted in
 //! one line for each group's folder.
+//!
+//! A store with no cap (`UNCAPPED`), such as the step store and the hit
+//! store, keeps every unit until the host's volume is under its floor, which
+//! deletes its units with the rest of the build output (`delete_unit`,
+//! floor.rs); its prune deletes only what writers that ended left.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
@@ -213,6 +218,54 @@ impl Drop for Staging {
         }
     }
 }
+
+/// The lock file <lock> of a unit, held alone, or None while a reader holds
+/// it; Some(None) when the lock is gone, which no reader then holds. A unit's
+/// lock may be a folder, so it is opened for reading.
+pub(crate) fn lock_alone(lock: &Path) -> Result<Option<Option<std::fs::File>>> {
+    let file = match std::fs::File::open(lock) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Some(None)),
+        Err(error) => fail!("opening {}: {error}", lock.display()),
+    };
+    Ok(crate::flock::try_lock(&file, libc::LOCK_EX, lock)?.then_some(Some(file)))
+}
+
+/// Deletes the unit <folder> of the store <root> whole, as the floor deletes
+/// a unit of a store that has no cap (floor.rs), unless a reader holds it.
+/// It holds the store's `WRITING` lock shared, as a writer does, and the
+/// unit's reader lock alone without waiting, and moves the unit out of its
+/// place to a staging folder before it removes it, so a reader finds the
+/// unit whole or not at all. Returns whether it deleted the unit, or on a
+/// dry <run> would; false while a reader holds it.
+pub fn delete_unit(root: &Path, folder: &Folder, run: Run) -> Result<bool> {
+    let _writing = writing(root)?;
+    let _alone = match &folder.reader_lock {
+        Some(lock) => match lock_alone(lock)? {
+            Some(alone) => alone,
+            None => return Ok(false),
+        },
+        None => None,
+    };
+    if run.dry() {
+        return Ok(true);
+    }
+    let away = root.join(staging_name("evicted"));
+    match std::fs::rename(&folder.path, &away) {
+        Ok(()) => remove_all(&away).map(|()| true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(error) => fail!(
+            "moving {} out of the store to {}: {error}",
+            folder.path.display(),
+            away.display()
+        ),
+    }
+}
+
+/// The cap of a store that keeps every unit until the floor deletes it
+/// (`delete_unit`): its prune lists no unit, and deletes only what writers
+/// that ended left.
+pub const UNCAPPED: u64 = u64::MAX;
 
 /// When a unit was last used.
 pub enum Use {

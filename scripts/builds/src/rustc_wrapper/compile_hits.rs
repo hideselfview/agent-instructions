@@ -50,11 +50,12 @@
 //! replacing a record of the same key and inputs, and a recording that fails
 //! changes no output and prints one line why.
 //!
-//! It is a capped store (capped_store.rs): each record is a unit, whose use
-//! is the time of its `compile.json`, which each hit sets, and which a hit
-//! holds as the unit's reader lock while it reads the record. Each record
-//! makes its own room as it is added (store_room.rs), so the store stays
-//! under `CAP_KIB`.
+//! It is a store of units (capped_store.rs) with no cap: each record is a
+//! unit, whose use is the time of its `compile.json`, which each hit sets,
+//! and which a hit holds as the unit's reader lock while it reads the
+//! record. The store keeps every record until the host's volume is under its
+//! floor, which deletes the least recently used records with the rest of the
+//! build output (`units`, floor.rs).
 
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
@@ -69,7 +70,7 @@ use sha2::{Digest, Sha256};
 use super::clone_store;
 use super::compile_lock::Key;
 use super::roots::Roots;
-use crate::capped_store::{self, Group};
+use crate::capped_store;
 use crate::fail;
 use crate::fail::{Context, Result};
 use crate::places::Places;
@@ -78,11 +79,6 @@ use crate::tool::Tool;
 
 /// The store's folder in the build volume's `caches`.
 pub const FOLDER: &str = "compile-hits";
-
-/// How much the store may hold. Its files share blocks with the outputs
-/// they were cloned from and into, so the cap bounds what the store alone
-/// would keep once every checkout deletes its target.
-pub const CAP_KIB: u64 = 16 * 1024 * 1024;
 
 /// The file of a record that holds what it is, and whose time is its use.
 const RECORD: &str = "compile.json";
@@ -454,20 +450,7 @@ impl Compile {
         let record_file = staging.dir().join(RECORD);
         std::fs::write(&record_file, json)
             .context(|| format!("writing {}", record_file.display()))?;
-        let room = crate::store_room::Room {
-            root: &self.root,
-            cap_kib: CAP_KIB,
-        };
-        let units =
-            || crate::store_room::units_used_through(record_folders(&self.root)?, RECORD, held);
-        match room.add(staging, units, |staging| staging.place())? {
-            crate::store_room::Added::Put => Ok(()),
-            crate::store_room::Added::NoRoom { kib } => fail!(
-                "the record takes {}, and the store's {} cap has no room for it",
-                crate::text::human(kib),
-                crate::text::human(CAP_KIB)
-            ),
-        }
+        staging.place()
     }
 }
 
@@ -575,27 +558,22 @@ fn held(folder: PathBuf) -> capped_store::Folder {
     capped_store::held_through(folder, RECORD)
 }
 
-/// The store as the cap sees it: one group of every record.
-fn group(root: &Path) -> Result<Option<Group>> {
-    let folders = record_folders(root)?;
-    let named = ("compile record", "a compile's record");
-    capped_store::group_used_through(root, folders, (RECORD, held), named)
+/// The records of the store on the host of <places>, which the floor may
+/// delete (floor.rs).
+pub fn units(places: &Places) -> Result<Vec<crate::store_room::Unit>> {
+    let root = root(places);
+    crate::store_room::units_used_through(record_folders(&root)?, RECORD, held)
 }
 
-/// Deletes the least recently used records while the store is over
-/// `CAP_KIB` (prune.rs).
+/// Deletes the staging folders of writers that ended (prune.rs); the store
+/// has no cap.
 pub fn prune(tool: &Tool, run: Run) -> Result<()> {
-    prune_to(tool, run, CAP_KIB)
-}
-
-/// `prune` with the cap <cap_kib>.
-pub fn prune_to(tool: &Tool, run: Run, cap_kib: u64) -> Result<()> {
     let root = root(&tool.places);
     if !root.is_dir() {
         return Ok(());
     }
-    capped_store::prune(tool, run, &root, cap_kib, || {
-        Ok(group(&root)?.map(|group| vec![group]))
+    capped_store::prune(tool, run, &root, capped_store::UNCAPPED, || {
+        Ok(Some(Vec::new()))
     })
 }
 

@@ -146,7 +146,9 @@ pub const STATE_VARIABLE: &str = "BUILDS_STATE_USE";
 /// Gradle, and format 18 takes that out again with the Gradle lock file: the
 /// ledger alone records who holds the Gradle daemons, shared by each Gradle
 /// step and alone by the builds daemon's stop of idle ones
-/// (reservations.rs `hold_gradle_daemons`).
+/// (reservations.rs `hold_gradle_daemons`). Format 18 also deletes the room
+/// files of the step store and the hit store, which have no cap
+/// (install.rs `move_to_format_18`).
 pub const FORMAT: u32 = 18;
 
 /// Runs the program at this program's path with this process's arguments in

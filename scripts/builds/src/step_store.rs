@@ -52,11 +52,11 @@
 //! The OS frees the lock when its process ends, so a killed run leaves none,
 //! and the prune deletes lock files that no run took for a day.
 //!
-//! The store is `caches/steps/<step>/<key>` on the build volume, a capped
-//! store (capped_store.rs) of one group, every step's keys, that a run which
-//! keeps a key holds under `CAP_KIB` as it keeps it (store_room.rs), deleting
-//! the least recently used keys first. A key is used when a run keeps it or
-//! puts its outputs in place.
+//! The store is `caches/steps/<step>/<key>` on the build volume, a store of
+//! units (capped_store.rs) with no cap, each key a unit. It keeps every key
+//! until the host's volume is under its floor, which deletes the least
+//! recently used keys with the rest of the build output (`units`, floor.rs).
+//! A key is used when a run keeps it or puts its outputs in place.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -88,11 +88,6 @@ const RECEIVE: &str = "--receive";
 /// nothing says, by which app_build.rs records the run as reused work, so
 /// that it never counts toward the bookings of the step's runs.
 pub const REUSED: &str = "put in place the outputs builds kept for its inputs";
-
-/// The size the store holds on each host, in KiB: a macOS bridge's outputs
-/// take 2 to 4 GB, so it keeps about 20 keys, enough that a build finds the
-/// key of another recent build among about 15 branches' bridges.
-pub const CAP_KIB: u64 = 64 * 1024 * 1024;
 
 /// The folder of a key that holds its outputs, under their checkout paths.
 const FILES: &str = "files";
@@ -311,7 +306,7 @@ pub fn receive(
         Err(error) => return crate::fail::with_cleanup(Err(error), staging.discard()),
     };
     match key {
-        Some(key) => keep(root, CAP_KIB, step, key, staging)?,
+        Some(key) => keep(root, step, key, staging)?,
         None => staging.discard()?,
     }
     Ok(changed)
@@ -448,19 +443,6 @@ pub fn run(
     command: &[String],
     lock: Lock,
 ) -> Result<i32> {
-    run_capped(root, CAP_KIB, top, step, stored, command, lock)
-}
-
-/// `run` in a store capped at <cap_kib>.
-fn run_capped(
-    root: &Path,
-    cap_kib: u64,
-    top: &Path,
-    step: &str,
-    stored: &Stored,
-    command: &[String],
-    lock: Lock,
-) -> Result<i32> {
     // The lock, if this run took it, lasts until the outputs are kept.
     let (key, _lock) = match look(root, top, step, stored, command, lock)? {
         Look::Reused(line) => {
@@ -494,61 +476,38 @@ fn run_capped(
             clone_tree(&source, &files.join(&path))?;
         }
     }
-    keep(root, cap_kib, step, &key, staging)?;
+    keep(root, step, &key, staging)?;
     Ok(0)
 }
 
 /// Keeps the outputs in <staging>, under its `FILES`, as the key <key> of
-/// step <step> in the store at <root> capped at <cap_kib>, first deleting the
-/// least recently used keys until it fits (store_room.rs). A key that another
-/// run kept meanwhile stays as it is, since its outputs are the same.
-fn keep(
-    root: &Path,
-    cap_kib: u64,
-    step: &str,
-    key: &str,
-    staging: capped_store::Staging,
-) -> Result<()> {
+/// step <step> in the store at <root>. A key that another run kept meanwhile
+/// stays as it is, since its outputs are the same.
+fn keep(root: &Path, step: &str, key: &str, staging: capped_store::Staging) -> Result<()> {
     let short = &key[..12];
     let entry = root.join(step).join(key);
     std::fs::write(staging.dir().join(USED), b"")
         .context(|| format!("writing {}", staging.dir().join(USED).display()))?;
-    let room = crate::store_room::Room { root, cap_kib };
     let parent = entry
         .parent()
         .expect("a key's folder is in its step's folder");
-    let added = room.add(
-        staging,
-        || room_units(root),
-        |staging| {
-            std::fs::create_dir_all(parent).context(|| format!("creating {}", parent.display()))?;
-            // Another checkout that ran the same key at the same time may have
-            // kept it first; its outputs are the same, so this one keeps
-            // nothing.
-            match std::fs::rename(staging.dir(), &entry) {
-                Ok(()) => {
-                    note(format!(
-                        "builds kept the outputs of step {step} for its inputs ({short})"
-                    ));
-                    Ok(())
-                }
-                Err(_) if entry.join(USED).is_file() => staging.discard(),
-                Err(error) => fail!(
-                    "moving {} to {}: {error}",
-                    staging.dir().display(),
-                    entry.display()
-                ),
-            }
-        },
-    )?;
-    if let crate::store_room::Added::NoRoom { kib } = added {
-        note(format!(
-            "builds kept nothing of step {step} ({short}): its outputs take {}, and the store's {} cap has no room for them",
-            crate::text::human(kib),
-            crate::text::human(cap_kib)
-        ));
+    std::fs::create_dir_all(parent).context(|| format!("creating {}", parent.display()))?;
+    // Another checkout that ran the same key at the same time may have kept
+    // it first; its outputs are the same, so this one keeps nothing.
+    match std::fs::rename(staging.dir(), &entry) {
+        Ok(()) => {
+            note(format!(
+                "builds kept the outputs of step {step} for its inputs ({short})"
+            ));
+            Ok(())
+        }
+        Err(_) if entry.join(USED).is_file() => staging.discard(),
+        Err(error) => fail!(
+            "moving {} to {}: {error}",
+            staging.dir().display(),
+            entry.display()
+        ),
     }
-    Ok(())
 }
 
 /// A step's key, or why it has none.
@@ -1072,14 +1031,10 @@ fn clone_file(from: &Path, to: &Path) -> Result<()> {
         .context(|| format!("copying {} to {}", from.display(), to.display()))
 }
 
-/// Deletes the least recently used keys while the store is over <cap_kib>
-/// (prune.rs).
+/// Deletes the lock files that no run took for a day, and the staging
+/// folders and loose files of writers that ended (prune.rs); the store has
+/// no cap, so the prune deletes no key.
 pub fn prune(tool: &Tool, run: Run) -> Result<()> {
-    prune_to(tool, run, CAP_KIB)
-}
-
-/// `prune` with the cap <cap_kib>.
-pub fn prune_to(tool: &Tool, run: Run, cap_kib: u64) -> Result<()> {
     let root = root(&tool.places);
     crate::prune::prune_lock_files(
         tool,
@@ -1090,15 +1045,18 @@ pub fn prune_to(tool: &Tool, run: Run, cap_kib: u64) -> Result<()> {
     if !root.is_dir() {
         return Ok(());
     }
-    capped_store::prune(tool, run, &root, cap_kib, || {
+    capped_store::prune(tool, run, &root, capped_store::UNCAPPED, || {
         Ok(Some(vec![Group {
             folder: root.clone(),
-            kept: kept(&root)?,
+            kept: kept(&root)?
+                .into_iter()
+                .filter(|kept| !matches!(kept, Kept::Folder { .. }))
+                .collect(),
         }]))
     })
 }
 
-/// What the store holds, as its cap sees it: one group of every step's keys.
+/// What the store holds: every step's keys, and what writers left.
 fn kept(root: &Path) -> Result<Vec<Kept>> {
     let mut kept = Vec::new();
     for (_, step) in capped_store::tops_in(root)? {
@@ -1107,11 +1065,10 @@ fn kept(root: &Path) -> Result<Vec<Kept>> {
     Ok(kept)
 }
 
-/// The keys an add may delete to make room (store_room.rs). A staging
-/// folder or a loose file is the cleanup's to delete, and an add neither
-/// counts nor deletes it.
-fn room_units(root: &Path) -> Result<Vec<crate::store_room::Unit>> {
-    Ok(kept(root)?
+/// The keys of the store on the host of <places>, which the floor may delete
+/// (floor.rs). A staging folder or a loose file is the prune's to delete.
+pub fn units(places: &Places) -> Result<Vec<crate::store_room::Unit>> {
+    Ok(kept(&root(places))?
         .into_iter()
         .filter_map(|kept| match kept {
             Kept::Folder {

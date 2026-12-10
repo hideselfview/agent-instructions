@@ -533,54 +533,6 @@ fn a_record_that_lost_its_compile_json_fails_its_placement() {
 }
 
 #[test]
-fn the_cap_deletes_the_least_recently_used_record_first() {
-    let scratch = Scratch::new("compile-hits-prune");
-    let tool = scratch.tool(1);
-    let store = root(&tool.places);
-    let rustc = toolchain(&scratch);
-    let records = |store: &Path| -> Vec<PathBuf> {
-        let mut found = Vec::new();
-        for (_, prefix) in capped_store::tops_in(store).unwrap() {
-            for (_, key) in capped_store::folders_in(&prefix).unwrap() {
-                found.extend(
-                    capped_store::folders_in(&key)
-                        .unwrap()
-                        .into_iter()
-                        .map(|(_, f)| f),
-                );
-            }
-        }
-        found
-    };
-    for (name, secs) in [("old", 1_000_000_000i64), ("new", 1_100_000_000)] {
-        let folder = checkout(&scratch, name, name);
-        write_outputs(&folder);
-        let before = records(&store);
-        compile_in(&store, &rustc, &folder, &[("CARGO_PKG_NAME", name)])
-            .unwrap()
-            .record(&printed(&folder));
-        let made = records(&store)
-            .into_iter()
-            .find(|record| !before.contains(record))
-            .unwrap();
-        let file = std::fs::File::options()
-            .write(true)
-            .open(made.join(RECORD))
-            .unwrap();
-        file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs as u64))
-            .unwrap();
-    }
-    // Each record holds about 160 KiB.
-    prune_to(&tool, Run::Real, 200).unwrap();
-    let left = records(&store);
-    assert_eq!(left.len(), 1);
-    let record: Record =
-        serde_json::from_slice(&std::fs::read(left[0].join(RECORD)).unwrap()).unwrap();
-    let newer = clone_store::hash_file(&scratch.dir.join("new/src/lib.rs")).unwrap();
-    assert_eq!(record.sources, [("src/lib.rs".to_string(), newer)]);
-}
-
-#[test]
 fn a_compile_prints_as_it_runs_and_returns_what_it_printed() {
     let mut command = std::process::Command::new("/bin/sh");
     command.args(["-c", "printf out; printf err >&2; exit 3"]);
