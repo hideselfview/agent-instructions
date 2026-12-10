@@ -716,19 +716,27 @@ pub fn install(places: &Places, system: &System, here: &Here) -> Result<()> {
     let inputs = worker_inputs(&folder, &root)?;
     let builds = home.join(".local/bin/builds");
     let programs_dir = crate::service_program::programs_dir(home, SERVICE);
+    let jobs = here.jobs();
     // For each worker: whether its config changed, and whether the installed
-    // Xcodes differ from those it read when it started. A worker whose
-    // config, Xcodes and files are the same keeps a config that names the
-    // folder it runs from, so a change to another role's script, such as
-    // the relay's, restarts no worker.
+    // Xcodes differ from those it read when it started. A worker whose job
+    // file, config, Xcodes and files are the same keeps running, with a
+    // config that names the folder it runs from, so a change to another
+    // role's script, such as the relay's, restarts no worker. Any other
+    // worker restarts, from the new folder its new config names.
     let mut workers = Vec::new();
-    for role in Role::WORKERS {
+    for (role, words) in &jobs {
+        if !Role::WORKERS.contains(role) {
+            continue;
+        }
+        let role = *role;
         let own = role.folder(&root);
         let file = own.join("conf/worker.json5");
         let started = std::fs::read_to_string(own.join("run/worker.started")).unwrap_or_default();
         let xcodes_changed = started.trim() != inputs.trim();
+        let job_same = std::fs::read_to_string(home.join(role.job_file())).ok()
+            == Some(job_text(role, words, &link, &root));
         let stays = match running_folder(places, system, role, &programs_dir)? {
-            Some(old) if !xcodes_changed && runs_the_same(role, &old, &folder)? => {
+            Some(old) if job_same && !xcodes_changed && runs_the_same(role, &old, &folder)? => {
                 std::fs::read_to_string(&file).ok()
                     == Some(worker_config(role, &root, &old, here, &builds))
             }
@@ -737,7 +745,6 @@ pub fn install(places: &Places, system: &System, here: &Here) -> Result<()> {
         let config = !stays && write(&file, &worker_config(role, &root, &folder, here, &builds))?;
         workers.push((role, config, xcodes_changed));
     }
-    let jobs = here.jobs();
     for role in Role::ALL {
         if !jobs.iter().any(|(wanted, _)| *wanted == role) {
             remove_job(places, system, role)?;
