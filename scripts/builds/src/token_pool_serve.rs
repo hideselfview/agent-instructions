@@ -92,6 +92,7 @@ fn name_word(name: &Option<String>) -> &str {
 /// What a process of a joined job asks the pool for one token that the
 /// pool grants only if it is free for the job at its next look: `try
 /// <protocol> <fifo>`, naming the FIFO of its job.
+#[cfg(test)]
 pub fn try_line(fifo: &Path) -> String {
     format!("try {PROTOCOL} {}\n", fifo.display())
 }
@@ -125,6 +126,7 @@ pub fn keep_line(fifo: &Path, want: &Want, borrowed: u32) -> String {
 /// What a process of a joined job asks the pool to serve its FIFO <part>
 /// as a part of the job whose FIFO is <fifo>: `part <protocol>
 /// <fifo>\t<part>`.
+#[cfg(test)]
 pub fn part_line(fifo: &Path, part: &Path) -> String {
     format!("part {PROTOCOL} {}\t{}\n", fifo.display(), part.display())
 }

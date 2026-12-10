@@ -544,11 +544,6 @@ impl Reservation {
         id_of(&self.path)
     }
 
-    /// The cores of its host, which its job's tools run with.
-    pub fn cores(&self) -> u32 {
-        self.tools
-    }
-
     /// The variables that give the job's commands the cores of its host
     /// (`VARIABLE`) and mark its processes as the job's (`ID_VARIABLE`).
     pub fn variables(&self) -> [(&'static str, String); 2] {

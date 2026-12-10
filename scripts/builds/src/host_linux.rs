@@ -184,8 +184,7 @@ fi"#
 }
 
 /// Builds the sources this program carries on Linux host <host> and puts
-/// the build at ~/.local/bin/builds there, in one rename, links each name of
-/// `links::LINKS` to it there, each in one rename too, and creates the host's
+/// the build at ~/.local/bin/builds there, in one rename, and creates the host's
 /// builds root, which it returns. The host keeps the sources in
 /// ~/.local/share/builds/source, rewriting only the files that changed, and
 /// its build folder beside them, so cargo there rebuilds only what changed.
@@ -195,9 +194,8 @@ pub fn install_builds(ssh: &Ssh, host: &Host) -> Result<String> {
         r#"{root}set -e
 share="$HOME/.local/share/builds"
 bin="$HOME/.local/bin"
-links=
 new=$(mktemp -d)
-trap 'rm -rf "$new" $links' EXIT
+trap 'rm -rf "$new"' EXIT
 tar -xf - -C "$new"
 mkdir -p "$share/source" "$bin" "$BUILDS_ROOT"
 rsync -rc --delete "$new/" "$share/source/"
@@ -205,12 +203,10 @@ cargo build --release --locked --quiet --manifest-path "$share/source/builds/Car
 part=$(mktemp "$bin/builds.XXXXXX")
 cp "$share/target/release/builds" "$part"
 chmod 755 "$part"
-# set -e stops at no failure inside an && list but its last command.
-mv "$part" "$bin/builds"{links} || exit 1
+mv "$part" "$bin/builds"
 echo "version=$("$bin/builds" version)"
 echo "root=$BUILDS_ROOT""#,
         root = crate::remote::root_script(host),
-        links = crate::host_setup::link_steps()
     );
     let printed = crate::host_setup::send(ssh, host, "builds' sources", crate::SOURCE, &script)?;
     let built = host::answer_value(&printed, "version").unwrap_or("");

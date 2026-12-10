@@ -11,7 +11,6 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod ack;
-mod adhoc_run;
 mod affected;
 mod agent_command;
 mod agent_end;
@@ -56,7 +55,6 @@ mod branch_end;
 mod brief;
 mod build_app;
 mod build_base;
-mod build_folder;
 #[cfg(test)]
 #[path = "../build_source.rs"]
 mod build_source;
@@ -69,23 +67,8 @@ mod capped_store;
 mod card_profile;
 mod card_state;
 mod cargo;
-mod cargo_mutants;
-mod cargo_needs;
-mod cargo_patches;
-mod cargo_place;
-mod cargo_program;
 mod cargo_read;
-mod cargo_run;
-mod cargo_run_commit;
-mod cargo_run_cores;
-mod cargo_run_crate;
-mod cargo_run_outcome;
-mod cargo_run_product;
-mod cargo_run_return;
-mod cargo_run_unit;
-mod cargo_token_runner;
 mod cargo_update;
-mod cc_wrapper;
 mod changelog_check;
 mod checkout;
 mod checks;
@@ -97,6 +80,7 @@ mod claude_sessions;
 mod cleanup;
 mod cleanup_service;
 mod clock;
+mod clone_store;
 mod command;
 mod comment_change;
 mod comments;
@@ -167,18 +151,15 @@ mod kept;
 mod key_hash;
 #[cfg(target_os = "macos")]
 mod kqueue;
-mod lake_run;
 mod land;
 mod land_run;
 mod land_turns;
 mod lane;
 mod lean;
-mod linker;
 mod links;
 mod listener;
 mod lists;
 mod lock_diff;
-mod lock_wait;
 mod lock_wake;
 mod main_broken;
 mod main_checkout;
@@ -217,7 +198,6 @@ mod run_end;
 mod run_tmp;
 mod rust_stable;
 mod rust_toolchain;
-mod rustc_wrapper;
 mod sccache;
 mod sccache_history;
 mod sccache_local;
@@ -264,7 +244,6 @@ mod store_room;
 mod swift_packages;
 mod system;
 mod temp_builds;
-mod test_threads;
 mod test_times;
 #[cfg(test)]
 mod testing;
@@ -279,7 +258,6 @@ mod token_pool_service;
 mod token_request;
 mod tool;
 mod trash;
-mod tree_state;
 mod trees;
 mod ui_test_settings;
 mod units;
@@ -312,11 +290,9 @@ fn main() -> ExitCode {
 }
 
 fn run_program() -> ExitCode {
-    let mut argv = std::env::args_os();
-    let program = argv.next().unwrap_or_default();
-    let args: Vec<std::ffi::OsString> = argv.collect();
-    // Wrappers start `builds token` for each compile, so nothing else of
-    // builds' start-up runs before it.
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    // A job's processes start `builds token` for each command, so nothing
+    // else of builds' start-up runs before it.
     if let [word, rest @ ..] = args.as_slice()
         && word == token::COMMAND
     {
@@ -375,14 +351,6 @@ fn run_program() -> ExitCode {
             Err(error) => exit_code_after(step_store::COMMAND, error),
         };
     }
-    if let [word, rest @ ..] = args.as_slice()
-        && word == rustc_wrapper::compile_mirror::COMMAND
-    {
-        return match rustc_wrapper::compile_mirror::run_command(rest) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => exit_code_after(rustc_wrapper::compile_mirror::COMMAND, error),
-        };
-    }
     if let [word, worktree] = args.as_slice()
         && word == host_guard::COMMAND
     {
@@ -398,9 +366,6 @@ fn run_program() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => exit_code_after(host_guard::COMMAND, error),
         };
-    }
-    if let Some(code) = links::run_as(&program, &args) {
-        return code;
     }
     let args: Vec<String> = match std::env::args_os()
         .skip(1)

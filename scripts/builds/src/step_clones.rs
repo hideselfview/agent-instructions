@@ -1,4 +1,4 @@
-//! The clone store (rustc_wrapper/clone_store.rs) for the files an app step
+//! The clone store (clone_store.rs) for the files an app step
 //! writes in its checkout's build folders.
 //!
 //! Xcode writes each compile its cache answers as a new file, and the Android
@@ -24,9 +24,9 @@ use std::path::Path;
 use std::time::SystemTime;
 
 use crate::checkout::Checkout;
+use crate::clone_store::{self, Shared};
 use crate::fail::{Context, Result};
 use crate::places::Places;
-use crate::rustc_wrapper::clone_store::{self, Shared};
 
 /// What `share` did.
 #[derive(Debug, Default, PartialEq, Eq)]

@@ -226,20 +226,19 @@ other lines:
                             <folder> in ${XDG_CACHE_HOME:-~/.cache}; <file>
                             in the checkout names the version it runs
   prepare <program>         a program of the checkout that `builds setup` and
-                            `builds cargo` run in its top folder, which puts
+                            an app build run in its top folder, which puts
                             in place what its builds need beyond their
                             folders (coven: tools/typed-lints/prepare-build.sh).
-                            It finishes at once when everything is in place,
-                            never runs `builds cargo` and never asks for a
-                            password. A hook check runs no prepare program
+                            It finishes at once when everything is in place
+                            and never asks for a password. A hook check runs
+                            no prepare program
   tool <name> <program> <link>
                             a tool the repo builds from its own sources
                             (BUILT TOOLS)
   linux-package <name>...   Debian packages a Linux host needs to build the
                             repo; `builds host setup` installs them
   macos <package>...        cargo packages part of whose code compiles only
-                            for macOS, which `builds cargo` builds on no
-                            Linux host
+                            for macOS
 
 Every build follows these rules:
 
@@ -290,20 +289,15 @@ repo's <program> answers two requests in the checkout's top folder:
                             keeps what the next build can reuse
 
 builds keeps one build of each key on each host and points <link> in the
-checkout at it. `builds setup` and `builds cargo` put the checkout's key in
-place, by copying it from another host of the same platform or building it,
-and say why when they build. When a tool's build that `builds cargo` starts
-runs cargo in the same checkout, that cargo run takes the run's `--config
-patch.…` settings, so a run whose Cargo.lock names crates of a local checkout
-builds the tool against that lock. A hook check builds nothing: the first `builds
-cargo` after a change to a tool's sources builds the new key. A cargo wrapper
+checkout at it. `builds setup`, `builds tool` and an app build put the
+checkout's key in place, by copying it from another host of the same platform
+or building it, and say why when they build. A hook check builds nothing. A cargo wrapper
 under a link that points at no build fails the command, naming `builds tool`.
 
   {tool}
       Puts the checkout's key of tool <name> in place on this machine, points
       the checkout's link at it and prints its folder. A repo's script runs
-      it before it runs the tool, wherever cargo runs (coven's clippy names
-      one in BUILDS_CARGO_BEFORE). In a hook check it only points the link at
+      it before it runs the tool, wherever cargo runs. In a hook check it only points the link at
       a build the machine has, and fails naming `builds setup` when there is
       none.
 
@@ -337,9 +331,7 @@ retires free worktrees, the least recently built first, when the volume is
 under the floor (DISK). A new worktree starts from a clone of a warm
 checkout's cargo folders and Gradle project folders that no build uses, so its
 first build compiles little. When every warm checkout is building, `builds
-new` and `builds setup` leave the folder empty, and the first `builds cargo`
-run there waits for the best one's build to end and clones that one into
-`target`. builds clones no Xcode or SwiftPM .build folder, because a build at
+new` and `builds setup` leave the folder empty. builds clones no Xcode or SwiftPM .build folder, because a build at
 a new path compiles every file in it again.
 
 A claim records who works in a side worktree, so that no other session takes
@@ -570,41 +562,6 @@ step of an app build stands where its build started.
     lender ends borrows what the lender borrowed from the lender's lender,
     and keeps the rest; the pool refuses a waiting one that then needs more
     tokens than the pool has.
-  - A job's compiles do not read their tokens from the pipe. The compiler
-    wrapper of each crate that a cargo run compiles asks the pool over its
-    socket for one token, as a request of the job named by BUILDS_TOKENS, and
-    waits for the answer. The pool grants the waiting requests of the oldest
-    job first, before it hands that job's pipe any token, and counts a granted
-    token as the job's. The wrapper gives the token back by closing its
-    connection when the compile ends, as the kernel does when the wrapper is
-    killed. An older job's crates therefore get tokens before a younger job's,
-    whatever the younger job's cargo has started. rustc takes its extra code
-    generation threads from a pipe of its own, also when sccache's server runs
-    it, which the wrapper joins to the pool as a part of the job: the pool
-    serves it as it serves the job's pipe, and when the wrapper's connection
-    closes, however the compile ends, every token it handed through it is free
-    again. A compile that may go to another
-    Mac (CARGO) also places itself in that Mac's pool, and ends the side it
-    does not take. With BUILDS_TOKENS unset, or with
-    no pool socket beside the job's pipe, the wrapper compiles with no token.
-  - Each C and C++ compile that a cargo build script starts asks the pool for
-    a token in the same way. builds gives cargo CC_<target> and CXX_<target>
-    for this host's target and each --target, which the cc crate and the
-    cmake crate read first. Each names a script in ~/.local/lib/builds-cc that
-    runs the compiler the cc crate would otherwise use through builds-cc,
-    which takes the token, runs the compiler and gives the token back. When no
-    variable names the compiler of a target other than this host's and
-    Apple's iOS, tvOS, watchOS and visionOS targets, the cc crate searches for
-    it, and its compiles take no token. What a build script does in its own
-    process, such as bindgen's parse of C headers, takes no token either.
-    builds-cc runs each compile to an object file (-c) through sccache,
-    unless the compiler's words name a wrapper already, so a C or C++ file
-    that one checkout compiled is a cache hit in every other checkout. It has
-    sccache strip the folder the compiler runs in, the cargo home and the home
-    folder from the compile's key, and has the compiler write each of them as
-    a mark (-ffile-prefix-map), so the object file names none of them. It
-    strips no folder in the checkout or holding the build script's OUT_DIR, so
-    no hit holds another checkout's path in a string. A link or any other call runs the compiler itself.
 The pool hands out no token while macOS's memory pressure level
 (kern.memorystatus_vm_pressure_level) is not normal, and takes back each token
 that a process gives back meanwhile; a process that holds a token keeps it
@@ -617,16 +574,14 @@ before it joins any (`token-pool place` on another host). A placement stands
 in the pool's line at its job's start, and the pool grants it one token, in
 its answer when a token is free for it then, else when its turn comes. The
 job starts on one host and ends its other placements, which frees any token
-they were granted. A cargo run's placement there keeps its token until the
-run has joined that pool (`token-pool join --placed`), so no younger job takes
-the core while the run sets up; an app build ends that placement too once it
-has its Mac (APP BUILDS). The Jobs table of the dashboard shows the
+they were granted. An app build's placement there keeps its token until the
+build has its Mac (APP BUILDS), so no younger job takes the core meanwhile. The Jobs table of the dashboard shows the
 placements of a job as one row that waits on every host it names (under a host
 group named for them, such as "local or m1"), then as the row of the host that
 granted it a token, which starts.
 
 A job whose pool starts again, as when `token-pool size` or a crash starts it, carries on: it joins the new pool with its pipe
-and its start and keeps its place in line, a compile that holds a token tells
+and its start and keeps its place in line, a process that holds a token tells
 the new pool that it holds it, and a request that waited asks the new pool
 again. The old pool hands the new one the tokens it handed each job, so the
 new pool counts the tokens the job's processes hold as the job's. A job that
@@ -673,7 +628,7 @@ on average.
 TAKING A CORE TOKEN FOR A COMMAND
 
 A job's commands get the path of the job's named pipe in the environment
-variable BUILDS_TOKENS, and the path names the job to its pool. Every wrapper, script and helper program
+variable BUILDS_TOKENS, and the path names the job to its pool. Every script and helper program
 takes its tokens with `builds token`, and nothing else of theirs reads or
 writes the pipe: only a make-style tool that a job's command runs itself takes
 a token by reading a byte from it (MAKEFLAGS).
@@ -683,9 +638,7 @@ a token by reading a byte from it (MAKEFLAGS).
       request, waits until the pool grants them all at once, runs the command
       with the same standard streams and environment, and holds the tokens
       until the command ends. It exits with the command's exit code, or with
-      128 plus the signal that ended the command. With --test-threads it
-      runs a test program with a test thread for each token it holds
-      (below).
+      128 plus the signal that ended the command.
 
 `builds token` holds its tokens as an open connection to the pool, which the
 kernel closes when `builds token` ends, however it ends, SIGKILL included, so
@@ -694,8 +647,8 @@ process that is killed before it writes it back stays out until the job ends.
 
 While the command runs, `builds token` lends its tokens to the requests of
 the command's processes, which get the request's name in BUILDS_TOKEN_LENDER:
-a `builds token` or a compile inside it runs on the outer token first, so a
-`builds run` inside a job starts at once in a full pool.
+a `builds token` inside it runs on the outer token first, so it starts at
+once in a full pool.
 
 A SIGINT, SIGTERM or SIGHUP that reaches `builds token` goes to the command
 first. A signal that arrives while `builds token` waits for tokens gives back
@@ -703,36 +656,6 @@ the tokens it got so far, runs nothing, and exits with 128 plus the signal.
 With BUILDS_TOKENS unset or empty, `builds token` takes no token and runs the
 command in its own place; with no pool beside the pipe it says so and runs
 the command with no token. It starts before anything else of builds does.
-
-`builds cargo bench` and `run`, and `builds cargo nextest run` and `list`, on
-a Mac, give cargo the target runner `builds token --` (a --config argument, so
-no repo changes). Each test process, benchmark and program that cargo runs from
-the code it built then holds one token while it runs; nextest runs each test in
-a process of its own. Build scripts and procedural macros, which run as part
-of a compile, do not go through the runner.
-
-`builds cargo test` gives cargo the runner `builds token --test-threads --`,
-which holds a token for each thread a test program runs its tests on. It takes
-one token as `builds token` does, then tries once for each further thread the
-program may run (its --test-threads argument, else RUST_TEST_THREADS, else
-the host's cores): the pool grants a try only when it has a token free for
-the job at its next look, and else answers busy, so the runner never waits for
-another job's token. The program then runs with RUST_TEST_THREADS, and its
---test-threads argument, set to the tokens the runner holds. On a busy host a
-test program may run its tests on one thread. A doctest's program and a target
-with `harness = false` run threads of their own: the runner tells them by
-their symbol table, which names none of the harness's test_main functions,
-and runs them as they were given, on one token.
-
-A `builds cargo` run that reserves its own place records the CPU time of every
-process cargo starts, the compiles that sccache's server runs for it
-included, how long cargo ran and the token time its job held meanwhile, which
-the token pool says. The CPU time beyond the token time shows the cores the
-run used outside its tokens, such as the work a build script does in its own
-process. A run inside an app build's step records none:
-the step's figures count it. Nor does a run whose pool does not say what its
-job held, or whose pool started again while cargo ran: builds says why, and
-cargo runs all the same.
 
 The comparison program that builds starts to compare a cached run's pictures
 again (`builds shots recheck`) runs under `builds token --` and holds one token.
@@ -800,16 +723,10 @@ change to the shots program against. An app build runs the installed shots
 program, so --all-shots never checks a change to the shots program on a
 branch.
 
-builds records why each build compiled, so the store answers "what made this
-build compile" with no rerun. A `builds cargo` run of build, check, clippy,
-doc, rustc, rustdoc, test or bench runs cargo with -v (unless the caller named
--v, --verbose or --quiet, or stderr is a terminal) and keeps cargo's reason for
-each unit it called dirty (`Dirty <unit>: <reason>`), and how many it called
-fresh; the caller sees only what cargo prints without -v. For each step, builds
-keeps the Swift files xcodebuild compiled in each target. Read them in the
-project's builds.sqlite: builds_cargo_run_unit and builds_cargo_run_fresh by
-run_id of builds_cargo_runs, and app_build_step_swift_file by run_id and
-position of app_build_steps.
+builds records why each step compiled, so the store answers "what made this
+build compile" with no rerun: for each step, builds keeps the Swift files
+xcodebuild compiled in each target. Read them in the project's builds.sqlite:
+app_build_step_swift_file by run_id and position of app_build_steps.
 
 An app build is a job of the Mac it runs on, like any other job: each step
 asks the Mac's record for what it uses (CORES), and the step's processes take
@@ -1340,7 +1257,7 @@ installed program and says so.
       person's own job, as a --person run is: it reserves the things that step
       uses and joins the token pool of the tree's Mac, and its command
       gets the host's cores in BUILDS_CORES and the job's pipe, so its build
-      tool and its `builds cargo` runs compile within the job's tokens. A
+      tool compiles within the job's tokens. A
       build with no such step is refused.
   {programs}
       An app build runs each of its steps on a host this way; no one else
@@ -1355,37 +1272,23 @@ installed program and says so.
 CORES
 
 Each host's token pool hands out its cores (THE TOKEN POOL), and no job books
-cores or memory. Every `builds cargo` and `builds lake` run, every step of an
-app build, every `builds run` and every `builds simulator run` joins the pool
-of the host its commands run on, and its tools run with every core of that
-host: cargo's jobs and test threads, and `BUILDS_CORES` for a step's
-commands, which pass it to xcodebuild's `-jobs`, Gradle's `--max-workers` and
-the test threads. On a Mac, a test program that `builds cargo test` runs then
-gets one test thread for each token it holds, up to that count (TAKING A CORE
-TOKEN FOR A COMMAND). The job's pipe, which its commands get in BUILDS_TOKENS, and as
-make's jobserver in MAKEFLAGS and CARGO_MAKEFLAGS for every command but cargo,
-limits how many of their processes run at once. cargo makes a jobserver of its
-own, of -j the host's cores, and the compiler wrapper of each crate takes the
-crate's token from the pool (THE TOKEN POOL).
-  - A `builds cargo` run inside a step or a job joins nothing and reserves
-    nothing: it takes its tokens from the pipe of the job that started it. It
-    fails, naming the job's reservation and BUILDS_TOKENS, when it descends
-    from a reservation and a script between them dropped the variable.
+cores or memory. Every step of an app build, every tool's build and every
+`builds simulator run` joins the pool of the host its commands run on, and its
+tools run with every core of that host: `BUILDS_CORES` for a step's commands,
+which pass it to xcodebuild's `-jobs`, Gradle's `--max-workers` and the test
+threads. The job's pipe, which its commands get in BUILDS_TOKENS, and as
+make's jobserver in MAKEFLAGS and CARGO_MAKEFLAGS, limits how many of their
+processes run at once. Bazel's actions take no token: NativeLink's workers
+run them (BAZEL).
+  - A tool's build inside a step or a job joins nothing and reserves nothing:
+    it takes its tokens from the pipe of the job that started it. It fails,
+    naming the job's reservation and BUILDS_TOKENS, when it descends from a
+    reservation and a script between them dropped the variable.
   - A job whose commands run on another host joins that host's pool there
     (`builds token-pool join`), as the job it is, with its start.
-Each program that a `builds cargo` run starts before cargo (a `prepare`
-program, a tool's build, the `BUILDS_CARGO_BEFORE` program and the Lean
-runner's build) runs inside the run's job and gets its variables, so a
-`builds cargo` that the program runs joins nothing more. Those programs get
-neither `BUILDS_CARGO_BEFORE` nor `BUILDS_CARGO_LEAN`, which apply only to the
-run that the caller set them for.
-A `builds cargo` run takes a lock on its checkout's build folder before it
-reserves its place, and keeps the lock until cargo reports it has compiled,
-so a run that waits for another run's compile in the same folder holds no core
-token while it waits and says so.
-A step of an app build and a `builds cargo` run of its own wait for the locks
-of the toolchain and the tools before they reserve their place (above), and
-hold no core token while they wait.
+A step of an app build waits for the locks of the toolchain and the tools
+before it reserves its place (above), and holds no core token while it
+waits.
 
 builds keeps one record on this Mac for each host, of the things on it that
 one job at a time holds: each of its simulator devices by name, its windows
@@ -1456,7 +1359,7 @@ Each word sets one setting: `devices-N` sets the simulator devices a host
 keeps booted, which its jobs use (`builds simulator devices` sets it).
 `before-2026-12-08` names the rule builds ran under before 2026-12-08. The
 installs that took cores, memory and app checkouts out of builds' state took
-their words out of the file too. Where a cargo run or an app build goes is no setting: the token pools decide it (CARGO, APP BUILDS).
+their words out of the file too. Where an app build goes is no setting: the token pools decide it (APP BUILDS).
 
 `builds app-build ... --person` and `builds bazel --person ...` mark one command
 as the person's, for each step it runs, until it ends; the dashboard's shots
@@ -1609,10 +1512,8 @@ worker job again when launchd has it loaded with no process.
 HOSTS
 
 builds runs jobs on other machines, its hosts: other Macs, and Linux machines
-that run Debian or Ubuntu. This Mac is always one, named local. A Linux host
-takes `builds cargo` jobs, except one that builds a package only a Mac builds
-(BUILD FOLDERS). App builds run only on Macs, and `builds remote run` picks
-only Macs.
+that run Debian or Ubuntu. This Mac is always one, named local. App builds
+run only on Macs, and `builds remote run` picks only Macs.
 
 To add a Linux host, give it a user that this Mac reaches over ssh by key and
 that may run sudo, then run `builds host add <name> <user>@<address>` and,
@@ -1697,7 +1598,7 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
       sccache server that address as the second level of its cache, so a crate
       that either Mac compiled is a hit on both. Each Mac runs a second
       sccache server on port 4228 over the same disk cache, with no shared
-      level. At the start of each run (a cargo run, an app build, a job on the
+      level. At the start of each run (an app build, a job on the
       other Mac) builds sends the cache server one HTTP request with a limit
       of 200 ms: the run compiles through the first server when it answers,
       and through the second when it does not (server stopped, cable
@@ -1759,13 +1660,11 @@ back when it ends.
 The shots runs and pictures have caps, which the cleanup holds them to. The
 review texts and the web pictures each stay under their cap as they grow:
 each add first deletes the store's least recently used units until it fits.
-The stored steps and the hit store have no cap, and only the floor deletes
-their units. A command that needs a deleted review text
+The stored steps have no cap, and only the floor deletes their units. A command that needs a deleted review text
 (`builds review audit`, `propose`) says so and goes on.
 
 Files of the same bytes share disk blocks through the clone store
-(caches/clones): each rustc output of at least 64 KiB when its compile ends,
-and each file of at least 64 KiB that an app step wrote in its worktree's
+(caches/clones): each file of at least 64 KiB that an app step wrote in its worktree's
 build folders when the step ends, except a file that a process holds open.
 The step prints how many files became clones. The store has no cap: a stored
 file that a build file is a clone of takes no room of its own, and the
@@ -1778,8 +1677,8 @@ clone store's files that no other file is a clone of, and does so again after
 each batch of deletions, so it reads what each deletion really freed. It
 deletes the build roots of checkouts that are gone first. Then, among what no
 claim, agent or job holds, the least recently used first: DerivedData
-entries; the files of the shared compile cache and the compile mirrors; the
-keys of the stored steps and the records of the hit store; the shared
+entries; the files of the shared compile cache; the keys of the stored
+steps; the shared
 caches' entries; and in the side and job worktrees, free
 ones included, cargo's build copies, the Xcode trees and SwiftPM builds
 inside a folder, and the folders that hold neither. Then the rest of those
@@ -1972,8 +1871,7 @@ file it matches hands {crates} every crate, for that line alone.
       under what load: `122.8s on local, load 21/14` means 122.8 seconds on
       this Mac at a one-minute load of 21 on 14 cores. While the lines run,
       the run holds a token of the host's pool for each core their processes
-      keep busy outside the jobs they join, such as a `builds cargo` run's,
-      as the cleanup does (DISK); no line waits for a token.
+      keep busy outside the jobs they join, as the cleanup does (DISK); no line waits for a token.
   {checks run #2}
       Runs the check and fix lines that the files the branch changed since it
       left <rev> match, over those files as HEAD has them, and leaves HEAD,
@@ -2368,14 +2266,14 @@ INSTALLING
       lets its tree go and asks you to run `builds app-build` again once the
       host shows windows or once the install ends. Once no app build is
       left, the waiter moves the stores and the state as above, after it
-      also waits for each cargo run and remote run when the format changes;
+      also waits for each remote run when the format changes;
       a command that waits meanwhile runs the installed builds once the
       install ends. A later install that moves a store or the state replaces
       the earlier one's record, and its waiter runs once the earlier waiter
       ends. The waiter writes what it says to pending-install.log in the
       install folder, and when it fails, `builds land` says INSTALL FAILED
       until an install succeeds. A builds command that an app build's step
-      runs, such as its `builds cargo`, never waits for an install that
+      runs never waits for an install that
       waits for the app build. When a host cannot take the install, builds
       installs on every other host and fails naming that host.
   {version}                   print `builds` and a hash of the sources this

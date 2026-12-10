@@ -138,7 +138,7 @@ declare! {
             "builds cargo <subcommand> [<args>...]",
         ];
         Run => [["run"]], ["builds run [<args>...]"];
-        Token => [["token"]], ["builds token [--count N | --test-threads] -- <command> [<args>...]"];
+        Token => [["token"]], ["builds token [--count N] -- <command> [<args>...]"];
         BuildApp => [["build-app"]], ["builds build-app <repo> <app> [<ref>]"];
         Programs => [["programs"]], [
             "builds programs hold -- <command> [<args>...]",

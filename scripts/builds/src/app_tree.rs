@@ -193,7 +193,7 @@ fn closure_dirs(
         for line in text.lines() {
             let words: Vec<String> = line.split_whitespace().map(str::to_string).collect();
             pending.extend(
-                crate::cargo_run_crate::named(&words)
+                packages_named(&words)
                     .into_iter()
                     .filter(|name| folders.contains_key(name)),
             );
@@ -236,6 +236,28 @@ fn dependency_names(manifest: &toml::Table, names: &mut BTreeSet<String>) {
             dependency_names(target, names);
         }
     }
+}
+
+/// The crates that cargo's arguments <args> name with `-p` or `--package`,
+/// in order, each once. An argument after `--` is the program's, so it names
+/// none.
+fn packages_named(args: &[String]) -> Vec<String> {
+    let mut crates: Vec<String> = Vec::new();
+    let mut words = args.iter().take_while(|arg| *arg != "--");
+    while let Some(word) = words.next() {
+        let name = match word.as_str() {
+            "-p" | "--package" => words.next().map(String::as_str),
+            other => other
+                .strip_prefix("--package=")
+                .or_else(|| other.strip_prefix("-p")),
+        };
+        if let Some(name) = name.filter(|name| !name.is_empty())
+            && !crates.iter().any(|known| known == name)
+        {
+            crates.push(name.to_string());
+        }
+    }
+    crates
 }
 
 #[cfg(test)]

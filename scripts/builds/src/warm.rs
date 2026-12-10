@@ -598,12 +598,10 @@ fn refresh_index(top: &Path) -> Result<()> {
     Ok(())
 }
 
-/// `fill` for a caller that holds no lock of the build folder (`builds
-/// setup`): it fills only when a folder is empty, and only while it takes the
-/// lock a `builds cargo` run takes, without waiting. A run that holds the lock
-/// is building in the folder, so the folder is no longer empty. It waits for
-/// no busy source (`Waits::Never`).
-pub fn fill_unlocked_run(tool: &Tool, checkout: &Checkout) -> Result<()> {
+/// `fill` for `builds setup`, which holds no lock of the build folder: it
+/// fills only when a folder is empty, and waits for no busy source
+/// (`Waits::Never`).
+pub fn fill_empty(tool: &Tool, checkout: &Checkout) -> Result<()> {
     let root = checkout.build_root(&tool.places);
     let mut any_empty = false;
     for entry in build_dirs(&checkout.top)? {
@@ -613,10 +611,7 @@ pub fn fill_unlocked_run(tool: &Tool, checkout: &Checkout) -> Result<()> {
     if !any_empty {
         return Ok(());
     }
-    match crate::build_folder::try_hold(&root)? {
-        Some(_lock) => fill(tool, checkout, Waits::Never),
-        None => Ok(()),
-    }
+    fill(tool, checkout, Waits::Never)
 }
 
 /// Which empty folder's clone may wait for a busy source (`acquire`).

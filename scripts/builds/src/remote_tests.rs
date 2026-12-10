@@ -504,10 +504,9 @@ fn a_stop_before_the_command_starts_stops_it() {
         &transport,
         &wt.display().to_string(),
         &args(&["sleep", "10"]),
-        None,
     );
     let took = started.elapsed();
-    assert_eq!(ran.unwrap(), (STOPPED_EXIT, None));
+    assert_eq!(ran.unwrap(), STOPPED_EXIT);
     assert!(
         took < Duration::from_secs(5),
         "the stop stops the step: {took:?}"
@@ -538,9 +537,8 @@ fn a_stop_signal_stops_every_command_the_process_runs() {
                     transport,
                     &wt.display().to_string(),
                     &args(&["sh", "-c", "echo $$ > started; exec sleep 600"]),
-                    None,
                 );
-                sender.send(code.unwrap().0).unwrap();
+                sender.send(code.unwrap()).unwrap();
             });
         }
         // Each read waits until its command has started and written its
@@ -600,7 +598,6 @@ fn killed_caller() {
         ssh: &crate::testing::ssh_at(std::path::Path::new(&ssh)),
         host: &host,
     };
-    // As `builds cargo` runs it: builds reads the command's stderr.
     run_command(
         &transport,
         &worktree,
@@ -609,7 +606,6 @@ fn killed_caller() {
             "-c",
             "exec 6>alive; echo $$ > started; exec sleep 600",
         ]),
-        Some(&crate::cargo_run_outcome::Watch::default()),
     )
     .unwrap();
 }
@@ -866,25 +862,8 @@ fn a_remote_step_runs_with_the_hosts_root_and_path() {
         "-c",
         "echo \"$BUILDS_ROOT\" > env.txt; echo \"$PATH\" >> env.txt; echo \"$TMPDIR\" >> env.txt",
     ]);
-    let ran = run_command(&transport, &wt.display().to_string(), &command, None).unwrap();
-    assert_eq!(ran, (0, None));
-    // A cargo command's messages pass through builds, which times the
-    // waits for cargo's file locks there.
-    let cargo = args(&[
-        "sh",
-        "-c",
-        "echo '    Blocking waiting for file lock on build directory' >&2; sleep 0.3; echo '   Compiling demo' >&2",
-    ]);
-    let (code, waited) = run_command(
-        &transport,
-        &wt.display().to_string(),
-        &cargo,
-        Some(&crate::cargo_run_outcome::Watch::default()),
-    )
-    .unwrap();
-    assert_eq!(code, 0);
-    let waited = waited.expect("run_command reads cargo's messages");
-    assert!(waited >= Duration::from_millis(300), "{waited:?}");
+    let ran = run_command(&transport, &wt.display().to_string(), &command).unwrap();
+    assert_eq!(ran, 0);
     let seen = std::fs::read_to_string(wt.join("env.txt")).unwrap();
     let mut lines = seen.lines();
     assert_eq!(
@@ -1111,16 +1090,11 @@ fn a_command_that_leaves_a_process_holding_its_output_ends_with_its_status() {
         "set -m; sleep 60 & echo $! > left.pid; printf 'last words'; printf 'last error' >&2; exit 3",
     ]);
     let started = std::time::Instant::now();
-    let ran = run_command(
-        &transport,
-        &wt.display().to_string(),
-        &command,
-        Some(&crate::cargo_run_outcome::Watch::default()),
-    );
+    let ran = run_command(&transport, &wt.display().to_string(), &command);
     let took = started.elapsed();
     let left = std::fs::read_to_string(wt.join("left.pid")).unwrap();
     unsafe { libc::kill(left.trim().parse().unwrap(), libc::SIGKILL) };
-    let (code, _) = ran.unwrap();
+    let code = ran.unwrap();
     assert_eq!(code, 3);
     assert!(took < Duration::from_secs(5), "{took:?}");
 }
@@ -1238,7 +1212,7 @@ fn a_picked_jobs_command_carries_its_reservation_on_the_host() {
         format!(
             "{} {} /pool/jobs/1.0\n",
             picked.reservation.id(),
-            picked.reservation.cores()
+            picked.reservation.variables()[0].1
         )
     );
 }
@@ -1432,8 +1406,7 @@ fn an_ssh_exit_of_255_reports_what_ssh_printed() {
         ssh: &ssh,
         host: &host,
     };
-    let (code, _, said) =
-        run_command_said(&transport, "wt", &args(&["true"]), None, Hold::Script).unwrap();
+    let (code, said) = run_command_said(&transport, "wt", &args(&["true"]), Hold::Script).unwrap();
     assert_eq!(code, 255);
     let said = said.expect("builds reports an ssh exit of 255");
     assert!(

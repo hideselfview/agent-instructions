@@ -135,7 +135,6 @@ use crate::app_site::Site;
 use crate::app_timing::{
     BuildRecords, BuiltCommit, RunRecord, StepKind, StepRecord, StepResult, Timer,
 };
-use crate::cargo_run::APP_BUILD_PROJECT_VARIABLE;
 use crate::checkout::Checkout;
 use crate::claim::Claim;
 use crate::fail;
@@ -986,7 +985,6 @@ fn run_steps(
             xcode_settings,
             system,
             programs,
-            prepared: false,
             pool_root: held.pool_root(),
             other,
             looked: None,
@@ -1045,9 +1043,7 @@ trait StepRunner {
     /// and puts in place its built tools, where the steps run, before the
     /// run reserves anything for its first step: the waits for the locks of
     /// that work (rust_toolchain.rs, built_tools.rs) hold no place and no core
-    /// token, and the
-    /// `builds cargo` runs of the steps prepare nothing. A runner whose steps
-    /// run on a host leaves this to the host's own `builds cargo` runs.
+    /// token.
     fn prepare(&mut self) -> Result<()> {
         Ok(())
     }
@@ -1239,9 +1235,6 @@ struct LocalSteps<'a> {
     /// The folder of the build's programs, under whose `builds programs hold`
     /// each step runs (programs.rs).
     programs: &'a Path,
-    /// Whether `prepare` ran: the steps' variables then name the checkout
-    /// (`cargo_run::PREPARED_VARIABLE`).
-    prepared: bool,
     /// The folder of this Mac's token pool, which the steps join
     /// (`Places::token_pool`).
     pool_root: &'a Path,
@@ -1304,15 +1297,13 @@ impl StepRunner for LocalSteps<'_> {
     fn prepare(&mut self) -> Result<()> {
         if let Some(checkout) = crate::checkout::Checkout::at_keeping_env(self.top)? {
             let places = Places::from_env()?;
-            crate::cargo_run::prepare_before_reserving(
+            crate::setup::prepare_checkout(
                 &places,
                 &self.system.ssh(&places.root),
                 &checkout,
                 self.top,
-                &|name: &str| std::env::var_os(name),
             )?;
         }
-        self.prepared = true;
         Ok(())
     }
 
@@ -1505,12 +1496,6 @@ impl StepRunner for LocalSteps<'_> {
             &{
                 let mut variables = step_variables(reservation, simulator, uses_gradle(step));
                 variables.extend(tokens.variables());
-                if self.prepared {
-                    variables.push((
-                        crate::cargo_run::PREPARED_VARIABLE,
-                        top.to_string_lossy().into_owned(),
-                    ));
-                }
                 variables
             },
             self.programs,
@@ -1675,7 +1660,6 @@ impl StepRunner for RemoteSteps<'_> {
                 xcode_settings: &copy.settings,
                 system: &system,
                 programs: with.programs.dir(),
-                prepared: false,
                 pool_root: &with.places.token_pool,
                 other: None,
                 looked: None,
@@ -2272,11 +2256,7 @@ struct StepsWith<'a> {
     programs: &'a Pinned,
     /// Whether each step's run watches for a line of `HOST_FAULTS`.
     watch: bool,
-    /// The project of the app build, which a step on a host carries to its
-    /// `builds cargo` runs.
-    project: Option<&'a str>,
-    /// Where the project's store is, which records a step's `builds cargo`
-    /// runs.
+    /// This Mac's places, whose build root and token pool a step uses.
     places: &'a Places,
 }
 
@@ -2330,23 +2310,12 @@ fn run_remote_step(
         }
         _ => step.command.clone(),
     };
-    let (mut held, files) = remote.with_programs_and_files(with.programs, &command)?;
+    let mut held = remote.with_programs(with.programs, &command)?;
     // A step that opens windows holds the host's display on while it runs.
     if step.window.is_some() {
         held = remote.keeping_display_on(&held)?;
     }
-    // Its `builds cargo` runs hand their rows back to this build, which
-    // records them (cargo_run_return.rs).
-    let mut variables: Vec<(&str, String)> = with
-        .project
-        .map(|project| {
-            vec![
-                (APP_BUILD_PROJECT_VARIABLE, project.to_string()),
-                files.cargo_runs_variable(),
-            ]
-        })
-        .unwrap_or_default();
-    variables.extend(step_variables(reservation, simulator, uses_gradle(step)));
+    let variables = step_variables(reservation, simulator, uses_gradle(step));
     let held = reservation.niced(with_variables(
         crate::token_pool_job::joined_there(job.0, job.1, None, held),
         &variables,
@@ -2355,11 +2324,6 @@ fn run_remote_step(
     let sampler = remote.sampler(with.programs, &reservation.id())?;
     let keep = keep_for(kind, &kept, fault, read, overrun, sampler);
     let ran = remote.run_step(&held, &command[0], Some(limit), keep);
-    let taken = with
-        .project
-        .map(|project| Ok(crate::lists::store::Store::named(with.places, project)?.database()))
-        .transpose()
-        .and_then(|database| remote.take_results(&files, database.as_deref()));
     for there in &folders {
         if let Err(error) = remote.remove_temporary(there) {
             note(error.text());
@@ -2379,14 +2343,6 @@ fn run_remote_step(
         if kind == StepKind::Shots {
             store.cache_of(&ran, &kept, step, remote);
         }
-    }
-    // Rows that cannot be recorded fail a step that passed; after a step
-    // that failed, the run notes the error and keeps the step's own result.
-    if let Err(error) = taken {
-        if matches!(ran, Ok(Within::Finished)) {
-            return Err(error);
-        }
-        note(error.text());
     }
     if results.is_empty() {
         return ran;
@@ -4248,7 +4204,6 @@ impl<'a> LaneBuild<'a> {
             shots,
             programs: self.programs,
             watch: crate::app_platform::of(self.lane).builds_with_xcode(),
-            project: self.request.of.project,
             places: self.places,
         };
         let results = config.results_of(self.lane);
@@ -4947,11 +4902,6 @@ pub fn run_lanes(
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        // The lane's steps inherit it, for their `builds cargo` runs.
-        match of.project {
-            Some(project) => command.env(APP_BUILD_PROJECT_VARIABLE, project),
-            None => command.env_remove(APP_BUILD_PROJECT_VARIABLE),
-        };
         of.purpose.pass_to(&mut command);
         let mut child = command
             .spawn()

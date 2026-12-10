@@ -94,7 +94,6 @@ fn landed_card(scratch: &Scratch) -> (crate::lists::store::Store, Id) {
                     handed: (1, 1),
                     ms: Some(25_000),
                     started: None,
-                    cargo: None,
                 },
             }],
         },
@@ -498,7 +497,6 @@ fn a_failed_hook_check_names_its_files_and_why_in_the_cards_failures() {
                         handed: (1, 0),
                         ms: None,
                         started: None,
-                        cargo: None,
                     },
                 },
                 crate::hook_stats::CheckRecord {
@@ -509,7 +507,6 @@ fn a_failed_hook_check_names_its_files_and_why_in_the_cards_failures() {
                         handed: (1, 0),
                         ms: None,
                         started: None,
-                        cargo: None,
                     },
                 },
             ],

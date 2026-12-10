@@ -38,9 +38,6 @@ fn only_the_hosts_that_answered_have_a_sample() {
             vm: None,
         },
         git_fails: None,
-        nextest: crate::cargo_program::Has::Nothing,
-        mutants: crate::cargo_program::Has::Nothing,
-        node: crate::cargo_program::Has::Nothing,
         cpu_used_percent: Some(10),
         processes: crate::proc_limit::ProcessUse {
             count: 100,

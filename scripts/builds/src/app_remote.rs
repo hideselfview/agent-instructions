@@ -129,34 +129,6 @@ pub struct RemoteApp {
     _awake: KeepAwake,
 }
 
-/// The files on a host that one step leaves for the build that runs it, in the
-/// worktree's job folder (`remote::run_script` makes it for the step).
-#[derive(Debug)]
-pub struct StepFiles {
-    /// The rows of the `builds cargo` runs the step starts, one line each
-    /// (cargo_run_return.rs).
-    cargo_runs: String,
-}
-
-impl StepFiles {
-    /// The files of a step that runs in <worktree>, named for no other step.
-    fn in_job_folder(worktree: &str) -> StepFiles {
-        let id = job_id();
-        StepFiles {
-            cargo_runs: format!("{worktree}.job/step-cargo-runs-{id}"),
-        }
-    }
-
-    /// The variable that has the step's `builds cargo` runs write their rows
-    /// to the step's file, as a `NAME=value` word of `env`.
-    pub fn cargo_runs_variable(&self) -> (&'static str, String) {
-        (
-            crate::cargo_run_return::FILE_VARIABLE,
-            self.cargo_runs.clone(),
-        )
-    }
-}
-
 impl RemoteApp {
     /// Claims, on <host>, the job worktree of the checkout <source> for
     /// <lane>'s build of <repo> at <sha> (`remote::claim_on`), and sets an
@@ -406,35 +378,6 @@ impl RemoteApp {
     ) -> Result<Vec<String>> {
         let there = self.programs_on_host(pinned)?;
         Ok(crate::programs::held_by(&there, command))
-    }
-
-    /// `with_programs`, with the files the step leaves on the host
-    /// (`take_results`).
-    pub fn with_programs_and_files(
-        &mut self,
-        pinned: &crate::programs::Pinned,
-        command: &[String],
-    ) -> Result<(Vec<String>, StepFiles)> {
-        let there = self.programs_on_host(pinned)?;
-        let files = StepFiles::in_job_folder(&self.worktree);
-        Ok((crate::programs::held_by(&there, command), files))
-    }
-
-    /// The rows of the `builds cargo` runs of the step that wrote <files>,
-    /// which the function records in the database at <database> (None for a
-    /// repo in no project) as runs on the worktree's host
-    /// (cargo_run_return.rs). The files are deleted.
-    pub fn take_results(&mut self, files: &StepFiles, database: Option<&Path>) -> Result<()> {
-        let runs = sh_quote(&files.cargo_runs);
-        let said = self.capture(
-            &format!("if [ -f {runs} ]; then cat {runs}; fi; rm -f {runs}"),
-            "reading the step's cargo runs",
-        )?;
-        let rows = crate::cargo_run_return::parse(&said)?;
-        if let Some(database) = database {
-            crate::cargo_run_return::record(database, &self.host.name, rows)?;
-        }
-        Ok(())
     }
 
     /// Starts Chrome on the host, as `builds shots chrome` from the host's

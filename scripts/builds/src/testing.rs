@@ -114,7 +114,6 @@ impl Scratch {
             root,
             home: self.dir.join("home"),
             cargo_home: self.dir.join("cargo"),
-            rustup_home: self.dir.join("rustup"),
             cache_home: self.dir.join("cache"),
             private_tmp,
             user_temp: None,

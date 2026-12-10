@@ -469,12 +469,6 @@ pub struct Probe {
     /// push reaches: every job runs git there, so the host refuses every job.
     /// None when git runs.
     pub git_fails: Option<String>,
-    /// What the host has of cargo-nextest, cargo-mutants and node
-    /// (`cargo_program::NEXTEST.version`, `MUTANTS.version` and
-    /// `NODE.version` are the versions builds installs).
-    pub nextest: crate::cargo_program::Has,
-    pub mutants: crate::cargo_program::Has,
-    pub node: crate::cargo_program::Has,
     /// The user's processes and the limit on them (proc_limit.rs).
     pub processes: crate::proc_limit::ProcessUse,
 }
@@ -547,16 +541,13 @@ if ! said=$(git --version 2>&1); then echo "git_fails=$(printf '%s' "$said" | tr
 "#;
 
 /// The script every host runs to answer a probe, this Mac included: the
-/// platform's lines, `PROBE_SCRIPT`, then the memory script, then the lines
-/// of each program builds installs and the process lines.
+/// platform's lines, `PROBE_SCRIPT`, then the memory script, then the
+/// process lines.
 fn probe_script() -> String {
     format!(
-        "{}\n{PROBE_SCRIPT}{}\n{}\n{}\n{}\n{}",
+        "{}\n{PROBE_SCRIPT}{}\n{}",
         crate::host_platform::SCRIPT,
         crate::host_memory::SCRIPT,
-        crate::cargo_program::NEXTEST.probe_lines(),
-        crate::cargo_program::MUTANTS.probe_lines(),
-        crate::cargo_program::NODE.probe_lines(),
         crate::proc_limit::PROBE_LINES
     )
 }
@@ -613,9 +604,6 @@ pub fn parse_probe(text: &str) -> Result<Probe> {
         cpu_used_percent,
         free_kib,
         git_fails,
-        nextest: crate::cargo_program::NEXTEST.parse_has(text),
-        mutants: crate::cargo_program::MUTANTS.parse_has(text),
-        node: crate::cargo_program::NODE.parse_has(text),
         processes: crate::proc_limit::parse(text)?,
     })
 }
@@ -1168,141 +1156,6 @@ pub fn list_line(host: &Host, probe: &std::result::Result<Probe, String>) -> Str
     }
 }
 
-/// What a `builds cargo` or `builds lake` command runs, as far as the hosts
-/// that may take it are concerned.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Runs {
-    /// A subcommand that cargo itself provides and that runs no test.
-    Cargo,
-    /// `cargo test`, whose tests run page scripts in node: it needs node at
-    /// its pinned version.
-    Test,
-    /// `cargo nextest`, which runs tests as `Test` does and needs
-    /// cargo-nextest at its pinned version.
-    Nextest,
-    /// `cargo mutants`, which runs tests as `Test` does and needs
-    /// cargo-mutants at its pinned version.
-    Mutants,
-    /// `lake build`, which needs Lean's toolchains: the host's setup for the
-    /// job installs them (lean.rs).
-    Lake,
-}
-
-/// Why a host cannot take a run that needs <program>: it has no <program> at
-/// its pinned version, and has <has>.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LacksProgram {
-    pub host: String,
-    pub program: &'static crate::cargo_program::Program,
-    pub has: crate::cargo_program::Has,
-}
-
-impl std::fmt::Display for LacksProgram {
-    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        use crate::cargo_program::Has;
-        let LacksProgram { host, program, has } = self;
-        let (name, version) = (program.name, program.version);
-        let fix = format!("`builds host setup {host}` installs {version}");
-        match has {
-            Has::Nothing => write!(out, "{host} has no {name} ({fix})"),
-            Has::Version(has) => write!(out, "{host} has {name} {has}, not {version} ({fix})"),
-            Has::Broken(said) => write!(out, "{host}'s {name} does not start: {said}"),
-        }
-    }
-}
-
-/// Why `builds cargo` cannot run <runs> on a host.
-#[derive(Clone, Debug, PartialEq)]
-pub enum CannotRun {
-    /// The host takes no cargo job.
-    PassedOver(PassedOver),
-    /// The host takes cargo jobs but lacks what the run needs.
-    LacksProgram(LacksProgram),
-}
-
-impl std::fmt::Display for CannotRun {
-    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            CannotRun::PassedOver(why) => why.fmt(out),
-            CannotRun::LacksProgram(why) => why.fmt(out),
-        }
-    }
-}
-
-/// Whether `builds cargo` may run <runs> on <host>, given its <probe>: its
-/// probe when `passed_over` finds nothing against the host and, for a run that
-/// needs programs, the host has them at their pinned versions; else why not.
-pub fn takes_run<'a>(
-    host: &Host,
-    probe: &'a std::result::Result<Probe, String>,
-    floor_kib: u64,
-    runs: Runs,
-) -> std::result::Result<&'a Probe, CannotRun> {
-    if let Some(why) = passed_over(host, probe, floor_kib) {
-        return Err(CannotRun::PassedOver(why));
-    }
-    let Ok(probe) = probe else {
-        unreachable!("passed_over passes over a host that did not answer");
-    };
-    has_what_runs_needs(host, probe, runs).map_err(CannotRun::LacksProgram)?;
-    Ok(probe)
-}
-
-/// Whether <host>, which answered with <probe>, has each program <runs>
-/// needs, at its pinned version: node for a run of tests, cargo-nextest for
-/// a nextest run and cargo-mutants for a mutants run. The error names the
-/// first it lacks.
-pub fn has_what_runs_needs(
-    host: &Host,
-    probe: &Probe,
-    runs: Runs,
-) -> std::result::Result<(), LacksProgram> {
-    use crate::cargo_program::{Has, MUTANTS, NEXTEST, NODE};
-    let needs = match runs {
-        Runs::Test => vec![(&NODE, &probe.node)],
-        Runs::Nextest => vec![(&NEXTEST, &probe.nextest), (&NODE, &probe.node)],
-        Runs::Mutants => vec![(&MUTANTS, &probe.mutants), (&NODE, &probe.node)],
-        Runs::Cargo | Runs::Lake => vec![],
-    };
-    for (program, has) in needs {
-        if *has != Has::Version(program.version.to_string()) {
-            return Err(LacksProgram {
-                host: host.name.clone(),
-                program,
-                has: has.clone(),
-            });
-        }
-    }
-    Ok(())
-}
-
-/// The hosts a cargo build may run on, each with its probe, in the order of
-/// <hosts> (`all` puts this Mac first): the reachable hosts above the
-/// free-disk floor (and with the programs the run needs: `takes_run`). The
-/// line says why, with each host's cores and each
-/// host that was left out. A host left out is not a failure: the caller runs
-/// on another, and on this Mac when none is left.
-pub fn takes_runs(
-    hosts: &[(Host, std::result::Result<Probe, String>)],
-    floor_kib: u64,
-    runs: Runs,
-) -> (Vec<(Host, Probe)>, String) {
-    let mut skipped = Vec::new();
-    let mut fits: Vec<(Host, Probe)> = Vec::new();
-    for (host, probe) in hosts {
-        match takes_run(host, probe, floor_kib, runs) {
-            Ok(probe) => fits.push((host.clone(), probe.clone())),
-            Err(why) => skipped.push(why.to_string()),
-        }
-    }
-    let mut why: Vec<String> = fits
-        .iter()
-        .map(|(host, probe)| format!("{} has {} cores", host.name, probe.cores))
-        .collect();
-    why.extend(skipped);
-    (fits, why.join("; "))
-}
-
 /// Asks every host at the same time.
 pub fn probe_all(
     places: &Places,
@@ -1364,7 +1217,6 @@ pub fn cmd_setup_here(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     crate::install::move_host_state(&tool.places, &mut |line| crate::output::note(line))?;
     tool.places.mark_host()?;
     crate::programs::remove_others(&tool.places.home, kept)?;
-    crate::cargo_program::install_all(&tool.places.home)?;
     crate::gradle_tokens::install(&tool.places.home)?;
     crate::install::run_sccache_server(&tool.places, &tool.system, role.as_ref())?;
     crate::cleanup_service::install(&tool.places, &tool.system)?;

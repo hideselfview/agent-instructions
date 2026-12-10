@@ -237,11 +237,13 @@ struct Ran {
     output: String,
 }
 
-/// Runs <planned> in <top>, keeping its output unless <stream>. A check of a
-/// recorded hook run gets <hook_check>, which this function puts in
-/// `cargo_run::HOOK_CHECK_VARIABLE`, so a `builds cargo` the check runs
-/// records which check started it.
-fn execute(top: &Path, planned: &Planned, stream: bool, hook_check: Option<&str>) -> Result<Ran> {
+/// The variable that marks a check of a recorded hook run, which a `builds
+/// tool` the check runs reads: it builds no tool (built_tools.rs).
+pub const HOOK_CHECK_VARIABLE: &str = "BUILDS_HOOK_CHECK";
+
+/// Runs <planned> in <top>, keeping its output unless <stream>, marked as a
+/// check of a recorded hook run (`HOOK_CHECK_VARIABLE`) when <in_hook>.
+fn execute(top: &Path, planned: &Planned, stream: bool, in_hook: bool) -> Result<Ran> {
     let (program, args) = planned.argv.split_first().expect("a line has a program");
     let path = if program.contains('/') {
         top.join(program)
@@ -251,8 +253,8 @@ fn execute(top: &Path, planned: &Planned, stream: bool, hook_check: Option<&str>
     let mut command = Command::new(path);
     command.args(args).current_dir(top).stdin(Stdio::null());
     crate::checkout::without_git_variables(&mut command)?;
-    if let Some(check) = hook_check {
-        command.env(crate::cargo_run::HOOK_CHECK_VARIABLE, check);
+    if in_hook {
+        command.env(HOOK_CHECK_VARIABLE, "1");
     }
     let started = Moment::now();
     if stream {
@@ -440,26 +442,10 @@ fn run_checks(
     if picked.is_empty() {
         return Ok(());
     }
-    // For each picked line, build the value `builds cargo` records: the run's
-    // start time and the line's position among the recorded checks.
-    let hook_checks: Vec<Option<String>> = picked
-        .iter()
-        .map(|planned| {
-            run.as_deref().map(|run| {
-                let position = run
-                    .checks
-                    .iter()
-                    .position(|c| c.name == planned.line.name)
-                    .expect("every picked line is recorded");
-                crate::cargo_run::hook_check_value(run.at, position as u32)
-            })
-        })
-        .collect();
     run_picked(
         &machine.places.token_pool,
         top,
         &picked,
-        &hook_checks,
         Fixes::Stage,
         run,
         started,
@@ -483,7 +469,6 @@ fn run_picked(
     pool: &Path,
     top: &Path,
     picked: &[Planned],
-    hook_checks: &[Option<String>],
     fixes: Fixes,
     run: Option<&mut Run>,
     started: Moment,
@@ -494,29 +479,29 @@ fn run_picked(
         format!("builds checks in {}", top.display()),
         crate::work_tokens::this_process(pool.to_path_buf()),
     );
-    let result = run_lines(top, picked, hook_checks, fixes, run, started);
+    let result = run_lines(top, picked, fixes, run, started);
     for why in tokens.finish() {
         note(why);
     }
     result
 }
 
-/// Runs <picked> in <top>, each line with its value of <hook_checks>: the
-/// fixes first, one at a time in file order, doing with the files they change
+/// Runs <picked> in <top>: the fixes first, one at a time in file order, doing with the files they change
 /// what <fixes> says, then every check at the same time. Records each line in
 /// <run> and fails, naming the lines that failed, when any did.
 fn run_lines(
     top: &Path,
     picked: &[Planned],
-    hook_checks: &[Option<String>],
     fixes: Fixes,
     mut run: Option<&mut Run>,
     started: Moment,
 ) -> Result<()> {
+    // A check of a recorded hook run builds no tool (`HOOK_CHECK_VARIABLE`).
+    let in_hook = run.is_some();
     let mut failed: Vec<&str> = Vec::new();
     // Run the fixes first, one at a time in file order. A fix may rewrite
     // files, and the checks then read what it left.
-    for (planned, hook_check) in picked.iter().zip(hook_checks) {
+    for planned in picked {
         if planned.line.kind != Kind::Fix {
             continue;
         }
@@ -525,7 +510,7 @@ fn run_lines(
             before.push((file.clone(), contents(top, file)?));
         }
         let load = Load::here();
-        let mut ran = execute(top, planned, false, hook_check.as_deref())?;
+        let mut ran = execute(top, planned, false, in_hook)?;
         let mut changed: Vec<&(String, Option<Vec<u8>>)> = Vec::new();
         for entry in &before {
             if contents(top, &entry.0)? != entry.1 {
@@ -573,18 +558,17 @@ fn run_lines(
     // Then run every check at the same time, since the checks only read the
     // tree. Each check measures its own time, and the results print in file
     // order.
-    let checks: Vec<(&Planned, &Option<String>)> = picked
+    let checks: Vec<&Planned> = picked
         .iter()
-        .zip(hook_checks)
-        .filter(|(planned, _)| planned.line.kind == Kind::Check)
+        .filter(|planned| planned.line.kind == Kind::Check)
         .collect();
     let ran_all: Vec<(Load, Result<Ran>)> = std::thread::scope(|scope| {
         let handles: Vec<_> = checks
             .iter()
-            .map(|(planned, hook_check)| {
+            .map(|planned| {
                 scope.spawn(move || {
                     let load = Load::here();
-                    (load, execute(top, planned, false, hook_check.as_deref()))
+                    (load, execute(top, planned, false, in_hook))
                 })
             })
             .collect();
@@ -593,7 +577,7 @@ fn run_lines(
             .map(|handle| handle.join().expect("a check's thread does not panic"))
             .collect()
     });
-    for ((planned, _), (load, ran)) in checks.iter().zip(ran_all) {
+    for (planned, (load, ran)) in checks.iter().zip(ran_all) {
         finish_line(planned, load, ran?, run.as_deref_mut(), &mut failed);
     }
     note(format!(
@@ -682,12 +666,10 @@ pub fn run_range(machine: Machine, top: &Path, since: &str) -> Result<()> {
         false,
         Some(&base),
     )?;
-    let hook_checks = vec![None; picked.len()];
     run_picked(
         &machine.places.token_pool,
         top,
         &picked,
-        &hook_checks,
         Fixes::PutBack,
         None,
         started,
@@ -734,7 +716,6 @@ fn finish_line<'a>(
             ),
             ms: Some(millis(ran.took)),
             started: Some(load),
-            cargo: None,
         };
     }
     let kind = planned.line.kind.word();
@@ -775,7 +756,7 @@ pub fn run_whole(
     let ran_all: Vec<Result<Ran>> = std::thread::scope(|scope| {
         let handles: Vec<_> = picked
             .iter()
-            .map(|planned| scope.spawn(move || execute(top, planned, false, None)))
+            .map(|planned| scope.spawn(move || execute(top, planned, false, false)))
             .collect();
         handles
             .into_iter()
@@ -901,7 +882,7 @@ fn tests(machine: Machine, top: &Path, since: &str, run: bool) -> Result<()> {
     let mut failed: Vec<&str> = Vec::new();
     for p in &picked {
         note(format!("test {}: {}", p.line.name, p.argv.join(" ")));
-        let ran = execute(top, p, true, None)?;
+        let ran = execute(top, p, true, false)?;
         note(format!(
             "test {}: {}, {}",
             p.line.name,

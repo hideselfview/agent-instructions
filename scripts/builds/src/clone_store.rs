@@ -63,31 +63,6 @@ pub enum Shared {
     Replaced,
 }
 
-/// Shares each of <files>, the output files of one compile, through the
-/// store at <store>. A file whose sharing fails stays as written, and a line
-/// on stderr says why.
-pub fn share(store: &Path, files: &[PathBuf]) {
-    if files.is_empty() {
-        return;
-    }
-    let _writing = match capped_store::writing(store) {
-        Ok(lock) => lock,
-        Err(fail) => {
-            crate::output::note(format!("builds-rustc: no clone sharing: {}", fail.text()));
-            return;
-        }
-    };
-    for file in files {
-        if let Err(fail) = share_one(store, file) {
-            crate::output::note(format!(
-                "builds-rustc: kept {} as written: {}",
-                file.display(),
-                fail.text()
-            ));
-        }
-    }
-}
-
 /// Whether a file on the volume with device number <file_dev> can be a clone
 /// of a file on the volume with <store_dev>.
 pub fn can_clone(store_dev: u64, file_dev: u64) -> bool {
@@ -212,16 +187,6 @@ fn set_modified(path: &Path, secs: i64, nanos: i64) -> Result<()> {
         libc::timespec {
             tv_sec: secs as libc::time_t,
             tv_nsec: nanos as _,
-        },
-    )
-}
-
-pub(super) fn set_modified_now(path: &Path) -> Result<()> {
-    set_times(
-        path,
-        libc::timespec {
-            tv_sec: 0,
-            tv_nsec: libc::UTIME_NOW as _,
         },
     )
 }

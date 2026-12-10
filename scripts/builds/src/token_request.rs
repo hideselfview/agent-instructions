@@ -58,16 +58,6 @@ pub fn borrowed_from(env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Option
         .filter(|name| !name.is_empty())
 }
 
-/// One token, borrowed first from the lender <env> names (`borrowed_from`):
-/// what a compile asks for.
-pub fn one_token(env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Want {
-    Want {
-        count: 1,
-        lends_as: None,
-        borrows_from: borrowed_from(env),
-    }
-}
-
 /// The tokens of a request, until the value drops.
 pub struct Held {
     _connection: Kept,
@@ -96,6 +86,7 @@ enum Tried {
 /// the pool grants them. None when no pool listens beside the FIFO. Fails
 /// when the pool refuses the request, or when no pool takes it for
 /// `ANSWER_WITHIN`.
+#[cfg(test)]
 pub fn take(fifo: &Path, want: &Want) -> Result<Option<Held>> {
     Ok(match take_unless_stopped(fifo, want, &Stop::new()?)? {
         Taken::Held(held) => Some(held),
@@ -215,6 +206,7 @@ pub fn take_unless_stopped(fifo: &Path, want: &Want, stop: &Stop) -> Result<Take
 /// has one free for the job at its next look (`try_line`): None when the
 /// pool answers `busy`. Fails, saying why, when no pool answers the try or
 /// the pool refuses it.
+#[cfg(test)]
 pub fn take_if_free(fifo: &Path) -> Result<Option<Held>> {
     let Some(socket) = crate::token_pool::socket_of_fifo(fifo) else {
         fail!("{} is in no token pool's folder", fifo.display());

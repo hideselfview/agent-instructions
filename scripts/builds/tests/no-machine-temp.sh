@@ -9,7 +9,7 @@
 # which a sandboxed process may not run, and writes nothing. Chrome keeps its
 # socket folder in the user's temporary folder, whatever TMPDIR says, unless
 # MAC_CHROMIUM_TMPDIR names another.
-export MAC_CHROMIUM_TMPDIR="${TMPDIR:?run the tests with builds cargo, which gives the run a temporary folder}"
+export MAC_CHROMIUM_TMPDIR="${TMPDIR:?run the tests with TMPDIR naming a temporary folder for the run}"
 run_temp=$(cd "$TMPDIR" && pwd -P) || exit 1
 user_temp=$(cd "$(getconf DARWIN_USER_TEMP_DIR)" && pwd -P) || exit 1
 exec /usr/bin/sandbox-exec -D "RUN_TEMP=$run_temp" -D "USER_TEMP=$user_temp" \

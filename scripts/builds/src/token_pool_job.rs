@@ -76,7 +76,7 @@ pub fn now_ms() -> i64 {
 /// The FIFO of the job that started this process, when one did: the path
 /// in `VARIABLE`, as <env> reads the environment.
 pub fn inherited(env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Result<Option<PathBuf>> {
-    Ok(crate::cargo_place::text_variable(env, VARIABLE)?
+    Ok(text_variable(env, VARIABLE)?
         .filter(|path| !path.is_empty())
         .map(PathBuf::from))
 }
@@ -116,35 +116,6 @@ impl Joined {
                 )
             },
         )
-    }
-
-    /// Makes a FIFO beside <job>, the FIFO of this process's job, and joins
-    /// it to the job's pool as a part of the job (token_pool.rs `Part`).
-    /// None when no pool listens beside the job's FIFO. Fails when the pool
-    /// refuses the part, or when no pool takes it within `ANSWER_WITHIN`.
-    pub fn join_part(job: &Path) -> Result<Option<Joined>> {
-        let (Some(socket), Some(jobs)) = (crate::token_pool::socket_of_fifo(job), job.parent())
-        else {
-            return Ok(None);
-        };
-        if !socket.exists() {
-            return Ok(None);
-        }
-        Joined::open(
-            jobs,
-            socket,
-            "a part of a job",
-            |fifo| crate::token_pool_serve::part_line(job, fifo),
-            try_part,
-            |socket, why| {
-                format!(
-                    "the token pool at {} did not take a part of the job of {}: {why}",
-                    socket.display(),
-                    job.display()
-                )
-            },
-        )
-        .map(Some)
     }
 
     /// Makes a FIFO in <jobs>, opens it, and joins it to the pool at
@@ -313,29 +284,6 @@ fn try_join(socket: &Path, line: &str) -> Result<Again> {
     Ok(Again::Kept(stream))
 }
 
-/// Joins a part with <line> to the pool at <socket>; `NotYet` when no pool
-/// answers there, or the pool has not seen the part's job join it yet, as
-/// while the pool starts again. Fails when the pool refuses the part.
-fn try_part(socket: &Path, line: &str) -> Result<Again> {
-    let (stream, answer) = match crate::token_pool_link::ask(socket, line, Some(ANSWER_WITHIN))? {
-        Answer::Answered(stream, answer) => (stream, answer),
-        Answer::Unreached(why) | Answer::Ended(why) => return Ok(Again::NotYet(why)),
-    };
-    match answer.strip_prefix("refused ") {
-        Some(why) if why.starts_with("no job joined") => Ok(Again::NotYet(why.to_string())),
-        Some(why) => fail!(
-            "the token pool at {} refused a part of a job: {}",
-            socket.display(),
-            why.trim()
-        ),
-        None if answer == "joined" => Ok(Again::Kept(stream)),
-        None => fail!(
-            "the token pool at {} answered {answer:?} to a part of a job",
-            socket.display()
-        ),
-    }
-}
-
 /// Where a job's commands take their tokens from: a FIFO this process joined
 /// to its host's pool, or the FIFO of the job that started this process.
 pub enum Tokens {
@@ -439,6 +387,20 @@ pub fn cmd_join(places: &crate::places::Places, args: &crate::args::Args) -> Res
     let ran = crate::group_run::run_in_group(start, &command[0]);
     drop(joined);
     ran
+}
+
+/// The value of the variable <name>, as <env> reads the caller's
+/// environment: None when it is unset. A value that is not UTF-8 fails.
+fn text_variable(
+    env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+    name: &str,
+) -> Result<Option<String>> {
+    env(name)
+        .map(|value| match value.into_string() {
+            Ok(value) => Ok(value),
+            Err(value) => fail!("{name} is not UTF-8: {value:?}"),
+        })
+        .transpose()
 }
 
 #[cfg(test)]

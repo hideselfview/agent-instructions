@@ -74,7 +74,7 @@ use crate::tool::Tool;
 
 /// A file of a store that the floor may delete on its own, since its loss
 /// costs a later build only a compile: a file of the shared compile cache
-/// (shared_cache.rs) or of a compile mirror (compile_mirror.rs).
+/// (shared_cache.rs).
 pub struct StoreFile {
     pub path: PathBuf,
     pub bytes: u64,
@@ -123,9 +123,8 @@ enum What {
     Entry { cache: PathBuf, path: PathBuf },
     /// A file of the store <store> (`StoreFile`).
     File { store: PathBuf, path: PathBuf },
-    /// A unit of the store <store>, which has no cap: a key of the step store
-    /// (step_store.rs) or a record of the hit store (compile_hits.rs),
-    /// deleted whole unless a reader holds it.
+    /// A unit of the step store <store>, which has no cap: a key of the step
+    /// store (step_store.rs), deleted whole unless a reader holds it.
     Unit {
         store: PathBuf,
         folder: crate::capped_store::Folder,
@@ -253,7 +252,7 @@ impl Free<'_> {
             return Ok(());
         }
         crate::trash::empty_now(&self.tool.places, &self.tool.deleted)?;
-        crate::rustc_wrapper::clone_store::prune(self.tool, self.run)?;
+        crate::clone_store::prune(self.tool, self.run)?;
         self.kib = self.tool.free_kib()?;
         Ok(())
     }
@@ -576,18 +575,9 @@ fn unclaimed_parts(
             used: entry.newest,
         });
     }
-    let stores = [
-        (
-            crate::shared_cache::data_dir(&tool.places.caches()),
-            crate::shared_cache::files(&tool.places.caches())?,
-        ),
-        (
-            crate::rustc_wrapper::compile_mirror::folder(&tool.places),
-            crate::rustc_wrapper::compile_mirror::files(&tool.places)?,
-        ),
-    ];
-    for (store, files) in stores {
-        for file in files {
+    let store = crate::shared_cache::data_dir(&tool.places.caches());
+    for file in crate::shared_cache::files(&tool.places.caches())? {
+        {
             candidates.push(Candidate {
                 kib: file.bytes.div_ceil(1024),
                 used: file
@@ -616,22 +606,14 @@ fn unclaimed_parts(
     Ok(candidates)
 }
 
-/// The units of the stores that have no cap, the step store and the hit
-/// store, each measured and last used when its store says.
+/// The units of the step store, which has no cap, each measured and last
+/// used when the store says.
 fn store_units(tool: &Tool) -> Result<Vec<Candidate>> {
     let places = &tool.places;
-    let stores = [
-        (
-            crate::step_store::root(places),
-            crate::step_store::units(places)?,
-        ),
-        (
-            crate::rustc_wrapper::compile_hits::root(places),
-            crate::rustc_wrapper::compile_hits::units(places)?,
-        ),
-    ];
+    let store = crate::step_store::root(places);
+    let units = crate::step_store::units(places)?;
     let mut candidates = Vec::new();
-    for (store, units) in stores {
+    {
         let paths: Vec<PathBuf> = units.iter().map(|unit| unit.folder.path.clone()).collect();
         for (unit, measured) in units.into_iter().zip(tool.measure_all(&paths)?) {
             // A unit gone since the listing holds nothing.
@@ -700,7 +682,7 @@ fn keep_floor_with(
     if !run.dry() {
         crate::trash::empty_now(&tool.places, &tool.deleted)?;
     }
-    crate::rustc_wrapper::clone_store::prune(tool, run)?;
+    crate::clone_store::prune(tool, run)?;
     free.kib = tool.free_kib()?;
     let start = free.kib;
     if start >= floor {

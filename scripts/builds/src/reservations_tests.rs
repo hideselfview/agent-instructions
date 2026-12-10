@@ -131,7 +131,6 @@ fn a_jobs_tools_run_with_its_hosts_cores() {
     let places = scratch.places();
     let hosts = [capacity("mac", 14)];
     let held = take_at_once(&places, &ask(Job::Cargo, &hosts, None));
-    assert_eq!(held.cores(), 14);
     assert_eq!(
         held.variables(),
         [(VARIABLE, "14".to_string()), (ID_VARIABLE, held.id()),]

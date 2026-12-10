@@ -2,8 +2,7 @@
 //! run, with its staged files and every check, to `builds.sqlite` in the
 //! project's store folder (the schema is hook_stats.sql), and this Mac's load
 //! when each check started (hook_check_starts.sql). `builds checks stats`
-//! reads it back, each check with where it ran: on the host of
-//! the `builds cargo` run it started (cargo_run.rs), else on this Mac; the
+//! reads it back, each check with this Mac's load when it started; the
 //! figures are SQL queries over the rows, never stored.
 //!
 //! Writing is best effort for the commit and loud for the person: the caller
@@ -104,11 +103,6 @@ pub enum Outcome {
         /// This Mac's load when it started; None for a check recorded before
         /// builds kept the load.
         started: Option<Load>,
-        /// The `builds cargo` run it started, when it started one: the host
-        /// cargo ran on, with that host's load. `record` writes none: `builds
-        /// cargo` records its own run (cargo_run.rs), and reading a run finds
-        /// it.
-        cargo: Option<crate::cargo_run::HookCargo>,
     },
     /// The staged files matched none of its paths.
     Skipped,
@@ -183,30 +177,17 @@ pub struct CheckRecord {
 }
 
 impl CheckRecord {
-    /// Where it ran and how loaded that host was: `on m1, load 3/10`, with the
-    /// time cargo waited for its file locks when it waited; None for a
-    /// skipped check, and for one whose record holds neither a cargo run nor
-    /// this Mac's load.
+    /// Where it ran and how loaded this Mac was: `on local, load 3/10`; None
+    /// for a skipped check, and for one whose record holds no load.
     pub fn place_text(&self) -> Option<String> {
-        let Outcome::Ran { started, cargo, .. } = &self.outcome else {
+        let Outcome::Ran {
+            started: Some(started),
+            ..
+        } = &self.outcome
+        else {
             return None;
         };
-        match (cargo, started) {
-            (Some(cargo), _) => Some(format!(
-                "on {}, {}{}",
-                cargo.host,
-                cargo.load.text(),
-                match cargo.lock_wait {
-                    Some(wait) if !wait.is_zero() => format!(
-                        ", {} waiting for cargo's locks",
-                        seconds(wait.as_millis() as u64)
-                    ),
-                    _ => String::new(),
-                }
-            )),
-            (None, Some(started)) => Some(format!("on {}, {}", crate::host::LOCAL, started.text())),
-            (None, None) => None,
-        }
+        Some(format!("on {}, {}", crate::host::LOCAL, started.text()))
     }
 }
 
@@ -729,7 +710,6 @@ fn runs_where(
                 ))
             })
             .context(what)?;
-        let mut cargo = crate::cargo_run::hook_runs(conn, &run.worktree, run.at, path)?;
         let mut failures = crate::hook_check_failure::read(conn, id)?;
         for row in rows {
             let (position, name, kind, outcome, files, crates, ms, cores, load) =
@@ -757,7 +737,6 @@ fn runs_where(
                     handed: (handed.0 as u32, handed.1 as u32),
                     ms: ms.map(|ms| ms as u64),
                     started: Load::from_columns(cores, load),
-                    cargo: cargo.remove(&(position as u32)),
                 },
                 name,
             });

@@ -97,7 +97,6 @@ fn a_store_gives_each_kind_its_own_rows_and_leaves_out_other_bazel_runs() {
                     handed: (1, 1),
                     ms: None,
                     started: here,
-                    cargo: None,
                 },
             }],
         },

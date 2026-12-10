@@ -8,7 +8,6 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::cargo_place::RemoteRun;
 use crate::checkout::{Root, parallel_map};
 use crate::claim::Claim;
 use crate::design_run::{DesignCommand, DesignRun};
@@ -78,8 +77,6 @@ pub struct WorktreeHealth {
     /// Whether automatic release may consider this claim after its idle limit.
     pub idle_for_release: bool,
     pub building: Vec<BuildProcess>,
-    /// Its `builds cargo` runs whose cargo runs on another host.
-    pub remote_runs: Vec<RemoteRun>,
     /// The `builds app-build` requests that build for it
     /// (`AppBuildRun::builds_for`).
     pub app_builds: Vec<AppBuildRun>,
@@ -194,9 +191,6 @@ pub struct Machine {
     /// Build processes, each placed in one of the places it was sampled
     /// with.
     pub builds: Vec<BuildProcess>,
-    /// `builds cargo` runs that use another host, each placed in the place
-    /// of its `builds cargo` process.
-    pub remote_runs: Vec<RemoteRun>,
     /// The `builds app-build` requests that run.
     pub app_builds: Vec<AppBuildRun>,
     /// The `builds land` processes that run, including those that wait for
@@ -216,17 +210,11 @@ pub struct Machine {
 }
 
 /// Reads the processes now: build processes placed in <places>, the
-/// `builds cargo` runs there that use one of <hosts>, the `builds app-build`
-/// requests and agent shells.
-pub fn sample(
-    places: &[Place],
-    hosts: &[Host],
-    machine: &crate::places::Places,
-    now: i64,
-) -> Result<Machine> {
+/// `builds app-build` requests and agent shells.
+pub fn sample(places: &[Place], machine: &crate::places::Places, now: i64) -> Result<Machine> {
     let processes = Processes::read()?;
     let builds = build_processes(&processes, places, &BUILD_NAMES);
-    let (remote_runs, mut unread) = crate::cargo_place::remote_runs(&processes, places, hosts);
+    let mut unread = Vec::new();
     let mut app_builds = Vec::new();
     let mut landings = Vec::new();
     let mut design_runs = Vec::new();
@@ -340,7 +328,6 @@ pub fn sample(
         load: load_average(),
         cores: cores(),
         builds,
-        remote_runs,
         app_builds,
         landings,
         design_runs,
@@ -443,12 +430,6 @@ pub fn assess(
             .filter(|b| b.place == place)
             .cloned()
             .collect();
-        let remote_runs: Vec<RemoteRun> = machine
-            .remote_runs
-            .iter()
-            .filter(|run| run.place == place)
-            .cloned()
-            .collect();
         let label = places[place].label.clone();
         let landings: Vec<LandingRun> = machine
             .landings
@@ -482,7 +463,6 @@ pub fn assess(
         let idle_for_release = !held
             && git.is_ok()
             && building.is_empty()
-            && remote_runs.is_empty()
             && app_builds.is_empty()
             && landings.is_empty()
             && design_runs.is_empty();
@@ -495,7 +475,6 @@ pub fn assess(
             moved_at,
             idle_for_release,
             building,
-            remote_runs,
             app_builds,
             landings,
             design_runs,
@@ -537,12 +516,7 @@ pub fn places_of(roots: &[Root]) -> Vec<Place> {
 /// ones).
 pub(crate) fn current_shells(tool: &Tool) -> Result<Shells> {
     let roots = tool.roots()?;
-    let machine = sample(
-        &places_of(&roots),
-        &crate::host::all(&tool.places)?,
-        &tool.places,
-        tool.now,
-    )?;
+    let machine = sample(&places_of(&roots), &tool.places, tool.now)?;
     Ok(machine.shells)
 }
 
@@ -584,7 +558,7 @@ fn read_health(
     let live: Vec<&Root> = roots.iter().filter(|root| root.live.is_some()).collect();
     let places = places_of(&roots);
     timing.done("read: roots");
-    let machine = sample(&places, &crate::host::all(&tool.places)?, &tool.places, now)?;
+    let machine = sample(&places, &tool.places, now)?;
     timing.done("read: sample hosts");
     let mut claimed = Vec::new();
     let mut unclaimed = Vec::new();
@@ -710,56 +684,6 @@ mod tests {
     use super::*;
     use crate::side_git::SideRead;
 
-    #[test]
-    fn a_quiet_worktree_whose_cargo_runs_on_another_host_is_not_idle() {
-        let now = 1_800_000_000;
-        let machine = Machine {
-            at: now,
-            load: [1.0; 3],
-            cores: 8,
-            builds: Vec::new(),
-            remote_runs: vec![RemoteRun {
-                pid: 4242,
-                place: 0,
-                host: "m1".to_string(),
-                command: "cargo".to_string(),
-            }],
-            app_builds: Vec::new(),
-            landings: Vec::new(),
-            design_runs: Vec::new(),
-            unread: Vec::new(),
-            commits: Default::default(),
-            shells: Shells::default(),
-            claude_sessions: Vec::new(),
-            paused: None,
-        };
-        let place = Place {
-            label: "demo/side-1".to_string(),
-            repo: "demo".to_string(),
-            top: PathBuf::from("/demo-worktrees/side-1"),
-            root: PathBuf::from("/volume/demo/side-1"),
-        };
-        let claimed = Claimed {
-            place: 0,
-            claim: Claim {
-                who: "agent 1".to_string(),
-                since: now - 5 * 3600,
-                note: None,
-            },
-            branch: Some("work".to_string()),
-            git: Ok(SideRead {
-                head: None,
-                ahead: Vec::new(),
-                main: "0".repeat(40),
-                uncommitted: 3,
-                last_write: Some(now - 2 * 3600),
-            }),
-            noted_at: 0,
-        };
-        let health = assess(now, machine, &[place], vec![claimed], LeftBehind::default());
-        assert!(!health.worktrees[0].idle_for_release);
-    }
-
     /// A claimed worktree with no change for hours is building while a
     /// `builds app-build` of its branch runs, wherever it was run from and
     /// wherever its apps build; an app build of another branch run from
@@ -779,7 +703,6 @@ mod tests {
                 load: [1.0; 3],
                 cores: 8,
                 builds: Vec::new(),
-                remote_runs: Vec::new(),
                 app_builds,
                 landings: Vec::new(),
                 design_runs: Vec::new(),
@@ -832,7 +755,6 @@ mod tests {
                 load: [1.0; 3],
                 cores: 8,
                 builds: Vec::new(),
-                remote_runs: Vec::new(),
                 app_builds: Vec::new(),
                 landings,
                 design_runs: Vec::new(),

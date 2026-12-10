@@ -130,14 +130,6 @@ pub fn linux_packages(top: &Path) -> Result<Vec<String>> {
     Ok(parse(top)?.linux_packages)
 }
 
-/// The cargo packages the `macos` lines of <top>'s manifest name: packages
-/// part of whose code compiles only for macOS, so a cargo job that builds one
-/// on Linux checks other code than on a Mac, and `builds cargo` runs it on a
-/// Mac (cargo_needs.rs); none without one.
-pub fn macos_packages(top: &Path) -> Result<Vec<String>> {
-    Ok(parse(top)?.macos_packages)
-}
-
 /// What a manifest's lines say, in its order.
 struct Manifest {
     dirs: Vec<BuildDir>,
@@ -610,15 +602,6 @@ mod tests {
             ["clang", "nasm", "libasound2-dev"]
         );
         assert_eq!(build_dirs(&dir).unwrap().len(), 1);
-        std::fs::write(
-            dir.join(MANIFEST),
-            "macos bae-playback\nmacos bae-import bae-util\n",
-        )
-        .unwrap();
-        assert_eq!(
-            macos_packages(&dir).unwrap(),
-            ["bae-playback", "bae-import", "bae-util"]
-        );
         for bad in ["linux-package\n", "macos\n"] {
             std::fs::write(dir.join(MANIFEST), bad).unwrap();
             assert!(linux_packages(&dir).is_err(), "{bad} passed");

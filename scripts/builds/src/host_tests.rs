@@ -62,9 +62,6 @@ fn reads_what_a_host_prints() {
                 vm: None,
             },
             git_fails: None,
-            nextest: crate::cargo_program::Has::Nothing,
-            mutants: crate::cargo_program::Has::Nothing,
-            node: crate::cargo_program::Has::Nothing,
             cpu_used_percent: Some(10),
             processes: crate::proc_limit::ProcessUse {
                 count: 300,
@@ -86,147 +83,6 @@ fn reads_what_a_host_prints() {
 }
 
 #[test]
-fn a_probe_reads_what_a_host_has_of_cargo_nextest() {
-    use crate::cargo_program::Has;
-    let said = "os=Darwin\narch=arm64\ncores=10\nload=1.50 1.20 1.10\ncpu_used_percent=10\nfree_kib=4\nmemory_free_percent=61\nmemory_bytes=16000000000\nswap_used_mib=0\ncompressor_bytes=4400000000\ncompressed_bytes=9800000000\nswapped_pages=0\nmemory_pressure_level=1\nprocs=1\nmax_procs=2\n";
-    assert_eq!(parse_probe(said).unwrap().nextest, Has::Nothing);
-    assert_eq!(
-        parse_probe(&format!("{said}nextest=0.9.143\n"))
-            .unwrap()
-            .nextest,
-        Has::Version("0.9.143".to_string())
-    );
-    assert_eq!(
-        parse_probe(&format!("{said}nextest_fails=dyld: missing \n"))
-            .unwrap()
-            .nextest,
-        Has::Broken("dyld: missing".to_string())
-    );
-}
-
-/// A nextest run skips a host that has no cargo-nextest at the version builds
-/// installs, saying which, while a cargo run does not.
-#[test]
-fn a_nextest_run_passes_over_a_host_without_the_pinned_cargo_nextest() {
-    use crate::cargo_program::Has;
-    let with = |nextest: Has| {
-        Ok(Probe {
-            platform: crate::host_platform::Platform::here(),
-            cores: 10,
-            load: [0.0; 3],
-            free_kib: 100,
-            memory: crate::host_memory::Memory::at_rest(),
-            git_fails: None,
-            nextest,
-            mutants: Has::Nothing,
-            node: Has::Version(crate::cargo_program::NODE.version.to_string()),
-            cpu_used_percent: Some(10),
-            processes: crate::proc_limit::ProcessUse {
-                count: 100,
-                limit: 10_000,
-            },
-        })
-    };
-    let hosts = vec![
-        (
-            host("local"),
-            with(Has::Version(
-                crate::cargo_program::NEXTEST.version.to_string(),
-            )),
-        ),
-        (host("m1"), with(Has::Nothing)),
-        (host("m2"), with(Has::Version("0.9.1".to_string()))),
-        (host("m3"), with(Has::Broken("dyld: missing".to_string()))),
-    ];
-    let names = |runs| {
-        let (ranked, why) = takes_runs(&hosts, 50, runs);
-        let names: Vec<String> = ranked.into_iter().map(|(host, _)| host.name).collect();
-        (names, why)
-    };
-    assert_eq!(names(Runs::Cargo).0, ["local", "m1", "m2", "m3"]);
-    let (names, why) = names(Runs::Nextest);
-    assert_eq!(names, ["local"]);
-    assert!(
-        why.contains("m1 has no cargo-nextest (`builds host setup m1` installs 0.9.143)")
-            && why.contains(
-                "m2 has cargo-nextest 0.9.1, not 0.9.143 (`builds host setup m2` installs 0.9.143)"
-            )
-            && why.contains("m3's cargo-nextest does not start: dyld: missing"),
-        "{why}"
-    );
-    assert_eq!(
-        takes_run(&hosts[1].0, &hosts[1].1, 50, Runs::Nextest).unwrap_err(),
-        CannotRun::LacksProgram(LacksProgram {
-            host: "m1".to_string(),
-            program: &crate::cargo_program::NEXTEST,
-            has: Has::Nothing
-        })
-    );
-}
-
-#[test]
-fn a_probe_reads_what_a_host_has_of_node() {
-    use crate::cargo_program::Has;
-    let said = "os=Darwin\narch=arm64\ncores=10\nload=1.50 1.20 1.10\ncpu_used_percent=10\nfree_kib=4\nmemory_free_percent=61\nmemory_bytes=16000000000\nswap_used_mib=0\ncompressor_bytes=4400000000\ncompressed_bytes=9800000000\nswapped_pages=0\nmemory_pressure_level=1\nprocs=1\nmax_procs=2\n";
-    assert_eq!(parse_probe(said).unwrap().node, Has::Nothing);
-    assert_eq!(
-        parse_probe(&format!("{said}node=22.17.0\n")).unwrap().node,
-        Has::Version("22.17.0".to_string())
-    );
-    assert_eq!(
-        parse_probe(&format!("{said}node_fails=dyld: missing \n"))
-            .unwrap()
-            .node,
-        Has::Broken("dyld: missing".to_string())
-    );
-}
-
-/// A run of tests skips a host that has no node at the version builds
-/// installs, saying which, while a run that tests nothing does not: builds'
-/// own tests run page scripts in node.
-#[test]
-fn a_test_run_passes_over_a_host_without_the_pinned_node() {
-    use crate::cargo_program::{Has, NEXTEST, NODE};
-    let with = |node: Has| {
-        Ok(Probe {
-            platform: crate::host_platform::Platform::here(),
-            cores: 10,
-            load: [0.0; 3],
-            free_kib: 100,
-            memory: crate::host_memory::Memory::at_rest(),
-            git_fails: None,
-            nextest: Has::Version(NEXTEST.version.to_string()),
-            mutants: Has::Nothing,
-            node,
-            cpu_used_percent: Some(10),
-            processes: crate::proc_limit::ProcessUse {
-                count: 100,
-                limit: 10_000,
-            },
-        })
-    };
-    let hosts = vec![
-        (host("local"), with(Has::Version(NODE.version.to_string()))),
-        (host("m1"), with(Has::Nothing)),
-        (host("m2"), with(Has::Version("20.0.0".to_string()))),
-    ];
-    for runs in [Runs::Test, Runs::Nextest] {
-        let (ranked, why) = takes_runs(&hosts, 50, runs);
-        let names: Vec<String> = ranked.into_iter().map(|(host, _)| host.name).collect();
-        assert_eq!(names, ["local"], "{runs:?}");
-        assert!(
-            why.contains("m1 has no node (`builds host setup m1` installs 22.17.0)")
-                && why.contains(
-                    "m2 has node 20.0.0, not 22.17.0 (`builds host setup m2` installs 22.17.0)"
-                ),
-            "{why}"
-        );
-    }
-    let (ranked, _) = takes_runs(&hosts, 50, Runs::Cargo);
-    assert_eq!(ranked.len(), 3, "a clippy or check run needs no node");
-}
-
-#[test]
 fn a_host_whose_git_fails_is_passed_over_saying_what_git_said() {
     let refusing = || {
         Ok(Probe {
@@ -236,9 +92,6 @@ fn a_host_whose_git_fails_is_passed_over_saying_what_git_said() {
             load: [0.0; 3],
             free_kib: 100,
             git_fails: Some("no license".to_string()),
-            nextest: crate::cargo_program::Has::Nothing,
-            mutants: crate::cargo_program::Has::Nothing,
-            node: crate::cargo_program::Has::Nothing,
             cpu_used_percent: Some(10),
             processes: crate::proc_limit::ProcessUse {
                 count: 100,
@@ -246,17 +99,14 @@ fn a_host_whose_git_fails_is_passed_over_saying_what_git_said() {
             },
         })
     };
-    let hosts = vec![
-        (host("local"), probe_with(8, 6.0, 100)),
-        (host("m1"), refusing()),
-    ];
-    let (ranked, why) = takes_runs(&hosts, 50, crate::host::Runs::Cargo);
-    let names: Vec<&str> = ranked.iter().map(|(h, _)| h.name.as_str()).collect();
-    assert_eq!(names, ["local"]);
+    let why = passed_over(&host("m1"), &refusing(), 50)
+        .expect("a host whose git fails is passed over")
+        .to_string();
     assert!(
         why.contains("m1 refuses jobs (git fails there: no license)"),
         "{why}"
     );
+    assert!(passed_over(&host("local"), &probe_with(8, 6.0, 100), 50).is_none());
 }
 
 #[test]
@@ -440,43 +290,12 @@ fn probe_with(cores: u32, load: f64, free_kib: u64) -> std::result::Result<Probe
         load: [load, load, load],
         free_kib,
         git_fails: None,
-        nextest: crate::cargo_program::Has::Nothing,
-        mutants: crate::cargo_program::Has::Nothing,
-        node: crate::cargo_program::Has::Nothing,
         cpu_used_percent: Some(10),
         processes: crate::proc_limit::ProcessUse {
             count: 100,
             limit: 10_000,
         },
     })
-}
-
-#[test]
-fn the_hosts_a_run_may_take_keep_their_order_and_the_others_are_named() {
-    let hosts = vec![
-        (host("local"), probe_with(8, 6.0, 100)),
-        (host("m1"), probe_with(10, 2.0, 100)),
-        (host("full"), probe_with(10, 0.0, 5)),
-        (host("gone"), Err("refused".to_string())),
-    ];
-    let (taken, why) = takes_runs(&hosts, 50, crate::host::Runs::Cargo);
-    let names: Vec<&str> = taken.iter().map(|(h, _)| h.name.as_str()).collect();
-    assert_eq!(names, ["local", "m1"]);
-    assert!(
-        why.starts_with("local has 8 cores; m1 has 10 cores"),
-        "{why}"
-    );
-    assert!(why.contains("full has"), "{why}");
-    assert!(why.contains("gone is unreachable (refused)"), "{why}");
-    assert!(
-        takes_runs(
-            &[(host("m1"), Err("x".into()))],
-            0,
-            crate::host::Runs::Cargo
-        )
-        .0
-        .is_empty()
-    );
 }
 
 /// The hosts file has one `<name> <target> <cores>` line for each recorded
@@ -600,87 +419,20 @@ fn output_of_requires_a_successful_exit() {
     assert!(said.contains("255") && said.contains("dropped"), "{said}");
 }
 
-#[test]
-fn a_probe_reads_what_a_host_has_of_cargo_mutants() {
-    use crate::cargo_program::Has;
-    let said = "os=Darwin\narch=arm64\ncores=10\nload=1.50 1.20 1.10\ncpu_used_percent=10\nfree_kib=4\nmemory_free_percent=61\nmemory_bytes=16000000000\nswap_used_mib=0\ncompressor_bytes=4400000000\ncompressed_bytes=9800000000\nswapped_pages=0\nmemory_pressure_level=1\nprocs=1\nmax_procs=2\n";
-    assert_eq!(parse_probe(said).unwrap().mutants, Has::Nothing);
-    assert_eq!(
-        parse_probe(&format!("{said}mutants=27.1.0\nnextest=0.9.143\n"))
-            .unwrap()
-            .mutants,
-        Has::Version("27.1.0".to_string())
-    );
-    assert_eq!(
-        parse_probe(&format!("{said}mutants_fails=dyld: missing \n"))
-            .unwrap()
-            .mutants,
-        Has::Broken("dyld: missing".to_string())
-    );
-}
-
-/// A mutants run skips a host that has no cargo-mutants at the version builds
-/// installs, saying which, while a cargo run does not.
-#[test]
-fn a_mutants_run_passes_over_a_host_without_the_pinned_cargo_mutants() {
-    use crate::cargo_program::{Has, MUTANTS};
-    let with = |mutants: Has| {
-        Ok(Probe {
-            platform: crate::host_platform::Platform::here(),
-            cores: 10,
-            load: [0.0; 3],
-            free_kib: 100,
-            memory: crate::host_memory::Memory::at_rest(),
-            git_fails: None,
-            nextest: Has::Nothing,
-            mutants,
-            node: Has::Version(crate::cargo_program::NODE.version.to_string()),
-            cpu_used_percent: Some(10),
-            processes: crate::proc_limit::ProcessUse {
-                count: 100,
-                limit: 10_000,
-            },
-        })
-    };
-    let hosts = vec![
-        (
-            host("local"),
-            with(Has::Version(MUTANTS.version.to_string())),
-        ),
-        (host("m1"), with(Has::Nothing)),
-        (host("m2"), with(Has::Version("26.0.0".to_string()))),
-    ];
-    let (ranked, why) = takes_runs(&hosts, 50, Runs::Mutants);
-    let names: Vec<String> = ranked.into_iter().map(|(host, _)| host.name).collect();
-    assert_eq!(names, ["local"]);
-    assert!(
-        why.contains("m1 has no cargo-mutants (`builds host setup m1` installs 27.1.0)")
-            && why.contains(
-                "m2 has cargo-mutants 26.0.0, not 27.1.0 (`builds host setup m2` installs 27.1.0)"
-            ),
-        "{why}"
-    );
-    let (ranked, _) = takes_runs(&hosts, 50, Runs::Cargo);
-    assert_eq!(ranked.len(), 3);
-}
-
 /// This Mac answers a probe with the script every host runs. A stand-in host,
 /// whose ssh runs the script on this Mac in another home, reads the same
-/// platform, cores and process limit, and the programs of its own home.
+/// platform, cores and process limit.
 #[test]
 fn this_mac_and_a_stand_in_host_answer_the_probe_through_one_script() {
-    use crate::cargo_program::{Has, NEXTEST};
     let scratch = Scratch::new("probe-one-script");
     let home = scratch.dir.join("remote-home");
     let ssh = fake_ssh(&scratch, &home);
-    crate::cargo_program::tests::fake_program(&NEXTEST, &home.join(".cargo/bin"), "0.9.1");
     let here = read_probe(&ssh, None).unwrap();
     let there = read_probe(&ssh, Some("u@m1")).unwrap();
     assert_eq!(here.platform, there.platform);
     assert_eq!(here.cores, there.cores);
     assert_eq!(here.processes.limit, there.processes.limit);
     assert_eq!((&here.git_fails, &there.git_fails), (&None, &None));
-    assert_eq!(there.nextest, Has::Version("0.9.1".to_string()));
 }
 
 #[test]

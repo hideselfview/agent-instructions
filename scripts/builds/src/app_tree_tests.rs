@@ -202,3 +202,32 @@ fn the_picture_folder_id_differs_between_environments_for_one_app_tree() {
         "another app tree has another id in the same environment"
     );
 }
+
+fn words(words: &[&str]) -> Vec<String> {
+    words.iter().map(|word| word.to_string()).collect()
+}
+
+#[test]
+fn every_form_of_the_package_flag_names_its_crate_once() {
+    assert_eq!(
+        packages_named(&words(&[
+            "test",
+            "-p",
+            "builds",
+            "--package",
+            "boards",
+            "--package=shots",
+            "-pbuilds",
+            "--features",
+            "x"
+        ])),
+        ["builds", "boards", "shots"]
+    );
+}
+
+#[test]
+fn a_run_naming_no_crate_and_an_argument_after_the_double_dash_name_none() {
+    assert!(packages_named(&words(&["check", "--workspace", "--all-targets"])).is_empty());
+    assert!(packages_named(&words(&["nextest", "run", "--", "-p", "x"])).is_empty());
+    assert!(packages_named(&words(&["build", "--profile", "dev", "-p"])).is_empty());
+}

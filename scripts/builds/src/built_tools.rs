@@ -53,19 +53,12 @@ const WORK: &str = ".work";
 /// The lock a build or a copy of a toolchain's key holds.
 const LOCK: &str = ".lock";
 
-/// Where the core tokens of a tool's build come from.
-pub enum Cores<'a> {
-    /// The `builds cargo` run that puts the tool in place, with the
-    /// variables of its reservation and its FIFO (`cargo_place::of_run`).
-    Run(&'a [(&'a str, String)]),
-    /// No run: `builds tool` or `builds setup` puts the tool in place in
-    /// <checkout>, and the build takes its place and tokens as a `builds
-    /// cargo build` there would in the environment <env>
-    /// (`cargo_run::reserve_for_program`).
-    Own {
-        checkout: &'a crate::checkout::Checkout,
-        env: &'a dyn Fn(&str) -> Option<std::ffi::OsString>,
-    },
+/// Where the core tokens of a tool's build come from: the build in
+/// <checkout> takes its place and tokens in the environment <env>
+/// (`reserve_for_program`).
+pub struct Cores<'a> {
+    pub checkout: &'a crate::checkout::Checkout,
+    pub env: &'a dyn Fn(&str) -> Option<std::ffi::OsString>,
 }
 
 /// Is <name> a name builds can use as a folder: letters, digits, `.`, `_`
@@ -161,14 +154,15 @@ pub fn cmd_tool(places: &Places, ssh: &Ssh, args: &crate::args::Args) -> Result<
         );
     };
     let env = |name: &str| std::env::var_os(name);
-    let prepare = if crate::cargo_run::in_hook(&env) {
-        Prepare::No
-    } else {
-        Prepare::Yes
-    };
+    let prepare =
+        if env(crate::checks_run::HOOK_CHECK_VARIABLE).is_some_and(|value| !value.is_empty()) {
+            Prepare::No
+        } else {
+            Prepare::Yes
+        };
     // The key and the build run the checkout's toolchain.
     crate::rust_toolchain::ensure_in(places, ssh.system(), &checkout.top, &checkout.top)?;
-    let cores = Cores::Own {
+    let cores = Cores {
         checkout: &checkout,
         env: &env,
     };
@@ -299,9 +293,9 @@ fn discard(staged: &Path) -> Result<()> {
 
 /// Runs `<program> build <staged>` in <top>, its output on stderr, holding
 /// the pinned toolchain's prepare lock, since a build may add components to
-/// it (rust_toolchain.rs), with <cores>: the variables of the run that puts
-/// the tool in place, or of the place and FIFO the build takes itself and
-/// holds until the program exits (`cargo_place::of_run`).
+/// it (rust_toolchain.rs), with the variables of the place and FIFO that the
+/// build takes in <cores> and holds until the program exits
+/// (`reserve_for_program`).
 fn build(
     places: &Places,
     top: &Path,
@@ -314,22 +308,15 @@ fn build(
     let toolchain = crate::rust_toolchain::in_checkout(top, top)?;
     let preparing = crate::rust_toolchain::preparing(places, toolchain.as_ref())?;
     // The place and FIFO a build takes stay until the function returns.
-    let reserved;
-    let run = match cores {
-        Cores::Run(run) => run.to_vec(),
-        Cores::Own { checkout, env } => {
-            reserved = crate::cargo_run::reserve_for_program(
-                places,
-                checkout,
-                &format!("the build of tool {} in {}", line.name, top.display()),
-                *env,
-            )?;
-            reserved.variables()
-        }
-    };
+    let reserved = reserve_for_program(
+        places,
+        cores.checkout,
+        &format!("the build of tool {} in {}", line.name, top.display()),
+        cores.env,
+    )?;
     let mut command = Command::new(&program);
     preparing.pass_to(&mut command);
-    crate::cargo_place::of_run(&mut command, &run);
+    command.envs(reserved.variables());
     let status = command
         .arg("build")
         .arg(staged)
@@ -379,38 +366,6 @@ pub fn point(link: &Path, dest: &Path) -> Result<()> {
         std::fs::create_dir_all(parent).context(|| format!("creating {}", parent.display()))?;
     }
     crate::setup::replace_link(dest, link)
-}
-
-/// The `RUSTC_WORKSPACE_WRAPPER` that `builds cargo` gives cargo in <top>
-/// for the caller's <wrapper>, when <wrapper> is a file under the link of
-/// one of <top>'s tools: the same file in the key's build that the link
-/// points at (`point` writes the build's whole path). None leaves the
-/// caller's wrapper as it is.
-///
-/// cargo mixes the wrapper's path into the name of each workspace crate's
-/// output, and replays the last warnings of a crate whose sources did not
-/// change. Through the link, the path stays the same when the link moves to
-/// another key's build, so cargo would replay the lints of the build the
-/// link pointed at before. With the key's own path, each key's lints get
-/// outputs of their own: another key lints every crate again, and a second
-/// run of the same key replays that key's results.
-pub fn cargo_workspace_wrapper(top: &Path, wrapper: &Path) -> Result<Option<PathBuf>> {
-    for line in built_tools(top)? {
-        let link = top.join(&line.link);
-        let Ok(within) = wrapper.strip_prefix(&link) else {
-            continue;
-        };
-        let build = std::fs::read_link(&link).context(|| {
-            format!(
-                "RUSTC_WORKSPACE_WRAPPER names {}, under tool {}'s link, and the link points at no build (`builds tool {}` points it)",
-                wrapper.display(),
-                line.name,
-                line.name
-            )
-        })?;
-        return Ok(Some(build.join(within)));
-    }
-    Ok(None)
 }
 
 /// The other hosts: every recorded host but this Mac. A Mac that is itself
@@ -746,6 +701,103 @@ fn listed(dir: &Path) -> std::result::Result<Vec<String>, String> {
     }
     names.sort();
     Ok(names)
+}
+
+/// The FIFO of the job that started this process, with <env> as its
+/// environment (token_pool_job.rs `inherited`), or None outside any job. A
+/// process that descends from a reservation but lost the job's variable fails.
+fn inherited_tokens(
+    places: &Places,
+    processes: &crate::procs::Processes,
+    pid: i32,
+    env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+) -> Result<Option<PathBuf>> {
+    let fifo = crate::token_pool_job::inherited(env)?;
+    if fifo.is_some() {
+        return Ok(fifo);
+    }
+    match crate::reservations::held_by_ancestor(places, processes, pid)? {
+        None => Ok(None),
+        Some(held) => fail!(
+            "this run descends from reservation {} ({}), and {} is not set: a script between them removed the variable, so pass it on to this command",
+            held.id,
+            held.what,
+            crate::token_pool_job::VARIABLE
+        ),
+    }
+}
+
+/// The place of a tool's build in <checkout>: the FIFO of the job that
+/// started this process, with <env> as its environment, or else a
+/// reservation of its own on this Mac under <what> and a FIFO joined to this
+/// Mac's token pool.
+fn reserve_for_program(
+    places: &Places,
+    checkout: &crate::checkout::Checkout,
+    what: &str,
+    env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+) -> Result<Reserved> {
+    let inherited = inherited_tokens(
+        places,
+        &crate::procs::Processes::read()?,
+        std::process::id() as i32,
+        env,
+    )?;
+    if let Some(fifo) = inherited {
+        return Ok(Reserved::Inherited(fifo));
+    }
+    let rule = crate::reservations::Rule::live(places)?;
+    let standing = crate::reservations::Standing::of(
+        crate::reservations::priority_of(places, Some(checkout))?,
+        false,
+    );
+    let held = crate::reservations::reserve_here_as(
+        (places, rule),
+        crate::reservations::Job::Cargo,
+        standing,
+        (what, Some(&checkout.top.display().to_string())),
+        &|words| note(words),
+    )?;
+    let joined = crate::token_pool_job::Joined::join(
+        &places.token_pool,
+        crate::token_pool_job::now_ms(),
+        what,
+    )?;
+    Ok(Reserved::Held(Box::new(held), joined))
+}
+
+/// What a tool's build holds: nothing of its own inside the job that started
+/// it, whose FIFO it takes its tokens from, or a reservation of its own, with
+/// the FIFO it joined to this Mac's token pool.
+enum Reserved {
+    Inherited(PathBuf),
+    Held(
+        Box<crate::reservations::Reservation>,
+        crate::token_pool_job::Joined,
+    ),
+}
+
+impl Reserved {
+    /// The variables of the build: its host's cores in `BUILDS_CORES`, its
+    /// FIFO, also as make's jobserver (token_pool_job.rs), and for a build
+    /// that holds its reservation the mark of its processes as the job's
+    /// (`reservations::ID_VARIABLE`). A build inside a job has no mark of its
+    /// own: its processes carry the mark of the job.
+    fn variables(&self) -> Vec<(&'static str, String)> {
+        let (mut variables, fifo) = match self {
+            Reserved::Inherited(fifo) => (
+                vec![(
+                    crate::reservations::VARIABLE,
+                    crate::procs::cores().to_string(),
+                )],
+                fifo.as_path(),
+            ),
+            Reserved::Held(held, joined) => (held.variables().to_vec(), joined.fifo()),
+        };
+        variables.push((crate::token_pool_job::VARIABLE, fifo.display().to_string()));
+        variables.extend(crate::token_pool_job::jobserver_variables_of(fifo));
+        variables
+    }
 }
 
 #[cfg(test)]

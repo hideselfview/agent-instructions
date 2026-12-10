@@ -142,41 +142,23 @@ pub fn setup_here_words(places: &Places, host: &Host, os: Os) -> Result<String> 
 }
 
 /// Copies <builds>, this Mac's, to `~/.local/bin` on <host>, and creates the
-/// host's builds root, which it returns. Each install writes the program and
-/// the links of `links::LINKS` under names of its own and renames
-/// them into place, so installs that run at the same time on one host, as two
+/// host's builds root, which it returns. Each install writes the program
+/// under a name of its own and renames it into place, so installs that run at the same time on one host, as two
 /// landings' do, each leave a whole program. The repo's own
 /// `scripts/build-layout.sh` and `scripts/cargo.sh` find builds there, so a
 /// repo's hooks and scripts work on the host as they do here. Every Mac
 /// host runs arm64 macOS, as this Mac does, so the same program runs on each.
 pub fn install_program(ssh: &Ssh, host: &Host, builds: &Path) -> Result<String> {
-    let links = link_steps();
     send(
         ssh,
         host,
         "builds",
         &std::fs::read(builds).context(|| format!("reading {}", builds.display()))?,
         &format!(
-            "{root}bin=\"$HOME/.local/bin\" && mkdir -p \"$bin\" \"$BUILDS_ROOT\" && part=$(mktemp \"$bin/builds.XXXXXX\") && links= && trap 'rm -f \"$part\" $links' EXIT && cat > \"$part\" && chmod 755 \"$part\" && mv \"$part\" \"$bin/builds\"{links} && echo \"$BUILDS_ROOT\"",
+            "{root}bin=\"$HOME/.local/bin\" && mkdir -p \"$bin\" \"$BUILDS_ROOT\" && part=$(mktemp \"$bin/builds.XXXXXX\") && trap 'rm -f \"$part\"' EXIT && cat > \"$part\" && chmod 755 \"$part\" && mv \"$part\" \"$bin/builds\" && echo \"$BUILDS_ROOT\"",
             root = crate::remote::root_script(host)
         ),
     )
-}
-
-/// The shell steps, each after `&&`, that link each name of `links::LINKS`
-/// to builds in `$bin`, each under a name of its own renamed into place. Each
-/// step adds its link's name to `$links`, which the caller's script deletes
-/// when it exits, so a link a failed step left goes too.
-pub fn link_steps() -> String {
-    crate::links::LINKS
-        .iter()
-        .map(|link| {
-            let name = link.name;
-            format!(
-                " && link=$(mktemp -u \"$bin/{name}.XXXXXX\") && links=\"$links $link\" && ln -s builds \"$link\" && mv \"$link\" \"$bin/{name}\""
-            )
-        })
-        .collect()
 }
 
 /// Runs <script> on <host> with <bytes>, which hold <name>, on its stdin,

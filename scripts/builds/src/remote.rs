@@ -985,19 +985,11 @@ pub fn release_script(repo: &str, worktree: Option<&str>, id: &str) -> String {
 /// Runs the job's command on the host, passing its output through, and
 /// returns its exit status. A stop signal stops the command on the host, and
 /// so does the end of this process, by any signal: both close the command's
-/// stdin (`run_script`). When <cargo> is given (the command is cargo), builds
-/// reads the command's stdout and stderr as they pass through, gives each
-/// line to that watch, and also returns how long cargo waited for its file
-/// locks (lock_wait.rs). When ssh to a host exits 255, builds says on stderr
+/// stdin (`run_script`). When ssh to a host exits 255, builds says on stderr
 /// which sleeps this Mac's power log and the host's record while the command
 /// ran (sleeps.rs).
-pub fn run_command(
-    transport: &Transport,
-    worktree: &str,
-    command: &[String],
-    cargo: Option<&crate::cargo_run_outcome::Watch>,
-) -> Result<(i32, Option<Duration>)> {
-    run_command_holding(transport, worktree, command, cargo, Hold::Script)
+pub fn run_command(transport: &Transport, worktree: &str, command: &[String]) -> Result<i32> {
+    run_command_holding(transport, worktree, command, Hold::Script)
 }
 
 /// `run_command`, with <hold> saying who keeps the host awake.
@@ -1005,14 +997,13 @@ pub fn run_command_holding(
     transport: &Transport,
     worktree: &str,
     command: &[String],
-    cargo: Option<&crate::cargo_run_outcome::Watch>,
     hold: Hold,
-) -> Result<(i32, Option<Duration>)> {
-    let (code, waited, dropped) = run_command_said(transport, worktree, command, cargo, hold)?;
+) -> Result<i32> {
+    let (code, dropped) = run_command_said(transport, worktree, command, hold)?;
     if let Some(dropped) = dropped {
         note(dropped);
     }
-    Ok((code, waited))
+    Ok(code)
 }
 
 /// `run_command_holding`, which also returns what builds says about an exit
@@ -1021,9 +1012,8 @@ fn run_command_said(
     transport: &Transport,
     worktree: &str,
     command: &[String],
-    cargo: Option<&crate::cargo_run_outcome::Watch>,
     hold: Hold,
-) -> Result<(i32, Option<Duration>, Option<String>)> {
+) -> Result<(i32, Option<String>)> {
     use std::os::unix::io::IntoRawFd;
     use std::os::unix::process::CommandExt;
     stop_on_signals();
@@ -1048,11 +1038,7 @@ fn run_command_said(
         // cuts it (`Lifeline`), and the kernel closes it when this process
         // ends.
         .stdin(Stdio::piped())
-        .stdout(if cargo.is_some() {
-            Stdio::piped()
-        } else {
-            crate::output::inherit()
-        })
+        .stdout(crate::output::inherit())
         // ssh's own messages pass through `host::Tail`.
         .stderr(Stdio::piped())
         // Its own process group: a Ctrl-C reaches builds, which stops the
@@ -1063,84 +1049,23 @@ fn run_command_said(
     lifeline.hold(child.stdin.take().expect("stdin was piped").into_raw_fd());
     let tail = host::Tail::default();
     let stderr = child.stderr.take().expect("stderr was piped");
-    let (timing, copy) = match cargo {
-        Some(watch) => (
-            Some(crate::lock_wait::relay(
-                stderr,
-                // The tail sits inside the `Tee`, which keeps the usage line
-                // away from the caller and so from the report.
-                crate::cargo_run_outcome::Tee::new(
-                    tail.wrap(crate::output::child_stderr()),
-                    watch.clone(),
-                ),
-            )),
-            None,
-        ),
-        None => (
-            None,
-            Some(std::thread::spawn({
-                let to = tail.wrap(crate::output::child_stderr());
-                move || crate::output::copy_lines(stderr, to, |_| {})
-            })),
-        ),
-    };
-    let out = child
-        .stdout
-        .take()
-        .zip(cargo)
-        .map(|(stdout, watch)| relay_stdout(stdout, watch.clone()));
-    let waited = || {
-        if let Some(out) = out {
-            out.join().expect("the relay does not panic");
-        }
-        if let Some(copy) = copy {
-            copy.join().expect("the copy does not panic");
-        }
-        timing.map(|relay| relay.join().expect("the relay does not panic"))
-    };
+    let copy = std::thread::spawn({
+        let to = tail.wrap(crate::output::child_stderr());
+        move || crate::output::copy_lines(stderr, to, |_| {})
+    });
     let status = child.wait();
     let ended = crate::app_timing::now();
     drop(lifeline);
     let status = status.context(|| "waiting for the command".to_string())?;
-    let waited = waited();
+    copy.join().expect("the copy does not panic");
     if STOPPED.load(Ordering::SeqCst) {
-        return Ok((STOPPED_EXIT, waited, None));
+        return Ok((STOPPED_EXIT, None));
     }
     let code = crate::fail::exit_code(status);
     let dropped = (code == SSH_FAILED && transport.host.target.is_some()).then(|| {
         crate::sleeps::why_dropped(transport.ssh, transport.host, started, ended, &tail.said())
     });
-    Ok((code, waited, dropped))
-}
-
-/// Passes the host's stdout <from> on to this process's stdout, giving each
-/// line to <watch>, until the host closes it. A read that fails ends the
-/// relay, and a write that fails leaves the rest unprinted while <watch>
-/// still reads it; the relay says each.
-fn relay_stdout(
-    mut from: impl std::io::Read + Send + 'static,
-    watch: crate::cargo_run_outcome::Watch,
-) -> std::thread::JoinHandle<()> {
-    std::thread::spawn(move || {
-        let mut to = crate::cargo_run_outcome::Tee::new(crate::output::child_stdout(), watch);
-        let mut printing = true;
-        let mut chunk = [0u8; 8192];
-        loop {
-            let read = match from.read(&mut chunk) {
-                Ok(0) => break,
-                Ok(read) => read,
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(error) => {
-                    note(format!("reading the command's output stopped: {error}"));
-                    break;
-                }
-            };
-            if let Err(error) = to.write_all_watched(&chunk[..read], printing) {
-                note(format!("printing the command's output stopped: {error}"));
-                printing = false;
-            }
-        }
-    })
+    Ok((code, dropped))
 }
 
 /// The worktree path the claim script printed.
@@ -1307,37 +1232,33 @@ pub fn start_job<'a>(
     Ok(Start::Refused(said))
 }
 
-/// What runs on this Mac once a job's command passes on its host, before the
-/// job's worktree goes back: it gets the way to run a shell script there.
-pub type AfterPass<'a> = &'a dyn Fn(&dyn Fn(&str) -> Result<Command>) -> Result<()>;
-
 impl Job<'_> {
-    /// The name of the host the job runs on.
-    pub fn host_name(&self) -> &str {
-        &self.host.name
-    }
-
     /// Runs the job's command on its host, passing its output through,
     /// removes the job's ref and claim, and returns the command's exit status.
     pub fn run(self) -> Result<i32> {
-        Ok(self.run_with(None, None)?.0)
-    }
-
-    /// Runs a cargo command like `run` and also returns how long cargo waited
-    /// for its file locks on the host, which builds reads from cargo's
-    /// messages as they pass through.
-    /// When the command passes, <then> runs before the job's worktree goes
-    /// back to the host, with the command that runs a shell script there.
-    pub fn run_timing_locks(
-        self,
-        watch: &crate::cargo_run_outcome::Watch,
-        then: AfterPass,
-    ) -> Result<(i32, Duration)> {
-        let (code, waited) = self.run_with(Some(watch), Some(then))?;
-        Ok((
-            code,
-            waited.expect("run_command relays the command's stderr when it times locks"),
-        ))
+        let transport = Transport {
+            places: self.places,
+            ssh: self.ssh,
+            host: &self.host,
+        };
+        let ran = run_command(&transport, &self.worktree, &self.command);
+        let released = self.release();
+        let code = match ran {
+            Ok(code) => code,
+            Err(error) => {
+                if let Err(release) = released {
+                    note(release.text());
+                }
+                return Err(error);
+            }
+        };
+        if let Err(error) = released {
+            if code == 0 {
+                return Err(error);
+            }
+            note(error.text());
+        }
+        Ok(code)
     }
 
     /// Removes the job's ref and claim on its host.
@@ -1351,41 +1272,6 @@ impl Job<'_> {
             &release_script(&self.repo, Some(&self.worktree), &self.id),
             "removing the job's ref and claim",
         )
-    }
-
-    fn run_with(
-        self,
-        cargo: Option<&crate::cargo_run_outcome::Watch>,
-        then: Option<AfterPass>,
-    ) -> Result<(i32, Option<Duration>)> {
-        let transport = Transport {
-            places: self.places,
-            ssh: self.ssh,
-            host: &self.host,
-        };
-        let ran = run_command(&transport, &self.worktree, &self.command, cargo).and_then(|ran| {
-            if let (0, Some(then)) = (ran.0, then) {
-                then(&|script| transport.command(script))?;
-            }
-            Ok(ran)
-        });
-        let released = self.release();
-        let ran = match ran {
-            Ok(ran) => ran,
-            Err(error) => {
-                if let Err(release) = released {
-                    note(release.text());
-                }
-                return Err(error);
-            }
-        };
-        if let Err(error) = released {
-            if ran.0 == 0 {
-                return Err(error);
-            }
-            note(error.text());
-        }
-        Ok(ran)
     }
 }
 
@@ -1403,7 +1289,7 @@ pub struct Picked {
 
 /// Picks the host and reserves the job's place there (reservations.rs): the
 /// one named, or of the hosts of this machine's OS above the free-disk floor,
-/// the first by room (cargo_place.rs `room_order`) whose windows are free.
+/// the first by room (`room_order`) whose windows are free.
 /// A job that gets no host waits in line, as <standing> says; <what> names it
 /// for the lines that name the jobs. Only one process at a time opens windows
 /// on a Mac, and builds cannot tell whether a command opens any, so a job on
@@ -1460,7 +1346,7 @@ pub fn pick_host(
         fail!("no host can take the job: {}", skipped.join("; "));
     }
     // A stable sort keeps the order of the hosts on a tie.
-    candidates.sort_by_key(|(host, probe)| crate::cargo_place::room_order(host, Some(probe)));
+    candidates.sort_by_key(|(host, probe)| room_order(host, Some(probe)));
     let hosts: Vec<(Host, u32)> = candidates
         .iter()
         .map(|(host, probe)| (host.clone(), probe.cores))
@@ -1470,7 +1356,7 @@ pub fn pick_host(
         .iter()
         .all(|(_, probe)| probe.platform.os == Os::Mac)
         .then_some(crate::host_lock::Access::Exclusive);
-    let reservation = crate::cargo_place::reserve_among(
+    let reservation = reserve_among(
         places,
         &hosts,
         (standing, what, worktree),
@@ -1563,7 +1449,7 @@ pub fn cmd_step(tool: &Tool, ssh: &Ssh, args: &crate::args::Args) -> Result<()> 
         host: &host,
     };
     // The app build that runs the step keeps the host awake (`Hold::Caller`).
-    match run_command_holding(&transport, worktree, command, None, Hold::Caller)?.0 {
+    match run_command_holding(&transport, worktree, command, Hold::Caller)? {
         0 => Ok(()),
         code => Err(Fail::Exit(code)),
     }
@@ -1598,6 +1484,63 @@ pub fn cmd_run(tool: &Tool, ssh: &Ssh, args: &crate::args::Args) -> Result<()> {
         0 => Ok(()),
         code => Err(Fail::Exit(code)),
     }
+}
+
+/// How a job ranks <host>, which answered <probe> (None for a host builds
+/// did not ask), as room goes, the least first: a host whose memory pressure
+/// is not normal after one whose pressure is, since its token pool hands out
+/// no token (token_pool.rs); then the share of its cores in use over about a
+/// second, a host that could not measure it last; then this Mac after
+/// another host, since this Mac is the person's own.
+fn room_order(host: &Host, probe: Option<&crate::host::Probe>) -> (bool, u32, bool) {
+    (
+        probe.is_some_and(|probe| probe.memory.pressure != crate::host_memory::Pressure::Normal),
+        probe
+            .and_then(|probe| probe.cpu_used_percent)
+            .unwrap_or(u32::MAX),
+        host.target.is_none(),
+    )
+}
+
+/// Reserves a job's place and <things> on the first of <hosts>, each with the
+/// cores it has, in their order, whose things are free, waiting in line until
+/// one has them (reservations.rs). <standing>, <what> and <worktree> say
+/// where the job stands in line and name it for the lines that name the
+/// jobs.
+fn reserve_among(
+    places: &Places,
+    hosts: &[(Host, u32)],
+    (standing, what, worktree): (crate::reservations::Standing, &str, Option<&str>),
+    (job, things, rule): (
+        crate::reservations::Job,
+        crate::reservations::Things,
+        crate::reservations::Rule,
+    ),
+    say: &dyn Fn(String),
+) -> Result<crate::reservations::Reservation> {
+    let capacities: Vec<crate::reservations::Capacity> = hosts
+        .iter()
+        .map(|(host, cores)| crate::reservations::Capacity {
+            host: host.name.clone(),
+            cores: *cores,
+        })
+        .collect();
+    crate::reservations::reserve(
+        places,
+        &crate::reservations::Ask {
+            request: crate::reservations::Request {
+                job,
+                things,
+                standing,
+                hosts: &capacities,
+                preferred: None,
+            },
+            what,
+            worktree,
+            rule,
+        },
+        say,
+    )
 }
 
 #[cfg(test)]

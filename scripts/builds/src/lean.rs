@@ -68,12 +68,6 @@ fn elan_home(home: &Path) -> PathBuf {
     home.join(".elan")
 }
 
-/// The `lake` that elan installs under <home>, which runs the toolchain the
-/// package it runs in pins.
-pub fn lake(home: &Path) -> PathBuf {
-    elan_home(home).join("bin/lake")
-}
-
 fn elan(home: &Path) -> PathBuf {
     elan_home(home).join("bin/elan")
 }

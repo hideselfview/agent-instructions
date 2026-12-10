@@ -348,30 +348,3 @@ fn the_pool_answers_jobs_with_its_tokens_and_joined_jobs() {
     assert_eq!(seen, vec![("first", 1), ("second", 0)], "{now:?}");
     assert_eq!(jobs(&pool.dir.join("none.sock")).unwrap(), None);
 }
-
-/// A token that a process read from its part's FIFO, and never gave back as
-/// a process that is killed does not, comes back when the part's process
-/// ends, and the job's next request gets it.
-#[test]
-fn a_token_read_from_a_part_comes_back_when_the_part_ends() {
-    let pool = running("pool-part", 1);
-    let job = Joined::join(&pool.dir, 1_000, "job").unwrap();
-    let part = Joined::join_part(job.fifo()).unwrap().unwrap();
-    let mut read = std::fs::File::open(part.fifo()).unwrap();
-    let mut byte = [0u8];
-    std::io::Read::read_exact(&mut read, &mut byte).unwrap();
-    job_holds(&pool, "job", 1);
-    let (granted, got) = std::sync::mpsc::channel();
-    std::thread::scope(|scope| {
-        scope.spawn(|| {
-            let token = crate::token_request::take(job.fifo(), &Want::one())
-                .unwrap()
-                .unwrap();
-            granted.send(()).unwrap();
-            drop(token);
-        });
-        drop(part);
-        got.recv_timeout(Duration::from_secs(10))
-            .expect("the part's token came back");
-    });
-}

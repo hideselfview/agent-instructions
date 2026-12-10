@@ -135,10 +135,6 @@ pub fn derived_data(tool: &Tool) -> Result<(Measure, Vec<Entry>)> {
 pub fn prune_shared(tool: &Tool, run: Run) -> Result<()> {
     crate::shots_cache::prune(tool, run)?;
     crate::step_store::prune(tool, run)?;
-    crate::rustc_wrapper::compile_hits::prune(tool, run)?;
-    crate::rustc_wrapper::prune_locks(tool, run);
-    crate::rustc_wrapper::compile_record::prune(tool, run);
-    crate::rustc_wrapper::compile_mirror::prune(tool, run);
     crate::review::texts::prune(tool, run)?;
     crate::web_picture::prune(tool, run)?;
     crate::agent_prune::prune(tool, run)?;

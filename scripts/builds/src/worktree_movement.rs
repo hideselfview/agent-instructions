@@ -97,7 +97,6 @@ fn worktree_pids(tree: &WorktreeHealth) -> impl Iterator<Item = i32> + '_ {
     tree.building
         .iter()
         .map(|run| run.pid)
-        .chain(tree.remote_runs.iter().map(|run| run.pid))
         .chain(tree.branch_runs().map(|(_, pid)| pid))
 }
 

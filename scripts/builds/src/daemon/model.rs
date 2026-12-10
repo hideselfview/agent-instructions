@@ -1204,7 +1204,7 @@ impl Model {
             .roots
             .clone();
         let places = places_of(&roots);
-        let machine = sample(&places, &crate::host::all(&self.places)?, &self.places, now)?;
+        let machine = sample(&places, &self.places, now)?;
         let read_at = Moment::now();
         let sample = Sample { machine, places };
         let mut state = self.state.lock().expect("no panic holding it");

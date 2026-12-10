@@ -177,8 +177,8 @@ fn put_in(bin: &Path, program: &Path, name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Copies <builds>, this program, to ~/.local/bin, restarts the dashboards
-/// with it and makes its links. Sets <on_path> once the copy is there, so a
+/// Copies <builds>, this program, to ~/.local/bin and restarts the dashboards
+/// with it. Sets <on_path> once the copy is there, so a
 /// caller whose later step fails knows which builds PATH runs.
 fn put_on_path(places: &Places, builds: &Path, on_path: &Cell<bool>) -> Result<()> {
     let home = &places.home;
@@ -189,27 +189,6 @@ fn put_on_path(places: &Places, builds: &Path, on_path: &Cell<bool>) -> Result<(
     on_path.set(true);
     #[cfg(target_os = "macos")]
     crate::daemon::restart::run(places)?;
-    for link in crate::links::LINKS {
-        link_to_builds(home, link.name)?;
-    }
-    Ok(())
-}
-
-/// Makes ~/.local/bin/<name> a symlink to builds, which runs as the program
-/// that name stands for (`links::LINKS`).
-fn link_to_builds(home: &Path, name: &str) -> Result<()> {
-    let link = crate::links::path(home, name);
-    if std::fs::read_link(&link).is_ok_and(|target| target == Path::new("builds")) {
-        return Ok(());
-    }
-    match std::fs::remove_file(&link) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => fail!("removing {}: {error}", link.display()),
-    }
-    std::os::unix::fs::symlink("builds", &link)
-        .context(|| format!("linking {} to builds", link.display()))?;
-    note(format!("linked ~/.local/bin/{name} to builds"));
     Ok(())
 }
 
@@ -454,9 +433,10 @@ pub fn move_host_state(places: &crate::places::Places, say: &mut dyn FnMut(Strin
 /// hit store (store_room.rs), which have no cap now.
 fn move_to_format_18(places: &crate::places::Places) -> Result<()> {
     let mut paths = vec![places.root.join(".app-gradle")];
+    // The hit store's folder, which builds' compiler wrapper wrote.
     for store in [
         crate::step_store::root(places),
-        crate::rustc_wrapper::compile_hits::root(places),
+        places.caches().join("compile-hits"),
     ] {
         paths.push(store.join(crate::store_room::LEDGER));
         paths.push(store.join(crate::store_room::LOCK));
@@ -745,8 +725,8 @@ fn finish(
 }
 
 /// What `builds install` does once its program is on PATH: the caches, the
-/// cargo programs, the sccache server, the cleanup service, the NativeLink
-/// service's server and worker (nativelink_service.rs), the token pool,
+/// sccache server, the cleanup service, the NativeLink service's server and
+/// worker (nativelink_service.rs), the token pool,
 /// Xcode's DerivedData, and the same builds on every host.
 fn install_the_rest(
     tool: &Tool,
@@ -768,7 +748,6 @@ fn install_the_rest(
             }
         }
     }
-    crate::cargo_program::install_all(home)?;
     crate::gradle_tokens::install(home)?;
     run_sccache_server(
         &tool.places,
@@ -1216,7 +1195,7 @@ mod tests {
         std::fs::create_dir_all(&locks).unwrap();
         std::fs::write(locks.join("local"), "").unwrap();
         let steps = crate::step_store::root(&places);
-        let hits = crate::rustc_wrapper::compile_hits::root(&places);
+        let hits = places.caches().join("compile-hits");
         for store in [&steps, &hits] {
             std::fs::create_dir_all(store).unwrap();
             std::fs::write(store.join(".room"), "12\n").unwrap();

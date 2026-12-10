@@ -74,12 +74,6 @@ pub enum Way {
     /// With this command, `builds token-pool place` on another host, whose
     /// output says what the pool answered.
     Command(Command),
-    /// As a request for what the `Want` asks of the joined job whose FIFO
-    /// this is, in this Mac's pool, which had this to give
-    /// (token_request.rs): a crate's compile that may go to another host
-    /// waits for its own job's token here, which the job keeps once granted
-    /// (`Placed::held`).
-    Request(PathBuf, crate::token_pool::Want, Spare),
 }
 
 /// One host's placement while it lasts: dropping it ends the placement, and
@@ -99,16 +93,6 @@ enum Side {
     },
     /// The `builds token-pool place` on another host, which a drop kills.
     Command(Child),
-    /// A job's request in this Mac's pool, which a drop stops, and the token
-    /// the pool granted it.
-    Request(Arc<Requested>),
-}
-
-/// A job's request for a token in this Mac's pool, as a placement's
-/// waiter keeps it.
-struct Requested {
-    stop: crate::token_request::Stop,
-    held: Mutex<Option<crate::token_request::Held>>,
 }
 
 impl Waiter {
@@ -124,32 +108,6 @@ impl Waiter {
                 });
                 Ok(Waiter {
                     side: Side::Socket { ending, stream },
-                    thread: Some(thread),
-                })
-            }
-            Way::Request(fifo, want, spare) => {
-                let request = Arc::new(Requested {
-                    stop: crate::token_request::Stop::new()?,
-                    held: Mutex::new(None),
-                });
-                let there = request.clone();
-                let thread = std::thread::spawn(move || {
-                    tell(Heard::Placed(spare, false));
-                    match crate::token_request::take_unless_stopped(&fifo, &want, &there.stop) {
-                        Ok(crate::token_request::Taken::Held(held)) => {
-                            *there.held.lock().expect("no thread panicked holding it") = Some(held);
-                            tell(Heard::Granted);
-                        }
-                        Ok(crate::token_request::Taken::NoPool) => tell(Heard::Gone(format!(
-                            "no token pool listens beside {}",
-                            fifo.display()
-                        ))),
-                        Ok(crate::token_request::Taken::Stopped) => {}
-                        Err(error) => tell(Heard::Gone(error.text())),
-                    }
-                });
-                Ok(Waiter {
-                    side: Side::Request(request),
                     thread: Some(thread),
                 })
             }
@@ -185,7 +143,6 @@ impl Drop for Waiter {
                     stream.shutdown(std::net::Shutdown::Both).ok();
                 }
             }
-            Side::Request(request) => request.stop.stop(),
             Side::Command(child) => {
                 // Its stdin closes with the kill, and the host's placement
                 // ends with its process there.
@@ -379,39 +336,13 @@ fn from_command(
     tell(Heard::Gone(said));
 }
 
-/// The placement that won, holding its token until the job joins the pool
-/// of its host (`joined`) or the value drops.
+/// The placement that won, holding its token until the value drops.
 pub struct Placed {
     /// The host whose pool granted the token, by its index in the caller's
     /// list.
     pub at: usize,
-    /// The name of the placement, by which the job's join ends it.
-    pub name: String,
-    /// What each host had to give when the job placed itself there, in the
-    /// caller's order; None for a host that did not answer.
-    pub spares: Vec<Option<Spare>>,
-    waiter: Waiter,
-}
-
-impl Placed {
-    /// Ends the placement once the job has joined the pool at <socket>,
-    /// which then counts the job's own tokens.
-    pub fn joined(self, socket: &Path) -> Result<()> {
-        crate::token_pool_serve::release(socket, &self.name)
-    }
-
-    /// The token the pool granted a `Way::Request` that won, which the job
-    /// holds from now on; None for a placement of any other way.
-    pub fn held(self) -> Option<crate::token_request::Held> {
-        match &self.waiter.side {
-            Side::Request(request) => request
-                .held
-                .lock()
-                .expect("no thread panicked holding it")
-                .take(),
-            Side::Socket { .. } | Side::Command(_) => None,
-        }
-    }
+    /// The placement, which its drop ends.
+    _waiter: Waiter,
 }
 
 /// Each placement this process makes gets a number of its own.
@@ -518,9 +449,7 @@ pub fn place_among(
     drop(waiters);
     Ok(Ok(Placed {
         at: winner,
-        name: name.to_string(),
-        spares: hosts.iter().map(|host| host.spare).collect(),
-        waiter,
+        _waiter: waiter,
     }))
 }
 
@@ -634,23 +563,6 @@ pub fn way_on(
         &script,
         crate::host::Terminal::None,
     )?))
-}
-
-/// What each of <hosts> had to give when the job placed itself there, by
-/// <spares> in the same order, for the line that says where it went.
-pub fn spares_words(hosts: &[crate::host::Host], spares: &[Option<Spare>]) -> String {
-    hosts
-        .iter()
-        .zip(spares)
-        .map(|(host, spare)| match spare {
-            Some(spare) => format!(
-                "{} had {} free and {} waiting",
-                host.name, spare.free, spare.waiting
-            ),
-            None => format!("{} did not answer", host.name),
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
 }
 
 /// The words after `builds` that run `builds token-pool place` for the

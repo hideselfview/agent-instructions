@@ -67,9 +67,6 @@ pub struct Places {
     pub home: PathBuf,
     /// CARGO_HOME, or ~/.cargo.
     pub cargo_home: PathBuf,
-    /// RUSTUP_HOME, or ~/.rustup: its `toolchains` folder holds the Rust
-    /// toolchains.
-    pub rustup_home: PathBuf,
     /// XDG_CACHE_HOME, or ~/.cache: where a repo's scripts install the tools
     /// that a `.build-dirs` `installed` line names.
     pub cache_home: PathBuf,
@@ -117,10 +114,6 @@ impl Places {
         let cargo_home = std::env::var_os("CARGO_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| home.join(".cargo"));
-        let rustup_home = std::env::var_os("RUSTUP_HOME")
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".rustup"));
         let cache_home = std::env::var_os("XDG_CACHE_HOME")
             .filter(|value| !value.is_empty())
             .map(PathBuf::from)
@@ -155,7 +148,6 @@ impl Places {
             root,
             home,
             cargo_home,
-            rustup_home,
             cache_home,
             private_tmp,
             user_temp,

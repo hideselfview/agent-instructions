@@ -23,7 +23,6 @@ fn ran(name: &str, passed: bool, ms: u64) -> CheckRecord {
             handed: (1, 0),
             ms: Some(ms),
             started: None,
-            cargo: None,
         },
     }
 }
@@ -609,12 +608,9 @@ fn a_failed_checks_time_is_not_stored_and_a_passed_checks_time_is() {
     );
 }
 
-/// A check comes back with this Mac's load when it started, or with the host
-/// and load of the `builds cargo` run it started: the reader matches the
-/// cargo run to the check by the hook run's worktree, its start time and the
-/// check's position.
+/// A check comes back with this Mac's load when it started.
 #[test]
-fn a_check_comes_back_with_where_it_ran_and_how_loaded_that_host_was() {
+fn a_check_comes_back_with_how_loaded_this_mac_was() {
     let scratch = Scratch::new("hook-db-places");
     let path = database(&scratch);
     let here = Load {
@@ -628,54 +624,14 @@ fn a_check_comes_back_with_where_it_ran_and_how_loaded_that_host_was() {
         check
     };
     let fmt = started_here(ran("fmt", true, 40));
-    let clippy = started_here(ran("clippy", true, 122_800));
+    let clippy = ran("clippy", true, 122_800);
     let written = run(7, 123_000, true, vec![fmt, clippy]);
     record(&path, &written).unwrap();
-    let cargo = |position: u32, lock_wait: Option<u64>| crate::cargo_run::CargoRun {
-        worktree: "/d/bae".into(),
-        started_at: 8,
-        subcommand: Some("clippy".into()),
-        host: "m1".into(),
-        load: Load {
-            cores: 10,
-            one_minute: 3.4,
-        },
-        lock_wait: lock_wait.map(std::time::Duration::from_millis),
-        took: std::time::Duration::from_secs(120),
-        hook_check: Some((7, position)),
-        usage: None,
-    };
-    crate::cargo_run::record_run(
-        &path,
-        &cargo(1, Some(12_000)),
-        &[],
-        &crate::cargo_run_outcome::Outcome::passed(),
-        (None, None),
-    )
-    .unwrap();
-    // A cargo run of another hook run names no check of this one.
-    let mut other = cargo(0, None);
-    other.hook_check = Some((6, 0));
-    crate::cargo_run::record_run(
-        &path,
-        &other,
-        &[],
-        &crate::cargo_run_outcome::Outcome::passed(),
-        (None, None),
-    )
-    .unwrap();
     let read = recorded_runs(&path, "bae");
     let places: Vec<Option<String>> = read[0].checks.iter().map(CheckRecord::place_text).collect();
-    assert_eq!(
-        places,
-        [
-            Some("on local, load 21/14".to_string()),
-            Some("on m1, load 3/10, 12.0s waiting for cargo's locks".to_string()),
-        ]
-    );
+    assert_eq!(places, [Some("on local, load 21/14".to_string()), None,]);
     assert!(
-        handed_text(&read[0])
-            .contains("clippy 122.8s (on m1, load 3/10, 12.0s waiting for cargo's locks)"),
+        handed_text(&read[0]).contains("fmt 0.0s (on local, load 21/14)"),
         "{}",
         handed_text(&read[0])
     );

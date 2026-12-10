@@ -443,62 +443,6 @@ fn is_stalling_kind(activity: &str) -> bool {
     lower.starts_with("wait") && (lower.contains("idle") || lower.contains("event"))
 }
 
-/// A line of nextest's output that ends a test: `PASS [   1.810s] (137/137)
-/// crate::bin/crate a::b`, or the same with `FAIL`, `TIMEOUT`, `SIGSEGV` or
-/// `SIGABRT` for a test that did not pass.
-pub struct NextestEnd<'a> {
-    pub passed: bool,
-    /// The text between the brackets: the test's time, `1.810s`.
-    pub time: &'a str,
-    /// The line's last word.
-    pub name: &'a str,
-}
-
-/// The test <line> ends, when it is a nextest line that ends one. A line
-/// that reports no end (`SLOW [> 60.000s]`, `START`) is none.
-pub fn nextest_end(line: &str) -> Option<NextestEnd<'_>> {
-    let line = line.trim();
-    let (word, rest) = line.split_once(" [")?;
-    let passed = match word {
-        "PASS" => true,
-        "FAIL" | "TIMEOUT" | "SIGSEGV" | "SIGABRT" => false,
-        _ => return None,
-    };
-    let (time, after) = rest.split_once(']')?;
-    Some(NextestEnd {
-        passed,
-        time: time.trim(),
-        name: after.split_whitespace().last()?,
-    })
-}
-
-/// The test a line of nextest's output ends, with its time; None for a line
-/// that ends no test. nextest prints no steps. A line that ends a test with
-/// a time that is no number is an error.
-pub fn nextest_line(line: &str) -> Result<Option<TestTime>> {
-    let Some(end) = nextest_end(line) else {
-        return Ok(None);
-    };
-    let seconds = end
-        .time
-        .strip_suffix('s')
-        .and_then(|time| time.trim().parse().ok());
-    let Some(seconds) = seconds else {
-        crate::fail!(
-            "nextest's line {:?} ends a test with the time {:?}, which is no number of seconds",
-            line.trim(),
-            end.time
-        );
-    };
-    Ok(Some(TestTime {
-        name: end.name.to_string(),
-        seconds,
-        passed: end.passed,
-        is_suite: false,
-        steps: Steps::NotReported,
-    }))
-}
-
 /// The lines that rank the slowest of <tests>, each named a <word>.
 fn slowest(word: &str, mut tests: Vec<&TestTime>) -> Vec<String> {
     tests.sort_by(|a, b| b.seconds.total_cmp(&a.seconds));

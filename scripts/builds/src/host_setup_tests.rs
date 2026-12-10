@@ -3,7 +3,6 @@ use crate::fail::Fail;
 use crate::host::REMOTE_ROOT;
 use crate::host::tests::fake_ssh;
 use crate::testing::Scratch;
-use std::path::Path;
 
 fn host(name: &str) -> Host {
     Host {
@@ -32,20 +31,8 @@ fn install_program_copies_builds_to_the_host_and_makes_its_root() {
     );
     assert!(home.join(REMOTE_ROOT).is_dir());
     assert!(!crate::links::path(&home, "builds.part").exists());
-    for link in crate::links::LINKS {
-        let name = link.name;
-        assert_eq!(
-            std::fs::read_link(crate::links::path(&home, name)).unwrap(),
-            Path::new("builds"),
-            "{name} runs the host's builds"
-        );
-    }
-    // A second install leaves the link as it is.
+    // A second install replaces the program.
     install_program(&ssh, &host, &builds).unwrap();
-    assert_eq!(
-        std::fs::read_link(crate::links::path(&home, crate::linker::NAME)).unwrap(),
-        Path::new("builds")
-    );
     assert!(install_program(&ssh, &Host::local(), &builds).is_err());
     let gone = Host {
         name: "gone".to_string(),
@@ -60,7 +47,7 @@ fn install_program_copies_builds_to_the_host_and_makes_its_root() {
 
 /// Installs that run at the same time on one host, as two landings' installs
 /// do, each write their own temporary file, so each succeeds and leaves the
-/// whole program and its link.
+/// whole program.
 #[test]
 fn installs_at_the_same_time_on_one_host_all_succeed() {
     let scratch = Scratch::new("host-setup-together");
@@ -84,19 +71,10 @@ fn installs_at_the_same_time_on_one_host_all_succeed() {
         std::fs::read(crate::links::path(&home, "builds")).unwrap(),
         std::fs::read(&builds).unwrap()
     );
-    for link in crate::links::LINKS {
-        let name = link.name;
-        assert_eq!(
-            std::fs::read_link(crate::links::path(&home, name)).unwrap(),
-            Path::new("builds")
-        );
-    }
     let left: Vec<String> = std::fs::read_dir(crate::links::bin(&home))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|name| {
-            name != "builds" && !crate::links::LINKS.iter().any(|link| link.name == name)
-        })
+        .filter(|name| name != "builds")
         .collect();
     assert!(left.is_empty(), "{left:?}");
 }

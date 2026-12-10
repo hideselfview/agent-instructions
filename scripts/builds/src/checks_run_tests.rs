@@ -264,11 +264,10 @@ fn recorded_runs(log: &Path) -> Vec<Run> {
     crate::hook_stats::recorded_runs(log, "repo")
 }
 
-/// Each check of a recorded run sets BUILDS_HOOK_CHECK to its run's time and
-/// position, so the `builds cargo` it runs records which check started it,
-/// and an unrecorded run leaves the variable empty.
+/// Each check of a recorded run sets BUILDS_HOOK_CHECK, so a `builds tool` it
+/// runs builds no tool, and an unrecorded run leaves the variable unset.
 #[test]
-fn a_recorded_runs_check_names_itself_to_the_programs_it_runs() {
+fn a_recorded_runs_check_marks_itself_to_the_programs_it_runs() {
     let scratch = Scratch::new("run-hook-check");
     let top = repo(
         &scratch,
@@ -283,12 +282,7 @@ fn a_recorded_runs_check_names_itself_to_the_programs_it_runs() {
     git(&top, &["add", "tools/named.sh"]);
     let log_path = recorded(&scratch);
     run_staged(machine!(scratch), &top, Some(&log_path)).unwrap();
-    let at = recorded_runs(&log_path)[0].at;
-    assert!(
-        log(&top).contains(&format!("named {at}:1\n")),
-        "{}",
-        log(&top)
-    );
+    assert!(log(&top).contains("named 1\n"), "{}", log(&top));
     std::fs::remove_file(top.join("log")).unwrap();
     run_staged(machine!(scratch), &top, None).unwrap();
     assert!(log(&top).contains("named \n"), "{}", log(&top));

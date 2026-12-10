@@ -279,7 +279,7 @@ pub fn setup_with(tool: &Tool, ssh: &Ssh, checkout: &Checkout, prepare: Prepare)
     // A folder that is empty (new, or emptied by the cleanup) starts from a
     // warm sibling's, as the next build there would otherwise compile every
     // crate sccache cannot serve.
-    crate::warm::fill_unlocked_run(tool, checkout)?;
+    crate::warm::fill_empty(tool, checkout)?;
     // Setup deletes nothing: the cleanup service does (cleanup.rs).
     crate::cleanup::require_room(tool)?;
     if prepare == Prepare::No {
@@ -287,14 +287,14 @@ pub fn setup_with(tool: &Tool, ssh: &Ssh, checkout: &Checkout, prepare: Prepare)
     }
     // Last, so what they install or build lands after the floor is kept.
     crate::rust_toolchain::ensure_in(&tool.places, ssh.system(), &checkout.top, &checkout.top)?;
-    self::prepare(&tool.places, &checkout.top, &[])?;
+    self::prepare(&tool.places, &checkout.top)?;
     crate::lean::ensure(&tool.places, &checkout.top)?;
     let env = |name: &str| std::env::var_os(name);
     crate::built_tools::ensure_all(
         &tool.places,
         ssh,
         &checkout.top,
-        &crate::built_tools::Cores::Own {
+        &crate::built_tools::Cores {
             checkout,
             env: &env,
         },
@@ -302,17 +302,38 @@ pub fn setup_with(tool: &Tool, ssh: &Ssh, checkout: &Checkout, prepare: Prepare)
     crate::built_tools::send_to_hosts(&tool.places, ssh, &checkout.top)
 }
 
+/// Before an app build's first step in <dir>, a folder of <checkout>:
+/// installs the toolchain the checkout pins when this Mac lacks it
+/// (rust_toolchain.rs), runs its `prepare` programs (`prepare`) and puts each
+/// tool its manifest declares in place (`built_tools::ensure_all`), unless
+/// this process runs inside a tool's own build (`BUILDS_TOOL_WORK` set),
+/// which holds the lock the tool's key needs.
+pub fn prepare_checkout(places: &Places, ssh: &Ssh, checkout: &Checkout, dir: &Path) -> Result<()> {
+    crate::rust_toolchain::ensure_in(places, ssh.system(), &checkout.top, dir)?;
+    prepare(places, &checkout.top)?;
+    let env = |name: &str| std::env::var_os(name);
+    if env(crate::built_tools::WORK_VARIABLE).is_none() {
+        crate::built_tools::ensure_all(
+            places,
+            ssh,
+            &checkout.top,
+            &crate::built_tools::Cores {
+                checkout,
+                env: &env,
+            },
+        )?;
+    }
+    Ok(())
+}
+
 /// Runs each program the `prepare` lines of <top>'s manifest name, in its
 /// top folder, its output on stderr: each puts in place what the checkout's
 /// builds need beyond their folders and finishes at once when that is in
 /// place. Each runs holding the pinned toolchain's prepare lock, since a
 /// program may add components to it (rust_toolchain.rs). Setup runs them,
-/// and so does `builds cargo` on the Mac that runs
-/// cargo, unless a pre-commit hook check started it: the hook's checks only
-/// check that the pieces are there.
-/// A program never runs `builds cargo`, which would run it again. The first
-/// that fails stops the rest and fails, naming it.
-pub fn prepare(places: &Places, top: &Path, run: &[(&str, String)]) -> Result<()> {
+/// and so does an app build before its first step (`prepare_checkout`). The
+/// first that fails stops the rest and fails, naming it.
+pub fn prepare(places: &Places, top: &Path) -> Result<()> {
     let programs = crate::manifest::prepare_programs(top)?;
     if programs.is_empty() {
         return Ok(());
@@ -322,11 +343,10 @@ pub fn prepare(places: &Places, top: &Path, run: &[(&str, String)]) -> Result<()
     for program in programs {
         let path = top.join(&program);
         let mut command = std::process::Command::new(&path);
-        // A `builds cargo` that a hook check runs has git's variables for the
+        // A builds that a hook check runs has git's variables for the
         // commit's index, which would point the program's git commands there.
         crate::checkout::without_git_variables(&mut command)?;
         preparing.pass_to(&mut command);
-        crate::cargo_place::of_run(&mut command, run);
         let status = command
             .current_dir(top)
             .stdin(std::process::Stdio::null())

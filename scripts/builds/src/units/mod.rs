@@ -1,5 +1,4 @@
-//! Cargo's build copies in a build folder: recording which ones a build used
-//! (`record`), listing them (`unit`), and the guard that keeps a deletion off
+//! Cargo's build copies in a build folder: listing them (`unit`), and the guard that keeps a deletion off
 //! a build folder while a build writes it.
 //!
 //! Cargo builds each crate target as a unit and names the unit's files after
@@ -17,17 +16,11 @@
 //! from 1.100 on, gives each unit a folder of its own,
 //! build/<package>/<hash>/, holding fingerprint/, out/ and run/.
 //!
-//! A build that finds a unit up to date writes nothing in any of these, so
-//! its use is recorded from cargo's own report (`--message-format=json-...`):
-//! `record` sets the modification time of the unit's fingerprint folder to
-//! the moment that build's cargo began reporting, one time for every unit of
-//! the build. A unit's last use is the newest modification time of that
-//! folder and the files in it, which for a unit no recorded build has used is
-//! when cargo last built it.
+//! A unit's last use is the newest modification time of its fingerprint
+//! folder and the files in it.
 
 pub mod git_checkouts;
 pub mod other_checkouts;
-pub mod record;
 pub mod unit;
 
 use std::fs::File;
