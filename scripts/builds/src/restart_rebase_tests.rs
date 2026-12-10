@@ -44,7 +44,7 @@ fn a_branch_that_is_gone_is_named_as_gone() {
     let scratch = Scratch::new("restart-rebase-gone");
     let (_tool, top) = demo_with_a_side(&scratch);
     let worktree = top.display().to_string();
-    let said = lines([(worktree.as_str(), "dropped")]).unwrap();
+    let said = resumed_lines([(worktree.as_str(), "dropped")]).unwrap();
     assert_eq!(
         said,
         [format!(

@@ -1191,7 +1191,7 @@ pub fn resume(tool: &Tool, args: &Args, cwd: &Path, out: &mut dyn Write) -> Resu
             fail!("{}", gone_refusal(session, &place.worktree));
         }
     }
-    let rebase = crate::restart_rebase::lines(
+    let rebase = crate::restart_rebase::resumed_lines(
         joined
             .work
             .places()

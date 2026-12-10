@@ -44,20 +44,36 @@ pub fn line(worktree: &str, branch: &str, lacking: usize) -> Option<String> {
     })
 }
 
-/// The lines for each worktree of <places>, as (worktree, branch): for a
-/// branch that lacks commits of origin/main, `line`, and for a branch that no
-/// longer exists, as one whose item was dropped, a line that says so.
+/// The lines for each worktree of <places>, as (worktree, branch), whose
+/// branch exists and lacks commits of origin/main.
 pub fn lines<'a>(places: impl IntoIterator<Item = (&'a str, &'a str)>) -> Result<Vec<String>> {
     let mut said = Vec::new();
     for (worktree, branch) in places {
-        let top = Path::new(worktree);
-        if !crate::git::branch_exists(top, branch)? {
+        said.extend(line(
+            worktree,
+            branch,
+            lacking(Path::new(worktree), branch)?,
+        ));
+    }
+    Ok(said)
+}
+
+/// The lines for the worktrees an agent last worked in, <places>, as
+/// (worktree, branch): `lines` for each branch that exists, and for a branch
+/// that no longer exists, as one whose item was dropped, a line that says
+/// so.
+pub fn resumed_lines<'a>(
+    places: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> Result<Vec<String>> {
+    let mut said = Vec::new();
+    for (worktree, branch) in places {
+        if crate::git::branch_exists(Path::new(worktree), branch)? {
+            said.extend(lines([(worktree, branch)])?);
+        } else {
             said.push(format!(
                 "Branch {branch} of {worktree} no longer exists, so builds could not say how many commits of origin/main it lacks."
             ));
-            continue;
         }
-        said.extend(line(worktree, branch, lacking(top, branch)?));
     }
     Ok(said)
 }
