@@ -8,8 +8,8 @@
 //! built first, then whole idle folders of the side worktrees no agent
 //! claims and of a host's job worktrees no job claims, least recently written
 //! first, never main's, whose builds stay warm on purpose. Then it deletes
-//! what the shared caches hold that nothing wrote to lately, except
-//! sccache's. It goes on until the volume has the floor plus its margin
+//! the shared caches' entries that nothing wrote to lately, the least
+//! recently written first, except sccache's. It goes on until the volume has the floor plus its margin
 //! free, so the next build's writes don't take the volume under the floor
 //! again at once. If it can't reach the floor it warns, naming the biggest
 //! folders, and the build goes on. Only under the hard floor does setup fail, rather
@@ -34,14 +34,15 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::cache_entries::Trimmed;
 use crate::checkout::{Checkout, Root};
-use crate::evict::{Evicted, Recreate, Removal};
+use crate::evict::{Recreate, Removal};
 use crate::fail::Result;
 use crate::free_worktrees::Retiring;
-use crate::manifest::{SHARED_CACHES, SharedCache, build_dirs};
+use crate::manifest::{SHARED_CACHES, build_dirs};
 use crate::output::note;
 use crate::places::FLOOR_IDLE_MINUTES;
-use crate::prune::{Run, delete_folder, derived_data, replace_cache};
+use crate::prune::{Run, delete_folder, derived_data};
 use crate::text::{human, local_minute};
 use crate::tool::Tool;
 use crate::usage::Measure;
@@ -134,61 +135,58 @@ impl Free<'_> {
     }
 }
 
-/// Deletes what the shared caches hold that nothing wrote to in
-/// FLOOR_IDLE_MINUTES, the biggest cache first, until the volume has <target>
-/// free, each whole and keeping its settings (`prune::replace_cache`), since a
-/// Gradle cache or a compilation store with some of its files gone can break
-/// the next build. The floor never deletes from sccache's cache: sccache
-/// bounds its own size with its cap (`manifest::SHARED_CACHES`) and counts the
-/// files it holds, so a file deleted behind it leaves its count above the
-/// folder's size, and sccache's reads do not write a file, so no file's
-/// last write says whether a compile still uses it.
-fn shrink_caches(tool: &Tool, free: &mut Free, target: u64) -> Result<()> {
-    let caches = tool.places.caches();
-    let present: Vec<&SharedCache> = SHARED_CACHES
-        .iter()
-        .filter(|cache| cache.name != "sccache" && caches.join(cache.name).is_dir())
-        .collect();
-    let dirs: Vec<PathBuf> = present
-        .iter()
-        .map(|cache| caches.join(cache.name))
-        .collect();
-    let measured = tool.measure_all(&dirs)?;
-    let mut order: Vec<_> = present.into_iter().zip(dirs).zip(measured).collect();
-    order.sort_by_key(|entry| std::cmp::Reverse(entry.1.kib));
-    for ((cache, dir), measured) in order {
-        if free.kib >= target {
-            break;
-        }
-        if tool.written_within(&measured, FLOOR_IDLE_MINUTES) {
-            note(format!(
-                "kept the shared cache {}: something wrote to it in the last {FLOOR_IDLE_MINUTES}m",
-                dir.display()
-            ));
-            continue;
-        }
-        let why = format!(
-            "{}, last write {}; a shared cache, which each checkout fills again as it builds",
-            human(measured.kib),
-            local_minute(measured.newest.unwrap_or(0))
-        );
-        if free.run.dry() {
-            note(format!("would delete {} ({why})", dir.display()));
-            free.freed(measured.kib)?;
-            continue;
-        }
-        match replace_cache(tool, cache, &dir)? {
-            Evicted::Deleted => {
-                note(format!("deleted {} ({why})", dir.display()));
-                // The old contents hold their space until the trash is empty.
-                crate::trash::empty_now(&tool.places, &tool.deleted)?;
-                free.freed(measured.kib)?;
+/// Deletes the shared caches' entries (cache_entries.rs) that nothing wrote
+/// to in FLOOR_IDLE_MINUTES, the least recently written first, until the
+/// volume has <target> free, and says how many it deleted from each cache.
+/// It reads the free space again once the entries it deleted since the last
+/// reading took what the volume lacked. An entry in use stays
+/// (`cache_entries::delete`). sccache's cache has no entries: sccache bounds
+/// its own size with its cap (`manifest::Bound::OwnCap`) and counts the files
+/// it holds, so a file deleted behind it leaves its count above the folder's
+/// size.
+fn trim_caches(tool: &Tool, free: &mut Free, target: u64) -> Result<()> {
+    let entries = crate::cache_entries::all_entries(tool)?;
+    let held = crate::evict::HeldPaths::read(&tool.system)?;
+    let mut trimmed: std::collections::BTreeMap<PathBuf, (usize, u64, usize)> = Default::default();
+    let mut unread = 0;
+    for entry in entries {
+        if free.kib + unread >= target {
+            free.freed(unread)?;
+            unread = 0;
+            if free.kib >= target {
+                break;
             }
-            Evicted::InUse => note(format!(
-                "kept the shared cache {}: a process holds its files",
-                dir.display()
-            )),
-            Evicted::Gone => {}
+        }
+        if tool.written_within(&entry.measured, FLOOR_IDLE_MINUTES) {
+            continue;
+        }
+        let counts = trimmed.entry(entry.cache.clone()).or_default();
+        match crate::cache_entries::delete(&entry.path, &held, free.run)? {
+            Trimmed::Deleted => {
+                counts.0 += 1;
+                counts.1 += entry.measured.kib;
+                unread += entry.measured.kib;
+            }
+            Trimmed::InUse => counts.2 += 1,
+        }
+    }
+    free.freed(unread)?;
+    for (cache, (count, kib, in_use)) in trimmed {
+        if count > 0 {
+            note(format!(
+                "{} {} ({}) of the shared cache {} that nothing wrote to in {FLOOR_IDLE_MINUTES}m, the least recently written first",
+                free.run.deleted(),
+                crate::text::counted(count, "entry", "entries"),
+                human(kib),
+                cache.display()
+            ));
+        }
+        if in_use > 0 {
+            note(format!(
+                "kept {} of the shared cache {} that a process or a writer's lock holds",
+                crate::text::counted(in_use, "entry", "entries"),
+                cache.display()
+            ));
         }
     }
     Ok(())
@@ -215,7 +213,7 @@ fn retire_free(tool: &Tool, roots: &[Root], free: &mut Free, target: u64) -> Res
 /// margin, once it is under the target, waiting for each deletion so the
 /// next free-space reading counts it: the trash, the roots of checkouts that
 /// are gone, DerivedData's entries, the free side worktrees (`retire_free`),
-/// then whole build folders of the checkouts, then the shared caches' idle contents (`shrink_caches`), each
+/// then whole build folders of the checkouts, then the shared caches' idle entries (`trim_caches`), each
 /// least recently written first and only when nothing is using it or wrote
 /// to it lately. Says what it deleted and the free space
 /// after. When everything left is in use, freshly written or kept and the
@@ -244,7 +242,7 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
         "deleting"
     };
     note(format!(
-        "the build volume has {} free, under {under}; {doing} idle DerivedData entries, then free side worktrees, the least recently built first, then whole idle build folders of the side worktrees and unclaimed job worktrees, least recently written first, then what the shared caches hold that nothing wrote to in {FLOOR_IDLE_MINUTES}m, until it has {} free",
+        "the build volume has {} free, under {under}; {doing} idle DerivedData entries, then free side worktrees, the least recently built first, then whole idle build folders of the side worktrees and unclaimed job worktrees, least recently written first, then the shared caches' entries that nothing wrote to in {FLOOR_IDLE_MINUTES}m, least recently written first, until it has {} free",
         human(start),
         human(target)
     ));
@@ -316,7 +314,7 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
         free.delete(&candidate.path, candidate.measured.kib, Recreate::Yes, &why)?;
     }
     if free.kib < target {
-        shrink_caches(tool, &mut free, target)?;
+        trim_caches(tool, &mut free, target)?;
     }
     let free = free.kib;
     note(format!(
@@ -394,7 +392,7 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
         ));
     }
     lines.push(format!(
-        "Shared caches, whose contents the floor deletes once nothing wrote to them for {FLOOR_IDLE_MINUTES}m:"
+        "Shared caches, whose entries the floor deletes once nothing wrote to them for {FLOOR_IDLE_MINUTES}m:"
     ));
     for dir in &caches {
         lines.push(format!(

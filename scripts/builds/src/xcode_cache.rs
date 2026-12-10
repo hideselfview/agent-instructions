@@ -13,8 +13,9 @@
 //! xcodebuild it starts, so the app builds set that variable for the steps they
 //! run (app_build.rs on this Mac, `builds programs hold` on a host) and no repo
 //! script passes the settings. The same file selects the toolchain whose
-//! compiles and links take core tokens (xcode_toolchain.rs). The shared cache `xcode-cas` (manifest.rs) caps
-//! the store, which `builds prune` deletes whole when it is over the cap.
+//! compiles and links take core tokens (xcode_toolchain.rs). The store is the
+//! shared cache `xcode-cas` (manifest.rs), whose folders the floor deletes,
+//! the least recently written first, when the volume is under it.
 
 use std::path::{Path, PathBuf};
 

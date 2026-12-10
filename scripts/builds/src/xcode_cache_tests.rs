@@ -109,12 +109,12 @@ fn a_path_with_a_space_fails_instead_of_mapping_wrongly() {
 }
 
 #[test]
-fn the_cache_is_a_shared_cache_with_a_cap_and_no_link() {
+fn the_cache_is_a_shared_cache_with_entries_and_no_link() {
     let cache = crate::manifest::SHARED_CACHES
         .iter()
         .find(|cache| cache.name == CAS)
         .expect("listed");
-    assert!(cache.link.is_none() && cache.cap_kib > 0);
+    assert!(cache.link.is_none() && matches!(cache.bound, crate::manifest::Bound::Entries(_)));
 }
 
 #[test]

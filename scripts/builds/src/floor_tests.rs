@@ -160,29 +160,35 @@ fn under_the_floor_a_job_worktree_goes_unless_a_job_claims_it() {
     );
 }
 
-/// Under the floor, when every folder the floor deleted before is gone or
-/// kept warm, the floor deletes the shared caches nothing wrote to lately,
-/// never sccache's, which counts its own files.
+/// Under the floor, the floor deletes the shared caches' entries that nothing
+/// wrote to lately, and keeps the rest of each cache, such as Gradle's
+/// settings, an entry written lately, and sccache's cache, which counts its
+/// own files.
 #[test]
-fn under_the_floor_the_idle_shared_caches_go_but_sccaches_stays() {
+fn under_the_floor_idle_cache_entries_go_but_settings_and_sccache_stay() {
     let scratch = Scratch::new("floor-capacity");
     let tool = scratch.tool(0);
     repo(&scratch.dir.join("demo"), "target 1G\n");
     let caches = tool.places.caches();
-    fill(&caches.join("gradle/files/blob"), 2048);
+    let module = caches.join("gradle/caches/modules-2/files-2.1/g/m/1.0/sha");
+    fill(&module.join("m.jar"), 2048);
+    fill(&caches.join("gradle/gradle.properties"), 1);
     fill(&caches.join("sccache/a/b/old"), 2048);
     age_all(&caches, 2);
+    let fresh = caches.join("gradle/caches/build-cache-1/0123");
+    fill(&fresh, 64);
     fill(&caches.join("sccache/a/c/new"), 64);
     let tool = scratch.tool(1 << 30);
     let roots = all_roots(&tool.places).unwrap();
     keep_floor(&tool, &roots, Run::Real).unwrap();
+    assert!(!module.exists(), "an idle cache entry was kept");
     assert!(
-        !caches.join("gradle/files/blob").exists(),
-        "an idle shared cache was kept"
+        caches.join("gradle/gradle.properties").exists(),
+        "the floor deleted a cache's settings"
     );
+    assert!(fresh.exists(), "the floor deleted an entry written lately");
     assert!(
         caches.join("sccache/a/b/old").exists(),
         "the floor deleted sccache's output, which the server still counts"
     );
-    assert!(caches.join("sccache/a/c/new").exists());
 }

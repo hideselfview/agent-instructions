@@ -1,17 +1,15 @@
 //! Bounding what builds leave behind: each checkout's unused build copies and
-//! caps, DerivedData, the shared caches, the shots runs (shots_cache.rs),
+//! caps, DerivedData, the shots runs (shots_cache.rs),
 //! build output in the temporary folders, tests' temporary folders, Claude
 //! Code scratch folders, cargo's git checkouts, and the tool versions a repo's scripts install that no
 //! checkout runs. `setup` runs these for its checkout, `prune` for every one.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use crate::checkout::{Checkout, Root};
 use crate::evict::{Evicted, Recreate, Removal};
-use crate::fail;
-use crate::fail::{Context, Result};
-use crate::manifest::{SHARED_CACHES, SharedCache, build_dirs};
+use crate::fail::Result;
+use crate::manifest::build_dirs;
 use crate::output::note;
 use crate::places::{DERIVED_DATA_CAP_KIB, DERIVED_DATA_IDLE_MINUTES, FLOOR_IDLE_MINUTES, Places};
 use crate::roots::delete;
@@ -223,124 +221,8 @@ pub fn prune_derived_data(tool: &Tool, run: Run, idle: u64) -> Result<()> {
     Ok(())
 }
 
-/// Copies the settings the live cache holds into an empty replacement.
-fn copy_settings(
-    dir: &Path,
-    replacement: &Path,
-    settings: &[&str],
-    copy: &impl Fn(&Path, &Path) -> Result<()>,
-) -> Result<()> {
-    for path in settings {
-        let from = dir.join(path);
-        if crate::whole_file::lstat(&from)?.is_none() {
-            continue;
-        }
-        let target = replacement.join(path);
-        let parent = target
-            .parent()
-            .expect("settings paths lie inside the cache");
-        std::fs::create_dir_all(parent).context(|| format!("creating {}", parent.display()))?;
-        copy(&from, &target)?;
-    }
-    Ok(())
-}
-
-/// Replaces the shared cache <cache> at <dir> with an otherwise empty folder
-/// holding its settings, as `prune_caches` does once a cache is over its cap;
-/// the old contents go to the trash.
-pub(crate) fn replace_cache(tool: &Tool, cache: &SharedCache, dir: &Path) -> Result<Evicted> {
-    crate::evict::replace(
-        &tool.places,
-        &tool.system,
-        dir,
-        &|live, replacement| copy_settings(live, replacement, cache.settings, &copy_preserving),
-        &tool.deleted,
-    )
-}
-
-/// `cp -Rp <from> <to>`: the files with their modes and times.
-fn copy_preserving(from: &Path, to: &Path) -> Result<()> {
-    let status = Command::new("cp")
-        .arg("-Rp")
-        .arg(from)
-        .arg(to)
-        .status()
-        .context(|| format!("copying {} to {}", from.display(), to.display()))?;
-    if !status.success() {
-        fail!("copying {} to {} failed", from.display(), to.display());
-    }
-    Ok(())
-}
-
-/// Replaces each shared cache that is over its cap with an otherwise empty
-/// folder holding its settings, so the live path and its links stay valid; only
-/// once nothing has written to it in the last FLOOR_IDLE_MINUTES (a package
-/// resolve between two fetches holds no file open) and no process holds a
-/// file in it. sccache bounds its own cache.
-fn prune_caches(
-    tool: &Tool,
-    run: Run,
-    capped: &[SharedCache],
-    copy: impl Fn(&Path, &Path) -> Result<()>,
-) -> Result<()> {
-    let caches = tool.places.caches();
-    if !caches.is_dir() {
-        return Ok(());
-    }
-    // A second prune must measure and copy the live cache after the first
-    // one finishes replacing it. Other builds do not take this lock.
-    let _pruning = if run.dry() {
-        None
-    } else {
-        let lock = tool.places.root.join(".shared-cache-pruning");
-        let Some(pruning) = crate::flock::try_lock_creating(&lock, libc::LOCK_EX)? else {
-            note("Another prune is clearing shared caches.");
-            return Ok(());
-        };
-        Some(pruning)
-    };
-    let capped: Vec<_> = capped
-        .iter()
-        .filter(|cache| cache.name != "sccache" && caches.join(cache.name).is_dir())
-        .collect();
-    let dirs: Vec<PathBuf> = capped.iter().map(|cache| caches.join(cache.name)).collect();
-    let measures = tool.measure_all(&dirs)?;
-    for ((cache, dir), measured) in capped.into_iter().zip(dirs).zip(measures) {
-        if measured.kib <= cache.cap_kib {
-            continue;
-        }
-        let reason = format!("{} > {}", human(measured.kib), human(cache.cap_kib));
-        if tool.written_within(&measured, FLOOR_IDLE_MINUTES) {
-            note(format!(
-                "over its cap but written in the last {FLOOR_IDLE_MINUTES}m, kept: {} ({reason})",
-                dir.display()
-            ));
-        } else if run.dry() {
-            note(format!("would delete {} ({reason})", dir.display()));
-        } else {
-            let moved = crate::evict::replace(
-                &tool.places,
-                &tool.system,
-                &dir,
-                &|live, replacement| copy_settings(live, replacement, cache.settings, &copy),
-                &tool.deleted,
-            );
-            match moved? {
-                Evicted::Deleted => note(format!(
-                    "deleted {} ({reason}); every checkout downloads into it again",
-                    dir.display()
-                )),
-                Evicted::InUse => note(format!("in use, kept: {} ({reason})", dir.display())),
-                Evicted::Gone => {}
-            }
-        }
-    }
-    Ok(())
-}
-
 /// Prunes caches and temporary output both setup and explicit prune own.
 pub fn prune_shared(tool: &Tool, run: Run) -> Result<()> {
-    prune_caches(tool, run, SHARED_CACHES, copy_preserving)?;
     crate::shared_cache::prune(tool, run)?;
     crate::shots_cache::prune(tool, run)?;
     crate::step_store::prune(tool, run)?;

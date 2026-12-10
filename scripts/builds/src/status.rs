@@ -14,7 +14,7 @@ use crate::fail;
 use crate::fail::Result;
 use crate::host::{Host, Ssh};
 use crate::install::sccache_config_holds;
-use crate::manifest::{SHARED_CACHES, build_dirs, kept_builds};
+use crate::manifest::{Bound, SHARED_CACHES, build_dirs, kept_builds};
 use crate::places::{DERIVED_DATA_CAP_KIB, DiskSpace, FLOOR_IDLE_MINUTES, MACOS_ENTRIES, Places};
 use crate::prune::derived_data;
 use crate::temp_builds::temp_build_folders;
@@ -352,32 +352,31 @@ fn caches_lines(tool: &Tool, out: &mut Vec<String>) -> Result<()> {
     out.push("caches  (shared by every checkout)".to_string());
     for cache in SHARED_CACHES {
         let dir = caches.join(cache.name);
+        // A cache with its own cap shows it after its size.
+        let sized = |size: &str| match cache.bound {
+            Bound::OwnCap(cap_kib) => format!("{size:>8} / {:<6}", human(cap_kib)),
+            Bound::Entries(_) => format!("{size:>8}         "),
+        };
         if !dir.is_dir() {
             out.push(format!(
-                "    {:<34} {:>8} / {:<6}  (no folder: run agent-instructions' install.sh)",
+                "    {:<34} {}  (no folder: run agent-instructions' install.sh)",
                 cache.name,
-                "-",
-                human(cache.cap_kib)
+                sized("-")
             ));
         } else {
             let measured = tool.measure(&dir)?;
-            let state = if cache.name == "sccache" && !sccache_config_holds(home, cache.cap_kib)? {
-                format!(
+            let state = match cache.bound {
+                Bound::OwnCap(cap_kib) if !sccache_config_holds(home, cap_kib)? => format!(
                     "CONFIG DIFFERS: {} does not hold this cap; run agent-instructions' install.sh",
                     tilde(&crate::install::sccache_config_path(home), home)
-                )
-            } else if cache.name == "sccache" {
-                "(sccache keeps it under its own cap)".to_string()
-            } else if measured.kib > cache.cap_kib {
-                "OVER CAP".to_string()
-            } else {
-                String::new()
+                ),
+                Bound::OwnCap(_) => "(sccache keeps it under its own cap)".to_string(),
+                Bound::Entries(_) => "(the floor deletes its entries)".to_string(),
             };
             out.push(format!(
-                "    {:<34} {:>8} / {:<6}  last write {}  {state}",
+                "    {:<34} {}  last write {}  {state}",
                 cache.name,
-                human(measured.kib),
-                human(cache.cap_kib),
+                sized(&human(measured.kib)),
                 last_write(measured.newest)
             ));
         }

@@ -357,12 +357,22 @@ pub fn cap_kib(cap: &str, what: &str) -> Result<u64> {
 #[derive(Clone, Debug)]
 pub struct SharedCache {
     pub name: &'static str,
-    pub cap_kib: u64,
     /// Relative to $HOME; None for a cache whose tool is told the folder.
     pub link: Option<&'static str>,
-    /// Settings the person writes into the tool's home folder. Builds
-    /// copies them into the replacement before it exchanges the folders.
-    pub settings: &'static [&'static str],
+    pub bound: Bound,
+}
+
+/// What keeps a shared cache from filling the volume.
+#[derive(Clone, Copy, Debug)]
+pub enum Bound {
+    /// The cache's tool deletes the files it read least recently to stay
+    /// under this cap, in KiB (sccache, whose config `install` writes).
+    OwnCap(u64),
+    /// The floor deletes these entries, the least recently written first,
+    /// when the volume is under it (cache_entries.rs): each a path relative
+    /// to the cache, whose segments may hold `*`, that names entries the
+    /// cache's tool fetches or makes again when it finds one missing.
+    Entries(&'static [&'static str]),
 }
 
 impl SharedCache {
@@ -373,76 +383,79 @@ impl SharedCache {
 
 const GIB: u64 = 1024 * 1024;
 
-/// The shared caches. Caps are about twice each cache's size when they got
-/// them (Oct 2026: gradle 3.4G, npm 0.3G, nuget 2.6G, swiftpm 1.0G). The Xcode compilation
-/// cache holds each distinct compile once: 0.6G after one cold build of the
-/// bae app's unsigned tree (Nov 2026), so 10G holds many commits' changes. The
-/// Swift packages folder holds one resolution of each lock file: 3.1G for each of
-/// bae's two apps (Dec 2026). Old
-/// Gradle, AGP and NuGet package versions pile up as dependencies move, and
-/// deleting a cache costs every checkout a download, so the cap leaves room
-/// rather than fitting tightly. sccache's cap is the size `install` writes
-/// into its config, and sccache evicts within it itself; its own accounting
-/// reads about 0.2 GiB under the folder's size on disk, so status may show
-/// it a little over. sccache's cap leaves room for the outputs that agents
-/// in every checkout of a day of work compile. When the cache is full,
-/// sccache deletes the outputs that compiles read least recently, and agents
-/// in other checkouts then compile them again.
+/// The shared caches. sccache's cap is the size `install` writes into its
+/// config, and sccache evicts within it itself; its own accounting reads
+/// about 0.2 GiB under the folder's size on disk, so status may show it a
+/// little over. sccache's cap leaves room for the outputs that agents in
+/// every checkout of a day of work compile. When the cache is full, sccache
+/// deletes the outputs that compiles read least recently, and agents in other
+/// checkouts then compile them again. sccache's cap is what the build volume
+/// holds beside the build folders with the cache full, since the floor never
+/// deletes from sccache's cache.
 ///
-/// sccache's cap is what the build volume holds beside the build folders with
-/// the cache full: the volume must stay above the free-space floor's target
-/// then, since the floor never deletes from sccache's cache.
+/// Every other cache keeps what its tool put in it until the volume is under
+/// the floor, which then deletes its entries:
+///   gradle          a module version's downloaded files, a transform's
+///                   workspace, a build cache entry, a Gradle distribution;
+///                   the units Gradle's own cleanup deletes
+///   npm             a content file or an index bucket of npm's cache, a
+///                   package npx installed, a log
+///   nuget           a package version
+///   swiftpm         a package's repository mirror, a downloaded artifact
+///   xcode-cas       a folder of the compilation store, which keeps each
+///                   generation of its store in a folder of its own
+///   swift-packages  the folder of one lock file's resolution
 ///
 /// The links for Gradle and NuGet point at their tools' whole home folders,
 /// which also hold settings the person writes (gradle.properties, init
-/// scripts, NuGet.Config).
+/// scripts, NuGet.Config); no entry holds one.
 pub const SHARED_CACHES: &[SharedCache] = &[
     SharedCache {
         name: "gradle",
-        cap_kib: 8 * GIB,
         link: Some(".gradle"),
-        settings: &[
-            "gradle.properties",
-            "init.d",
-            "init.gradle",
-            "init.gradle.kts",
-        ],
+        bound: Bound::Entries(&[
+            "caches/modules-2/files-2.1/*/*/*/*",
+            "caches/*.*/transforms/*",
+            "caches/transforms-*/*",
+            "caches/jars-*/*",
+            "caches/build-cache-*/*",
+            "wrapper/dists/*/*",
+        ]),
     },
     SharedCache {
         name: "npm",
-        cap_kib: GIB,
         link: Some(".npm"),
-        settings: &[],
+        bound: Bound::Entries(&[
+            "_cacache/content-v2/*/*/*/*",
+            "_cacache/index-v5/*/*/*",
+            "_npx/*",
+            "_logs/*",
+        ]),
     },
     SharedCache {
         name: "nuget",
-        cap_kib: 6 * GIB,
         link: Some(".nuget"),
-        settings: &["NuGet/NuGet.Config"],
+        bound: Bound::Entries(&["packages/*/*"]),
     },
     SharedCache {
         name: "swiftpm",
-        cap_kib: 3 * GIB,
         link: Some("Library/Caches/org.swift.swiftpm"),
-        settings: &[],
+        bound: Bound::Entries(&["repositories/*", "artifacts/*"]),
     },
     SharedCache {
         name: "sccache",
-        cap_kib: 30 * GIB,
         link: Some("Library/Caches/Mozilla.sccache"),
-        settings: &[],
+        bound: Bound::OwnCap(30 * GIB),
     },
     SharedCache {
         name: crate::xcode_cache::CAS,
-        cap_kib: 10 * GIB,
         link: None,
-        settings: &[],
+        bound: Bound::Entries(&["*"]),
     },
     SharedCache {
         name: crate::swift_packages::NAME,
-        cap_kib: 12 * GIB,
         link: None,
-        settings: &[],
+        bound: Bound::Entries(&["*"]),
     },
 ];
 

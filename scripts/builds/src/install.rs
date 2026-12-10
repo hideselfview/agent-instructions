@@ -217,9 +217,11 @@ fn link_to_builds(home: &Path, name: &str) -> Result<()> {
 pub fn sccache_cap_kib() -> u64 {
     SHARED_CACHES
         .iter()
-        .find(|cache| cache.name == "sccache")
-        .map(|cache| cache.cap_kib)
-        .expect("the shared caches list the sccache cache")
+        .find_map(|cache| match (cache.name, cache.bound) {
+            ("sccache", crate::manifest::Bound::OwnCap(cap_kib)) => Some(cap_kib),
+            _ => None,
+        })
+        .expect("the shared caches give the sccache cache its own cap")
 }
 
 /// The last five lines of the file at <path> that hold text, read from its

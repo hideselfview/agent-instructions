@@ -60,6 +60,7 @@ mod build_source;
 #[path = "build_source_tests.rs"]
 mod build_source_tests;
 mod built_tools;
+mod cache_entries;
 mod capped_store;
 mod card_profile;
 mod card_state;

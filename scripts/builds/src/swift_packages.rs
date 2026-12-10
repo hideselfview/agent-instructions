@@ -8,9 +8,10 @@
 //! folder in it named for the project's lock file, so every checkout of the
 //! Mac at the same lock file shares one copy.
 //! The repo's scripts hold a lock of their own around each resolution, since
-//! two into one empty folder at once fail. The shared cache `swift-packages`
-//! (manifest.rs) caps the folder, which `builds prune` replaces whole when it
-//! is over the cap.
+//! two into one empty folder at once fail. The folder is the shared cache
+//! `swift-packages` (manifest.rs): when the volume is under the floor, the
+//! floor deletes the lock files' folders, the least recently written first,
+//! each only while it holds that folder's lock (cache_entries.rs).
 
 use std::path::PathBuf;
 

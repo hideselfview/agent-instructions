@@ -1776,9 +1776,9 @@ the next build fills it again, mostly with clones of the compiles that
 checkouts made before (the hit store, caches/compile-hits) and from sccache.
 An app build makes room in its worktree's folders first (BUILD FOLDERS). The
 cleanup also deletes each build inside a folder, such as an Xcode tree or a
-SwiftPM build, that no build used for BUILDS_UNUSED_DAYS days. The shared
-download caches and DerivedData have caps as well, and so do the shots runs
-and pictures, which the cleanup holds to theirs. The stored steps, the hit
+SwiftPM build, that no build used for BUILDS_UNUSED_DAYS days. DerivedData
+has a cap as well, and so do the shots runs and pictures, which the cleanup
+holds to theirs. The stored steps, the hit
 store, the review texts and the web pictures each stay under their cap as they
 grow: each add first deletes the store's least recently used units until it
 fits. A command that needs a deleted review text (`builds review audit`,
@@ -1795,8 +1795,11 @@ cleanup deletes each stored file that no other file is a clone of.
 The volume keeps a free-space floor of 30 GiB (BUILDS_FREE_FLOOR_GIB). Under
 it, the cleanup deletes idle folders, the least recently written first, until
 the floor plus 20 GiB is free: the build folders of side worktrees and
-unclaimed job worktrees first, then idle cache contents. It never deletes
-main's folders. When it can't reach
+unclaimed job worktrees first, then the shared caches' entries, the least
+recently written first. An entry is a part of a cache that its tool fetches or
+makes again when it is missing, such as a Gradle module version or a Swift
+packages folder; builds never replaces a cache with an empty folder, and
+sccache keeps its own cache under its cap. It never deletes main's folders. When it can't reach
 the floor it warns, naming the biggest folders: start no more agents until
 it can. Only under the hard floor of 10 GiB (BUILDS_HARD_FLOOR_GIB) do setup and the other commands fail,
 before the build starts.

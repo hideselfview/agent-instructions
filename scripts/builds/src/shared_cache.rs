@@ -48,8 +48,8 @@ pub const PORT: u16 = 4227;
 pub const ANSWER_LIMIT: Duration = Duration::from_millis(200);
 
 /// The folder of the cache's files, in the build root's caches. It is none of
-/// `manifest::SHARED_CACHES`: no tool looks for it, and neither the floor nor
-/// the prune of those caches deletes it (`prune` does).
+/// `manifest::SHARED_CACHES`: no tool looks for it, and the floor deletes
+/// none of it (`prune` does).
 pub const DIR: &str = "sccache-shared";
 
 /// The name of the WebDAV server's launchd job.

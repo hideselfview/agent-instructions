@@ -119,30 +119,7 @@ pub fn evict(
     removal: Removal,
     deleted: &Deleted,
 ) -> Result<Evicted> {
-    displace(
-        places,
-        system,
-        dir,
-        Change::Move(recreate, removal),
-        deleted,
-    )
-}
-
-/// Prepares a replacement and exchanges it with the live folder in one
-/// rename. After the exchange, only the old contents remain in the trash.
-pub fn replace(
-    places: &Places,
-    system: &crate::system::System,
-    dir: &Path,
-    prepare: &dyn Fn(&Path, &Path) -> Result<()>,
-    deleted: &Deleted,
-) -> Result<Evicted> {
-    displace(places, system, dir, Change::Replace(prepare), deleted)
-}
-
-enum Change<'a> {
-    Move(Recreate, Removal),
-    Replace(&'a dyn Fn(&Path, &Path) -> Result<()>),
+    displace(places, system, dir, (recreate, removal), deleted)
 }
 
 enum EvictionSlot {
@@ -176,21 +153,6 @@ impl EvictionSlot {
             (Self::Sibling(path), removal) => remove(places, &path, removal).map(drop),
         }
     }
-
-    /// Removes the slot of a replacement that did not happen. A trash slot
-    /// that cannot be emptied stays for the next emptier; a folder beside the
-    /// cache has no emptier, so its failure reaches the caller.
-    fn discard(self) -> Result<()> {
-        match self {
-            Self::Trash(slot) => {
-                slot.remove_now();
-                Ok(())
-            }
-            Self::Sibling(path) => {
-                std::fs::remove_dir_all(&path).context(|| format!("removing {}", path.display()))
-            }
-        }
-    }
 }
 
 /// A folder builds may move now, with what keeps builds out of it until it
@@ -202,14 +164,9 @@ struct Claimed {
     slot: EvictionSlot,
 }
 
-/// Claims <dir> for <change>: None while a build or a process uses it, as
-/// <system>'s lsof says.
-fn claim(
-    places: &Places,
-    system: &crate::system::System,
-    dir: &Path,
-    change: &Change<'_>,
-) -> Result<Option<Claimed>> {
+/// Claims <dir>: None while a build or a process uses it, as <system>'s lsof
+/// says.
+fn claim(places: &Places, system: &crate::system::System, dir: &Path) -> Result<Option<Claimed>> {
     let folder = std::fs::canonicalize(dir).context(|| format!("resolving {}", dir.display()))?;
     let parent = folder.parent().expect("a folder to delete has a parent");
     let guard = match crate::units::lock_guard_creating(&folder)? {
@@ -219,7 +176,7 @@ fn claim(
     let Some(locks) = cargo_locks(&folder)? else {
         return Ok(None);
     };
-    if matches!(change, Change::Move(..)) && held_by_a_process(system, &folder)? {
+    if held_by_a_process(system, &folder)? {
         return Ok(None);
     }
     let slot = EvictionSlot::make(places, parent)?;
@@ -235,10 +192,10 @@ fn displace(
     places: &Places,
     system: &crate::system::System,
     dir: &Path,
-    change: Change<'_>,
+    (recreate, removal): (Recreate, Removal),
     deleted: &Deleted,
 ) -> Result<Evicted> {
-    let claimed = match claim(places, system, dir, &change) {
+    let claimed = match claim(places, system, dir) {
         Ok(Some(claimed)) => claimed,
         Ok(None) => return Ok(Evicted::InUse),
         // A program may delete its folder at any moment after a caller listed
@@ -256,121 +213,14 @@ fn displace(
     } = claimed;
     deleted.record_slot(slot.path());
     let name = folder.file_name().expect("a folder to delete has a name");
-    match change {
-        Change::Move(recreate, removal) => {
-            let moved = move_in(&folder, slot.path(), name, recreate)?;
-            drop(locks);
-            slot.remove(places, removal)?;
-            Ok(if moved {
-                deleted.count();
-                Evicted::Deleted
-            } else {
-                Evicted::Gone
-            })
-        }
-        Change::Replace(prepare) => {
-            let replacement = slot.path().join(name);
-            let moved = replace_from(system, &folder, &replacement, prepare);
-            drop(locks);
-            let cleanup = if matches!(moved, Ok(true)) {
-                slot.remove(places, Removal::Background)
-            } else {
-                slot.discard()
-            };
-            Ok(if with_move_cleanup(moved, cleanup)? {
-                deleted.count();
-                Evicted::Deleted
-            } else {
-                Evicted::InUse
-            })
-        }
-    }
-}
-
-fn replace_from(
-    system: &crate::system::System,
-    folder: &Path,
-    replacement: &Path,
-    prepare: &dyn Fn(&Path, &Path) -> Result<()>,
-) -> Result<bool> {
-    std::fs::create_dir(replacement).context(|| format!("creating {}", replacement.display()))?;
-    prepare(folder, replacement)?;
-    if held_by_a_process(system, folder)? {
-        return Ok(false);
-    }
-    // A writer can change a copied file and close it before the check above.
-    // The live folder then holds a newer file than the replacement, so the
-    // exchange would send the newer file to the trash.
-    if let Some(changed) = changed_since_copy(folder, replacement)? {
-        fail!(
-            "{} changed while builds copied it; the folder stays as it is",
-            changed.display()
-        );
-    }
-    exchange(folder, replacement)?;
-    Ok(true)
-}
-
-/// The first file of <replacement> whose live counterpart under <live> holds
-/// other bytes or another link target.
-fn changed_since_copy(live: &Path, replacement: &Path) -> Result<Option<PathBuf>> {
-    for entry in
-        std::fs::read_dir(replacement).context(|| format!("listing {}", replacement.display()))?
-    {
-        let entry = entry.context(|| format!("listing {}", replacement.display()))?;
-        let copy = entry.path();
-        let original = live.join(entry.file_name());
-        let kind = entry
-            .file_type()
-            .context(|| format!("reading {}", copy.display()))?;
-        let changed = if kind.is_dir() {
-            if !original.is_dir() {
-                Some(original)
-            } else {
-                changed_since_copy(&original, &copy)?
-            }
-        } else if kind.is_symlink() {
-            (crate::whole_file::read_if_present(&copy, |path: &Path| std::fs::read_link(path))?
-                != crate::whole_file::read_if_present(&original, |path: &Path| {
-                    std::fs::read_link(path)
-                })?)
-            .then_some(original)
-        } else {
-            (crate::whole_file::read_if_present(&copy, |path: &Path| std::fs::read(path))?
-                != crate::whole_file::read_if_present(&original, |path: &Path| {
-                    std::fs::read(path)
-                })?)
-            .then_some(original)
-        };
-        if changed.is_some() {
-            return Ok(changed);
-        }
-    }
-    Ok(None)
-}
-
-fn exchange(folder: &Path, replacement: &Path) -> Result<()> {
-    let live = CString::new(folder.as_os_str().as_bytes()).expect("a path holds no NUL");
-    let staged = CString::new(replacement.as_os_str().as_bytes()).expect("a path holds no NUL");
-    #[cfg(target_os = "macos")]
-    let result = unsafe { libc::renamex_np(live.as_ptr(), staged.as_ptr(), libc::RENAME_SWAP) };
-    #[cfg(target_os = "linux")]
-    let result = unsafe {
-        libc::renameat2(
-            libc::AT_FDCWD,
-            live.as_ptr(),
-            libc::AT_FDCWD,
-            staged.as_ptr(),
-            libc::RENAME_EXCHANGE,
-        )
-    };
-    if result == 0 {
-        return Ok(());
-    }
-    Err(crate::fail::Fail::Move {
-        from: folder.to_path_buf(),
-        to: replacement.to_path_buf(),
-        error: std::io::Error::last_os_error(),
+    let moved = move_in(&folder, slot.path(), name, recreate)?;
+    drop(locks);
+    slot.remove(places, removal)?;
+    Ok(if moved {
+        deleted.count();
+        Evicted::Deleted
+    } else {
+        Evicted::Gone
     })
 }
 
@@ -498,6 +348,17 @@ pub fn try_lock(path: &Path) -> Result<Option<File>> {
 pub struct HeldPaths(Vec<Vec<u8>>);
 
 impl HeldPaths {
+    /// Held paths that a test names.
+    #[cfg(test)]
+    pub fn of(paths: Vec<PathBuf>) -> HeldPaths {
+        HeldPaths(
+            paths
+                .into_iter()
+                .map(|path| path.as_os_str().as_bytes().to_vec())
+                .collect(),
+        )
+    }
+
     /// What <system>'s lsof lists.
     pub fn read(system: &crate::system::System) -> Result<HeldPaths> {
         let me = std::process::id().to_string();

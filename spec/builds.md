@@ -502,8 +502,9 @@ The spec uses these words:
   folder at once fail ("Couldn't check out revision"), so each script resolves
   while it holds an exclusive lock on `<folder>.lock`. An xcodebuild that finds
   the folder resolved changes nothing in it but its `workspace-state.json`. The
-  folder is a shared cache with a cap of 12 GiB, which `builds prune` replaces
-  whole when it is over the cap and nothing wrote to it lately.
+  folder is a shared cache: when the build volume is under the floor, the floor
+  deletes its folders, the least recently written first, each only while it
+  holds the folder's lock (Disk).
 - Only `cargo test`, `clippy`, `check`, `doc`, `build` and `rustc`,
   `cargo nextest run` and `list`, and `cargo mutants` may go to a host: every
   other subcommand, such as `run`, `bench` or `install`, stays on this Mac. Such
@@ -1736,6 +1737,18 @@ The spec uses these words:
   retires the worktree, says the root is in use, and prunes everything else; a
   later cleanup deletes the root as the root of a gone worktree. `builds retire`
   by hand fails instead, and says the same.
+- builds never replaces a shared cache with an empty folder. When the build
+  volume is under the floor, the floor deletes the shared caches' entries, the
+  least recently written first: a module version's downloaded files, a
+  transform's workspace, a build cache entry or a distribution of Gradle's; a
+  content file, an index bucket, an npx package or a log of npm's; a NuGet
+  package version; a SwiftPM repository mirror or downloaded artifact; a folder
+  of Xcode's compilation store; and a Swift packages folder. Each is an entry
+  that its tool fetches or makes again when it finds it missing, and the rest of
+  each cache, such as its settings, databases, journals and lock files, stays.
+  An entry that a process holds a file in, whose lock a writer holds, or that
+  something wrote in the last 30 minutes stays. sccache keeps its own cache
+  under its cap of 30 GiB, and the floor deletes none of it.
 - The step store, the hit store, the review texts and the web pictures each stay
   under their cap as they grow, with no cleanup: before a writer puts a unit in
   the store, it deletes the store's least recently used units until the store
