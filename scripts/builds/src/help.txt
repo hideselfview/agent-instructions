@@ -699,6 +699,13 @@ step of an app build stands where its build started.
     Apple's iOS, tvOS, watchOS and visionOS targets, the cc crate searches for
     it, and its compiles take no token. What a build script does in its own
     process, such as bindgen's parse of C headers, takes no token either.
+    builds-cc runs each compile to an object file (-c) through sccache,
+    unless the compiler's words name a wrapper already, so a C or C++ file
+    that one checkout compiled is a cache hit in every other checkout. It has
+    sccache strip the folder the compiler runs in, the checkout, the cargo
+    home and the home folder from the compile's key, and has the compiler
+    write each of them as a mark (-ffile-prefix-map), so the object file names
+    none of them. A link or any other call runs the compiler itself.
 The pool hands out no token while macOS's memory pressure level
 (kern.memorystatus_vm_pressure_level) is not normal, and takes back each token
 that a process gives back meanwhile; a process that holds a token keeps it

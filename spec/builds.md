@@ -595,6 +595,20 @@ The spec uses these words:
     runs take no token: they run under cargo's own `-j` limit. A crate whose
     compile sccache answers from its cache takes a token for the moment the
     wrapper takes to run.
+  - builds' C compiler wrapper runs each compile to an object file (`-c`)
+    through sccache, unless the compiler's words name a wrapper already, so a C
+    or C++ file that a build script compiled in one checkout is a cache hit in
+    every other checkout on the host. It has the compiler write the folder it
+    runs in as `.`, the checkout that `builds cargo` builds as `/checkout`, the
+    cargo home as `/cargo` and the home folder as `/home` (`-ffile-prefix-map`,
+    the widest first, so the narrowest that a path starts with wins), and has
+    sccache strip those folders before it hashes the compile. So the object file
+    names none of them, and a hit writes the bytes that the compile would write
+    in this checkout; without the maps a hit would hold another checkout's
+    paths, such as a generated file's `__FILE__`. sccache keys a C compiler by
+    its file's bytes and its `__VERSION__`, so a new Xcode's clang misses. A
+    link, a version probe and any other call of the compiler run the compiler
+    itself.
   - A cargo run that a step or a job started joins nothing and reserves nothing:
     it takes its tokens from that job's pipe. It fails, naming the job's
     reservation and `BUILDS_TOKENS`, when it descends from a reservation and a

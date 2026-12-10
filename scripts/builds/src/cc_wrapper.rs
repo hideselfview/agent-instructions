@@ -38,6 +38,20 @@
 //! toolchain (xcode_toolchain.rs), takes no second token; a `builds-cc`
 //! started with that variable set takes none either.
 //!
+//! A compile to an object file (`-c`) runs through sccache, as each crate's
+//! compile does, unless the compiler's words name a wrapper already, so a
+//! C or C++ file that a checkout compiled is a cache hit in every other
+//! checkout on the host.
+//! sccache keys a C compiler by its file's bytes and its `__VERSION__`, so
+//! a new Xcode's clang misses. The wrapper sets `SCCACHE_BASEDIRS` to the
+//! folder the compiler runs in, the checkout `builds cargo` builds
+//! (`BUILDS_CARGO_CHECKOUT`), the cargo home and the home folder, which
+//! sccache strips from the compile's arguments before it hashes them, and
+//! adds a `-ffile-prefix-map` for each, so the object file names none of
+//! them and a hit writes the bytes this checkout's compile would write
+//! (`Folders`). Any other call of the compiler, such as a link or a version
+//! probe, runs the compiler itself.
+//!
 //! What a build script does in its own process, such as bindgen's parse of
 //! C headers through libclang, takes no token: it runs under cargo's `-j`
 //! limit, on the build script's own place in it. The archiver (`AR`) takes
@@ -47,14 +61,19 @@
 //! `builds host setup`), and builds runs as the wrapper when started by that
 //! name.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use crate::fail;
 use crate::fail::{Context, Result};
 
 /// The name builds runs as the wrapper under.
 pub const NAME: &str = "builds-cc";
+
+/// The compiler cache that a compile to an object file runs through, found
+/// on PATH.
+const SCCACHE: &str = "sccache";
 
 /// The folder in the home folder that holds the compilers' scripts.
 pub const FOLDER: &str = ".local/lib/builds-cc";
@@ -245,13 +264,108 @@ pub fn cargo_env(
     Ok(variables)
 }
 
-/// Runs the compiler <args> (its words, then its arguments), holding a core
-/// token of the job whose FIFO is <fifo> unless <held>, with
-/// `BUILDS_TOKEN_HELD` set. Returns its exit code.
-fn compile(args: &[OsString], fifo: Option<&Path>, held: bool) -> Result<u8> {
+/// The folders whose paths a build script's compile names and that differ
+/// between checkouts or between the Macs: the folder the compiler runs in,
+/// the checkout `builds cargo` builds (None outside `builds cargo`), the
+/// cargo home and the home folder.
+pub struct Folders {
+    pub folder: PathBuf,
+    pub checkout: Option<PathBuf>,
+    pub cargo_home: PathBuf,
+    pub home: PathBuf,
+}
+
+impl Folders {
+    /// Each folder with the mark the compiler writes it as, from the widest
+    /// to the narrowest: the home folder as `/home`, the cargo home as
+    /// `/cargo`, the checkout as `/checkout` and the folder as `.`.
+    fn marked(&self) -> Vec<(&Path, &'static str)> {
+        let mut marked = vec![
+            (self.home.as_path(), "/home"),
+            (self.cargo_home.as_path(), "/cargo"),
+        ];
+        marked.extend(
+            self.checkout
+                .as_deref()
+                .map(|checkout| (checkout, "/checkout")),
+        );
+        marked.push((self.folder.as_path(), "."));
+        marked.sort_by_key(|(folder, _)| folder.as_os_str().len());
+        marked
+    }
+
+    /// The value of `SCCACHE_BASEDIRS`, joined with `:`: sccache strips the
+    /// longest of them that a path starts with.
+    fn basedirs(&self) -> OsString {
+        let folders: Vec<&OsStr> = self
+            .marked()
+            .into_iter()
+            .map(|(folder, _)| folder.as_os_str())
+            .collect();
+        folders.join(OsStr::new(":"))
+    }
+
+    /// A `-ffile-prefix-map=<folder>=<mark>` for each folder, from the widest
+    /// to the narrowest, so the narrowest that a path starts with wins
+    /// whether the compiler takes the longest map that matches, as clang
+    /// does, or the last one given.
+    fn maps(&self) -> Vec<OsString> {
+        self.marked()
+            .into_iter()
+            .map(|(folder, mark)| {
+                let mut map = OsString::from("-ffile-prefix-map=");
+                map.push(folder);
+                map.push("=");
+                map.push(mark);
+                map
+            })
+            .collect()
+    }
+}
+
+/// The command that runs the compiler <args> (its words, then its
+/// arguments), with `BUILDS_TOKEN_HELD` set: through sccache with <folders>
+/// as its base folders and their maps (the module's doc) when it compiles to
+/// an object file and its words name no wrapper the cc crate knows or that
+/// <custom> (`CC_KNOWN_WRAPPER_CUSTOM`) names; else the compiler itself.
+fn command(args: &[OsString], folders: &Folders, custom: Option<&str>) -> Result<Command> {
     let Some((program, rest)) = args.split_first() else {
         fail!("usage: {NAME} <compiler> [<args>...]");
     };
+    let stem = Path::new(program)
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned());
+    let wrapped = stem.is_some_and(|stem| {
+        KNOWN_WRAPPERS.contains(&stem.as_str()) || Some(stem.as_str()) == custom
+    });
+    let compiles = rest.iter().any(|arg| arg == "-c");
+    let mut command = if compiles && !wrapped {
+        let mut command = Command::new(SCCACHE);
+        command
+            .arg(program)
+            .args(rest)
+            .args(folders.maps())
+            .env("SCCACHE_BASEDIRS", folders.basedirs());
+        command
+    } else {
+        let mut command = Command::new(program);
+        command.args(rest);
+        command
+    };
+    command.env(crate::xcode_toolchain::HELD, "1");
+    Ok(command)
+}
+
+/// Runs the compiler <args> (`command`, with <folders> and <custom>),
+/// holding a core token of the job whose FIFO is <fifo> unless <held>.
+/// Returns its exit code.
+fn compile(
+    args: &[OsString],
+    (folders, custom): (&Folders, Option<&str>),
+    fifo: Option<&Path>,
+    held: bool,
+) -> Result<u8> {
+    let mut command = command(args, folders, custom)?;
     let _token = match fifo.filter(|_| !held) {
         Some(fifo) => crate::token_request::take(
             fifo,
@@ -259,13 +373,12 @@ fn compile(args: &[OsString], fifo: Option<&Path>, held: bool) -> Result<u8> {
         )?,
         None => None,
     };
-    let status = std::process::Command::new(program)
-        .args(rest)
-        .env(crate::xcode_toolchain::HELD, "1")
-        .status();
-    let status = match status {
+    let status = match command.status() {
         Ok(status) => status,
-        Err(error) => fail!("running {}: {error}", program.to_string_lossy()),
+        Err(error) => fail!(
+            "running {}: {error}",
+            command.get_program().to_string_lossy()
+        ),
     };
     Ok(crate::fail::exit_code(status) as u8)
 }
@@ -273,12 +386,21 @@ fn compile(args: &[OsString], fifo: Option<&Path>, held: bool) -> Result<u8> {
 /// Runs the compiler <args> under a core token of the job `BUILDS_TOKENS`
 /// names (`compile`), unless `BUILDS_TOKEN_HELD` says a process above it
 /// holds one. Returns the compiler's exit code, and fails only when it
-/// cannot start the compiler or the pool refuses the request.
+/// cannot start the compiler or sccache or the pool refuses the request.
 pub fn run(args: &[OsString]) -> Result<std::process::ExitCode> {
     let held = std::env::var_os(crate::xcode_toolchain::HELD).is_some_and(|held| !held.is_empty());
     let fifo = crate::token_request::job_fifo(&|name| std::env::var_os(name));
+    let places = crate::places::Places::from_env()?;
+    let folders = Folders {
+        folder: std::env::current_dir().context(|| "reading the current folder".to_string())?,
+        checkout: std::env::var_os(crate::rustc_wrapper::roots::VARIABLE).map(PathBuf::from),
+        cargo_home: places.cargo_home,
+        home: places.home,
+    };
+    let custom = std::env::var_os("CC_KNOWN_WRAPPER_CUSTOM")
+        .map(|custom| custom.to_string_lossy().into_owned());
     crate::output::finish();
-    let code = compile(args, fifo.as_deref(), held)?;
+    let code = compile(args, (&folders, custom.as_deref()), fifo.as_deref(), held)?;
     crate::output::finish();
     Ok(std::process::ExitCode::from(code))
 }

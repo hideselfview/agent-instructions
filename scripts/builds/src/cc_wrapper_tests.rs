@@ -282,7 +282,7 @@ fn a_compile_takes_a_token_of_the_pool_and_gives_it_back() {
     let job = crate::token_pool_job::Joined::join(&pool.dir, 1_000, "the job").unwrap();
     std::thread::scope(|scope| {
         let (args, fifo) = (stand_in.args("x"), job.fifo());
-        let compile = scope.spawn(move || compile(&args, Some(fifo), false));
+        let compile = scope.spawn(move || compile(&args, (&folders(), None), Some(fifo), false));
         assert_eq!(stand_in.next_start(), "x");
         let now = crate::token_pool_serve::jobs(&crate::token_pool::socket(&pool.dir))
             .unwrap()
@@ -316,7 +316,7 @@ fn a_compile_whose_caller_holds_a_token_takes_none() {
         .unwrap();
     std::thread::scope(|scope| {
         let (args, fifo) = (stand_in.args("x"), job.fifo());
-        let compile = scope.spawn(move || compile(&args, Some(fifo), true));
+        let compile = scope.spawn(move || compile(&args, (&folders(), None), Some(fifo), true));
         assert_eq!(stand_in.next_start(), "x");
         stand_in.release("x");
         assert_eq!(compile.join().unwrap().unwrap(), 0);
@@ -332,7 +332,7 @@ fn a_compile_with_no_pool_takes_none() {
     let fifo = scratch.dir.join("jobs").join("1.0");
     std::thread::scope(|scope| {
         let (args, fifo) = (stand_in.args("x"), &fifo);
-        let compile = scope.spawn(move || compile(&args, Some(fifo), false));
+        let compile = scope.spawn(move || compile(&args, (&folders(), None), Some(fifo), false));
         assert_eq!(stand_in.next_start(), "x");
         stand_in.release("x");
         assert_eq!(compile.join().unwrap().unwrap(), 0);
@@ -354,7 +354,90 @@ fn the_compiler_runs_marked_as_holding_a_token_and_its_code_is_the_wrappers() {
     )
     .unwrap();
     assert_eq!(
-        compile(&[program.into_os_string()], None, false).unwrap(),
+        compile(&[program.into_os_string()], (&folders(), None), None, false).unwrap(),
         3
     );
+}
+
+/// The folders of a compile in a dependency's source folder of the checkout
+/// `/Users/a/dev/demo-worktrees/side-1`.
+fn folders() -> Folders {
+    Folders {
+        folder: PathBuf::from("/Users/a/.cargo/registry/src/index/x-1.0"),
+        checkout: Some(PathBuf::from("/Users/a/dev/demo-worktrees/side-1")),
+        cargo_home: PathBuf::from("/Users/a/.cargo"),
+        home: PathBuf::from("/Users/a"),
+    }
+}
+
+fn os(words: &[&str]) -> Vec<OsString> {
+    words.iter().map(OsString::from).collect()
+}
+
+/// The program and arguments of <command>, and the value it sets for
+/// <variable>.
+fn ran(command: &std::process::Command, variable: &str) -> (Vec<OsString>, Option<OsString>) {
+    let words = std::iter::once(command.get_program().to_os_string())
+        .chain(command.get_args().map(OsStr::to_os_string))
+        .collect();
+    let set = command
+        .get_envs()
+        .find(|(name, _)| *name == OsStr::new(variable))
+        .and_then(|(_, value)| value.map(OsStr::to_os_string));
+    (words, set)
+}
+
+/// A compile to an object file runs through sccache, which strips the
+/// folders from its key, and the compiler writes each folder as its mark,
+/// the narrowest map last.
+#[test]
+fn a_compile_to_an_object_file_runs_through_sccache_with_its_folders_mapped() {
+    let command = command(
+        &os(&["/usr/bin/cc", "-c", "src/x.c", "-o", "/o/x.o"]),
+        &folders(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        ran(&command, "SCCACHE_BASEDIRS"),
+        (
+            os(&[
+                "sccache",
+                "/usr/bin/cc",
+                "-c",
+                "src/x.c",
+                "-o",
+                "/o/x.o",
+                "-ffile-prefix-map=/Users/a=/home",
+                "-ffile-prefix-map=/Users/a/.cargo=/cargo",
+                "-ffile-prefix-map=/Users/a/dev/demo-worktrees/side-1=/checkout",
+                "-ffile-prefix-map=/Users/a/.cargo/registry/src/index/x-1.0=.",
+            ]),
+            Some(OsString::from(
+                "/Users/a:/Users/a/.cargo:/Users/a/dev/demo-worktrees/side-1:/Users/a/.cargo/registry/src/index/x-1.0"
+            ))
+        )
+    );
+    assert_eq!(
+        ran(&command, crate::xcode_toolchain::HELD).1,
+        Some(OsString::from("1"))
+    );
+}
+
+/// A call that compiles no object file, and a compiler whose words name a
+/// wrapper already, run as they are.
+#[test]
+fn a_link_and_a_wrapped_compiler_run_as_they_are() {
+    let as_is = |words: &[&str], custom: Option<&str>| {
+        let command = command(&os(words), &folders(), custom).unwrap();
+        assert_eq!(
+            ran(&command, "SCCACHE_BASEDIRS"),
+            (os(words), None),
+            "{words:?}"
+        );
+    };
+    as_is(&["/usr/bin/cc", "x.o", "-o", "x"], None);
+    as_is(&["/usr/bin/cc", "--version"], None);
+    as_is(&["ccache", "cc", "-c", "x.c"], None);
+    as_is(&["/opt/bin/mine", "cc", "-c", "x.c"], Some("mine"));
 }
