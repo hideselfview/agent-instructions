@@ -1,0 +1,71 @@
+// NativeLink worker of one Mac. install.sh writes it to @ROOT@/conf/worker.json5,
+// and run.sh starts it with these variables, which it reads at start:
+//   NL_SIMULATORS  the number in @ROOT@/simulators-@HOST@
+//   NL_XCODE_BUILD the build of the Xcode that xcode-select names
+//   NL_XCODES      one line per installed Xcode: build, version, Developer dir
+{
+  stores: [
+    {
+      // On m1, 127.0.0.1 is relay.py, which carries the connection over the cable.
+      name: "SERVER_CAS",
+      grpc: {
+        instance_name: "main",
+        endpoints: [{ address: "grpc://127.0.0.1:50051" }],
+        store_type: "cas",
+        connections_per_endpoint: 4,
+      },
+    },
+    {
+      name: "SERVER_AC",
+      grpc: {
+        instance_name: "main",
+        endpoints: [{ address: "grpc://127.0.0.1:50051" }],
+        store_type: "ac",
+      },
+    },
+    {
+      name: "WORKER_CAS",
+      fast_slow: {
+        // The worker hardlinks each action's inputs out of this store.
+        fast: {
+          filesystem: {
+            content_path: "@ROOT@/worker/cas",
+            temp_path: "@ROOT@/worker/cas-tmp",
+            eviction_policy: { max_bytes: @WORKER_CAS_MAX_BYTES@, evict_bytes: @WORKER_CAS_EVICT_BYTES@ },
+          },
+        },
+        slow: { ref_store: { name: "SERVER_CAS" } },
+      },
+    },
+  ],
+  workers: [
+    {
+      local: {
+        name: "@HOST@-",
+        worker_api_endpoint: { uri: "grpc://127.0.0.1:50061" },
+        max_inflight_tasks: @SLOTS@,
+        // Bazel's longest test timeout ("eternal").
+        max_action_timeout_s: 3600,
+        cas_fast_slow_store: "WORKER_CAS",
+        upload_action_result: { ac_store: "SERVER_AC" },
+        work_directory: "@ROOT@/worker/work",
+        // Gives each action its Xcode and its nice level; see action-entry.sh.
+        entrypoint: "@ROOT@/bin/action-entry.sh",
+        platform_properties: {
+          OSFamily: { values: ["macos"] },
+          cpu_arch: { values: ["arm64"] },
+          xcode_build: { values: ["${NL_XCODE_BUILD}"] },
+          cpu_count: { values: ["@SLOTS@"] },
+          simulator: { values: ["${NL_SIMULATORS}"] },
+          display: { values: ["@DISPLAY@"] },
+        },
+        additional_environment: {
+          NL_WORKER: { value: "@HOST@" },
+          NL_XCODES: "from_environment",
+        },
+      },
+    },
+  ],
+  servers: [],
+  global: { max_open_files: 24576 },
+}

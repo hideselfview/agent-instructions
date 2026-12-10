@@ -1,0 +1,81 @@
+// NativeLink server on this Mac: the CAS, the action cache and the scheduler.
+// install.sh writes it to @ROOT@/conf/server.json5.
+//
+// Clients: grpc://127.0.0.1:50051, instance name "main". Workers: port 50061.
+// The server listens on 127.0.0.1 alone, so it starts and runs whether or not
+// the cable is up; relay.py carries m1's connections from the cable address.
+{
+  stores: [
+    {
+      name: "CAS",
+      filesystem: {
+        content_path: "@ROOT@/server/cas",
+        temp_path: "@ROOT@/server/cas-tmp",
+        // Least recently used blobs go once the store passes the cap, until
+        // it is evict_bytes under it.
+        eviction_policy: { max_bytes: @CAS_MAX_BYTES@, evict_bytes: @CAS_EVICT_BYTES@ },
+      },
+    },
+    {
+      name: "AC_FILES",
+      filesystem: {
+        content_path: "@ROOT@/server/ac",
+        temp_path: "@ROOT@/server/ac-tmp",
+        eviction_policy: { max_bytes: @AC_MAX_BYTES@ },
+      },
+    },
+    {
+      // Answers an action cache lookup only when every output of the result
+      // is still in the CAS, so an evicted blob makes the action run again
+      // instead of failing the client's download.
+      name: "AC",
+      completeness_checking: {
+        backend: { ref_store: { name: "AC_FILES" } },
+        cas_store: { ref_store: { name: "CAS" } },
+      },
+    },
+  ],
+  schedulers: [
+    {
+      name: "MAIN",
+      simple: {
+        supported_platform_properties: {
+          OSFamily: "exact",
+          cpu_arch: "exact",
+          xcode_build: "exact",
+          // Counted: an action that asks for N takes N of the worker's count
+          // while it runs, and waits while no worker has N left.
+          cpu_count: "minimum",
+          simulator: "minimum",
+          display: "minimum",
+        },
+        // The worker with the fewest running actions takes the next one.
+        allocation_strategy: "least_loaded",
+        // The cable to m1 drops for some seconds at times; a worker that
+        // sends nothing for this long is dropped and its actions requeued.
+        worker_timeout_s: 30,
+        worker_match_logging_interval_s: -1,
+      },
+    },
+  ],
+  servers: [
+    {
+      name: "clients",
+      listener: { http: { socket_address: "127.0.0.1:50051" } },
+      services: {
+        cas: [{ instance_name: "main", cas_store: "CAS" }],
+        ac: [{ instance_name: "main", ac_store: "AC" }],
+        execution: [{ instance_name: "main", cas_store: "CAS", scheduler: "MAIN" }],
+        capabilities: [{ instance_name: "main", remote_execution: { scheduler: "MAIN" } }],
+        bytestream: [{ instance_name: "main", cas_store: "CAS" }],
+        health: {},
+      },
+    },
+    {
+      name: "workers",
+      listener: { http: { socket_address: "127.0.0.1:50061" } },
+      services: { worker_api: { scheduler: "MAIN" }, admin: {}, health: {} },
+    },
+  ],
+  global: { max_open_files: 24576 },
+}
