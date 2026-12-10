@@ -2,8 +2,8 @@
 //! or keep it (lists/kept_work.rs), and the work in it that origin/main lacks and no open item
 //! holds (unlanded.rs). `builds release` and a landing's release refuse to
 //! remove the claim of a worktree where an item runs or that holds such
-//! work. `builds new` hands out, and `builds fix`, `builds prune` and
-//! `builds retire` remove, only an unclaimed worktree that nothing keeps and
+//! work. `builds new` hands out, and the cleanup's floor and `builds retire`
+//! remove, only an unclaimed worktree that nothing keeps and
 //! whose HEAD has no commit origin/main lacks, even one another branch has a
 //! copy of. Each of them reads it here before it changes the worktree, so
 //! they agree on what a worktree holds.

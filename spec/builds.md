@@ -147,11 +147,14 @@ The spec uses these words:
   the rest of its work and names each in the decision it records.
 - A local branch with unlanded commits that no worktree checks out and no item
   names shows on the dashboard as leftover work.
-- builds removes side worktrees that are free, and adds one when none is. A
-  worktree is not free while an agent that builds started still runs in it, even
-  after the agent landed and builds released the worktree's claim, so two agents
-  never work in one folder at once. The worktree becomes free when that agent's
-  process ends.
+- `builds new` hands out the free side worktree that built most recently, and
+  adds one when none is free. A free worktree keeps its build folders, and its
+  job worktrees on the hosts keep theirs, so the next agent there starts warm.
+  Only the cleanup's floor removes free worktrees (Disk): under the floor, it
+  retires them, the least recently built first. A worktree is not free while an
+  agent that builds started still runs in it, even after the agent landed and
+  builds released the worktree's claim, so two agents never work in one folder
+  at once. The worktree becomes free when that agent's process ends.
 - `builds item stop` and `builds item drop` end each agent that builds started
   and that works in a worktree the item runs in, before they release the
   worktree, unless another open item also runs or is kept there. A drop, which

@@ -377,13 +377,15 @@ WORKTREES AND CLAIMS
 
 Each repo has a main checkout, the person's, and side worktrees for agents at
 <parent>/<repo>-worktrees/side-N. side-1 is long-lived; `builds new` and
-`builds item take --repo` hand out the others, and `builds fix` and the
-cleanup retire each one that is free. A new worktree starts from a clone of a
-warm checkout's cargo folders and Gradle project folders that no build uses, so
-its first build compiles little; when every warm checkout is building, builds
-waits for the best one's build to end and clones that one. builds clones no
-Xcode or SwiftPM .build folder, because a build at a new path compiles every
-file in it again.
+`builds item take --repo` hand out the others. A free worktree keeps its build
+folders and its job worktrees on the hosts, and `builds new` hands out the
+free one that built most recently. Only the cleanup retires free worktrees,
+the least recently built first, when the volume is under the floor (DISK). A
+new worktree starts from a clone of a warm checkout's cargo folders and Gradle
+project folders that no build uses, so its first build compiles little; when
+every warm checkout is building, builds waits for the best one's build to end
+and clones that one. builds clones no Xcode or SwiftPM .build folder, because
+a build at a new path compiles every file in it again.
 
 A claim records who works in a side worktree, so that no other session takes
 it. A claim is no lock: an agent that ends without releasing leaves its claim,
@@ -422,8 +424,8 @@ them), Open findings or Unreviewed changes. A commit waits to land while
 origin/main has no commit with the same change.
 
   {new}
-      Hands out a free side worktree with a fresh branch from the repo's build
-      base (below), or adds the next side-N when none is free, and claims it for <who>
+      Hands out the free side worktree that built most recently, with a
+      fresh branch from the repo's build base (below), or adds the next side-N when none is free, and claims it for <who>
       (default "builds new"). A free worktree has no claim, no agent that
       builds started still running in it (an agent keeps running after it
       lands, to write its report), no item running in or keeping it, a clean

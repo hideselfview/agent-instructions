@@ -3,9 +3,9 @@
 //! Caps bound each folder, not the volume: a checkout with every platform
 //! built is 45-52 GB, and the build volume shares its APFS pool with the main
 //! disk. So `setup` keeps a free-space floor, and `prune` keeps the volume
-//! above it ahead of time. Each deletes DerivedData's idle entries, then the
-//! incremental folders nothing wrote to for FLOOR_INCREMENTAL_IDLE_MINUTES in
-//! every checkout, then whole idle folders of the side worktrees no agent
+//! above it ahead of time. Each deletes DerivedData's idle entries, then
+//! retires the free side worktrees (free_worktrees.rs), the least recently
+//! built first, then whole idle folders of the side worktrees no agent
 //! claims and of a host's job worktrees no job claims, least recently written
 //! first, never main's, whose builds stay warm on purpose. Then it deletes
 //! what the shared caches hold that nothing wrote to lately, except
@@ -37,6 +37,7 @@ use std::path::{Path, PathBuf};
 use crate::checkout::{Checkout, Root};
 use crate::evict::{Evicted, Recreate, Removal};
 use crate::fail::Result;
+use crate::free_worktrees::Retiring;
 use crate::manifest::{SHARED_CACHES, SharedCache, build_dirs};
 use crate::output::note;
 use crate::places::FLOOR_IDLE_MINUTES;
@@ -111,6 +112,16 @@ impl Free<'_> {
         Ok(())
     }
 
+    /// Reads the free space after a deletion that freed, or on a dry run
+    /// would free, <kib> and left what it deleted in the trash, which it
+    /// empties first.
+    fn emptied(&mut self, kib: u64) -> Result<()> {
+        if !self.run.dry() {
+            crate::trash::empty_now(&self.tool.places, &self.tool.deleted)?;
+        }
+        self.freed(kib)
+    }
+
     /// Deletes <path>, which takes <kib>, for <why>, waiting for the removal
     /// so the next reading counts it, or on a dry run says it would; a
     /// folder in use stays.
@@ -183,11 +194,28 @@ fn shrink_caches(tool: &Tool, free: &mut Free, target: u64) -> Result<()> {
     Ok(())
 }
 
+/// Retires the free side worktrees among <roots>, the least recently built
+/// first, until the volume has <target> free (free_worktrees.rs `Retiring`).
+fn retire_free(tool: &Tool, roots: &[Root], free: &mut Free, target: u64) -> Result<()> {
+    let retiring = Retiring::read(tool, roots)?;
+    for worktree in retiring.free_worktrees(tool, roots)? {
+        if free.kib >= target {
+            break;
+        }
+        let root = worktree.checkout.build_root(&tool.places);
+        let kib = tool.measure(&root)?.kib;
+        if retiring.retire(tool, &worktree.checkout, free.run)? {
+            free.emptied(kib)?;
+        }
+    }
+    Ok(())
+}
+
 /// Brings the volume's free space up to the target, the floor plus its
 /// margin, once it is under the target, waiting for each deletion so the
 /// next free-space reading counts it: the trash, the roots of checkouts that
-/// are gone, DerivedData's entries, then whole build folders of the
-/// checkouts, then the shared caches' idle contents (`shrink_caches`), each
+/// are gone, DerivedData's entries, the free side worktrees (`retire_free`),
+/// then whole build folders of the checkouts, then the shared caches' idle contents (`shrink_caches`), each
 /// least recently written first and only when nothing is using it or wrote
 /// to it lately. Says what it deleted and the free space
 /// after. When everything left is in use, freshly written or kept and the
@@ -216,7 +244,7 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
         "deleting"
     };
     note(format!(
-        "the build volume has {} free, under {under}; {doing} idle DerivedData entries, then whole idle build folders of the side worktrees and unclaimed job worktrees, least recently written first, then what the shared caches hold that nothing wrote to in {FLOOR_IDLE_MINUTES}m, until it has {} free",
+        "the build volume has {} free, under {under}; {doing} idle DerivedData entries, then free side worktrees, the least recently built first, then whole idle build folders of the side worktrees and unclaimed job worktrees, least recently written first, then what the shared caches hold that nothing wrote to in {FLOOR_IDLE_MINUTES}m, until it has {} free",
         human(start),
         human(target)
     ));
@@ -267,6 +295,9 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
             local_minute(entry.newest)
         );
         free.delete(&entry.path, entry.kib, Recreate::No, &why)?;
+    }
+    if free.kib < target {
+        retire_free(tool, roots, &mut free, target)?;
     }
     for candidate in floor_candidates(tool, roots)? {
         if free.kib >= target {

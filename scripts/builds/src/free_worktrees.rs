@@ -1,8 +1,9 @@
 //! Free side worktrees: ones nobody holds and no work is left in. `builds new`
-//! hands one out before adding another, and `builds fix` and `builds prune`
-//! retire them, so they don't pile up. A new worktree costs seconds, because
-//! `builds new` fills its host `target` with a clone of a warm checkout's
-//! (warm.rs), so a free worktree keeps nothing worth a wait.
+//! hands out the free one that built most recently before adding another, so
+//! its build folders start the next work warm. A free worktree keeps its
+//! build folders, and its job worktrees on the hosts keep theirs: only the
+//! floor (floor.rs) retires free worktrees, the least recently built first,
+//! when the volume is under it.
 //!
 //! A side worktree is free when it has no claim, no agent that builds started
 //! still runs in it, and nothing keeps it
@@ -16,7 +17,7 @@
 //! never free: the person's builds stay warm in
 //! them.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::checkout::{Checkout, Root};
 use crate::claim::Claim;
@@ -25,7 +26,7 @@ use crate::fail::Result;
 use crate::health::places_of;
 use crate::lists::Lists;
 use crate::output::note;
-use crate::procs::{BUILD_NAMES, GitCommits, Processes, build_processes};
+use crate::procs::{BUILD_NAMES, BuildProcess, GitCommits, Place, Processes, build_processes};
 use crate::prune::Run;
 use crate::tool::Tool;
 use crate::worktree::{Retired, retire_checkout};
@@ -78,15 +79,34 @@ fn is_free(
         && crate::kept::read(every, checkout, commits)?.is_empty())
 }
 
-/// The first free side worktree of <main>'s repo, by path; origin/main must be
-/// fetched. Nothing here changes a worktree, so a worktree it passes over
-/// stays as it was.
+/// When <checkout> last built: the newest write in its build folders (the
+/// folders of its `.build-dirs` in its build root), or None when it has none
+/// that holds a file.
+pub(crate) fn last_build(tool: &Tool, checkout: &Checkout) -> Result<Option<i64>> {
+    let root = checkout.build_root(&tool.places);
+    let folders: Vec<PathBuf> = crate::manifest::build_dirs(&checkout.top)?
+        .into_iter()
+        .map(|entry| root.join(entry.path))
+        .filter(|folder| folder.is_dir())
+        .collect();
+    Ok(tool
+        .measure_all(&folders)?
+        .into_iter()
+        .filter_map(|measured| measured.newest)
+        .max())
+}
+
+/// The free side worktree of <main>'s repo that built most recently
+/// (`last_build`), the first by path among those that built at the same
+/// moment or never; origin/main must be fetched. Nothing here changes a
+/// worktree, so a worktree it passes over stays as it was.
 pub fn find_free(tool: &Tool, main: &Path) -> Result<Option<Checkout>> {
     let every = crate::lists::store::every_lists(&tool.places)?;
     let commits = crate::procs::git_commits(&Processes::read()?);
     let occupied = occupied_folders(tool)?;
     let mut tops = crate::checkout::worktrees_of(main)?;
     tops.sort();
+    let mut warmest: Option<(Option<i64>, Checkout)> = None;
     for top in tops {
         let Some(checkout) = Checkout::at(&top)? else {
             continue;
@@ -94,69 +114,111 @@ pub fn find_free(tool: &Tool, main: &Path) -> Result<Option<Checkout>> {
         if !checkout.is_side() || checkout.top != top {
             continue;
         }
-        if is_free(&checkout, &every, &commits, &occupied)? {
-            return Ok(Some(checkout));
+        if !is_free(&checkout, &every, &commits, &occupied)? {
+            continue;
+        }
+        let built = last_build(tool, &checkout)?;
+        if warmest.as_ref().is_none_or(|(best, _)| built > *best) {
+            warmest = Some((built, checkout));
         }
     }
-    Ok(None)
+    Ok(warmest.map(|(_, checkout)| checkout))
 }
 
-/// Retires each free side worktree among <roots> that no build process
-/// uses: no claim, nothing that keeps it (kept.rs). It never retires main,
-/// side-1 (the repo's long-lived side worktree) or a claimed
-/// worktree, and it keeps the worktrees whose HEAD has commits missing from
-/// origin/main (health lists them). It holds the picking lock of the repo
-/// while it checks and removes a worktree, so `builds new` never claims one
-/// that is going.
-pub fn retire_free(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
-    let places = places_of(roots);
-    let every = crate::lists::store::every_lists(&tool.places)?;
-    let processes = Processes::read()?;
-    let commits = crate::procs::git_commits(&processes);
-    let builds = build_processes(&processes, &places, &BUILD_NAMES);
-    let occupied = occupied_folders(tool)?;
-    for root in roots {
-        let Some(checkout) = &root.live else { continue };
-        if !checkout.is_side() {
-            continue;
+/// A free side worktree the floor may retire, and when it last built
+/// (`last_build`).
+pub struct FreeWorktree {
+    pub checkout: Checkout,
+    pub built: Option<i64>,
+}
+
+/// What the floor reads once to retire free side worktrees: every project's
+/// lists, the `git commit`s and build processes that run, and the folders
+/// where agents run.
+pub struct Retiring {
+    every: Vec<Lists>,
+    commits: GitCommits,
+    places: Vec<Place>,
+    builds: Vec<BuildProcess>,
+    occupied: Vec<String>,
+}
+
+impl Retiring {
+    /// Reads what retiring the free worktrees among <roots> checks.
+    pub fn read(tool: &Tool, roots: &[Root]) -> Result<Retiring> {
+        let places = places_of(roots);
+        let processes = Processes::read()?;
+        Ok(Retiring {
+            every: crate::lists::store::every_lists(&tool.places)?,
+            commits: crate::procs::git_commits(&processes),
+            builds: build_processes(&processes, &places, &BUILD_NAMES),
+            places,
+            occupied: occupied_folders(tool)?,
+        })
+    }
+
+    /// Is <checkout>, at <root>, a side worktree the floor may retire: free,
+    /// not side-1 (each repo's long-lived side worktree), and with no build
+    /// process using its build root?
+    fn retirable(&self, root: &Root, checkout: &Checkout) -> Result<bool> {
+        if !checkout.is_side() || checkout.name() == "side-1" {
+            return Ok(false);
         }
-        // Each repo's long-lived side worktree stays, free or not.
-        if checkout.name() == "side-1" {
-            continue;
-        }
-        let Some(place) = places.iter().position(|p| p.root == root.path) else {
-            continue;
+        let Some(place) = self.places.iter().position(|p| p.root == root.path) else {
+            return Ok(false);
         };
-        if builds.iter().any(|b| b.place == place) {
-            continue;
+        if self.builds.iter().any(|b| b.place == place) {
+            return Ok(false);
         }
-        if !is_free(checkout, &every, &commits, &occupied)? {
-            continue;
+        is_free(checkout, &self.every, &self.commits, &self.occupied)
+    }
+
+    /// The side worktrees among <roots> the floor may retire, the least
+    /// recently built first (one that never built first of all).
+    pub fn free_worktrees(&self, tool: &Tool, roots: &[Root]) -> Result<Vec<FreeWorktree>> {
+        let mut free = Vec::new();
+        for root in roots {
+            let Some(checkout) = &root.live else { continue };
+            if self.retirable(root, checkout)? {
+                free.push(FreeWorktree {
+                    built: last_build(tool, checkout)?,
+                    checkout: checkout.clone(),
+                });
+            }
         }
-        // Free a moment ago: check again under the lock, which `builds new`
-        // holds from picking a worktree to claiming it. Taking the lock
-        // first would create its file in the repo's git dir for every
-        // claimed worktree health looks at.
+        free.sort_by(|a, b| {
+            a.built
+                .cmp(&b.built)
+                .then_with(|| a.checkout.top.cmp(&b.checkout.top))
+        });
+        Ok(free)
+    }
+
+    /// Retires <checkout>, which `free_worktrees` listed, once it is still
+    /// free under the repo's picking lock, which `builds new` holds from
+    /// picking a worktree to claiming it, so `builds new` never claims one
+    /// that is going. Returns whether it retired it, or on a dry run would.
+    /// A build root a process uses stays, which it says, for a later
+    /// cleanup's prune of gone checkouts.
+    pub fn retire(&self, tool: &Tool, checkout: &Checkout, run: Run) -> Result<bool> {
         let picking = crate::worktree::lock_picking(&checkout.main)?;
-        if !is_free(checkout, &every, &commits, &occupied)? {
-            continue;
+        if !is_free(checkout, &self.every, &self.commits, &self.occupied)? {
+            return Ok(false);
         }
         if run.dry() {
             note(format!("would retire {} (free)", checkout.top.display()));
-        } else {
-            // The worktree is gone either way. A root a process uses stays
-            // for the prune of gone checkouts, and the cleanup goes on.
-            if let Retired::RootInUse(root) = retire_checkout(tool, checkout, &picking, &occupied)?
-            {
-                note(format!(
-                    "retired {}; a process uses its build root {}, which a later cleanup deletes",
-                    checkout.top.display(),
-                    root.display()
-                ));
-            }
+            return Ok(true);
         }
+        if let Retired::RootInUse(root) = retire_checkout(tool, checkout, &picking, &self.occupied)?
+        {
+            note(format!(
+                "retired {}; a process uses its build root {}, which a later cleanup deletes",
+                checkout.top.display(),
+                root.display()
+            ));
+        }
+        Ok(true)
     }
-    Ok(())
 }
 
 #[cfg(test)]

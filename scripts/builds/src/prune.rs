@@ -11,7 +11,6 @@ use crate::checkout::{Checkout, Root};
 use crate::evict::{Evicted, Recreate, Removal};
 use crate::fail;
 use crate::fail::{Context, Result};
-use crate::free_worktrees::retire_free;
 use crate::manifest::{SHARED_CACHES, SharedCache, build_dirs};
 use crate::output::note;
 use crate::places::{DERIVED_DATA_CAP_KIB, DERIVED_DATA_IDLE_MINUTES, FLOOR_IDLE_MINUTES, Places};
@@ -824,11 +823,11 @@ fn naming_texts(tops: &[&Path], files: &[String]) -> std::result::Result<Vec<Str
     Ok(texts)
 }
 
-/// What a cleanup does (cleanup.rs runs it under the cleanup lock). Also
-/// retires the free side worktrees, removes the
-/// worktrees on the hosts that no checkout's jobs use, asks each host's
-/// own prune with <options> (`prune_hosts`). This Mac's volume ends with the
-/// floor and its margin free (floor.rs `keep_floor`).
+/// What a cleanup does (cleanup.rs runs it under the cleanup lock). This
+/// Mac's volume ends with the floor and its margin free (floor.rs
+/// `keep_floor`), which may retire free side worktrees. Then it removes the
+/// worktrees on the hosts that no checkout's jobs use and asks each host's
+/// own prune with <options> (`prune_hosts`).
 pub fn clean(
     tool: &Tool,
     run: Run,
@@ -836,18 +835,6 @@ pub fn clean(
     options: &[String],
 ) -> Result<Cleaned> {
     let before = tool.deleted.folders();
-    // Before the roots are pruned: a worktree about to go has nothing to prune.
-    retire_free(tool, &tool.roots()?, run)?;
-    // Remove the host worktrees after retire_free runs, because the jobs of
-    // a worktree it retires no longer use that worktree's copies on the
-    // hosts.
-    let ssh = tool.ssh();
-    let job_idle = crate::remote_worktrees::Idle {
-        now: tool.now,
-        days: tool.rules.unused_days,
-    };
-    crate::remote_worktrees::prune(&tool.places, &ssh, run, job_idle)?;
-    prune_hosts(&tool.places, &ssh, options)?;
     let roots = tool.roots()?;
     let unreadable = unreadable_manifests(&roots);
     for root in &roots {
@@ -894,6 +881,15 @@ pub fn clean(
         crate::trash::empty_now(&tool.places, &tool.deleted)?;
     }
     crate::rustc_wrapper::clone_store::prune(tool, run)?;
+    // After the floor: the jobs of a worktree the floor retired no longer use
+    // that worktree's copies on the hosts.
+    let ssh = tool.ssh();
+    let job_idle = crate::remote_worktrees::Idle {
+        now: tool.now,
+        days: tool.rules.unused_days,
+    };
+    crate::remote_worktrees::prune(&tool.places, &ssh, run, job_idle)?;
+    prune_hosts(&tool.places, &ssh, options)?;
     crate::sizes::forget_unrooted(&tool.places)?;
     Ok(Cleaned {
         folders: tool.deleted.folders() - before,

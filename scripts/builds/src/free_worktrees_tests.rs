@@ -81,6 +81,56 @@ fn commit(top: &Path, file: &str) {
 
 use boards::git_text;
 
+/// Retires every free side worktree among <roots> that the floor may retire,
+/// as the floor does when no retirement brings the volume up to its target.
+fn retire_free(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
+    let retiring = Retiring::read(tool, roots)?;
+    for worktree in retiring.free_worktrees(tool, roots)? {
+        retiring.retire(tool, &worktree.checkout, run)?;
+    }
+    Ok(())
+}
+
+/// Writes a file in <n>'s build folder `target`, <hours> old.
+fn built(tool: &Tool, n: usize, hours: u64) {
+    let target = tool
+        .places
+        .checkout_root("demo", format!("side-{n}"))
+        .join("target");
+    crate::testing::fill(&target.join("out"), 4);
+    crate::testing::age_all(&target, hours);
+}
+
+/// `new` hands out the free worktree that built most recently, and the floor
+/// retires the one that built least recently first.
+#[test]
+fn new_hands_out_the_free_worktree_that_built_most_recently() {
+    let scratch = Scratch::new("free-warmest");
+    let (tool, main) = demo(&scratch);
+    for _ in 1..=4 {
+        new(&tool, &main, &["--for", "agent"]);
+    }
+    for n in 2..=4 {
+        release(&scratch, n);
+    }
+    built(&tool, 2, 5);
+    built(&tool, 3, 1);
+    built(&tool, 4, 3);
+    let retiring = Retiring::read(&tool, &tool.roots().unwrap()).unwrap();
+    let order: Vec<String> = retiring
+        .free_worktrees(&tool, &tool.roots().unwrap())
+        .unwrap()
+        .into_iter()
+        .map(|free| free.checkout.name())
+        .collect();
+    assert_eq!(order, ["side-2", "side-4", "side-3"]);
+    assert_eq!(
+        find_free(&tool, &main).unwrap().map(|free| free.top),
+        Some(side(&scratch, 3)),
+        "new did not pick the free worktree that built last"
+    );
+}
+
 #[test]
 fn new_hands_out_a_free_worktree_before_adding_one() {
     let scratch = Scratch::new("free-reuse");
@@ -186,7 +236,7 @@ fn a_worktree_with_an_unlanded_commit_is_kept() {
     );
 }
 
-/// A scratch board is work no commit holds: neither `new` nor the cleanup
+/// A scratch board is work no commit holds: neither `new` nor the floor
 /// takes a worktree that has one, and `retire` refuses it.
 #[test]
 fn a_worktree_with_a_scratch_board_is_kept() {
@@ -593,7 +643,7 @@ fn a_harness_worktree_is_never_retired() {
     let (tool, main) = demo(&scratch);
     let harness = harness_worktree(&tool, &main);
     retire_free(&tool, &tool.roots().unwrap(), Run::Real).unwrap();
-    assert!(harness.exists(), "prune retired a harness worktree");
+    assert!(harness.exists(), "the floor retired a harness worktree");
     let error = crate::worktree::cmd_retire(
         &tool,
         &crate::args::Args::of(

@@ -4,11 +4,27 @@ use crate::claim::write_claim;
 use crate::prune::Run;
 use crate::testing::{Scratch, age_all, fill, git, repo};
 
-/// main, a claimed side-1 and an unclaimed side-2, each with 2 MiB in a
-/// target folder nothing wrote to for two hours.
+/// A repo `demo` at <main> with <manifest> as its `.build-dirs`, pushed to a
+/// bare origin, so builds can tell which of its worktrees are free.
+fn pushed_repo(scratch: &Scratch, main: &std::path::Path, manifest: &str) {
+    repo(main, manifest);
+    let origin = scratch.dir.join("origin.git");
+    git(
+        &scratch.dir,
+        &["init", "-q", "--bare", &origin.display().to_string()],
+    );
+    git(
+        main,
+        &["remote", "add", "origin", &origin.display().to_string()],
+    );
+    git(main, &["push", "-q", "origin", "main"]);
+}
+
+/// main, a claimed side-1 and a free side-2, each with 2 MiB in a target
+/// folder nothing wrote to for two hours.
 fn three_checkouts(scratch: &Scratch, tool: &Tool) {
     let main = scratch.dir.join("demo");
-    repo(&main, "target 1G\n");
+    pushed_repo(scratch, &main, "target 1G\n");
     for side in ["side-1", "side-2"] {
         let dir = scratch.dir.join("demo-worktrees").join(side);
         git(
@@ -44,8 +60,11 @@ fn three_checkouts(scratch: &Scratch, tool: &Tool) {
     write_claim(&side1, "agent A", tool.now, None).unwrap();
 }
 
+/// Under the floor, the floor retires the free side-2 whole and deletes the
+/// idle folder of side-1, which stays as the repo's long-lived worktree, but
+/// keeps main's.
 #[test]
-fn under_the_floor_whole_idle_folders_of_side_worktrees_go_but_main_stays() {
+fn under_the_floor_free_worktrees_go_and_idle_folders_of_side_worktrees_but_main_stays() {
     let scratch = Scratch::new("floor");
     // Set up while the floor is out of the way, then raise it past any disk.
     let tool = scratch.tool(0);
@@ -58,21 +77,23 @@ fn under_the_floor_whole_idle_folders_of_side_worktrees_go_but_main_stays() {
         root.join("main/target/blob").exists(),
         "main's folder was deleted"
     );
-    for side in ["side-1", "side-2"] {
-        assert!(
-            !root.join(side).join("target/blob").exists(),
-            "the idle folder of {side} was kept"
-        );
-        assert!(
-            root.join(side).join("target").is_dir(),
-            "the deleted folder of {side} was not recreated"
-        );
-    }
+    assert!(
+        !scratch.dir.join("demo-worktrees/side-2").exists() && !root.join("side-2").exists(),
+        "the free side-2 was not retired"
+    );
+    assert!(
+        !root.join("side-1/target/blob").exists(),
+        "the idle folder of side-1 was kept"
+    );
+    assert!(
+        root.join("side-1/target").is_dir(),
+        "the deleted folder of side-1 was not recreated"
+    );
 }
 
-/// A dry run deletes nothing, and a real run deletes the idle folders of the
-/// side worktrees once the volume is under the target (the floor plus its
-/// margin), though above the floor.
+/// A dry run deletes nothing, and a real run retires the free side worktree
+/// once the volume is under the target (the floor plus its margin), though
+/// above the floor.
 #[test]
 fn a_cleanup_brings_the_volume_up_to_the_target_above_the_floor() {
     let scratch = Scratch::new("floor-target");
@@ -91,7 +112,7 @@ fn a_cleanup_brings_the_volume_up_to_the_target_above_the_floor() {
     keep_floor(&tool, &roots, Run::Real).unwrap();
     assert!(
         !root.join("side-2/target/blob").exists(),
-        "the cleanup kept the idle folder under the target"
+        "the cleanup kept the free worktree under the target"
     );
     assert!(
         root.join("main/target/blob").exists(),
