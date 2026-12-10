@@ -270,8 +270,9 @@ fn with_nothing_warm_to_clone_the_target_stays_empty() {
     assert!(target.is_dir() && std::fs::read_dir(&target).unwrap().next().is_none());
 }
 
+/// No cap deletes a folder, so a source over its cap is as warm as any.
 #[test]
-fn a_target_over_the_new_ones_cap_is_not_cloned() {
+fn a_target_over_its_cap_is_cloned() {
     let scratch = Scratch::new("warm-cap");
     let tool = scratch.tool(0);
     // A 1M cap, so that a file a little over 1M (`fill` takes KiB) passes it.
@@ -285,7 +286,7 @@ fn a_target_over_the_new_ones_cap_is_not_cloned() {
     )
     .unwrap();
     let target = tool.places.root.join("demo/side-1/target");
-    assert!(std::fs::read_dir(&target).unwrap().next().is_none());
+    assert!(target.join("debug/deps/big").is_file());
 }
 
 #[test]

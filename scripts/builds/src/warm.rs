@@ -38,16 +38,16 @@
 //! a moved copy as fresh, so it clones none of them.
 //!
 //! Source choice, for each empty cargo folder: among the repo's other checkouts
-//! (main's folder is only read) whose same folder holds a built profile and
-//! fits the folder's cap, the one whose committed Cargo.lock is origin/main's
+//! (main's folder is only read) whose same folder holds a built profile, the
+//! one whose committed Cargo.lock is origin/main's
 //! (same dependencies the worktree will build), then the one with the most
 //! units built (units with a fingerprint folder in a profile, as prune lists
 //! them),
 //! then the one whose last `builds cargo` build finished most recently
 //! (`.after-build.log`, written as each build exits). For a Gradle project:
 //! among the other checkouts, the one in which the most of the project's empty
-//! folders hold anything and fit their caps, then the one whose folders
-//! changed most recently. A copy is taken while
+//! folders hold anything, then the one whose folders changed most recently. A
+//! source folder of any size is cloned: no cap deletes a folder (floor.rs). A copy is taken while
 //! holding the source's guard (`units::GUARD`, what `builds cargo` holds
 //! while cargo runs and an app build's job holds for its whole run) and every
 //! `.cargo-lock` of its folders, exclusively, so the clone is a state its
@@ -87,12 +87,7 @@
 //! build there are reused.
 //!
 //! The clone is made beside its destination and renamed over the empty folder,
-//! so the folder is empty or whole. Every incremental folder is then deleted,
-//! whatever its age: the clone's folders were written by the source's builds
-//! (a new directory in a clone has a new mtime, so each would otherwise pass
-//! for written just now and stay for the idle hours), and a side worktree's
-//! builds name other crate paths. The same prune `setup` runs then deletes the
-//! rest of what a side worktree's builds never read.
+//! so the folder is empty or whole.
 
 use std::fs::File;
 use std::os::unix::ffi::OsStrExt;
@@ -379,7 +374,7 @@ fn siblings<'a>(
 }
 
 /// Every other checkout of <checkout>'s repo whose build folder <entry> holds
-/// a built cargo profile and fits <entry>'s cap, unranked; None when no
+/// a built cargo profile, unranked; None when no
 /// other checkout's <entry> holds a cargo profile, so it is no cargo folder or
 /// none was built. <roots> are the build roots of the volume.
 fn cargo_candidates(
@@ -400,17 +395,8 @@ fn cargo_candidates(
     if found.is_empty() {
         return Ok(None);
     }
-    let folders: Vec<PathBuf> = found
-        .iter()
-        .map(|(root, _, _)| root.path.join(&entry.path))
-        .collect();
-    let sizes = tool.measure_all(&folders)?;
     let mut candidates = Vec::new();
-    for ((root, live, profiles), size) in found.into_iter().zip(sizes) {
-        // A clone over the cap would be deleted whole by the next prune.
-        if size.kib > entry.cap_kib() {
-            continue;
-        }
+    for (root, live, profiles) in found {
         let finished = std::fs::metadata(root.path.join(".after-build.log"))
             .and_then(|meta| meta.modified())
             .ok()
@@ -434,8 +420,7 @@ fn cargo_candidates(
 }
 
 /// Every other checkout of <checkout>'s repo in which any of <entries>, the
-/// empty folders of one Gradle project, holds anything and fits its cap,
-/// unranked; each names those of its folders only. <roots> are the build
+/// empty folders of one Gradle project, holds anything, unranked; each names those of its folders only. <roots> are the build
 /// roots of the volume.
 fn gradle_candidates(
     tool: &Tool,
@@ -456,21 +441,11 @@ fn gradle_candidates(
             found.push((root, live, filled));
         }
     }
-    let folders: Vec<PathBuf> = found
-        .iter()
-        .flat_map(|(root, _, filled)| filled.iter().map(|entry| root.path.join(&entry.path)))
-        .collect();
-    let mut sizes = tool.measure_all(&folders)?.into_iter();
     let mut candidates = Vec::new();
     for (root, live, filled) in found {
         let mut folders = Vec::new();
         let mut finished = 0;
         for entry in filled {
-            let size = sizes.next().expect("one size for each folder measured");
-            // A clone over the cap would be deleted whole by the next prune.
-            if size.kib > entry.cap_kib() {
-                continue;
-            }
             let changed = std::fs::metadata(root.path.join(&entry.path))
                 .and_then(|meta| meta.modified())
                 .context(|| {
@@ -655,8 +630,7 @@ pub enum Waits<'a> {
 }
 
 /// Fills each empty cargo and Gradle build folder of <checkout> from a warm
-/// checkout's (a new worktree's, a free one whose folder prune, a cap or the
-/// floor deleted, or one the cleanup emptied while an agent held it). Nothing
+/// checkout's (a new worktree's, or one whose folder the floor emptied). Nothing
 /// to clone from is not a failure: the first build is cold, as it always was.
 ///
 /// Every cargo folder of one call comes from one checkout, the best for the
