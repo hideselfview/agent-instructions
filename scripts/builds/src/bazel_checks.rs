@@ -43,7 +43,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-use crate::affected::Altered;
+use crate::affected::{Altered, tagged};
 use crate::args::Args;
 use crate::bazel::{Download, Invocation, Queue, Verb};
 use crate::checkout::Checkout;
@@ -117,11 +117,6 @@ pub fn picks(altered: &Altered) -> Option<String> {
         "let picked = {picked} in $picked except {}",
         tagged("no-hook", "$picked")
     ))
-}
-
-/// The query of the targets of <set> tagged <tag>.
-fn tagged(tag: &str, set: &str) -> String {
-    format!(r#"attr(tags, "[\[ ]{tag}[,\]]", {set})"#)
 }
 
 /// The query of the tests tagged `check` among the targets of <reach>.

@@ -523,7 +523,7 @@ impl Taking<'_> {
     fn target(&self, dir: &Path, lane: Lane) -> Result<Option<String>> {
         let tag = format!("shots-{}", lane.platform().word());
         // `tests` leaves out the bundle targets a test's macro tags alike.
-        let query = format!(r#"tests(attr(tags, "[\[ ]{tag}[,\]]", //...))"#);
+        let query = format!("tests({})", crate::affected::tagged(&tag, "//..."));
         let invocation = self.invocation(dir, Verb::Query, vec![query])?;
         let (code, kept) = crate::bazel::output(&invocation)?;
         if code != 0 {

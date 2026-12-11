@@ -53,9 +53,14 @@ fn set_of(targets: &[String]) -> Option<String> {
     Some(format!("set({})", quoted.join(" ")))
 }
 
+/// The query of the targets of <set> tagged <tag>.
+pub fn tagged(tag: &str, set: &str) -> String {
+    format!(r#"attr(tags, "[\[ ]{tag}[,\]]", {set})"#)
+}
+
 /// <set> without the targets tagged `manual`, which `//...` does not name.
 fn without_manual(set: &str) -> String {
-    format!(r#"({set} except attr(tags, "[\[ ]manual[,\]]", //...))"#)
+    format!("({set} except {})", tagged("manual", "//..."))
 }
 
 impl Altered {
