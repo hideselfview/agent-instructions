@@ -44,7 +44,7 @@ mkdir -p "$scratch/home/dev"
 ln -s "$main" "$scratch/home/dev/demo"
 git -C "$main" config user.email test@example.com
 git -C "$main" config user.name test
-echo 'target 1G' > "$main/.build-dirs"
+echo 'target' > "$main/.build-dirs"
 echo target > "$main/.gitignore"
 seq 1 10 > "$main/ctx"
 git -C "$main" add .build-dirs .gitignore ctx

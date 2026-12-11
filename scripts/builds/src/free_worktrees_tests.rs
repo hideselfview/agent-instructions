@@ -7,7 +7,7 @@ use crate::worktree::cmd_new;
 fn demo(scratch: &Scratch) -> (Tool, std::path::PathBuf) {
     let tool = scratch.tool(0);
     let main = scratch.dir.join("demo");
-    repo(&main, "target 1G\n");
+    repo(&main, "target\n");
     let origin = scratch.dir.join("origin.git");
     git(
         &scratch.dir,

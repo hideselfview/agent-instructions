@@ -6,7 +6,7 @@ fn links_each_path() {
     let scratch = Scratch::new("setup-links");
     let tool = scratch.tool(0);
     let top = scratch.dir.join("demo");
-    repo(&top, "target 1M\nnested/out 1M\n");
+    repo(&top, "target\nnested/out\n");
     let checkout = Checkout::find(&top.display().to_string()).unwrap();
     setup(&tool, &checkout).unwrap();
     let root = tool.places.root.join("demo/main");
@@ -29,7 +29,7 @@ fn a_real_directory_becomes_a_link() {
     let scratch = Scratch::new("setup-real-dir");
     let tool = scratch.tool(0);
     let top = scratch.dir.join("demo");
-    repo(&top, "target 1G\n");
+    repo(&top, "target\n");
     fill(&top.join("target/old"), 10);
     let checkout = Checkout::find(&top.display().to_string()).unwrap();
     setup(&tool, &checkout).unwrap();
@@ -42,7 +42,7 @@ fn a_repo_cannot_take_a_volume_folder_name() {
     let scratch = Scratch::new("setup-reserved");
     let tool = scratch.tool(0);
     let top = scratch.dir.join("caches");
-    repo(&top, "target 1G\n");
+    repo(&top, "target\n");
     let checkout = Checkout::find(&top.display().to_string()).unwrap();
     match setup(&tool, &checkout) {
         Err(crate::fail::Fail::Message(message)) => {
@@ -57,9 +57,9 @@ fn a_branch_from_before_a_build_folder_sees_its_link_as_ignored() {
     let scratch = Scratch::new("setup-newer-folder");
     let tool = scratch.tool(0);
     let main = scratch.dir.join("demo");
-    repo(&main, "target 1M\n");
+    repo(&main, "target\n");
     let old = crate::testing::git_out(&main, &["rev-parse", "HEAD"]);
-    std::fs::write(main.join(".build-dirs"), "target 1M\nnewer/out 1M\n").unwrap();
+    std::fs::write(main.join(".build-dirs"), "target\nnewer/out\n").unwrap();
     std::fs::write(main.join(".gitignore"), "target\nnewer/out\n").unwrap();
     git(&main, &["commit", "-q", "-am", "Add a build folder"]);
     let side = scratch.dir.join("demo-worktrees/app-1");

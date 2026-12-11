@@ -64,7 +64,7 @@ fn a_health_answer_holds_a_claim_written_after_the_last_reading() {
     let scratch = Scratch::new("claim-after-reading");
     let tool = scratch.tool(0);
     let main = scratch.dir.join("demo");
-    crate::testing::repo(&main, "target 1G\n");
+    crate::testing::repo(&main, "target\n");
     let side = scratch.dir.join("demo-worktrees/side-1");
     crate::testing::git(
         &main,
@@ -133,7 +133,7 @@ fn a_worktree_that_git_no_longer_lists_leaves_the_page() {
     let scratch = Scratch::new("retired-card");
     let tool = scratch.tool(0);
     let main = scratch.dir.join("demo");
-    crate::testing::repo(&main, "target 1G\n");
+    crate::testing::repo(&main, "target\n");
     let side = scratch.dir.join("demo-worktrees/side-2");
     crate::testing::git(
         &main,

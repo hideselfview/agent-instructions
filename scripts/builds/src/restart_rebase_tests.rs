@@ -50,7 +50,7 @@ fn a_worktree_lacks_what_main_has_that_it_lacks() {
 fn a_branch_that_is_gone_is_named_as_gone() {
     let scratch = Scratch::new("restart-rebase-gone");
     let top = scratch.dir.join("demo");
-    crate::testing::repo(&top, "target 1G\n");
+    crate::testing::repo(&top, "target\n");
     let worktree = top.display().to_string();
     let said = resumed_lines([(worktree.as_str(), "dropped")]).unwrap();
     assert_eq!(

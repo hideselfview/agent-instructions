@@ -95,7 +95,7 @@ fn pruning_deletes_an_installed_version_once_no_checkout_names_it() {
     let scratch = Scratch::new("prune-installed");
     let tool = scratch.tool(0);
     let main = scratch.dir.join("demo");
-    crate::testing::repo(&main, "target 1G\ninstalled checker scripts/checker.sh\n");
+    crate::testing::repo(&main, "target\ninstalled checker scripts/checker.sh\n");
     let side = scratch.dir.join("demo-worktrees/side-1");
     crate::testing::git(
         &main,
@@ -110,7 +110,7 @@ fn pruning_deletes_an_installed_version_once_no_checkout_names_it() {
     for top in [&main, &side] {
         crate::setup::setup(&tool, &Checkout::find(&top.display().to_string()).unwrap()).unwrap();
     }
-    std::fs::write(side.join(".build-dirs"), "target 1G\n").unwrap();
+    std::fs::write(side.join(".build-dirs"), "target\n").unwrap();
     for (top, version) in [(&main, "aaa111"), (&side, "ddd444")] {
         std::fs::create_dir_all(top.join("scripts")).unwrap();
         std::fs::write(
@@ -164,7 +164,7 @@ fn pruning_deletes_nothing_in_a_folder_it_cannot_list() {
     let scratch = Scratch::new("prune-installed-unlisted");
     let tool = scratch.tool(0);
     let main = scratch.dir.join("demo");
-    crate::testing::repo(&main, "target 1G\ninstalled checker scripts/checker.sh\n");
+    crate::testing::repo(&main, "target\ninstalled checker scripts/checker.sh\n");
     crate::setup::setup(&tool, &Checkout::find(&main.display().to_string()).unwrap()).unwrap();
     std::fs::create_dir_all(main.join("scripts")).unwrap();
     std::fs::write(
@@ -222,7 +222,7 @@ fn two_pinning_checkouts(
     side_sha: &str,
 ) -> (Vec<Checkout>, Checkout) {
     let main = scratch.dir.join("demo");
-    crate::testing::repo(&main, "target 1G\n");
+    crate::testing::repo(&main, "target\n");
     let side = scratch.dir.join("demo-worktrees/side-1");
     crate::testing::git(
         &main,

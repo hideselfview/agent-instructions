@@ -18,7 +18,7 @@ fn a_folder_in_no_repo_names_no_device_type() {
 fn a_repo_takes_the_device_type_its_shots_file_names() {
     let scratch = Scratch::new("simulator-run-types");
     let top = scratch.dir.join("repo");
-    repo(&top, "target 1G\n");
+    repo(&top, "target\n");
     let inside = top.join("scripts");
     std::fs::create_dir(&inside).unwrap();
     assert_eq!(device_type_at(&inside).unwrap(), None);

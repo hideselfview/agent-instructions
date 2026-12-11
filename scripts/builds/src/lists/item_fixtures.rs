@@ -27,7 +27,7 @@ pub fn demo(name: &str) -> Demo {
 /// A repo with an origin in the scratch folder: <repo>, and <repo>.git beside it.
 fn add_repo_with_origin(scratch: &Scratch, repo_name: &str) -> PathBuf {
     let main = scratch.repo_path(repo_name);
-    repo(&main, "target 1G\n");
+    repo(&main, "target\n");
     let origin = scratch.dir.join(format!("{repo_name}-origin.git"));
     run_git(
         &scratch.dir,

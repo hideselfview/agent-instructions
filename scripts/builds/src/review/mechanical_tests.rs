@@ -59,7 +59,7 @@ fn a_file_added_deleted_or_given_a_mode_is_no_rename() {
 fn a_rename_in_a_real_repo_is_found_with_git_rename_detection() {
     let scratch = crate::testing::Scratch::new("mechanical-renames");
     let top = scratch.dir.join("top");
-    crate::testing::repo(&top, "target 1G\n");
+    crate::testing::repo(&top, "target\n");
     let body = "fn keep() {}\nlet total = count(rows);\ntotal += 1;\nfn tail() {}\nfn more() {}\nfn last() {}\n";
     std::fs::write(top.join("a.rs"), body).unwrap();
     crate::testing::git(&top, &["add", "a.rs"]);

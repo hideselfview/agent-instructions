@@ -19,7 +19,7 @@ fn subjects(found: &[Commit]) -> Vec<&str> {
 fn a_commit_waits_until_origin_main_holds_a_copy_by_patch_or_by_author_and_subject() {
     let scratch = Scratch::new("side-git-copies");
     let main = scratch.dir.join("demo");
-    repo(&main, "target 1G\n");
+    repo(&main, "target\n");
     let origin = scratch.dir.join("origin.git");
     git(
         &scratch.dir,
@@ -124,7 +124,7 @@ fn each_git_object_the_page_reads_reads_back_as_the_same_object() {
 fn reading_the_files_again_changes_only_the_uncommitted_files() {
     let scratch = Scratch::new("side-git-files");
     let main = scratch.dir.join("demo");
-    repo(&main, "target 1G\n");
+    repo(&main, "target\n");
     git(&main, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
     commit(&main, "work", "one\n", "Work");
     let before = read(&main).unwrap();
@@ -157,7 +157,7 @@ fn a_malformed_side_read_fails_to_read_back() {
 fn reading_the_refs_again_keeps_the_uncommitted_files() {
     let scratch = Scratch::new("side-git-refs");
     let main = scratch.dir.join("demo");
-    repo(&main, "target 1G\n");
+    repo(&main, "target\n");
     git(&main, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
     let before = read(&main).unwrap();
     std::fs::write(main.join("new"), "x").unwrap();

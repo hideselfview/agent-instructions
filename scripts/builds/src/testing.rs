@@ -580,7 +580,7 @@ pub fn pinned(pin: crate::programs::Pin) -> crate::programs::Pinned {
 pub fn demo_with_a_side(scratch: &Scratch) -> (Tool, PathBuf) {
     let tool = scratch.tool(0);
     let main = scratch.dir.join("demo");
-    repo(&main, "target 1G\n");
+    repo(&main, "target\n");
     let origin = scratch.dir.join("origin.git");
     let origin_path = origin.display().to_string();
     git(&scratch.dir, &["init", "-q", "--bare", &origin_path]);

@@ -6,7 +6,7 @@ fn a_made_root_names_its_checkout() {
     let scratch = Scratch::new("roots-make");
     let tool = scratch.tool(0);
     let main = scratch.dir.join("demo");
-    crate::testing::repo(&main, "target 1G\n");
+    crate::testing::repo(&main, "target\n");
     let checkout = Checkout::find(&main.display().to_string()).unwrap();
     let root = make(&tool, &checkout).unwrap();
     assert_eq!(root, checkout.build_root(&tool.places));

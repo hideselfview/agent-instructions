@@ -429,7 +429,7 @@ fn a_claim_another_command_replaced_is_not_released() {
     let scratch = crate::testing::Scratch::new("health-replaced-claim");
     let top = scratch.dir.join("demo-worktrees/side-1");
     let main = scratch.dir.join("demo");
-    crate::testing::repo(&main, "target 1G\n");
+    crate::testing::repo(&main, "target\n");
     std::fs::create_dir_all(top.parent().unwrap()).unwrap();
     crate::testing::git(
         &main,

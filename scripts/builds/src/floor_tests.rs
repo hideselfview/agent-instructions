@@ -24,7 +24,7 @@ fn pushed_repo(scratch: &Scratch, main: &std::path::Path, manifest: &str) {
 /// folder nothing wrote to for two hours.
 fn three_checkouts(scratch: &Scratch, tool: &Tool) {
     let main = scratch.dir.join("demo");
-    pushed_repo(scratch, &main, "target 1G\n");
+    pushed_repo(scratch, &main, "target\n");
     for side in ["side-1", "side-2"] {
         let dir = scratch.dir.join("demo-worktrees").join(side);
         git(
@@ -170,7 +170,7 @@ fn the_least_recently_used_goes_first_and_the_floor_stops_at_the_target() {
 fn under_the_floor_idle_cache_entries_go_but_settings_stay() {
     let scratch = Scratch::new("floor-capacity");
     let tool = scratch.tool(0);
-    repo(&scratch.dir.join("demo"), "target 1G\n");
+    repo(&scratch.dir.join("demo"), "target\n");
     let caches = tool.places.caches();
     let module = caches.join("gradle/caches/modules-2/files-2.1/g/m/1.0/sha");
     fill(&module.join("m.jar"), 2048);
@@ -240,7 +240,7 @@ fn main_checkouts_derived_data_stays() {
 fn under_the_floor_idle_units_of_the_step_store_go() {
     let scratch = Scratch::new("floor-store-units");
     let tool = scratch.tool(0);
-    repo(&scratch.dir.join("demo"), "target 1G\n");
+    repo(&scratch.dir.join("demo"), "target\n");
     let steps = crate::step_store::root(&tool.places);
     let unit = |folder: std::path::PathBuf, file: &str| {
         fill(&folder.join("files/blob"), 2048);

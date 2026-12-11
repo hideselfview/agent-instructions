@@ -225,8 +225,8 @@ path is a link in the checkout to the same path under the build root (target
 always sees the same path. `.build-dirs` has one line per folder and these
 other lines:
 
-  <path> <cap>              a build folder, with a size such as 20G
-  ... lane <app>,...        after the cap: the apps whose builds write the
+  <path>                    a build folder
+  ... lane <app>,...        after the path: the apps whose builds write the
                             folder (`lane mac,ios` for a folder both write)
   installed <folder> <file> a tool a script installs once per version into
                             <folder> in ${XDG_CACHE_HOME:-~/.cache}; <file>
@@ -251,7 +251,7 @@ xcodebuild with code 74, Gradle with "Could not open file hash cache"), so the
 repo's scripts/build-layout.sh runs `builds setup`, and the hooks and every
 build script run that script first. Without builds (in CI) the script does
 nothing. Claude Code's rust-analyzer builds into target-ra, which a Rust repo
-lists in `.build-dirs` with its own cap.
+lists in `.build-dirs`.
 
   {setup}
       Links the checkout's build folders and recreates any that is missing,

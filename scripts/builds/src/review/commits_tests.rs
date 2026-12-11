@@ -19,7 +19,7 @@ fn commit(dir: &Path, file: &str, text: &str) -> String {
 fn the_paths_of_commits_leave_out_an_empty_commit_and_a_bad_rev_fails() {
     let scratch = Scratch::new("review-commits");
     let dir = scratch.dir.join("repo");
-    repo(&dir, "target 1G\n");
+    repo(&dir, "target\n");
     let base = head(&dir);
     run_git(&dir, &["checkout", "-q", "-b", "work"]);
     let a = commit(&dir, "a.txt", "a\n");
@@ -54,7 +54,7 @@ fn the_paths_of_commits_leave_out_an_empty_commit_and_a_bad_rev_fails() {
 fn only_the_files_inside_an_unread_folder_are_left_out() {
     let scratch = Scratch::new("review-commits-unread");
     let dir = scratch.dir.join("repo");
-    repo(&dir, "target 1G\n");
+    repo(&dir, "target\n");
     for folder in ["website", "app/website", "review/cases"] {
         std::fs::create_dir_all(dir.join(folder)).unwrap();
     }

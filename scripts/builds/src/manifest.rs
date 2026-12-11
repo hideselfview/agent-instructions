@@ -122,7 +122,6 @@ fn parse(top: &Path) -> Result<Manifest> {
             });
             continue;
         }
-        let cap = fields.next().unwrap_or("");
         let mut lanes = None;
         while let Some(field) = fields.next() {
             match (field, fields.next()) {
@@ -130,7 +129,7 @@ fn parse(top: &Path) -> Result<Manifest> {
                     lanes = Some(lanes_of(words, line, &file)?);
                 }
                 _ => fail!(
-                    "{}: '{line}' takes a path, a cap and at most 'lane <lane>,...'",
+                    "{}: '{line}' takes a path and at most 'lane <lane>,...'",
                     file.display()
                 ),
             }
@@ -138,8 +137,6 @@ fn parse(top: &Path) -> Result<Manifest> {
         if escapes(path) {
             fail!("{}: '{path}' must be inside the checkout", file.display());
         }
-        let what = format!("{}: '{path}'", file.display());
-        cap_kib(cap, &what)?;
         manifest.dirs.push(BuildDir {
             path: path.to_string(),
             lanes,
@@ -173,22 +170,6 @@ fn lanes_of(words: &str, line: &str, file: &Path) -> Result<Lanes> {
             file.display()
         ),
     }
-}
-
-/// <cap> (20G, 500M) in KiB; fails naming <what> when it is neither.
-pub fn cap_kib(cap: &str, what: &str) -> Result<u64> {
-    let (digits, unit) = cap.split_at(cap.len().saturating_sub(1));
-    if !digits.is_empty()
-        && digits.bytes().all(|b| b.is_ascii_digit())
-        && let Ok(n) = digits.parse::<u64>()
-    {
-        match unit {
-            "G" => return Ok(n * 1024 * 1024),
-            "M" => return Ok(n * 1024),
-            _ => {}
-        }
-    }
-    fail!("{what} needs a cap like 20G or 500M, got '{cap}'")
 }
 
 /// A cache every checkout shares: a folder in <root>/caches, with a link to it
@@ -296,24 +277,13 @@ fn apps_beside(file: &Path) -> Result<boards::app_build::Apps> {
 mod tests {
     use super::*;
 
-    const GIB: u64 = 1024 * 1024;
-
-    #[test]
-    fn caps() {
-        assert_eq!(cap_kib("20G", "x").unwrap(), 20 * GIB);
-        assert_eq!(cap_kib("500M", "x").unwrap(), 500 * 1024);
-        for bad in ["", "G", "20", "2X", "1G2G", "-1G", "20g"] {
-            assert!(cap_kib(bad, "x").is_err(), "{bad} passed");
-        }
-    }
-
     #[test]
     fn manifest_lines() {
         let dir = std::env::temp_dir().join(format!("builds-manifest-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join(MANIFEST),
-            "# a comment\n\ntarget 30G\n  bae/.build   2G  \nlast 1M",
+            "# a comment\n\ntarget\n  bae/.build  \nlast",
         )
         .unwrap();
         let entries = build_dirs(&dir).unwrap();
@@ -336,17 +306,16 @@ mod tests {
         );
         for (bad, says) in [
             (
-                "target 1G extra\n",
-                "takes a path, a cap and at most 'lane <lane>,...'",
+                "target extra\n",
+                "takes a path and at most 'lane <lane>,...'",
             ),
             (
-                "target 1G app 1G\n",
-                "takes a path, a cap and at most 'lane <lane>,...'",
+                "target app mac\n",
+                "takes a path and at most 'lane <lane>,...'",
             ),
-            ("../out 1G\n", "must be inside the checkout"),
-            ("/abs 1G\n", "must be inside the checkout"),
-            ("a/../b 1G\n", "must be inside the checkout"),
-            ("target\n", "needs a cap like 20G or 500M, got ''"),
+            ("../out\n", "must be inside the checkout"),
+            ("/abs\n", "must be inside the checkout"),
+            ("a/../b\n", "must be inside the checkout"),
         ] {
             std::fs::write(dir.join(MANIFEST), bad).unwrap();
             match build_dirs(&dir) {
@@ -363,7 +332,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join(MANIFEST),
-            "target 30G\nxcode 2G lane mac\ngradle 2G lane android\n",
+            "target\nxcode lane mac\ngradle lane android\n",
         )
         .unwrap();
         let entries = build_dirs(&dir).unwrap();
@@ -376,11 +345,7 @@ mod tests {
                 Some(Lanes(vec![Lane::ANDROID]))
             ]
         );
-        for bad in [
-            "x 1G lane tv\n",
-            "x 1G lane\n",
-            "x 1G lane mac lane android\n",
-        ] {
+        for bad in ["x lane tv\n", "x lane\n", "x lane mac lane android\n"] {
             std::fs::write(dir.join(MANIFEST), bad).unwrap();
             assert!(build_dirs(&dir).is_err(), "{bad} passed");
         }
@@ -392,20 +357,17 @@ mod tests {
         let dir =
             std::env::temp_dir().join(format!("builds-manifest-lanes-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join(MANIFEST), "x 1G lane mac,android\n").unwrap();
+        std::fs::write(dir.join(MANIFEST), "x lane mac,android\n").unwrap();
         let entries = build_dirs(&dir).unwrap();
         let lanes = entries[0].lanes.as_ref().unwrap();
         assert_eq!(lanes, &Lanes(vec![Lane::MAC, Lane::ANDROID]));
         for (bad, says) in [
+            ("x lane mac,mac\n", "'x lane mac,mac' names a lane twice"),
+            ("x lane mac,\n", "'x lane mac,' names an empty lane"),
+            ("x lane ,mac\n", "'x lane ,mac' names an empty lane"),
             (
-                "x 1G lane mac,mac\n",
-                "'x 1G lane mac,mac' names a lane twice",
-            ),
-            ("x 1G lane mac,\n", "'x 1G lane mac,' names an empty lane"),
-            ("x 1G lane ,mac\n", "'x 1G lane ,mac' names an empty lane"),
-            (
-                "x 1G lane mac lane android\n",
-                "'x 1G lane mac lane android' takes a path, a cap",
+                "x lane mac lane android\n",
+                "'x lane mac lane android' takes a path and",
             ),
         ] {
             std::fs::write(dir.join(MANIFEST), bad).unwrap();
@@ -424,7 +386,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join(MANIFEST),
-            "target 1G\ninstalled checker scripts/checker.sh\n",
+            "target\ninstalled checker scripts/checker.sh\n",
         )
         .unwrap();
         assert_eq!(build_dirs(&dir).unwrap().len(), 1);

@@ -48,7 +48,7 @@ fn a_worktree_folder_that_cannot_be_searched_fails_the_read_of_the_roots() {
 fn a_nested_worktree_whose_git_dir_is_gone_is_not_a_checkout() {
     let scratch = Scratch::new("checkout-nested-gone");
     let main = scratch.dir.join("demo");
-    repo(&main, "target 1G\n");
+    repo(&main, "target\n");
     let nested = main.join(".claude/worktrees/one");
     std::fs::create_dir_all(&nested).unwrap();
     std::fs::write(
@@ -73,8 +73,8 @@ fn the_projects_worktrees_are_listed_from_git() {
         crate::testing::git(main, &["worktree", "add", "-q", "--detach", &top]);
     };
     let (app, tools) = (dev.join("app"), dev.join("tools"));
-    repo(&app, "target 1G\n");
-    repo(&tools, "target 1G\n");
+    repo(&app, "target\n");
+    repo(&tools, "target\n");
     let side = dev.join("app-worktrees/side-1");
     add(&app, &side);
     add(&app, &dev.join("elsewhere/gone"));
