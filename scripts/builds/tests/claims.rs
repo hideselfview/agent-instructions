@@ -5,6 +5,8 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
+use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::Receiver;
@@ -883,18 +885,26 @@ fn the_daemon_serves_the_state_and_the_events_and_derives_each_worktrees_state()
     // The daemon writes its notes to a file in its folder, not to stderr.
     let log = demo.volume().join(".builds-daemon/log");
     pruned_now(&demo.volume());
+    // Started as `builds install` starts it, the daemon writes a byte to its
+    // stdin once it listens, and its notes to stderr.
+    let (mut ready, report) = UnixStream::pair().unwrap();
+    ready.set_read_timeout(Some(PATIENCE)).unwrap();
+    std::fs::create_dir_all(log.parent().unwrap()).unwrap();
     let server = demo
         .builds()
         .args(["dashboard", "--port", &port.to_string()])
-        .stdin(Stdio::null())
+        .env("BUILDS_DASHBOARD_RESTART", "1")
+        .stdin(OwnedFd::from(report))
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(std::fs::File::create(&log).unwrap())
         .spawn()
         .unwrap();
     let server_pid = server.id() as i32;
     demo.started.push(server);
-    until("the daemon to serve", || {
-        std::net::TcpStream::connect(("127.0.0.1", port)).is_ok()
+    let mut byte = [0];
+    ready.read_exact(&mut byte).unwrap_or_else(|error| {
+        let said = std::fs::read_to_string(&log).unwrap_or_default();
+        panic!("the daemon did not start: {error}: {said}")
     });
 
     demo.refuses(
