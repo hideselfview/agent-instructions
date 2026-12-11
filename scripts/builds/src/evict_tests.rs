@@ -151,18 +151,26 @@ fn a_refused_move_returns_the_filesystem_error_and_cleans_the_empty_slot() {
     assert_eq!(std::fs::read_dir(places.trash()).unwrap().count(), 0);
 }
 
+/// Sets <path>'s file flags (chflags).
+fn flag(path: &Path, flags: u32) {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+    // SAFETY: <path> is a NUL-terminated string that outlives the call.
+    let set = unsafe { libc::chflags(path.as_ptr(), flags) };
+    assert_eq!(set, 0, "{}", std::io::Error::last_os_error());
+}
+
 #[test]
 fn a_removal_that_never_completes_leaves_the_slot_to_the_next_emptier() {
-    // A folder the removal cannot empty: its files cannot be unlinked while
-    // their directory is read-only. No process holds anything in the folder,
-    // so nothing another test forks can make the eviction find it in use.
-    use std::os::unix::fs::PermissionsExt;
+    // A folder the removal cannot empty: a file with the user immutable flag
+    // cannot be unlinked, whatever the permissions of the folders. No process
+    // holds anything in the folder, so nothing another test forks can make
+    // the eviction find it in use.
     let scratch = Scratch::new("evict-stuck-removal");
     let places = scratch.places();
     let folder = places.root.join("DerivedData/entry");
     fill(&folder.join("Build/blob"), 4);
-    let read_only = std::fs::Permissions::from_mode(0o500);
-    std::fs::set_permissions(folder.join("Build"), read_only).unwrap();
+    flag(&folder.join("Build/blob"), libc::UF_IMMUTABLE);
     let moved = evict(
         &places,
         &scratch.with_lsof(),
@@ -176,11 +184,7 @@ fn a_removal_that_never_completes_leaves_the_slot_to_the_next_emptier() {
         .collect();
     // Let the emptier below remove it.
     for slot in &slots {
-        std::fs::set_permissions(
-            slot.join("entry/Build"),
-            std::fs::Permissions::from_mode(0o700),
-        )
-        .unwrap();
+        flag(&slot.join("entry/Build/blob"), 0);
     }
     assert_eq!(
         moved.expect("a removal that could not finish failed the build"),
