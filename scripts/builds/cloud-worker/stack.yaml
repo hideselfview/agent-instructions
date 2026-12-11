@@ -40,8 +40,8 @@ Conditions:
 
 Resources:
   # Box n's cache volume is in the n-th of the zones, in turn, that offer
-  # c8g.24xlarge, c8g.16xlarge and c7g.16xlarge: use1-az1, az2, az4, az5 and
-  # az6, as EC2's DescribeInstanceTypeOfferings lists them by zone ID (an
+  # m8g.16xlarge, m7g.16xlarge, r8g.16xlarge and c7g.16xlarge: use1-az1, az2,
+  # az4, az5 and az6, as EC2's DescribeInstanceTypeOfferings lists them by zone ID (an
   # account's zone names are its own).
   Volume1:
     Type: AWS::EC2::Volume

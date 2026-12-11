@@ -20,7 +20,7 @@ fn running(number: usize) -> Report {
     Report {
         number,
         state: BoxState::Running(Live {
-            kind: "c8g.24xlarge".to_string(),
+            kind: "m8g.16xlarge".to_string(),
             instance: "i-1".to_string(),
         }),
     }
@@ -77,7 +77,7 @@ fn host_list_says_each_boxs_state_type_and_slots() {
     assert_eq!(
         running_box_and_one_with_no_setup().lines(Some(&[worker])),
         [
-            "cloud-1: running, c8g.24xlarge, 12 of 92 slots running",
+            "cloud-1: running, m8g.16xlarge, 12 of 92 slots running",
             "cloud-2: unavailable (no setup)",
         ]
     );
@@ -87,7 +87,7 @@ fn host_list_says_each_boxs_state_type_and_slots() {
 fn host_list_says_the_slots_are_unknown_when_the_scheduler_does_not_answer() {
     assert_eq!(
         running_box_and_one_with_no_setup().lines(None)[0],
-        "cloud-1: running, c8g.24xlarge, slots unknown"
+        "cloud-1: running, m8g.16xlarge, slots unknown"
     );
 }
 

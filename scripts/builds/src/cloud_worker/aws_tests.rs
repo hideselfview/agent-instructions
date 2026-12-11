@@ -4,7 +4,7 @@ use super::*;
 fn an_instance_ended_by_a_call_is_not_one_aws_took_back() {
     let instance = |id: &str, state: &str, reason: &str| {
         format!(
-            r#"{{"InstanceId":"{id}","InstanceType":"c8g.24xlarge","LaunchTime":"2027-01-15T08:00:00+00:00","State":{{"Name":"{state}"}},"StateReason":{{"Code":"{reason}"}},"Tags":[{{"Key":"builds-box","Value":"2"}}]}}"#
+            r#"{{"InstanceId":"{id}","InstanceType":"m8g.16xlarge","LaunchTime":"2027-01-15T08:00:00+00:00","State":{{"Name":"{state}"}},"StateReason":{{"Code":"{reason}"}},"Tags":[{{"Key":"builds-box","Value":"2"}}]}}"#
         )
     };
     let json = format!(

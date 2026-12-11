@@ -530,14 +530,14 @@ The spec uses these words:
   than when the box connected, up to the boxes the account's spot quota allows.
   It ends a box's instance after 30 minutes with no action. A start asks for
   each type that the quota's vCPUs, less those of the running boxes, cover, the
-  largest first and c8g before c7g at a size, in the zone of the box's cache
-  volume, then in the next box's zone. When no zone has room, or the running
-  boxes leave no type's vCPUs of the quota, builds tries again 10 minutes later
-  and starts no on-demand instance.
-- A box's size is the largest of 96, 64, 48, 32 and 16 vCPUs that the account's
-  spot vCPU quota covers. The quota covers as many boxes as it has that many
-  vCPUs, at most 10, and `builds cloud-worker quota` prints the size and that
-  count.
+  largest first, and at 64 vCPUs m8g, m7g, r8g, then c7g, the types AWS takes
+  back least often, and at 32 vCPUs c7g before c8g, in the zone of the box's
+  cache volume, then in the next box's zone. When no zone has room, or the
+  running boxes leave no type's vCPUs of the quota, builds tries again 10
+  minutes later and starts no on-demand instance.
+- A box's size is the largest of 64, 48, 32 and 16 vCPUs that the account's spot
+  vCPU quota covers. The quota covers as many boxes as it has that many vCPUs,
+  at most 10, and `builds cloud-worker quota` prints the size and that count.
 - A box that AWS takes back loses its running actions to other workers, and the
   build goes on.
 - A box offers its cores less 4, since it runs nothing else.
