@@ -67,10 +67,16 @@ pub enum Program {
     /// The network services' settings of a Mac, such as the cable's
     /// address (nativelink_service.rs `facing`).
     Networksetup,
+    /// The AWS CLI, which starts and ends the cloud boxes (cloud_worker).
+    /// builds runs the copy it installs (cloud_worker/service.rs).
+    Aws,
+    /// macOS's package installer, which installs the AWS CLI
+    /// (cloud_worker/service.rs).
+    Installer,
 }
 
 impl Program {
-    pub const ALL: [Program; 17] = [
+    pub const ALL: [Program; 19] = [
         Program::Ssh,
         Program::Claude,
         Program::Codex,
@@ -88,6 +94,8 @@ impl Program {
         Program::Sudo,
         Program::Top,
         Program::Networksetup,
+        Program::Aws,
+        Program::Installer,
     ];
 
     /// The name the OS gives it, which a stand-in folder's file has too.
@@ -110,6 +118,8 @@ impl Program {
             Program::Sudo => "sudo",
             Program::Top => "top",
             Program::Networksetup => "networksetup",
+            Program::Aws => "aws",
+            Program::Installer => "installer",
         }
     }
 }

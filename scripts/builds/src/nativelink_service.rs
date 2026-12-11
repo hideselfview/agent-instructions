@@ -65,6 +65,9 @@
 //! ran an action without it would write wrong results into the shared action
 //! cache.
 //!
+//! The server's Mac also runs the cloud boxes' job, which `install` writes
+//! there (cloud_worker/service.rs).
+//!
 //! Once the Mac's jobs run and its server or relay accepts connections on
 //! the client port, the install writes the client settings, the `.bazelrc`
 //! lines of the `remote` config, to `READY` in the service's folder.
@@ -91,15 +94,7 @@ const BINARY_SHA256: &str = "c434321d057680526ba71626a6bb55858132014cea0f4560755
 /// The release's Linux build, which a cloud box and a Mac's Linux container
 /// run, and the sha256 of the `nativelink` file its tarball holds. To move
 /// the pin, change these with the Mac's.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no command installs a Linux worker yet")
-)]
 pub const LINUX_URL: &str = "https://github.com/TraceMachina/nativelink/releases/download/v1.9.4/nativelink-1.9.4-aarch64-unknown-linux-musl.tar.gz";
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no command installs a Linux worker yet")
-)]
 pub const LINUX_BINARY_SHA256: &str =
     "44c55d26bc0b3a5900852eb76f10c31a7993515e4c26e4fb09b58f8d4162c3d0";
 
@@ -656,7 +651,7 @@ pub enum LinuxSlots {
     /// This many, for the worker in a Mac's container.
     #[cfg_attr(
         not(test),
-        expect(dead_code, reason = "no command installs a Linux worker yet")
+        expect(dead_code, reason = "no command installs a Mac's Linux worker")
     )]
     Count(usize),
     /// A cloud box's, which its boot script (cloud-worker/stack.yaml) sets in
@@ -716,13 +711,9 @@ pub fn linux_worker_config(
 /// The config of cloud box <number>'s worker, `cloud-<number>`, which reaches
 /// the scheduler and the store through the SSH tunnel's forwards on the box's
 /// 127.0.0.1.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no command installs a Linux worker yet")
-)]
 pub fn cloud_worker_config(number: usize) -> String {
     linux_worker_config(
-        &format!("cloud-{number}"),
+        &crate::cloud_worker::worker_name(number),
         LinuxSlots::BootScript,
         Ipv4Addr::LOCALHOST,
         CLOUD_STORE_BYTES,
@@ -991,7 +982,12 @@ pub fn install(places: &Places, system: &System, here: &Here) -> Result<()> {
             "NativeLink {VERSION} already runs this builds' programs and configs; nothing reloaded"
         ));
     }
-    Ok(())
+    // After `READY`, so that a failure here leaves the builds running.
+    crate::cloud_worker::service::install(
+        places,
+        system,
+        matches!(here.place, Place::Server { .. }),
+    )
 }
 
 /// Removes the server's config and stores from the service's folder <root>

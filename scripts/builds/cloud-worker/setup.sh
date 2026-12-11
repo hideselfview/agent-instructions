@@ -16,6 +16,10 @@
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 ROOT=/var/lib/builds
+# One run at a time: a box's boot script and `builds cloud-worker setup` both
+# run this, and setup holds the same lock while it replaces the files.
+exec 9>/run/builds-setup.lock
+flock 9
 OPT=$ROOT/opt
 
 # One uid and gid on every instance and image, since a box's cache volume keeps
@@ -68,10 +72,13 @@ RestartSec=5
 UNIT
 
 # The tunnel's key may only listen on the two ports it forwards (its
-# permitlisten options in authorized_keys), on 127.0.0.1.
+# permitlisten options in authorized_keys), on 127.0.0.1. sshd ends a
+# connection whose Mac went away, which frees the ports for the next tunnel.
 cat >/etc/ssh/sshd_config.d/10-builds-tunnel.conf <<SSHD
 AllowTcpForwarding remote
 GatewayPorts no
+ClientAliveInterval 10
+ClientAliveCountMax 3
 SSHD
 sshd -t
 systemctl try-reload-or-restart ssh.service

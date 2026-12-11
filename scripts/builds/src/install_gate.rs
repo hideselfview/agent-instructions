@@ -989,6 +989,7 @@ impl crate::command::Command {
             | Simulator
             | Agent(agent::Start)
             | Host(host::SetupHere)
+            | CloudWorker(_)
             | Dashboard(dashboard::Serve | dashboard::Stage)
             | Shots(shots::Checker)
             | Web(web::Picture) => Stores::Storeless,

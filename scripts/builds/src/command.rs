@@ -155,6 +155,15 @@ declare! {
         Main(main_sync::MainSync) {
             Sync => [["main", "sync"]], ["builds main sync [--project P] [--by WHO]"];
         }
+        CloudWorker(cloud_worker::CloudWorker) {
+            Credentials => [["cloud-worker", "credentials"]], ["builds cloud-worker credentials"];
+            Key => [["cloud-worker", "key"]], ["builds cloud-worker key"];
+            Quota => [["cloud-worker", "quota"]], ["builds cloud-worker quota"];
+            Setup => [["cloud-worker", "setup"]], ["builds cloud-worker setup [--builds <file>]"];
+            Start => [["cloud-worker", "start"]], ["builds cloud-worker start <n>"];
+            Stop => [["cloud-worker", "stop"]], ["builds cloud-worker stop <n>"];
+            Run => [["cloud-worker", "run"]], ["builds cloud-worker run"];
+        }
         Web(web::Web) {
             Picture => [["web", "picture"]], [
                 "builds web picture <url> [--width N] [--full-page]",

@@ -248,6 +248,7 @@ impl crate::command::Command {
             | Brief
             | Dashboard(dashboard::Serve | dashboard::Stage)
             | Units(units::GitCheckouts)
+            | CloudWorker(_)
             | Install
             | Version
             | WorkerAction

@@ -259,11 +259,12 @@ The spec uses these words:
 
 - builds runs no compile or test of a Bazel target itself. Bazel turns each
   build and test into actions, and one NativeLink scheduler runs every action on
-  a worker on this Mac or on a build host. The scheduler and the store run on
-  one Mac, which `builds host nativelink-server <name>` records: this Mac with
-  no record, or a Mac host. Every other Mac reaches them through a relay over
-  the cable, and every Mac's workers and Bazel clients reach them on 127.0.0.1.
-  Agents still start builds with builds' commands, which hand them to Bazel:
+  a worker on a Mac, on a Mac's Linux worker or on a cloud box, an AWS spot
+  instance. The scheduler and the store run on one Mac, which
+  `builds host nativelink-server <name>` records: this Mac with no record, or a
+  Mac host. Every other Mac reaches them through a relay over the cable, and
+  every Mac's workers and Bazel clients reach them on 127.0.0.1. Agents still
+  start builds with builds' commands, which hand them to Bazel:
   `builds bazel <verb> [<args>...]` runs Bazel in the caller's folder with the
   verbs build, test, run, query, cquery, aquery, info and shutdown, and refuses
   every other verb. The repo's .bazelrc sends every action of a build, test or
@@ -484,6 +485,29 @@ The spec uses these words:
 - The server listens on its Mac's loopback address alone, so it starts and runs
   whether or not the cable between the Macs is up. A relay on each Mac carries
   the other Macs' connections to it over the cable.
+- builds starts a cloud box when the waiting Linux actions have waited 15
+  minutes between them. It starts one more once the newest box has connected and
+  that combined wait is at least 15 minutes and higher than when the box
+  connected, up to the boxes the account's spot quota allows. It ends a box's
+  instance after 30 minutes with no action. A start asks for c8g.24xlarge,
+  c8g.16xlarge and c7g.16xlarge in the zone of the box's cache volume, then in
+  the next box's zone. When no zone has room, builds tries again 10 minutes
+  later and starts no on-demand instance.
+- A box that AWS takes back loses its running actions to other workers, and the
+  build goes on.
+- A box offers its cores less 4, since it runs nothing else.
+- A box's worker reaches the scheduler and the store through an ssh tunnel that
+  the server's Mac keeps up to it. The same Mac copies the box's action log to
+  /Volumes/Builds/nativelink/logs/cloud/<n>/actions.log, and logs each start,
+  type with no room and end in /Volumes/Builds/nativelink/logs/cloud/starts.log.
+- `builds cloud-worker setup` puts the worker on every box's cache volume, and
+  `builds cloud-worker start <n>` and `stop <n>` start or end one box by hand.
+- builds keeps the AWS access key only in
+  `~/Library/Application Support/builds/cloud-worker/aws-credentials` (mode
+  0600\) on the server's Mac. `builds cloud-worker credentials` reads the key
+  from the terminal, on either Mac, and writes it there.
+- `builds host list` shows each box's line: its state, why when it is
+  unavailable, its type and its slots in use.
 
 ## Shots
 
@@ -981,14 +1005,17 @@ The spec uses these words:
   after the unload.
 - `builds install` installs this Mac's NativeLink jobs, and `builds host setup`
   a host's: the server on the Mac that the record names, and on every Mac a
-  relay and the workers. An install on a Mac that does not run the server
-  removes the server's config and stores there. launchd runs each NativeLink job
-  as an interactive process, with an app's scheduling, so the worker's actions
-  run on every core: a standard job's processes run at a lower class, which
-  macOS keeps on the efficiency cores. The NativeLink binary goes in a folder of
-  its release, `~/.local/lib/builds-services/nativelink-release/<release>/`, so
-  its path changes only with the release: macOS's Developer Tools grant and its
-  malware scans know the binary by its path. The scripts go in one folder,
+  relay and the workers. On the server's Mac they also install the AWS CLI for
+  the user and write the job of the cloud boxes (`builds cloud-worker run`), and
+  on every other Mac they remove that job. An install on a Mac that does not run
+  the server removes the server's config and stores there. launchd runs each
+  NativeLink job as an interactive process, with an app's scheduling, so the
+  worker's actions run on every core: a standard job's processes run at a lower
+  class, which macOS keeps on the efficiency cores. The NativeLink binary goes
+  in a folder of its release,
+  `~/.local/lib/builds-services/nativelink-release/<release>/`, so its path
+  changes only with the release: macOS's Developer Tools grant and its malware
+  scans know the binary by its path. The scripts go in one folder,
   `~/.local/lib/builds-services/nativelink/<release>-<the scripts' hash>/`,
   whose `nativelink` links to the release's binary. An install writes each
   folder once and never writes over it. Each job runs Apple's bash on the

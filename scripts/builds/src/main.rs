@@ -64,6 +64,7 @@ macos_only! {
     mod cleanup;
     mod cleanup_service;
     mod clock;
+    mod cloud_worker;
     mod comment_change;
     mod comments;
     mod coordinator;
@@ -694,6 +695,9 @@ fn run(args: &args::Args, session: ack::agent::Session, system: &system::System)
             ack::agent::clear_for_daemon();
             daemon::stage::cmd_stage(args)
         }
+        CloudWorker(command) => with_ssh(session, &|tool, ssh| {
+            crate::cloud_worker::cmd(tool, ssh, command, args)
+        }),
         Host(host::Add) => with_ssh(session, &|tool, ssh| crate::host::cmd_add(tool, ssh, args)),
         Host(host::Setup) => with_ssh(session, &|tool, ssh| {
             crate::host::cmd_setup(tool, ssh, args)

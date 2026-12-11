@@ -176,6 +176,7 @@ impl Args {
                 | host::AlertsEnd,
             )
             | Units(units::GitCheckouts)
+            | CloudWorker(_)
             | Dashboard(dashboard::Stage | dashboard::Serve)
             | Checks(checks::Run | checks::Changelog) => false,
         }

@@ -183,6 +183,8 @@ Resources:
   LaunchTemplate:
     Type: AWS::EC2::LaunchTemplate
     Properties:
+      # builds names the template in each launch (src/cloud_worker/aws.rs).
+      LaunchTemplateName: builds-cloud-worker
       LaunchTemplateData:
         # Ubuntu 24.04 LTS arm64, the release Canonical publishes when the
         # stack is made or updated.

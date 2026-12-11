@@ -642,7 +642,10 @@ impl Args {
     /// the build volume, which belong to no project.
     pub fn takes_no_project(&self) -> bool {
         use crate::command::Command::*;
-        matches!(self.command(), Host(_) | Fix | Prune | Pause | Resume)
+        matches!(
+            self.command(),
+            Host(_) | CloudWorker(_) | Fix | Prune | Pause | Resume
+        )
     }
 
     /// Whether the acknowledgement check (ack/mod.rs `gate`) covers the
@@ -716,6 +719,7 @@ impl Args {
                 | host::AlertsEnd,
             )
             | Units(units::GitCheckouts)
+            | CloudWorker(_)
             | Dashboard(dashboard::Stage | dashboard::Serve)
             | Checks(checks::Changelog)
             | Review(

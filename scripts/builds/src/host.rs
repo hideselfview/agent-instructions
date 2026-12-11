@@ -956,7 +956,7 @@ pub fn cmd_list(tool: &Tool, ssh: &Ssh) -> Result<()> {
         }
         crate::output::answer_line(line);
     }
-    match crate::nativelink_workers::read(
+    let workers = match crate::nativelink_workers::read(
         std::net::Ipv4Addr::LOCALHOST,
         crate::nativelink_service::WORKER_PORT,
     ) {
@@ -968,11 +968,18 @@ pub fn cmd_list(tool: &Tool, ssh: &Ssh) -> Result<()> {
                     ));
                 }
             }
+            workers
         }
-        Err(error) => crate::output::answer_line(format!(
-            "workers: the NativeLink scheduler does not answer: {}",
-            error.text()
-        )),
+        Err(error) => {
+            crate::output::answer_line(format!(
+                "workers: the NativeLink scheduler does not answer: {}",
+                error.text()
+            ));
+            Vec::new()
+        }
+    };
+    for line in crate::cloud_worker::host_lines(&tool.places, ssh, &workers)? {
+        crate::output::answer_line(line);
     }
     Ok(())
 }

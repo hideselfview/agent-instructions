@@ -280,7 +280,8 @@ impl crate::command::Command {
                 | host::Simulators
                 | host::CoreShare
                 | host::AlertsEnd,
-            ) => true,
+            )
+            | CloudWorker(cloud_worker::Setup | cloud_worker::Start | cloud_worker::Stop) => true,
             Help
             | Ack
             | RulesOnEdit
@@ -309,6 +310,12 @@ impl crate::command::Command {
                 | shots::Checker,
             )
             | Units(units::GitCheckouts)
+            | CloudWorker(
+                cloud_worker::Credentials
+                | cloud_worker::Key
+                | cloud_worker::Quota
+                | cloud_worker::Run,
+            )
             | Dashboard(dashboard::Stage | dashboard::Serve)
             | Checks(checks::Changelog)
             | Review(
