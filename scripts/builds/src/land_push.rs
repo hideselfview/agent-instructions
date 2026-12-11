@@ -1,7 +1,8 @@
 //! How a landing puts its commits on origin/main: it fetches origin/main,
 //! picks the commits onto it, checks the result and pushes it. In a Bazel
-//! repo the check is `bazel test --config=check` over every target that
-//! depends on a file the result changes (bazel_checks.rs); in another repo it
+//! repo the check is `bazel test --config=check` over the Rust targets and
+//! check tests that depend on a file the result changes (bazel_checks.rs); in
+//! another repo it
 //! is the repo's whole-tree checks and compile check. A refused push starts
 //! again from a fresh fetch. A failed check, or commits that conflict with
 //! origin/main, refuse the landing with the output.

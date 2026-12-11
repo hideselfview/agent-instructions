@@ -688,11 +688,12 @@ The spec uses these words:
   names the landed commit by its subject or its id. Land names each landed
   commit the landing undoes, with its files. When git keeps no record of where
   the branch began, land says that it cannot check this and lands.
-- In a Bazel repo, land builds and checks every target that depends on a file
-  the result changes against origin/main (`--config=check`), and builds no app;
-  in a repo with no MODULE.bazel, it runs the whole-tree checks and the compile
-  check. It pushes nothing when a check fails. When origin/main moves meanwhile,
-  land fetches and tries again.
+- In a Bazel repo, land checks the result with `--config=check`: it builds and
+  lints the Rust targets that depend on a file the result changes against
+  origin/main, runs the tests tagged `check` that depend on one, and builds no
+  app; in a repo with no MODULE.bazel, it runs the whole-tree checks and the
+  compile check. It pushes nothing when a check fails. When origin/main moves
+  meanwhile, land fetches and tries again.
 - After the push, land closes the items it names, releases the worktree when
   nothing is left to land, and fast-forwards the main checkout.
 

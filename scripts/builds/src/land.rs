@@ -55,10 +55,10 @@
 //!
 //! A cherry-picked result is a tree no hook has seen, so before it is pushed
 //! land checks it. In a Bazel repo (a repo whose top holds MODULE.bazel) the
-//! check is `bazel test --config=check --keep_going` over every target that
-//! depends on a file the result changes against origin/main
-//! (bazel_checks.rs): it builds each of them with its lints and runs the tests
-//! tagged `check`, since two commits that each pass can break each other. In
+//! check is `bazel test --config=check --keep_going` over the Rust targets
+//! that depend on a file the result changes against origin/main and the tests
+//! tagged `check` that depend on one (bazel_checks.rs): it lints the former and
+//! runs the latter, since two commits that each pass can break each other. In
 //! another repo the repo's whole-tree checks run: every `whole` line of the
 //! repo's `.checks` (checks.rs says how a line is written), each with its time,
 //! and then the repo's `.land-compile`, if present (`bash .land-compile` from

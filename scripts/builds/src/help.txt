@@ -1438,9 +1438,10 @@ can be reviewed again at once.
       names each such commit with its files, and takes the landing once one
       of its commit messages names each of them by its subject or by 7 or
       more characters of its id. Then it checks the result: in a Bazel repo,
-      `builds bazel test --config=check --keep_going` over every target that
-      depends on a file the result changes against origin/main, which builds
-      each of them with its lints and runs the tests tagged `check`; in a repo
+      `builds bazel test --config=check --keep_going` over the Rust targets
+      that depend on a file the result changes against origin/main, which it
+      builds with their lints, and the tests tagged `check` that depend on one,
+      which it runs; in a repo
       with no MODULE.bazel, the repo's `whole` checks and its .land-compile.
       On a failure it prints "CHECK FAILED on the result, nothing pushed:"
       with what failed, and pushes nothing. Land builds no app: CI checks

@@ -67,6 +67,17 @@ fn the_hook_picks_the_check_tests_that_reach_a_file_and_the_rules_that_read_it()
     );
 }
 
+/// A landing takes the tests tagged `check` and the Rust rules that depend on
+/// a changed file, at any depth and none tagged `manual`, and no rule of any
+/// other kind, so it builds no app.
+#[test]
+fn a_landing_picks_the_check_tests_and_rust_rules_that_reach_a_file() {
+    assert_eq!(
+        landing_picks(&strings(&["//bae-bridge:src/lib.rs"])),
+        r#"attr(tags, "[\[ ]check[,\]]", tests(rdeps(//..., set("//bae-bridge:src/lib.rs")) except attr(tags, "[\[ ]manual[,\]]", //...))) + kind("^rust_", rdeps(//..., set("//bae-bridge:src/lib.rs")) except attr(tags, "[\[ ]manual[,\]]", //...))"#
+    );
+}
+
 /// A main repo label is its path from the top; another repo's has none.
 #[test]
 fn a_source_label_of_the_main_repo_is_its_path() {

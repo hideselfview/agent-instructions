@@ -27,9 +27,12 @@
 //! compares the index with HEAD.
 //!
 //! The landing check (`landing`) runs `bazel test --config=check
-//! --keep_going` on the landing's result over every target that depends on a
-//! file the result changes against origin/main. Its actions have the hook's
-//! place in the queue, since the branch cannot land until they finish.
+//! --keep_going` on the landing's result over the Rust targets that depend on
+//! a file the result changes against origin/main, whose lints the aspect
+//! runs, and the tests tagged `check` that depend on one (`landing_picks`).
+//! It names no other target, so it builds no app: an app's targets are not
+//! Rust rules. Its actions have the hook's place in the queue, since the
+//! branch cannot land until they finish.
 
 use std::path::Path;
 use std::process::Stdio;
@@ -94,8 +97,22 @@ pub fn picks(labels: &[String]) -> String {
     let reach = crate::affected::pattern_rdeps(labels, None);
     let owners = crate::affected::pattern_rdeps(labels, Some(1));
     format!(
-        r#"attr(tags, "[\[ ]check[,\]]", tests({reach})) + (kind(rule, {owners}) except kind(filegroup, {owners}))"#
+        "{} + (kind(rule, {owners}) except kind(filegroup, {owners}))",
+        check_tests(&reach)
     )
+}
+
+/// The query of the tests tagged `check` among the targets of <reach>.
+fn check_tests(reach: &str) -> String {
+    format!(r#"attr(tags, "[\[ ]check[,\]]", tests({reach}))"#)
+}
+
+/// The query of the targets a landing checks for <labels>, the labels of the
+/// files it changes: of the targets that depend on them, the tests tagged
+/// `check` and the Rust rules, none tagged `manual`.
+pub fn landing_picks(labels: &[String]) -> String {
+    let reach = crate::affected::pattern_rdeps(labels, None);
+    format!(r#"{} + kind("^rust_", {reach})"#, check_tests(&reach))
 }
 
 /// The query of the source files that <targets> read.
@@ -306,8 +323,8 @@ fn own_hook(top: &Path) -> Result<()> {
 }
 
 /// The check of a landing's result checked out at <top>: Ok(Err) with what
-/// land prints when Bazel's checks of the targets that the result's changes
-/// against origin/main reach fail. <project> is the landing's, which the
+/// land prints when Bazel's checks of what the result's changes against
+/// origin/main reach (`landing_picks`) fail. <project> is the landing's, which the
 /// invocation's owner file names. <out> gets what the check found.
 pub fn landing(
     top: &Path,
@@ -324,21 +341,17 @@ pub fn landing(
         .map(str::to_string)
         .collect();
     let labels = crate::affected::labels_of(top, &paths)?;
-    let found = crate::affected::affected(top, &labels, None, None)?;
-    if found.targets.is_empty() {
-        out.say("the landing's changes reach no Bazel target, so no check runs");
+    let picked = crate::affected::query(top, &labels, &landing_picks(&labels), None)?.targets;
+    if picked.is_empty() {
+        out.say("the landing's changes reach no Rust target and no check test, so no check runs");
         return Ok(Ok(()));
     }
     out.say(format!(
-        "checking the {} targets that the landing's changes reach",
-        found.targets.len()
+        "checking the {} Rust targets and check tests that the landing's changes reach",
+        picked.len()
     ));
-    let (code, kept) = crate::bazel::output(&test_invocation(
-        top,
-        &found.targets,
-        priority(top)?,
-        project,
-    ))?;
+    let (code, kept) =
+        crate::bazel::output(&test_invocation(top, &picked, priority(top)?, project))?;
     Ok(match code {
         0 | NO_TESTS => Ok(()),
         code => Err(format!(

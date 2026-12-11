@@ -3,9 +3,8 @@
 //! each board it edits, in each lane that has them. Land checks it after the
 //! lists' checks and before it fetches anything, with <branch>, the last
 //! commit it lands as the branch holds it, <ref>, the name the branch's app
-//! builds were asked to build, and the landing's own commits. Land builds and
-//! checks every target that depends on a changed file itself, through Bazel
-//! (bazel_checks.rs), so no app build covers code.
+//! builds were asked to build, and the landing's own commits. Land checks code
+//! itself, through Bazel (bazel_checks.rs), and builds no app.
 //!
 //! A board edit puts its lane in the check, and a passing run of the lane
 //! covers the branch when it covered every shots prefix of the boards the
