@@ -45,15 +45,20 @@ const SCRIPTS: [(&str, &str); 3] = [
     ),
 ];
 
-/// What a box's ssh runs to tell that the box's boot script (builds-boot.service,
-/// stack.yaml) has restarted sshd with the volume's host key. The image starts
-/// ssh.socket, and the script stops it and the service and starts the service
-/// alone, after it has installed the key, so the service runs and the socket
-/// does not only once the script has restarted sshd. An earlier connection
-/// reaches the sshd that the script is about to stop, which has another host
-/// key or none. It exits 0 then and 1 before; systemctl's own failure ends the
-/// wait (`wait_for_ssh`).
-const BOOT_PROBE: &str = "if systemctl is-active --quiet ssh.service && ! systemctl is-active --quiet ssh.socket; then exit 0; fi; exit 1";
+/// What a box's ssh runs to tell that sshd serves the volume's host key. The
+/// box's boot script (builds-boot.service, stack.yaml) mounts the volume,
+/// writes the key's public half to /etc/ssh and restarts sshd; the image has
+/// no host key of its own, and the sshd that runs before the restart has none
+/// or another. It exits 0 when sshd on the box's loopback address serves that
+/// key, and 1 with the reason on stderr when it does not yet. A failure of a
+/// program ends the wait at once (`wait_for_ssh`). A connection that sshd takes
+/// in the instant between the script's write and its restart passes too.
+const BOOT_PROBE: &str = "\
+mountpoint -q /var/lib/builds || { echo 'the volume is not mounted' >&2; exit 1; }; \
+[ -r /etc/ssh/ssh_host_ed25519_key.pub ] || { echo 'the boot script has written no host key' >&2; exit 1; }; \
+want=$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub); \
+got=$(ssh-keyscan -t ed25519 127.0.0.1 2>/dev/null | cut -d' ' -f2,3); \
+[ \"$want\" = \"$got\" ] || { echo 'sshd serves another host key' >&2; exit 1; }";
 
 /// How long a box may take to boot and let ssh in.
 const BOOT_LIMIT: Duration = Duration::from_secs(10 * 60);
@@ -343,7 +348,7 @@ fn wait_for_ssh(name: &str, attempt: impl Fn() -> Result<Command>) -> Result<()>
             if output.status.code() == Some(255) {
                 fail!("{name} let no ssh in within {minutes} minutes: {said}");
             }
-            fail!("{name}'s boot script had not restarted sshd within {minutes} minutes");
+            fail!("{name}'s boot had not finished within {minutes} minutes: {said}");
         }
         std::thread::sleep(Duration::from_secs(2));
     }
