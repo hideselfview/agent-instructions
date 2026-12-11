@@ -881,8 +881,7 @@ The spec uses these words:
   An entry that a process holds a file in, whose lock a writer holds, or that
   something wrote in the last 30 minutes stays, and so does every entry while a
   Bazel invocation of builds runs on the host, since a build may read in a later
-  step what an earlier step fetched, and every entry of Gradle's cache while a
-  Gradle or Kotlin daemon that a job of builds started runs on the host.
+  step what an earlier step fetched.
 - The review texts and the web pictures each stay under their cap as they grow,
   with no cleanup: before a writer puts a unit in the store, it deletes the
   store's least recently used units until the store and the new unit fit, and

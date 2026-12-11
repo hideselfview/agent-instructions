@@ -273,8 +273,7 @@ struct PageRead {
     /// has no entry.
     host_cpu: BTreeMap<String, u32>,
     /// The hosts whose simulator devices could not be kept to the person's
-    /// count, or whose idle Gradle daemons could not be stopped, in the last
-    /// round, each with what went wrong.
+    /// count in the last round, each with what went wrong.
     upkeep_errors: Vec<(String, String)>,
     /// Why the last `builds fix` run failed (daemon/fixes.rs).
     fix_error: Option<String>,
@@ -2022,8 +2021,7 @@ pub struct Page {
     /// Every recorded host besides this Mac, with its load.
     pub hosts: Vec<super::hosts::HostPage>,
     /// The hosts whose simulator devices could not be kept to the person's
-    /// count, or whose idle Gradle daemons could not be stopped, each with
-    /// what went wrong.
+    /// count, each with what went wrong.
     pub upkeep_errors: Vec<(String, String)>,
     /// Why the last `builds fix` run failed, so that some fixes may not have
     /// run.

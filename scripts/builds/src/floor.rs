@@ -25,8 +25,7 @@
 //! It never deletes what was written or used in the last FLOOR_IDLE_MINUTES
 //! (a build between two of its steps holds no file open), what a process uses,
 //! a shared cache's entry while a Bazel invocation of builds runs on the host,
-//! an entry of Gradle's cache while a Gradle daemon of builds runs on the
-//! host, or a main checkout's builds, which the person runs and tests: each
+//! or a main checkout's builds, which the person runs and tests: each
 //! DerivedData entry whose `info.plist` names a workspace in it.
 //!
 //! The target is 30 GiB of floor plus 20 GiB of margin on this Mac's 460 GiB
