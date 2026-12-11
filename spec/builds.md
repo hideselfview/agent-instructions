@@ -314,6 +314,12 @@ The spec uses these words:
   `--cache_test_results` set to a false value; and an agent's build, test or run
   of a detached HEAD, which is a commit other than the checkout's own, except
   during a rebase, cherry-pick or revert.
+- No agent runs a build only to confirm that other targets still build after a
+  change to build plumbing: toolchains, Bazel config, routing, flags, platforms
+  and dependency pins. Its checks are the hook, the landing check and the builds
+  its own tests need. The next build that real work runs checks the rest, and
+  whoever meets a break there fixes it then. `builds bazel` cannot tell such a
+  run from any other build, so it refuses nothing here.
 - No agent builds or tests the whole repo. `builds bazel` refuses an agent's
   build, test or run of a target pattern that covers every package of the repo,
   such as `//...`, `//...:all`, `...` at the repo's top, or a package prefix

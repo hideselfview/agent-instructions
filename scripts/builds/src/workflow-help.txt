@@ -175,6 +175,12 @@ Every build follows these rules (`builds help`, BAZEL and SHOTS):
     action logs and from the builds the work runs anyway; a number these
     records lack waits for a build the work needs. `builds bazel` refuses what
     reruns cached work or skips the cache (`builds help`, BAZEL).
+  - Never run a build only to confirm that other targets still build after a
+    change to build plumbing (toolchains, Bazel config, routing, flags,
+    platforms and dependency pins). The checks of such a change are the hook,
+    the landing check and the builds its own tests need. The next build that
+    real work runs checks the rest, and whoever meets a break there fixes it
+    then (decision #1509 in project builds).
   - Never build or test the whole repo. `builds bazel` refuses an agent's
     `//...` and each other pattern that covers every package (`builds help`,
     BAZEL).
@@ -296,6 +302,8 @@ WHAT AN IMPLEMENTING AGENT DOES
      instead (an accessibility notification, a signal the app posts). A
      test's limit is its target's `timeout`
      (rules/timing-and-tests/every-test-runs-as-fast-as-what-it-checks-allows.md).
+     A change to build plumbing gets no extra build to confirm other targets
+     (BUILDS).
      Nobody runs a full test suite or the full CI script locally: CI runs
      them, and a whole app test suite also opens the app on the person's
      screen. `builds bazel test --config=check --affected` checks every
