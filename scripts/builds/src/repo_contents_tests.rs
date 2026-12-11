@@ -73,3 +73,20 @@ fn deleting_takes_the_folder_and_its_recorded_inputs() {
     assert!(!path.exists() && !recorded_inputs(&path).exists());
     assert!(cache.join("aa").is_dir(), "the hash folder went");
 }
+
+/// An entry that Bazel's own collection deleted after it was listed and
+/// before it was measured is left out, and the other entries are kept. The
+/// tool answers from a measurement taken while the folder was gone.
+#[test]
+fn an_entry_deleted_between_listing_and_measuring_is_left_out() {
+    let scratch = Scratch::new("repo-contents-vanished");
+    let mut tool = scratch.tool(0);
+    let cache = scratch.dir.join("contents");
+    let kept = entry(&cache, "aa", "u1", 8, 5);
+    let vanished = cache.join("bb/u2");
+    tool.measure_ahead(vec![vanished.clone()]).unwrap();
+    fill(&vanished.join("repo/file"), 8);
+    let found = entries(&tool, &cache).unwrap();
+    let paths: Vec<&PathBuf> = found.iter().map(|entry| &entry.path).collect();
+    assert_eq!(paths, [&kept]);
+}
