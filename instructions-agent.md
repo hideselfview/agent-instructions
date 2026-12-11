@@ -235,3 +235,9 @@ the same commits. A whole run takes time and cores that every other agent waits
 for. When a spot test misses a mistake, a later fix costs minutes; runs nobody
 needed cost hours each day. The coordinator's board-matching measurements are
 the one kind of run that takes every shot.
+
+**Never run a build or test only to measure it.** Measure from NativeLink's
+action logs and from the builds the work runs anyway. The action logs are
+`/Volumes/Builds/nativelink/logs/actions.log` on each Mac, which
+`action-summary.py` sums. A number these records lack waits for a build the work
+needs.

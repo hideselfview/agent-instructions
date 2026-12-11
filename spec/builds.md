@@ -260,21 +260,30 @@ The spec uses these words:
   Agents still start builds with builds' commands, which hand them to Bazel:
   `builds bazel <verb> [<args>...]` runs Bazel in the caller's folder with the
   verbs build, test, run, query, cquery, aquery, info and shutdown, and refuses
-  every other verb, such as `clean`, which would throw away the output base that
-  every later build in the checkout reads. The repo's .bazelrc sends every
-  action of a build, test or run to NativeLink. A build, test or run gets its
-  priority and an invocation id, and fails before Bazel starts when the
-  scheduler is not ready (`/Volumes/Builds/nativelink/READY` is missing, or the
-  scheduler gives no answer to its health check on 127.0.0.1:50051 within 2
-  seconds); nothing runs locally instead. No build output comes to this Mac
-  unless the command asks for it: builds downloads only each test's test.log and
-  test.xml, and `--download` downloads the outputs of the targets the command
-  names. Bazel prints each failed test's log and each test target's time. While
-  Bazel runs, a folder in `/Volumes/Builds/.invocations` named for the
-  invocation id holds a file that names its checkout, repo, project, claim,
-  agent and command, and the event file that builds asks Bazel to write
-  (`--build_event_json_file`); the invocation deletes the folder when Bazel
-  ends, and `builds fix` deletes one whose builds process is gone.
+  every other verb. The repo's .bazelrc sends every action of a build, test or
+  run to NativeLink. A build, test or run gets its priority and an invocation
+  id, and fails before Bazel starts when the scheduler is not ready
+  (`/Volumes/Builds/nativelink/READY` is missing, or the scheduler gives no
+  answer to its health check on 127.0.0.1:50051 within 2 seconds); nothing runs
+  locally instead. No build output comes to this Mac unless the command asks for
+  it: builds downloads only each test's test.log and test.xml, and `--download`
+  downloads the outputs of the targets the command names. Bazel prints each
+  failed test's log and each test target's time. While Bazel runs, a folder in
+  `/Volumes/Builds/.invocations` named for the invocation id holds a file that
+  names its checkout, repo, project, claim, agent and command, and the event
+  file that builds asks Bazel to write (`--build_event_json_file`); the
+  invocation deletes the folder when Bazel ends, and `builds fix` deletes one
+  whose builds process is gone.
+- No agent runs a build or test only to measure it: agents measure from
+  NativeLink's action logs and from the builds the work runs anyway.
+  `builds bazel` refuses what reruns cached work or skips the cache, with a
+  message that states that rule: `clean` and `expunge`; the flags
+  `--noremote_accept_cached`, `--noremote_upload_local_results`,
+  `--nocache_test_results` (also `-t-`), `--runs_per_test` and `--nocache`, and
+  `--remote_accept_cached`, `--remote_upload_local_results` and
+  `--cache_test_results` set to a false value; and an agent's build, test or run
+  of a detached HEAD, which is a commit other than the checkout's own, except
+  during a rebase, cherry-pick or revert.
 - `builds bazel build|test --affected` builds or tests every target of `//...`
   that the branch's changes reach: the files it changed since its merge base
   with origin/main, committed or not, and its untracked files. A file's label is

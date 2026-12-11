@@ -168,6 +168,10 @@ Every build follows these rules (`builds help`, BAZEL and SHOTS):
     `--test_arg` for a Rust test target or a Swift Testing suite); `builds
     bazel test --config=check --affected` checks the whole branch. CI runs
     the full suites.
+  - Never run a build or test only to measure it. Measure from NativeLink's
+    action logs and from the builds the work runs anyway; a number these
+    records lack waits for a build the work needs. `builds bazel` refuses what
+    reruns cached work or skips the cache (`builds help`, BAZEL).
   - An agent that changes the shots program checks a change to the
     comparison with `builds shots check-program` against a cached run.
 

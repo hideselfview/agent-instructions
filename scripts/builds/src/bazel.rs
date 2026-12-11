@@ -95,9 +95,7 @@ impl Verb {
         let verbs: Vec<&str> = Verb::ALL.iter().map(|verb| verb.word()).collect();
         let runs = format!("builds bazel runs {}", crate::text::and_list(&verbs));
         match word {
-            "clean" => fail!(
-                "builds bazel refuses clean: it throws away the output base that every later build in this checkout reads; {runs}"
-            ),
+            "clean" | "expunge" => fail!("{}", crate::measuring::refusal(word)),
             _ => fail!("builds bazel refuses {word}: {runs}"),
         }
     }
@@ -583,6 +581,7 @@ pub fn cmd_bazel(args: &crate::args::Args) -> Result<()> {
         fail!("{}", crate::command::Command::Bazel.usage_text());
     };
     let verb = Verb::of(verb)?;
+    crate::measuring::require_cached(rest)?;
     let dir = crate::args::current_dir()?;
     let project = args.value("project")?;
     let mut rest = rest.to_vec();

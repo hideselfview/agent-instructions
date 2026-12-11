@@ -105,11 +105,6 @@ fn a_query_info_or_shutdown_gets_only_the_caller_s_words() {
 #[test]
 fn builds_refuses_every_other_verb_and_names_it() {
     assert_eq!(Verb::of("test").unwrap(), Verb::Test);
-    let clean = Verb::of("clean").unwrap_err().text();
-    assert!(
-        clean.starts_with("builds bazel refuses clean: it throws away the output base"),
-        "{clean}"
-    );
     for verb in ["sync", "fetch", "mod", "vendor", "coverage"] {
         let said = Verb::of(verb).unwrap_err().text();
         assert!(

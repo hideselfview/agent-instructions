@@ -140,6 +140,7 @@ mod lock_diff;
 mod lock_wake;
 mod main_checkout;
 mod manifest;
+mod measuring;
 mod merged_command;
 mod migrate;
 mod model_tier;
@@ -358,6 +359,9 @@ fn run_command(args: &[String], session: ack::agent::Session, system: &system::S
             _ => Ok(()),
         }
     }) {
+        return exit_code_after(first, fail);
+    }
+    if let Err(fail) = measuring::gate(command, nested, words.positional(), &session) {
         return exit_code_after(first, fail);
     }
     if let Err(fail) = claimed_branch::gate(command, nested, &session) {

@@ -386,6 +386,16 @@ test.
 Never run bazel or bazelisk yourself: builds adds the run's priority,
 waits while builds is paused, and names who runs it.
 
+Never run a build or test only to measure it. Measure from NativeLink's
+action logs and from the builds the work runs anyway. builds bazel refuses
+what reruns cached work or skips the cache, and states that rule: clean and
+expunge; --noremote_accept_cached, --noremote_upload_local_results,
+--nocache_test_results (also -t-), --runs_per_test and --nocache;
+--remote_accept_cached, --remote_upload_local_results and
+--cache_test_results set to a false value; and an agent's build, test or run
+of a detached HEAD, a commit other than the checkout's own, except during a
+rebase, cherry-pick or revert.
+
 The repo's .bazelrc sends every action of a build, test or run to
 NativeLink, with no local fallback. When /Volumes/Builds/nativelink/READY is
 missing or the scheduler gives no answer on 127.0.0.1:50051 within 2
@@ -430,9 +440,8 @@ and how far each has come.
   {bazel}
       Runs Bazel's build, test, run, query, cquery, aquery, info or shutdown
       with these arguments and passes its output through; exits with Bazel's
-      code. builds refuses every other verb, such as clean, which throws away
-      the output base that every later build in the checkout reads, and sync,
-      fetch, mod, vendor and coverage. --affected is for build and test.
+      code. builds refuses every other verb, such as clean, sync, fetch, mod,
+      vendor and coverage. --affected is for build and test.
 
 Run cargo's update of Cargo.lock and cargo's subcommands that only read the
 workspace with cargo itself: `cargo update -p <package>` after you change a
