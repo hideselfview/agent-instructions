@@ -10,7 +10,7 @@ const NOW: i64 = 1_800_000_000;
 const MINUTE: i64 = 60;
 
 /// AWS with a volume for each box, whose launches have room only for
-/// `room`'s types, in an account whose spot quota covers each box at 64
+/// `room`'s types, in an account whose spot quota covers each box at 32
 /// vCPUs.
 struct Aws {
     volumes: Vec<Volume>,
@@ -38,9 +38,9 @@ impl Aws {
                 .collect(),
             instances: RefCell::default(),
             room: (1..=boxes)
-                .map(|number| (zone(number), "m8g.16xlarge".to_string()))
+                .map(|number| (zone(number), "c7g.8xlarge".to_string()))
                 .collect(),
-            quota: 64 * boxes as u64,
+            quota: 32 * boxes as u64,
             calls: RefCell::default(),
         }
     }
@@ -274,7 +274,7 @@ fn one_step_waiting_14_minutes_starts_no_box() {
 
 #[test]
 fn one_step_waiting_15_minutes_starts_a_box() {
-    assert_eq!(launched_for(vec![15 * MINUTE]), ["launch 1 m8g.16xlarge"]);
+    assert_eq!(launched_for(vec![15 * MINUTE]), ["launch 1 c7g.8xlarge"]);
 }
 
 #[test]
@@ -284,7 +284,7 @@ fn steps_29_waiting_30_seconds_each_start_no_box() {
 
 #[test]
 fn steps_30_waiting_30_seconds_each_start_a_box() {
-    assert_eq!(launched_for(vec![30; 30]), ["launch 1 m8g.16xlarge"]);
+    assert_eq!(launched_for(vec![30; 30]), ["launch 1 c7g.8xlarge"]);
 }
 
 #[test]
@@ -292,7 +292,7 @@ fn each_next_box_waits_for_the_last_to_connect_and_the_wait_to_grow() {
     let mut job = Job::with(2);
     job.waits = vec![20 * MINUTE];
     job.tick();
-    assert_eq!(job.launches(), ["launch 1 m8g.16xlarge"]);
+    assert_eq!(job.launches(), ["launch 1 c7g.8xlarge"]);
 
     // Not connected yet, however long the wait grows.
     job.waits = vec![40 * MINUTE];
@@ -312,7 +312,7 @@ fn each_next_box_waits_for_the_last_to_connect_and_the_wait_to_grow() {
 
     job.waits = vec![41 * MINUTE];
     job.tick();
-    assert_eq!(job.launches(), ["launch 2 m8g.16xlarge"]);
+    assert_eq!(job.launches(), ["launch 2 c7g.8xlarge"]);
 
     job.connected.insert(2, 1);
     job.tick();
@@ -365,7 +365,7 @@ fn a_box_ends_after_30_minutes_with_no_step() {
     job.waits.clear();
     job.connected.insert(1, 1);
     job.now += 20 * MINUTE;
-    assert_eq!(job.tick(), [BoxState::Running(live("m8g.16xlarge", "i-1"))]);
+    assert_eq!(job.tick(), [BoxState::Running(live("c7g.8xlarge", "i-1"))]);
 
     job.connected.insert(1, 0);
     job.now += 30 * MINUTE - 1;
@@ -380,8 +380,8 @@ fn a_box_ends_after_30_minutes_with_no_step() {
     assert_eq!(
         job.lines(),
         [
-            "box=1 start type=m8g.16xlarge wait_min=15.0 steps=1",
-            "box=1 end type=m8g.16xlarge wait_min=0.0 steps=0",
+            "box=1 start type=c7g.8xlarge wait_min=15.0 steps=1",
+            "box=1 end type=c7g.8xlarge wait_min=0.0 steps=0",
         ]
     );
 }
@@ -399,23 +399,24 @@ fn an_instance_that_aws_ends_leaves_its_box_off() {
     job.tick();
     assert_eq!(
         job.lines()[1..],
-        ["box=1 reclaimed type=m8g.16xlarge wait_min=0.0 steps=0"]
+        ["box=1 reclaimed type=c7g.8xlarge wait_min=0.0 steps=0"]
     );
 }
 
 #[test]
 fn a_type_with_no_room_has_its_line() {
     let mut job = Job::with(1);
-    job.aws.room = vec![(zone(1), "c7g.16xlarge".to_string())];
+    job.aws.room = vec![(zone(1), "r8g.8xlarge".to_string())];
     job.waits = vec![15 * MINUTE];
     job.tick();
     assert_eq!(
         job.lines(),
         [
-            "box=1 no-room type=m8g.16xlarge wait_min=15.0 steps=1",
-            "box=1 no-room type=m7g.16xlarge wait_min=15.0 steps=1",
-            "box=1 no-room type=r8g.16xlarge wait_min=15.0 steps=1",
-            "box=1 start type=c7g.16xlarge wait_min=15.0 steps=1",
+            "box=1 no-room type=c7g.8xlarge wait_min=15.0 steps=1",
+            "box=1 no-room type=c8g.8xlarge wait_min=15.0 steps=1",
+            "box=1 no-room type=m8g.8xlarge wait_min=15.0 steps=1",
+            "box=1 no-room type=m7g.8xlarge wait_min=15.0 steps=1",
+            "box=1 start type=r8g.8xlarge wait_min=15.0 steps=1",
         ]
     );
 }
@@ -478,7 +479,7 @@ fn with_a_running_box(quota: u64, kind: &str) -> Job {
 
 #[test]
 fn the_next_box_asks_for_what_the_running_boxes_leave_of_the_quota() {
-    let mut job = with_a_running_box(80, "c7g.16xlarge");
+    let mut job = with_a_running_box(48, "c7g.8xlarge");
     job.tick();
     assert_eq!(
         job.launches(),
@@ -488,7 +489,7 @@ fn the_next_box_asks_for_what_the_running_boxes_leave_of_the_quota() {
 
 #[test]
 fn running_boxes_that_use_the_whole_quota_are_why_the_next_does_not_start() {
-    let mut job = with_a_running_box(64, "c7g.16xlarge");
+    let mut job = with_a_running_box(32, "c7g.8xlarge");
     let states = job.tick();
     assert_eq!(states[1], unavailable("no spot quota"));
     assert_eq!(job.launches(), [""; 0]);

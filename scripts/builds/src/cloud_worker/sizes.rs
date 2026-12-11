@@ -6,26 +6,31 @@ use crate::fail;
 use crate::fail::Result;
 
 /// The instance types a box may be, each with its vCPUs, in the order a start
-/// asks for them: the largest size first, and at 64 vCPUs the types AWS
-/// takes back least often first (m8g, m7g and r8g under 5% a month, c7g 5 to
-/// 10%, by AWS's Spot Instance Advisor). At 32 vCPUs c7g comes before c8g for
-/// the same reason. The list has no type of 96 vCPUs.
-const TYPES: [(u64, &str); 10] = [
-    (64, "m8g.16xlarge"),
-    (64, "m7g.16xlarge"),
-    (64, "r8g.16xlarge"),
-    (64, "c7g.16xlarge"),
-    (48, "c8g.12xlarge"),
-    (48, "c7g.12xlarge"),
+/// asks for them: a box has 32 vCPUs, and 16 when the quota covers no more.
+/// At 32 vCPUs the types AWS takes back least often come first (c7g under 5%
+/// a month, then c8g, m8g, m7g and r8g, by AWS's Spot Instance Advisor).
+const TYPES: [(u64, &str); 7] = [
     (32, "c7g.8xlarge"),
     (32, "c8g.8xlarge"),
+    (32, "m8g.8xlarge"),
+    (32, "m7g.8xlarge"),
+    (32, "r8g.8xlarge"),
     (16, "c8g.4xlarge"),
     (16, "c7g.4xlarge"),
 ];
 
 /// The types a start no longer asks for, with their vCPUs: an instance of one
 /// may still run, and its vCPUs count against the quota.
-const RETIRED: [(u64, &str); 2] = [(96, "c8g.24xlarge"), (64, "c8g.16xlarge")];
+const RETIRED: [(u64, &str); 8] = [
+    (96, "c8g.24xlarge"),
+    (64, "c8g.16xlarge"),
+    (64, "m8g.16xlarge"),
+    (64, "m7g.16xlarge"),
+    (64, "r8g.16xlarge"),
+    (64, "c7g.16xlarge"),
+    (48, "c8g.12xlarge"),
+    (48, "c7g.12xlarge"),
+];
 
 /// The most boxes the stack makes (cloud-worker/stack.yaml `BoxCount`).
 const MOST_BOXES: u64 = 10;
