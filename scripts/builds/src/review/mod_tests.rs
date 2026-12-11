@@ -1037,7 +1037,7 @@ fn found_in_a_message(name: &str) -> (Demo, Fake, PathBuf, i64) {
 }
 
 #[test]
-fn a_review_of_a_reworded_message_reads_only_the_changed_messages_and_closes_the_finding() {
+fn a_review_of_a_reworded_message_reads_every_current_message_and_closes_the_finding() {
     let (demo, fake, side, finding) = found_in_a_message("review-reworded");
     crate::testing::git(&side, &["commit", "-q", "--amend", "-m", "Add a"]);
     fake.answer_task(
@@ -1053,7 +1053,7 @@ fn a_review_of_a_reworded_message_reads_only_the_changed_messages_and_closes_the
         prompt.contains("diff --git a/COMMIT_MESSAGE")
             && prompt.contains("+Add a\n")
             && !prompt.contains("+Add a with a vague line")
-            && !prompt.contains("+b.rs")
+            && prompt.contains("+b.rs\n")
             && !prompt.contains("diff --git a/a.rs"),
         "{prompt}"
     );

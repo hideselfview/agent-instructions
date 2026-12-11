@@ -187,6 +187,11 @@ impl Scope<'_> {
 pub struct Diff {
     /// The text of the change's commit messages, empty when not known.
     pub messages: String,
+    /// The text of every commit message of the branch now. A group that holds
+    /// an open finding on the commit messages reads these, not only the
+    /// `messages` that changed since the last review, so that it sees a
+    /// reworded message whole and closes its finding.
+    pub current_messages: String,
     /// The branch's commits with the files each changes
     /// (`commits::summary`), None when the diff did not come from a branch.
     /// A reviewer that holds open
@@ -266,6 +271,7 @@ impl Diff {
         Self {
             patch,
             left_out: None,
+            current_messages: messages.clone(),
             messages,
             commits: None,
             source,
@@ -325,6 +331,11 @@ impl Diff {
                 String::new()
             } else {
                 self.messages.clone()
+            },
+            current_messages: if dropped.iter().any(|path| path == files::COMMIT_MESSAGE) {
+                String::new()
+            } else {
+                self.current_messages.clone()
             },
             commits: self.commits.clone(),
             source: self.source.clone(),
@@ -391,6 +402,7 @@ pub fn diff_between(worktree: &Path, base: &str, head: &str, unread: &Unread) ->
     let (patch, left_out) = commits::written(worktree, &head, &files::Patch::parse(text)?)?;
     NetChange {
         diff: Diff {
+            current_messages: messages.clone(),
             messages,
             commits: Some(commit_summary),
             source: Some(Source {
@@ -490,9 +502,11 @@ pub fn diff_since(
     } else {
         Vec::new()
     };
-    let messages: Vec<String> = messages_of(&format!("{merge_base}..{head}"))?
-        .into_iter()
+    let current = messages_of(&format!("{merge_base}..{head}"))?;
+    let messages: Vec<String> = current
+        .iter()
         .filter(|message| !earlier.contains(message))
+        .cloned()
         .collect();
     let commit_summary = commits::summary(worktree, &merge_base, &head, unread)?;
     let (patch, left_out) = commits::written(worktree, &head, &files::Patch::parse(text)?)?;
@@ -500,6 +514,7 @@ pub fn diff_since(
     NetChange {
         diff: Diff {
             messages: messages.join("\n"),
+            current_messages: current.join("\n"),
             commits: Some(commit_summary),
             source: Some(Source {
                 repo: worktree.to_path_buf(),
@@ -712,6 +727,21 @@ fn prompt_for(
     })
 }
 
+/// <diff> with all the branch's current commit messages, when <group> reads
+/// commit messages and holds an open finding on them: the reviewer then
+/// judges the finding against the messages as they are now, whichever of
+/// them changed since the last review.
+fn with_current_messages(group: &Group, diff: &Diff, held: &[&Finding]) -> Diff {
+    if group.commit_text && held.iter().any(|f| f.file == files::COMMIT_MESSAGE) {
+        Diff {
+            messages: diff.current_messages.clone(),
+            ..diff.clone()
+        }
+    } else {
+        diff.clone()
+    }
+}
+
 struct GroupView<'a> {
     diff: Diff,
     held: Vec<&'a Finding>,
@@ -734,6 +764,7 @@ fn view_of<'a>(
     open: &'a [Finding],
 ) -> GroupView<'a> {
     let held = held_by(group, members, open);
+    let diff = &with_current_messages(group, diff, &held);
     let mut excluded = Vec::new();
     let mut capture_evidence = String::new();
     let mut capture_files = Vec::new();

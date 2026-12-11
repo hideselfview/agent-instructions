@@ -1301,7 +1301,9 @@ one open. A closed finding goes back to its group when the branch later
 changes a path that the fix changed: the group closes it again or reopens it.
 A file that changes only in comments goes only to the groups whose rules
 judge comments. Only the groups that read messages read the commit
-messages, as one more file named COMMIT_MESSAGE.
+messages, as one more file named COMMIT_MESSAGE. A group that has an open
+finding on the commit messages reads all of the branch's current commit
+messages, so it closes the finding when the branch rewords the message.
 
 builds drops a finding, and records why, when its clause is not in its rule,
 its quoted code is not on a line the diff adds or removes in the file it
