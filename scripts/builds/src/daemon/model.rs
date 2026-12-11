@@ -160,8 +160,9 @@ struct Sample {
 #[derive(Default)]
 struct State {
     page: PageRead,
-    /// pid -> (CPU seconds, when read), for CPU %.
-    cpu: HashMap<i32, (f64, Moment)>,
+    /// Each build process's CPU time at the last reading, and when it was
+    /// read; None for a process whose CPU time builds cannot read.
+    cpu: HashMap<i32, Option<(f64, Moment)>>,
     /// Each host's 1-minute load over the last ten minutes, by host name.
     host_load: HashMap<String, VecDeque<(i64, f64)>>,
     /// Each host's pages swapped since boot at its latest readings, for the
@@ -1124,15 +1125,23 @@ impl Model {
         let mut cpu = HashMap::new();
         for process in &sample.machine.builds {
             let Some(used) = process.cpu_seconds else {
+                // Said once for each process, not at every reading.
+                if !state.cpu.contains_key(&process.pid) {
+                    crate::output::note(format!(
+                        "the CPU figures leave out process {} ({}), whose CPU time macOS gives only to its user and root",
+                        process.pid, process.name
+                    ));
+                }
+                cpu.insert(process.pid, None);
                 continue;
             };
-            if let Some((before, at)) = state.cpu.get(&process.pid) {
+            if let Some(Some((before, at))) = state.cpu.get(&process.pid) {
                 let seconds = read_at.duration_since(*at).as_secs_f64();
                 if seconds > 0.0 {
                     percent.insert(process.pid, ((used - before) / seconds * 100.0).max(0.0));
                 }
             }
-            cpu.insert(process.pid, (used, read_at));
+            cpu.insert(process.pid, Some((used, read_at)));
         }
         state.cpu = cpu;
         state.page.cpu_percent = percent;
