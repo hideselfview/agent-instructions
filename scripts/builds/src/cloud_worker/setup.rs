@@ -46,18 +46,14 @@ const SCRIPTS: [(&str, &str); 3] = [
 ];
 
 /// What a box's ssh runs to tell that the box's boot script (builds-boot.service,
-/// stack.yaml) has finished: it mounts the volume and restarts sshd with the
-/// volume's host key. An earlier connection reaches the sshd that the script is
-/// about to stop, which has another host key or none. The script exits 0 once
-/// the unit has run and succeeded, `PROBE_FAILED` when it failed, and 1 while
-/// the unit is not loaded, has not started or runs.
-const BOOT_PROBE: &str = "v() { systemctl show -p \"$1\" --value builds-boot.service; }; \
-    [ \"$(v ActiveState)\" != failed ] || { echo \"builds-boot.service failed: $(v Result)\" >&2; exit 3; }; \
-    [ \"$(v LoadState)\" = loaded ] && [ \"$(v ActiveState)\" = inactive ] && \
-    [ \"$(v Result)\" = success ] && [ \"$(v ExecMainStartTimestampMonotonic)\" != 0 ]";
-
-/// The exit status of `BOOT_PROBE` for a boot script that failed.
-const PROBE_FAILED: i32 = 3;
+/// stack.yaml) has restarted sshd with the volume's host key: the key that
+/// sshd serves on the box's loopback address is the volume's. An earlier
+/// connection reaches the sshd that the script is about to stop, which has
+/// another host key or none. It exits 0 when sshd serves the volume's key and 1
+/// when it does not yet (no volume file, no sshd or another key).
+const BOOT_PROBE: &str = "want=$(sudo ssh-keygen -y -f /var/lib/builds/ssh/ssh_host_ed25519_key 2>/dev/null | cut -d' ' -f1,2); \
+    got=$(ssh-keyscan -t ed25519 127.0.0.1 2>/dev/null | cut -d' ' -f2,3); \
+    [ -n \"$want\" ] && [ \"$want\" = \"$got\" ]";
 
 /// How long a box may take to boot and let ssh in.
 const BOOT_LIMIT: Duration = Duration::from_secs(10 * 60);
@@ -326,9 +322,9 @@ fn install(tool: &Tool, files: &Files, volume: &Volume, ip: &str, staged: &Path)
 }
 
 /// Waits until <attempt>'s probe passes over ssh: a box that boots answers
-/// nothing that could be waited on. A probe that gets in and finds the boot
-/// script failed ends the wait at once; ssh's own failure (status 255) and a
-/// boot script still running are tried again until `BOOT_LIMIT`.
+/// nothing that could be waited on. ssh's own failure (status 255) and a probe
+/// that finds the box not ready (status 1) are tried again until `BOOT_LIMIT`;
+/// any other status ends the wait at once.
 fn wait_for_ssh(name: &str, attempt: impl Fn() -> Result<Command>) -> Result<()> {
     let start = crate::clock::Moment::now();
     loop {
@@ -339,15 +335,15 @@ fn wait_for_ssh(name: &str, attempt: impl Fn() -> Result<Command>) -> Result<()>
             return Ok(());
         }
         let said = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        if output.status.code() == Some(PROBE_FAILED) {
-            fail!("{name}'s boot script failed: {said}");
+        if !matches!(output.status.code(), Some(1 | 255)) {
+            fail!("probing {name}'s boot failed ({}): {said}", output.status);
         }
         if start.elapsed() >= BOOT_LIMIT {
             let minutes = BOOT_LIMIT.as_secs() / 60;
             if output.status.code() == Some(255) {
                 fail!("{name} let no ssh in within {minutes} minutes: {said}");
             }
-            fail!("{name}'s boot script had not finished within {minutes} minutes");
+            fail!("{name}'s sshd did not serve the volume's host key within {minutes} minutes");
         }
         std::thread::sleep(Duration::from_secs(2));
     }
