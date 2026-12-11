@@ -22,8 +22,7 @@ Dropbox, OneDrive or iCloud.
 
 bae's Rust code is a workspace of crates, and each crate is one of five kinds:
 domain, interface, composition root, shared crate or build tool. The crate table
-of spec/bae.md §11.1 names each crate's kind. bae-bridge contains code of two
-kinds: the apps' exports (an interface) and the composition root's entry.
+of spec/bae.md §11.1 names each crate's kind. bae-bridge is the apps' interface.
 bae-cast is an interface over bae-playback: its device protocols implement the
 channel and sink that playback defines, and its session server serves fetching
 receivers. `projects/bae-rules/modules-and-calls/interfaces-compose-domains.md`
@@ -58,19 +57,19 @@ states what each kind may use, and reviews check code against it.
   long-lived service once, hands the apps' interface the open library and each
   other interface the parts of it that the interface uses, starts the
   interfaces, and closes everything in order.
-  - Its entry is in bae-bridge, because the apps reach Rust only through the
-    bridge: `BridgeHost` opens and closes a library, and `AppHandle::start`
-    starts the desktop servers over it. Its other code is the bootstrap in
-    bae-app-base, which opens the store, builds each domain's owner and starts
-    the cast controller, and bae-desktop, which builds and runs the MCP and
-    Subsonic servers. The `[composition_roots]` rows of
-    `owner-construction-check.toml` name its files.
+  - Each app build has one root. bae-app-base, which the phone apps use, opens
+    the store, builds each domain's owner and starts the cast controller.
+    bae-app-desktop, which the desktop apps use, opens a library through
+    bae-app-base, then starts and stops the MCP and Subsonic servers. The apps
+    reach Rust only through bae-bridge, whose `BridgeHost` calls the root once
+    to open a library and once to close it. The `[composition_roots]` rows of
+    `owner-construction-check.toml` name the files that build owners.
   - Only the composition root starts an interface. Starting an interface is the
     one use of an interface's crate that another crate makes.
   - The composition root starts each server, applies changes to its settings and
     reports its status. The apps' Settings screen shows the MCP and Subsonic
-    servers' status through bae-desktop, and the apps' interface reads nothing
-    of the library through another interface's answers.
+    servers' status through bae-app-desktop, and the apps' interface reads
+    nothing of the library through another interface's answers.
 - **Shared crate.** A shared crate writes none of the library's data and serves
   no caller: the store over coven, values, codecs, protocols and utilities that
   domains and interfaces use. It never uses an interface.
