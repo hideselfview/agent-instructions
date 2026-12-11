@@ -41,7 +41,8 @@ pub fn lists_setting(setting: Option<&OsStr>) -> Option<PathBuf> {
 
 /// macOS's own entries at the root of a volume. Nothing builds there, and
 /// most are closed to the user.
-pub const MACOS_ENTRIES: [&str; 8] = [
+pub const MACOS_ENTRIES: [&str; 9] = [
+    ".AppInstallationStaging",
     ".DS_Store",
     ".Spotlight-V100",
     ".fseventsd",
