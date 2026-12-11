@@ -102,7 +102,11 @@ impl Job {
         )?;
         let (tick, volumes, instances, set_up) = {
             let _lock = files.lock()?;
-            let (volumes, instances) = self.read_aws(&cloud, now, Waiting::of(&queued, now))?;
+            let (volumes, instances) = self.read_aws(
+                &cloud,
+                now,
+                Waiting::calling(&queued, now, self.control.watches_an_instance()),
+            )?;
             let mut set_up = BTreeSet::new();
             for volume in &volumes {
                 if files.is_set_up(volume)? {

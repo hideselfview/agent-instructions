@@ -134,7 +134,7 @@ fn make_private_folder(folder: &Path) -> Result<()> {
         .context(|| format!("creating {}", folder.display()))
 }
 
-/// The waiting Linux steps.
+/// The waiting steps that call for a box.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Waiting {
     /// The sum of how long each has waited.
@@ -143,16 +143,16 @@ pub struct Waiting {
 }
 
 impl Waiting {
-    /// The steps of <queued> that ask for Linux, at <now>, in seconds since
-    /// 1970.
-    fn of(queued: &[Queued], now: i64) -> Waiting {
+    /// The steps of <queued> that ask for one of <systems>, at <now>, in
+    /// seconds since 1970.
+    fn of(queued: &[Queued], now: i64, systems: &[&str]) -> Waiting {
         let now_ms = now.max(0) as u64 * 1000;
         let waits = queued
             .iter()
             .filter(|step| {
                 step.platform_properties
                     .get("OSFamily")
-                    .is_some_and(|os| os == "linux")
+                    .is_some_and(|family| systems.contains(&family.as_str()))
             })
             .map(|step| now_ms.saturating_sub(step.queued_since_ms));
         waits.fold(
@@ -165,6 +165,19 @@ impl Waiting {
                 steps: sum.steps + 1,
             },
         )
+    }
+
+    /// The waiting steps that call for a box at <now>. While no box runs, the
+    /// Macs' steps, since a box starts when the Macs are full, and the Linux
+    /// steps, which wait when the box they were routed to has ended. While one
+    /// runs, the Linux steps, since only a box takes them.
+    fn calling(queued: &[Queued], now: i64, box_runs: bool) -> Waiting {
+        let systems: &[&str] = if box_runs {
+            &["linux"]
+        } else {
+            &["macos", "linux"]
+        };
+        Waiting::of(queued, now, systems)
     }
 }
 
@@ -493,7 +506,7 @@ fn volume_of(volumes: Vec<Volume>, number: usize) -> Result<Volume> {
 /// The waiting steps for the start log's line of a command run by hand.
 fn waiting_now() -> Option<Waiting> {
     match queue() {
-        Ok(queued) => Some(Waiting::of(&queued, crate::clock::now())),
+        Ok(queued) => Some(Waiting::calling(&queued, crate::clock::now(), false)),
         Err(error) => {
             note(format!(
                 "the start log's line has no combined wait: {}",

@@ -145,10 +145,22 @@ impl Job {
 
     /// One tick; returns each box's state.
     fn tick(&mut self) -> Vec<BoxState> {
+        // The steps wait for a Mac until a box runs, then for the box.
+        let os = if self
+            .aws
+            .instances()
+            .unwrap()
+            .iter()
+            .any(|i| i.life.is_live())
+        {
+            "linux"
+        } else {
+            "macos"
+        };
         let queued: Vec<Queued> = self
             .waits
             .iter()
-            .map(|wait| step("linux", self.now - wait))
+            .map(|wait| step(os, self.now - wait))
             .collect();
         let workers: Vec<Worker> = self
             .connected
@@ -216,14 +228,30 @@ fn worker(number: usize, running_actions: u64) -> Worker {
 }
 
 #[test]
-fn the_combined_wait_counts_only_linux_steps() {
+fn with_no_box_the_wait_counts_the_macs_and_linux_steps() {
     let queued = [
         step("linux", NOW - 60),
         step("macos", NOW - 600),
         step("linux", NOW - 30),
     ];
     assert_eq!(
-        Waiting::of(&queued, NOW),
+        Waiting::calling(&queued, NOW, false),
+        Waiting {
+            wait_ms: 690_000,
+            steps: 3
+        }
+    );
+}
+
+#[test]
+fn with_a_box_the_wait_counts_only_linux_steps() {
+    let queued = [
+        step("linux", NOW - 60),
+        step("macos", NOW - 600),
+        step("linux", NOW - 30),
+    ];
+    assert_eq!(
+        Waiting::calling(&queued, NOW, true),
         Waiting {
             wait_ms: 90_000,
             steps: 2

@@ -15,7 +15,7 @@ use crate::fail::Result;
 use crate::nativelink_queue::Queued;
 use crate::nativelink_workers::Worker;
 
-/// The combined wait of the Linux steps at which the job starts a box.
+/// The combined wait of the waiting steps at which the job starts a box.
 const WAIT_LIMIT_MS: u64 = 15 * 60 * 1000;
 
 /// How long a box runs no step before the job ends its instance, in seconds.
@@ -74,7 +74,11 @@ pub struct Control {
 impl Control {
     pub fn tick(&mut self, inputs: &Inputs, cloud: &dyn Cloud, starts_log: &Path) -> Result<Tick> {
         let now = inputs.now;
-        let waiting = Waiting::of(inputs.queued, now);
+        let box_runs = inputs
+            .instances
+            .iter()
+            .any(|instance| instance.life.is_live());
+        let waiting = Waiting::calling(inputs.queued, now, box_runs);
         let mut failed = Vec::new();
         let log = |number: usize, call: Call, kind: &str| {
             append_start_log(starts_log, now, number, call, kind, Some(waiting))
