@@ -1225,9 +1225,44 @@ read -t 60 mark <&4 || { echo "the landing in $other did not reach its check"; e
     assert_eq!(git_out(&f.origin, &["show", "main:b.txt"]), "b");
 }
 
+/// What a landing says when it waits for another in its worktree.
+const WAITS: &str = "waiting for the landing in";
+
+/// A landing's output, which tells <waiting> once the landing says that it
+/// waits.
+struct Heard {
+    text: Vec<u8>,
+    waiting: std::sync::mpsc::Sender<()>,
+}
+
+impl Write for Heard {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.text.extend_from_slice(bytes);
+        if String::from_utf8_lossy(&self.text).contains(WAITS) {
+            // The test hears once and then drops the receiver.
+            let _ = self.waiting.send(());
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 #[test]
 fn two_landings_started_together_in_one_worktree_run_one_after_the_other() {
-    let f = fixture("land-lock", "sleep 1\n");
+    // Each landing's check reads a line from the pipe, which the test writes
+    // once a landing says that it waits: the other's check is then what it
+    // waits for.
+    let f = fixture("land-lock", "read -t 20 -r line < {root}/release\n");
+    let release = f.scratch.dir.join("release");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&release)
+        .status()
+        .unwrap();
+    assert!(made.success(), "mkfifo {}", release.display());
+    let (waiting, heard) = std::sync::mpsc::channel();
     let one = f.side(1, "a");
     let a = commit_file(&one, "a.txt", "a\n", "add a");
     let b = commit_file(&one, "b.txt", "b\n", "add b");
@@ -1236,8 +1271,12 @@ fn two_landings_started_together_in_one_worktree_run_one_after_the_other() {
         let args = vec![one.display().to_string(), sha];
         let stub = stub.clone();
         let places = f.scratch.places();
+        let waiting = waiting.clone();
         std::thread::spawn(move || {
-            let mut out = Vec::new();
+            let mut out = Heard {
+                text: Vec::new(),
+                waiting,
+            };
             let result = land_recorded(
                 Machine {
                     places: &places,
@@ -1248,15 +1287,28 @@ fn two_landings_started_together_in_one_worktree_run_one_after_the_other() {
                 &mut Report::to(&mut out),
                 None,
             );
-            (result.is_ok(), String::from_utf8_lossy(&out).into_owned())
+            (
+                result.is_ok(),
+                String::from_utf8_lossy(&out.text).into_owned(),
+            )
         })
     };
     let first = landing(a.clone());
     let second = landing(b.clone());
+    drop(waiting);
+    heard.recv().expect("a landing waits for the other");
+    // Opened for reading too, so that a check that has not opened the pipe yet
+    // finds its line there.
+    let mut pipe = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&release)
+        .unwrap();
+    pipe.write_all(b"go\ngo\n").unwrap();
     let (ok_a, out_a) = first.join().unwrap();
     let (ok_b, out_b) = second.join().unwrap();
     assert!(ok_a && ok_b, "{out_a}\n{out_b}");
-    let waits = |out: &str| out.contains("waiting for the landing in");
+    let waits = |out: &str| out.contains(WAITS);
     assert!(waits(&out_a) != waits(&out_b), "{out_a}\n{out_b}");
     assert_eq!(git_out(&f.origin, &["show", "main:a.txt"]), "a");
     assert_eq!(git_out(&f.origin, &["show", "main:b.txt"]), "b");
