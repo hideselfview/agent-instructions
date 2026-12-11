@@ -33,25 +33,17 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use crate::checkout::Checkout;
-use crate::clock::Moment;
+use crate::cleanup::Room;
 use crate::fail;
 use crate::fail::{Context, Fail, Result};
-use crate::pause::Pause;
-use crate::places::{Places, Rules};
+use crate::places::Places;
 use crate::priority::Priority;
-use crate::system::System;
 
 /// The scheduler's client address (`/Volumes/Builds/nativelink/CLIENT.md`).
 const SCHEDULER: &str = "127.0.0.1:50051";
 
 /// How long the scheduler has to answer its health check.
 const HEALTH_LIMIT: Duration = Duration::from_secs(2);
-
-/// How often a paused invocation looks at the pause again.
-const PAUSE_LOOK: Duration = Duration::from_secs(2);
-
-/// How often a paused invocation says that builds is paused.
-const PAUSE_SAY: Duration = Duration::from_secs(60);
 
 /// The verbs of Bazel that builds runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -222,64 +214,6 @@ pub fn words(invocation: &Invocation, id: &str, folder: &Path) -> Vec<String> {
     }
     words.extend(invocation.args.iter().cloned());
     words
-}
-
-/// A clock that a paused wait reads and sleeps on; tests give a fake one.
-pub trait Clock {
-    fn now(&mut self) -> Duration;
-    fn sleep(&mut self, time: Duration);
-}
-
-/// The clock that counts through sleep (clock.rs).
-struct RealClock(Moment);
-
-impl Clock for RealClock {
-    fn now(&mut self) -> Duration {
-        self.0.elapsed()
-    }
-
-    fn sleep(&mut self, time: Duration) {
-        std::thread::sleep(time);
-    }
-}
-
-/// Waits while <read> says builds is paused, looking again every
-/// `PAUSE_LOOK`, and gives <say> the pause's line when the wait starts and
-/// once a minute after. A pause that cannot be read keeps the wait going and
-/// is said in the same way. The wait never times out and never fails: it
-/// ends when the pause does.
-pub fn wait_while_paused(
-    read: &mut dyn FnMut() -> Result<Option<Pause>>,
-    clock: &mut dyn Clock,
-    say: &mut dyn FnMut(String),
-) {
-    let mut said: Option<Duration> = None;
-    loop {
-        let line = match read() {
-            Ok(None) => return,
-            Ok(Some(pause)) => format!("{}; this build starts when it ends", pause.line()),
-            Err(why) => format!(
-                "builds cannot read whether it is paused ({}); this build starts once it can",
-                why.text()
-            ),
-        };
-        let now = clock.now();
-        if said.is_none_or(|at| now.saturating_sub(at) >= PAUSE_SAY) {
-            say(line);
-            said = Some(now);
-        }
-        clock.sleep(PAUSE_LOOK);
-    }
-}
-
-/// `wait_while_paused` on this Mac's pause, by the real clock, saying each
-/// line to the caller.
-pub fn wait_while_paused_here(places: &Places) {
-    wait_while_paused(
-        &mut || crate::pause::read(places),
-        &mut RealClock(Moment::now()),
-        &mut |line| crate::output::note(line),
-    );
 }
 
 /// Fails, naming the service and `builds host list`, unless the NativeLink
@@ -524,8 +458,8 @@ pub fn sweep(
 
 /// Runs <invocation> with Bazel's output passed through as it comes, and
 /// returns Bazel's exit code; see the module's comment.
-pub fn run(invocation: &Invocation) -> Result<i32> {
-    start(invocation, false, |_| Ok(())).map(|(code, _, ())| code)
+pub fn run(room: Room, invocation: &Invocation) -> Result<i32> {
+    start(Some(room), invocation, false, |_| Ok(())).map(|(code, _, ())| code)
 }
 
 /// Of each test an invocation ran, its label and its folder, relative to
@@ -534,8 +468,8 @@ pub type TestFolders = Vec<(String, PathBuf)>;
 
 /// `run` of a test, which also returns where its tests' folders are; None when
 /// Bazel wrote no event file, as when it refuses the command line.
-pub fn test(invocation: &Invocation) -> Result<(i32, Option<TestFolders>)> {
-    start(invocation, false, |events| {
+pub fn test(room: Room, invocation: &Invocation) -> Result<(i32, Option<TestFolders>)> {
+    start(Some(room), invocation, false, |events| {
         events
             .is_file()
             .then(|| crate::bazel_events::test_folders(events))
@@ -544,10 +478,16 @@ pub fn test(invocation: &Invocation) -> Result<(i32, Option<TestFolders>)> {
     .map(|(code, _, folders)| (code, folders))
 }
 
-/// `run`, with Bazel's stdout and stderr kept and returned instead of passed
-/// through: for a query whose answer builds reads.
+/// `run` of a verb that executes nothing, with Bazel's stdout and stderr kept
+/// and returned instead of passed through: for a query whose answer builds
+/// reads.
 pub fn output(invocation: &Invocation) -> Result<(i32, Kept)> {
-    start(invocation, true, |_| Ok(())).map(|(code, kept, ())| (code, kept))
+    start(None, invocation, true, |_| Ok(())).map(|(code, kept, ())| (code, kept))
+}
+
+/// `run`, with Bazel's stdout and stderr kept and returned.
+pub fn run_output(room: Room, invocation: &Invocation) -> Result<(i32, Kept)> {
+    start(Some(room), invocation, true, |_| Ok(())).map(|(code, kept, ())| (code, kept))
 }
 
 /// What Bazel printed, for `output`.
@@ -560,6 +500,7 @@ pub struct Kept {
 /// Runs <invocation>, and gives <read> its event file before the invocation's
 /// folder is deleted.
 fn start<T>(
+    room: Option<Room>,
     invocation: &Invocation,
     keep: bool,
     read: impl FnOnce(&Path) -> Result<T>,
@@ -567,10 +508,11 @@ fn start<T>(
     let places = Places::from_env()?;
     if invocation.verb.executes() {
         if invocation.priority != Priority::Person {
-            wait_while_paused_here(&places);
+            crate::pause::wait_while_paused_here(&places)?;
         }
         require_scheduler(&ready_file(&places), SCHEDULER)?;
-        crate::cleanup::require_room(&places, &System::from_env()?, &Rules::from_env()?)?;
+        let room = room.expect("a verb that executes runs through `run`, `test` or `run_output`");
+        crate::cleanup::require_room(&places, room)?;
     }
     let id = invocation_id()?;
     let owner = Owner::of(&places, invocation, crate::ack::agent::from_env()?)?;
@@ -616,7 +558,7 @@ fn start<T>(
 /// before a `--`, stands for the targets the branch's changes alter
 /// (affected.rs `of_branch`); when they alter none, builds says so and runs
 /// no Bazel.
-pub fn cmd_bazel(args: &crate::args::Args) -> Result<()> {
+pub fn cmd_bazel(room: Room, args: &crate::args::Args) -> Result<()> {
     let Some((verb, rest)) = args.positional().split_first() else {
         fail!("{}", crate::command::Command::Bazel.usage_text());
     };
@@ -656,7 +598,7 @@ pub fn cmd_bazel(args: &crate::args::Args) -> Result<()> {
         },
         project: project.map(str::to_string),
     };
-    match run(&invocation)? {
+    match run(room, &invocation)? {
         0 => Ok(()),
         code => Err(Fail::Exit(code)),
     }

@@ -116,61 +116,6 @@ fn builds_refuses_every_other_verb_and_names_it() {
     }
 }
 
-/// A fake clock: each sleep moves it on.
-struct Fake(Duration);
-
-impl Clock for Fake {
-    fn now(&mut self) -> Duration {
-        self.0
-    }
-
-    fn sleep(&mut self, time: Duration) {
-        self.0 += time;
-    }
-}
-
-/// A paused invocation says so when it starts to wait and once a minute
-/// after, waits through a pause it cannot read, and starts when the pause
-/// ends, however long that takes.
-#[test]
-fn a_paused_invocation_waits_saying_so_each_minute_until_the_pause_ends() {
-    let pause = Pause {
-        by: "coordinator".to_string(),
-        since: 0,
-        why: "test".to_string(),
-    };
-    // Paused for 10 minutes of looks, unreadable for one look among them.
-    let looks = (PAUSE_SAY.as_secs() * 10 / PAUSE_LOOK.as_secs()) as usize;
-    let mut look = 0;
-    let mut read = || {
-        look += 1;
-        match look {
-            3 => Err(Fail::Message("the pause file holds junk".to_string())),
-            n if n <= looks => Ok(Some(pause.clone())),
-            _ => Ok(None),
-        }
-    };
-    let mut clock = Fake(Duration::ZERO);
-    let mut said = Vec::new();
-    wait_while_paused(&mut read, &mut clock, &mut |line| said.push(line));
-    assert_eq!(clock.0, PAUSE_LOOK * looks as u32);
-    assert_eq!(said.len(), 10, "{said:#?}");
-    assert!(
-        said[0].starts_with("builds is paused by coordinator since ")
-            && said[0].ends_with(": test; this build starts when it ends"),
-        "{}",
-        said[0]
-    );
-}
-
-#[test]
-fn an_invocation_when_builds_runs_waits_for_nothing() {
-    let mut clock = Fake(Duration::ZERO);
-    let mut said = Vec::new();
-    wait_while_paused(&mut || Ok(None), &mut clock, &mut |line| said.push(line));
-    assert_eq!((clock.0, said.len()), (Duration::ZERO, 0));
-}
-
 #[test]
 fn a_scheduler_that_is_not_ready_refuses_the_build() {
     let scratch = crate::testing::Scratch::new("bazel-not-ready");

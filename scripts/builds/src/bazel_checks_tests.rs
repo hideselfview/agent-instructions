@@ -31,7 +31,7 @@ fn the_hook_of_a_repo_with_no_module_bazel_passes() {
         &[top.display().to_string()],
     )
     .unwrap();
-    cmd_run(&args).unwrap();
+    cmd_run(crate::testing::unread_room(), &args).unwrap();
 }
 
 /// The hook and land test their targets with the check config, every target

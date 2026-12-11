@@ -125,6 +125,16 @@ impl Tool {
         measured.written_since(self.now - (minutes * 60) as i64)
     }
 
+    /// What the Bazel invocations of this command check the volume's room
+    /// with.
+    pub fn room(&self) -> crate::cleanup::Room<'_> {
+        crate::cleanup::Room {
+            system: &self.system,
+            rules: &self.rules,
+            now: self.now,
+        }
+    }
+
     /// How builds runs scripts on hosts (host.rs `Ssh`).
     pub fn ssh(&self) -> crate::host::Ssh {
         self.system.ssh(&self.places.root)

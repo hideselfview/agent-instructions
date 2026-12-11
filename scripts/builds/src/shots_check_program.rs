@@ -16,6 +16,7 @@ use serde::Deserialize;
 
 use crate::bazel::{Download, Invocation, Queue, Verb};
 use crate::checkout::Checkout;
+use crate::cleanup::Room;
 use crate::fail;
 use crate::fail::{Context, Result};
 use crate::output::note;
@@ -147,21 +148,24 @@ fn compare(cached: &Cached, program: &Path) -> Result<String> {
 
 /// Builds the builds program of the checkout <top> in release mode with
 /// Bazel and returns the path of a script that runs it. It installs nothing.
-fn build(places: &Places, top: &Path) -> Result<PathBuf> {
+fn build(places: &Places, room: Room, top: &Path) -> Result<PathBuf> {
     let script = std::env::temp_dir().join(format!("check-program-{}", std::process::id()));
-    let code = crate::bazel::run(&Invocation {
-        checkout: top.to_path_buf(),
-        verb: Verb::Run,
-        args: vec![
-            "--compilation_mode=opt".to_string(),
-            format!("--script_path={}", script.display()),
-            PROGRAM.to_string(),
-        ],
-        priority: crate::priority::priority_of(places, Checkout::at(top)?.as_ref())?,
-        queue: Queue::InTurn,
-        download: Download::TopLevel,
-        project: None,
-    })?;
+    let code = crate::bazel::run(
+        room,
+        &Invocation {
+            checkout: top.to_path_buf(),
+            verb: Verb::Run,
+            args: vec![
+                "--compilation_mode=opt".to_string(),
+                format!("--script_path={}", script.display()),
+                PROGRAM.to_string(),
+            ],
+            priority: crate::priority::priority_of(places, Checkout::at(top)?.as_ref())?,
+            queue: Queue::InTurn,
+            download: Download::TopLevel,
+            project: None,
+        },
+    )?;
     if code != 0 {
         fail!(
             "building the shots program in {} failed (exit {code})",
@@ -180,7 +184,7 @@ fn top_of(folder: &Path) -> Result<PathBuf> {
 }
 
 /// `builds shots check-program`, given the arguments after it.
-pub fn cmd(places: &Places, args: &crate::args::Args) -> Result<()> {
+pub fn cmd(places: &Places, room: Room, args: &crate::args::Args) -> Result<()> {
     let checkout = args.value("checkout")?.map(PathBuf::from);
     let [repo, git_ref, lane, prefix] = args.positional() else {
         fail!(
@@ -199,7 +203,7 @@ pub fn cmd(places: &Places, args: &crate::args::Args) -> Result<()> {
             top.display()
         );
     }
-    let program = build(places, &top)?;
+    let program = build(places, room, &top)?;
     let report = compare(&cached, &program)?;
     note(format!(
         "{repo} {} {} {prefix}: findings of the cached run made in environment {} (shots program comparison version {}) beside those of the program built in {}",

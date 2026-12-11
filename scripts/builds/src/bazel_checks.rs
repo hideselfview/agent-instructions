@@ -47,6 +47,7 @@ use crate::affected::Altered;
 use crate::args::Args;
 use crate::bazel::{Download, Invocation, Queue, Verb};
 use crate::checkout::Checkout;
+use crate::cleanup::Room;
 use crate::fail;
 use crate::fail::{Context, Fail, Result};
 use crate::output::note;
@@ -268,7 +269,7 @@ pub fn run_worktree(args: &Args) -> &Path {
 }
 
 /// `builds checks run`: the hook of the repo that holds the worktree.
-pub fn cmd_run(args: &Args) -> Result<()> {
+pub fn cmd_run(room: Room, args: &Args) -> Result<()> {
     let dir = run_worktree(args);
     let top = git_text(
         git(dir).args(["rev-parse", "--show-toplevel"]),
@@ -282,7 +283,7 @@ pub fn cmd_run(args: &Args) -> Result<()> {
         ));
         return Ok(());
     }
-    hook(&top)
+    hook(room, &top)
 }
 
 /// Which of <files> have changes in the working tree that are not staged.
@@ -297,7 +298,7 @@ fn unstaged_among(top: &Path, files: &[String]) -> Result<Vec<String>> {
 }
 
 /// The hook of the repo at <top>; see the module's comment.
-fn hook(top: &Path) -> Result<()> {
+fn hook(room: Room, top: &Path) -> Result<()> {
     let staged = staged_paths(top)?;
     if staged.is_empty() {
         return Ok(());
@@ -315,8 +316,8 @@ fn hook(top: &Path) -> Result<()> {
         );
     }
     let priority = priority(top)?;
-    format(top, &staged, priority)?;
-    let bazel = check_staged(top, priority);
+    format(room, top, &staged, priority)?;
+    let bazel = check_staged(room, top, priority);
     let own = own_hook(top);
     bazel?;
     own
@@ -324,7 +325,7 @@ fn hook(top: &Path) -> Result<()> {
 
 /// Formats the files of <staged> that exist with `//:format` and stages
 /// again each one whose bytes changed.
-fn format(top: &Path, staged: &[String], priority: Priority) -> Result<()> {
+fn format(room: Room, top: &Path, staged: &[String], priority: Priority) -> Result<()> {
     let mut before = Vec::new();
     for file in staged {
         if let Some(bytes) = contents(top, file)? {
@@ -336,15 +337,18 @@ fn format(top: &Path, staged: &[String], priority: Priority) -> Result<()> {
     }
     let files: Vec<String> = before.iter().map(|(file, _)| file.clone()).collect();
     let args = format_words(&files);
-    let code = crate::bazel::run(&Invocation {
-        checkout: top.to_path_buf(),
-        verb: Verb::Run,
-        args,
-        priority,
-        queue: Queue::Blocking,
-        download: Download::TopLevel,
-        project: None,
-    })?;
+    let code = crate::bazel::run(
+        room,
+        &Invocation {
+            checkout: top.to_path_buf(),
+            verb: Verb::Run,
+            args,
+            priority,
+            queue: Queue::Blocking,
+            download: Download::TopLevel,
+            project: None,
+        },
+    )?;
     if code != 0 {
         fail!("bazel run {FORMAT} failed (exit {code}), so nothing is committed");
     }
@@ -377,7 +381,7 @@ fn head_tree(top: &Path) -> Result<String> {
 }
 
 /// Steps 3 to 5 of the hook.
-fn check_staged(top: &Path, priority: Priority) -> Result<()> {
+fn check_staged(room: Room, top: &Path, priority: Priority) -> Result<()> {
     let altered = crate::affected::between(top, &head_tree(top)?, &crate::affected::staged(top)?)?;
     let picked = match picks(&altered) {
         Some(picks) => crate::affected::query(top, &picks, None)?,
@@ -407,7 +411,7 @@ fn check_staged(top: &Path, priority: Priority) -> Result<()> {
         note("no check reads these files");
         return Ok(());
     }
-    let code = crate::bazel::run(&test_invocation(top, &picked, priority, None))?;
+    let code = crate::bazel::run(room, &test_invocation(top, &picked, priority, None))?;
     match code {
         0 | NO_TESTS => Ok(()),
         code => {
@@ -440,12 +444,13 @@ fn own_hook(top: &Path) -> Result<()> {
 /// The check of a landing's result checked out at <top>: Bazel's in a Bazel
 /// repo; a repo with no MODULE.bazel declares none.
 pub fn check_result(
+    room: Room,
     top: &Path,
     project: Option<&str>,
     out: &mut crate::output::Report,
 ) -> Result<std::result::Result<(), String>> {
     if is_bazel_repo(top) {
-        return landing(top, project, out);
+        return landing(room, top, project, out);
     }
     out.say(format!("the repo has no {MODULE}, so no check runs"));
     Ok(Ok(()))
@@ -456,6 +461,7 @@ pub fn check_result(
 /// origin/main alter (`landing_picks`) fail. <project> is the landing's, which the
 /// invocation's owner file names. <out> gets what the check found.
 fn landing(
+    room: Room,
     top: &Path,
     project: Option<&str>,
     out: &mut crate::output::Report,
@@ -482,8 +488,8 @@ fn landing(
         "checking the {} Rust targets and check tests that the landing's changes alter",
         picked.len()
     ));
-    let (code, kept) =
-        crate::bazel::output(&test_invocation(top, &picked, priority(top)?, project))?;
+    let invocation = test_invocation(top, &picked, priority(top)?, project);
+    let (code, kept) = crate::bazel::run_output(room, &invocation)?;
     Ok(match code {
         0 | NO_TESTS => Ok(()),
         code => Err(format!(

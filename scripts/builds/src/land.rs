@@ -128,6 +128,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::cleanup::Room;
 use crate::fail;
 use crate::fail::{Context, Fail, Result};
 use crate::land_run::{LandRun, Step, StepKind};
@@ -148,7 +149,7 @@ fn usage() -> String {
 /// Checks the result checked out at a folder, for the landing's project:
 /// Ok(Err) holds what land prints when the check fails.
 pub type ResultCheck =
-    fn(&Path, Option<&str>, &mut Report) -> Result<std::result::Result<(), String>>;
+    fn(Room, &Path, Option<&str>, &mut Report) -> Result<std::result::Result<(), String>>;
 
 /// What a landing runs on: this Mac's places, whose stores it reads and
 /// writes, and the check of its result.
@@ -156,6 +157,8 @@ pub type ResultCheck =
 pub struct Machine<'a> {
     pub places: &'a crate::places::Places,
     pub check: ResultCheck,
+    /// What the check's Bazel run checks the volume's room with.
+    pub room: Room<'a>,
 }
 
 /// How many times a refused push is tried again from a fresh fetch.
@@ -168,6 +171,7 @@ pub fn cmd_land(tool: &crate::tool::Tool, args: &crate::args::Args) -> Result<()
         Machine {
             places: &tool.places,
             check: crate::bazel_checks::check_result,
+            room: tool.room(),
         },
         &tool.program,
         args,

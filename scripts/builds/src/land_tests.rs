@@ -9,6 +9,7 @@ fn land(f: &Fixture, program: &Path, args: &[String], out: &mut dyn Write) -> Re
         Machine {
             places: &places,
             check: fake_check,
+            room: crate::testing::unread_room(),
         },
         program,
         &crate::args::Args::of(crate::command::Command::Land, args).unwrap(),
@@ -20,6 +21,7 @@ fn land(f: &Fixture, program: &Path, args: &[String], out: &mut dyn Write) -> Re
 /// The check of the fixture's landings: the repo's fake-check.sh, which must
 /// pass on the result.
 fn fake_check(
+    _room: Room,
     top: &Path,
     _project: Option<&str>,
     out: &mut Report,
@@ -221,6 +223,7 @@ fn profiled(f: &Fixture, dir: &Path, args: &[&str], cues: Cues) -> (i32, Option<
         Machine {
             places: &places,
             check: fake_check,
+            room: crate::testing::unread_room(),
         },
         &stub,
         &crate::args::Args::of(crate::command::Command::Land, &all).unwrap(),
@@ -1205,6 +1208,7 @@ read -t 60 mark <&4 || { echo "the landing in $other did not reach its check"; e
                 Machine {
                     places: &places,
                     check: fake_check,
+                    room: crate::testing::unread_room(),
                 },
                 &stub,
                 &crate::args::Args::of(crate::command::Command::Land, &args).unwrap(),
@@ -1281,6 +1285,7 @@ fn two_landings_started_together_in_one_worktree_run_one_after_the_other() {
                 Machine {
                     places: &places,
                     check: fake_check,
+                    room: crate::testing::unread_room(),
                 },
                 &stub,
                 &crate::args::Args::of(crate::command::Command::Land, &args).unwrap(),
@@ -1706,6 +1711,7 @@ fn an_install_that_moves_the_store_waits_until_the_landing_records_its_run() {
         Machine {
             places: &places,
             check: fake_check,
+            room: crate::testing::unread_room(),
         },
         &stub,
         &crate::args::Args::of(crate::command::Command::Land, &args).unwrap(),
@@ -1792,6 +1798,7 @@ read -t 60 mark <&4 || { echo "the landing in $other did not reach its check"; e
                 Machine {
                     places: &places,
                     check: fake_check,
+                    room: crate::testing::unread_room(),
                 },
                 &stub,
                 &crate::args::Args::of(crate::command::Command::Land, &args).unwrap(),

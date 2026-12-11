@@ -469,7 +469,7 @@ impl Taking<'_> {
             args.push(format!("--test_env={WINDOWS}=1"));
         }
         let invocation = self.invocation(dir, Verb::Test, args)?;
-        let (code, folders) = crate::bazel::test(&invocation)?;
+        let (code, folders) = crate::bazel::test(self.tool.room(), &invocation)?;
         match code {
             BUILD_FAILED => Ok(None),
             0 | TESTS_FAILED => {

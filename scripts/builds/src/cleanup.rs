@@ -165,7 +165,7 @@ pub fn ask(places: &Places, system: &System) -> Result<Asked> {
 }
 
 /// What the service is doing and did last, for a message.
-pub fn state(places: &Places, system: &System) -> String {
+pub fn state(places: &Places, system: &System, now: i64) -> String {
     let job = match MANAGER.read_job(system, places.uid) {
         Ok(Some(job)) => format!("the cleanup service (launchd) has {}", job.text()),
         Ok(None) => {
@@ -175,7 +175,7 @@ pub fn state(places: &Places, system: &System) -> String {
         Err(error) => format!("the cleanup service's state is unknown: {}", error.text()),
     };
     let last = match last(places) {
-        Ok(Some(last)) => format!("its last cleanup {}", last.text(crate::clock::now())),
+        Ok(Some(last)) => format!("its last cleanup {}", last.text(now)),
         Ok(None) => "no cleanup has finished".to_string(),
         Err(error) => error.text(),
     };
@@ -195,12 +195,23 @@ pub fn state(places: &Places, system: &System) -> String {
     format!("{job}; {last}{alone}{running}")
 }
 
+/// What the check of the volume's free space reads, which the program's
+/// entry passes down to each Bazel invocation.
+#[derive(Clone, Copy)]
+pub struct Room<'a> {
+    pub system: &'a System,
+    pub rules: &'a Rules,
+    /// When the command started, in seconds since 1970.
+    pub now: i64,
+}
+
 /// What a build does about the volume's free space before it starts: nothing
 /// while the volume has the floor free; under the floor, ask the service for
 /// a cleanup and go on; under the hard floor, where the build would fail, ask
 /// and fail, saying what the service is doing. The build deletes nothing
 /// itself.
-pub fn require_room(places: &Places, system: &System, rules: &Rules) -> Result<()> {
+pub fn require_room(places: &Places, room: Room) -> Result<()> {
+    let Room { system, rules, now } = room;
     let free = volume_space(&places.root)?.free_kib;
     let floor = rules.floor_kib;
     if free >= floor {
@@ -213,7 +224,7 @@ pub fn require_room(places: &Places, system: &System, rules: &Rules) -> Result<(
             "the build volume has {} free, under the {} hard floor, so this build stops before it starts. {}. {}",
             human(free),
             human(hard),
-            state(places, system),
+            state(places, system, now),
             match asked {
                 Ok(Asked::Started) => "builds asked it to run a cleanup".to_string(),
                 Ok(Asked::AlreadyRunning) => "a cleanup is running now".to_string(),
@@ -299,7 +310,7 @@ pub fn cmd_prune(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     if args.switch("dry-run") {
         return crate::prune::clean(tool, Run::Dry).map(drop);
     }
-    let state = || state(&tool.places, &tool.system);
+    let state = || state(&tool.places, &tool.system, tool.now);
     match ask(&tool.places, &tool.system)? {
         Asked::Started => note(format!("asked the cleanup service to run. {}", state())),
         Asked::AlreadyRunning => note(format!("{BUSY}. {}", state())),

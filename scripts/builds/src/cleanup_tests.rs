@@ -48,7 +48,7 @@ fn a_build_under_the_floor_deletes_nothing_and_asks_the_service() {
     manager(&scratch, &log);
     // A floor past any disk, and a hard floor of 0.
     let tool = scratch.tool(1 << 30);
-    require_room(&tool.places, &tool.system, &tool.rules).unwrap();
+    require_room(&tool.places, tool.room()).unwrap();
     assert!(blob.exists(), "the build deleted a file");
     let asked = std::fs::read_to_string(&log).unwrap();
     assert!(
@@ -65,7 +65,7 @@ fn a_build_under_the_hard_floor_fails_and_names_the_service() {
     manager(&scratch, &scratch.dir.join("manager.log"));
     let mut tool = scratch.tool(1 << 30);
     tool.rules.hard_floor_kib = u64::MAX;
-    let failed = require_room(&tool.places, &tool.system, &tool.rules)
+    let failed = require_room(&tool.places, tool.room())
         .expect_err("the build started under the hard floor")
         .text();
     assert!(failed.contains("hard floor"), "{failed}");
@@ -178,7 +178,7 @@ fn a_worktree_whose_build_dirs_do_not_read_stops_no_cleanup() {
         left_alone(&tool.places).unwrap(),
         [checkout.build_root(&tool.places).display().to_string()]
     );
-    assert!(state(&tool.places, &tool.system).contains("left the checkouts of"));
+    assert!(state(&tool.places, &tool.system, tool.now).contains("left the checkouts of"));
 }
 
 #[test]

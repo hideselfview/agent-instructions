@@ -35,7 +35,7 @@ pub fn cmd_simulator(
     let here = std::env::current_dir().context(|| "reading the current folder".to_string())?;
     let device_type = device_type_at(&here)?;
     end_on_stop_signals();
-    crate::bazel::wait_while_paused_here(places);
+    crate::pause::wait_while_paused_here(places)?;
     lower_priority();
     let what = format!("`builds simulator run` of {command} in {}", here.display());
     let mut run = |script: &str, what: &str| crate::host::output_here(system, script, what);

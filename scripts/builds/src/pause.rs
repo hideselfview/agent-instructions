@@ -1,6 +1,6 @@
 //! `builds pause` and `builds resume`: while builds is paused, no new Bazel
 //! build or `builds simulator run` starts, except the person's, and nothing
-//! that asks for one fails: it waits (bazel.rs `wait_while_paused`). `builds
+//! that asks for one fails: it waits (`wait_while_paused_here`). `builds
 //! agent run` and `builds agent resume` refuse (agent_command.rs), so a
 //! session that can act on the refusal starts no agent. A running build
 //! finishes.
@@ -8,9 +8,16 @@
 //! The pause is one record, the file `Places::pause_file`: its line holds who
 //! paused builds, when and why.
 
+use std::time::{Duration, Instant};
+
+use crate::clock::Moment;
 use crate::fail;
-use crate::fail::Result;
+use crate::fail::{Context, Result};
+use crate::lock_wake::Change;
 use crate::places::Places;
+
+/// How often a paused wait says again that builds is paused.
+const PAUSE_SAY: Duration = Duration::from_secs(60);
 
 /// A pause of builds.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,10 +49,7 @@ fn field(text: &str) -> String {
 /// The lock that `set` and `clear` hold, so that neither writes over the
 /// record the other just read.
 fn lock(places: &Places) -> Result<std::fs::File> {
-    let path = places.pause_file().with_extension("lock");
-    let file = crate::flock::open_creating(&path)?;
-    crate::flock::lock(&file, libc::LOCK_EX, &path)?;
-    Ok(file)
+    crate::flock::lock_creating(&places.pause_file().with_extension("lock"), libc::LOCK_EX)
 }
 
 /// The pause now, or None when builds runs.
@@ -105,6 +109,81 @@ pub fn refuse_while_paused(places: &Places, what: &str) -> Result<()> {
         Some(pause) => fail!("{what} starts no work: {}", pause.line()),
         None => Ok(()),
     }
+}
+
+/// What a paused wait reads the time from and sleeps on; tests give a fake
+/// one.
+pub trait Waiter {
+    fn now(&mut self) -> Duration;
+    /// Returns once the pause's record may have changed, and no later than
+    /// <at_most> from now.
+    fn until_changed(&mut self, at_most: Duration) -> Result<()>;
+}
+
+/// Waits for a change in the pause file's folder, by the clock that counts
+/// through sleep (clock.rs).
+struct Watched {
+    start: Moment,
+    change: Change,
+}
+
+impl Waiter for Watched {
+    fn now(&mut self) -> Duration {
+        self.start.elapsed()
+    }
+
+    fn until_changed(&mut self, at_most: Duration) -> Result<()> {
+        self.change
+            .wait(&[], "to end the pause", Some(Instant::now() + at_most))
+    }
+}
+
+/// Waits while <read> says builds is paused, reading again after each of
+/// <waiter>'s waits, and gives <say> the pause's line when the wait starts and
+/// once a minute after. A pause that cannot be read keeps the wait going and
+/// is said in the same way. The wait never times out: it ends when the pause
+/// does, and fails only when <waiter> does.
+pub fn wait_while_paused(
+    read: &mut dyn FnMut() -> Result<Option<Pause>>,
+    waiter: &mut dyn Waiter,
+    say: &mut dyn FnMut(String),
+) -> Result<()> {
+    let mut said: Option<Duration> = None;
+    loop {
+        let line = match read() {
+            Ok(None) => return Ok(()),
+            Ok(Some(pause)) => format!("{}; this build starts when it ends", pause.line()),
+            Err(why) => format!(
+                "builds cannot read whether it is paused ({}); this build starts once it can",
+                why.text()
+            ),
+        };
+        let now = waiter.now();
+        let at = match said {
+            Some(at) if now.saturating_sub(at) < PAUSE_SAY => at,
+            _ => {
+                say(line);
+                said = Some(now);
+                now
+            }
+        };
+        waiter.until_changed((at + PAUSE_SAY).saturating_sub(now))?;
+    }
+}
+
+/// `wait_while_paused` on this Mac's pause, saying each line to the caller.
+pub fn wait_while_paused_here(places: &Places) -> Result<()> {
+    let file = places.pause_file();
+    let folder = file.parent().expect("the pause file has a folder");
+    std::fs::create_dir_all(folder).context(|| format!("creating {}", folder.display()))?;
+    // The watch starts before the first read, so no change after it is missed.
+    let mut waiter = Watched {
+        start: Moment::now(),
+        change: Change::start(folder)?,
+    };
+    wait_while_paused(&mut || read(places), &mut waiter, &mut |line| {
+        crate::output::note(line)
+    })
 }
 
 /// `builds pause --why TEXT [--by WHO]`.

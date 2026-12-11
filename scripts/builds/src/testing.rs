@@ -615,3 +615,19 @@ pub fn local_start_of(day: &str) -> Option<i64> {
     let epoch = unsafe { libc::mktime(&mut tm) };
     (epoch != -1).then_some(epoch)
 }
+
+/// The room of a check that runs no Bazel, and so reads none of it.
+pub fn unread_room() -> crate::cleanup::Room<'static> {
+    static RULES: Rules = Rules {
+        floor_kib: 0,
+        floor_margin_kib: 0,
+        hard_floor_kib: 0,
+        idle_claim_hours: 2,
+    };
+    static SYSTEM: std::sync::LazyLock<crate::system::System> = std::sync::LazyLock::new(no_system);
+    crate::cleanup::Room {
+        system: &SYSTEM,
+        rules: &RULES,
+        now: 0,
+    }
+}

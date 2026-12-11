@@ -548,10 +548,16 @@ fn run(args: &args::Args, session: ack::agent::Session, system: &system::System)
         };
     let cwd = crate::args::current_dir;
     let out = &mut output::answer_handle();
+    let rules = Rules::from_env()?;
+    let room = cleanup::Room {
+        system,
+        rules: &rules,
+        now: clock::now(),
+    };
     match command {
         // These run in the caller's environment as it is, which cargo and
         // Bazel inherit; each asks git about its checkout without changing it.
-        Bazel => bazel::cmd_bazel(args),
+        Bazel => bazel::cmd_bazel(room, args),
         WorkerAction => {
             unreachable!("main runs `builds worker-action` before any other start-up")
         }
@@ -562,7 +568,7 @@ fn run(args: &args::Args, session: ack::agent::Session, system: &system::System)
             output::answer_line(version());
             Ok(())
         }
-        Checks(checks::Run) => bazel_checks::cmd_run(args),
+        Checks(checks::Run) => bazel_checks::cmd_run(room, args),
         Checks(checks::Changelog) => changelog_check::cmd(),
         InstallHook => install_hook::cmd_install_hook(args),
         Simulator => simulator_run::cmd_simulator(&Places::from_env()?, system, args),
@@ -571,7 +577,7 @@ fn run(args: &args::Args, session: ack::agent::Session, system: &system::System)
         Shots(shots::WarningCall) => shot_warning_calls::cmd_call(&as_called(session)?, args),
         Shots(shots::WarningCalls) => shot_warning_calls::cmd_calls(&Places::from_env()?, args),
         Shots(shots::Findings) => shot_findings::cmd_findings(&Places::from_env()?, args),
-        Shots(shots::CheckProgram) => shots_check_program::cmd(&Places::from_env()?, args),
+        Shots(shots::CheckProgram) => shots_check_program::cmd(&Places::from_env()?, room, args),
         Shots(shots::Checker) => shots_program::cmd_checker(&Places::from_env()?, args),
         Web(web::Picture) => web_picture::cmd(&Places::from_env()?, system, args),
         Brief => brief::cmd_brief(&crate::review::default_rules_root()?, args),

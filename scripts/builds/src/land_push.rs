@@ -117,7 +117,9 @@ impl Landing<'_> {
             {
                 let _timing = self.timing(StepKind::Checks);
                 let project = self.recording.as_ref().map(|r| r.project.as_str());
-                if let Err(said) = (self.machine.check)(&self.workdir, project, out)? {
+                if let Err(said) =
+                    (self.machine.check)(self.machine.room, &self.workdir, project, out)?
+                {
                     self.go_back(out);
                     return Err(refuse(out, said));
                 }
