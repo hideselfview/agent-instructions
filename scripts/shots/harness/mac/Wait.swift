@@ -69,8 +69,15 @@ enum Wait {
     struct Notice {
         let listen: (@escaping @Sendable () -> Void) -> Listener
 
+        /// A notice that `listen` starts: it calls its argument at each
+        /// change, and the listener it returns stops it. An app's tests build
+        /// other kinds of notice with it, such as a key-value observation.
+        init(listen: @escaping (@escaping @Sendable () -> Void) -> Listener) {
+            self.listen = listen
+        }
+
         init(_ name: Notification.Name, of object: AnyObject?) {
-            listen = { fire in
+            self.init { fire in
                 let observer = NotificationCenter.default.addObserver(
                     forName: name,
                     object: object,
