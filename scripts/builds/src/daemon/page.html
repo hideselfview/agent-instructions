@@ -163,12 +163,32 @@ h1 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
 .actions-box h2 { margin-bottom: 6px; }
 .actions-card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 4px 16px 6px; }
 table.actions { border-collapse: collapse; width: 100%; font-size: 12.5px; }
-.actions th { text-align: left; font-weight: 600; color: var(--muted); padding: 6px 16px 6px 0; border-bottom: 1px solid var(--line); }
+.actions th { text-align: left; font-weight: 600; color: var(--muted); padding: 6px 16px 6px 0; border-bottom: 1px solid var(--line); position: sticky; top: var(--hdr-h, 0px); z-index: 1; background: var(--surface); }
 .actions td { padding: 7px 16px 7px 0; border-top: 1px solid var(--line-soft); vertical-align: baseline; }
 .actions td.project, .actions td.agent, .actions td.priority { font-family: var(--mono); white-space: nowrap; }
 .actions td.unknown { color: var(--muted); }
 /* The action's text takes the width the other columns leave and wraps inside it, so the table never grows past its panel. */
 .actions td.action { width: 100%; overflow-wrap: anywhere; }
+/* An action shows at most two lines; a click on its row opens the rest in the details dialog. */
+.actions td.action .clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.actions td.action .clamp .facts { color: var(--muted); font-size: 11.5px; }
+.actions td.action .clamp .failure { color: var(--bad); font-size: 11.5px; }
+.actions tr.row { cursor: pointer; }
+.actions tr.row:hover td { background: var(--bg); }
+.actions tr.row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.actions-workers { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 4px 16px; font-size: 12.5px; }
+.actions-workers .actions-group { padding: 6px 0; font-weight: 600; font-size: 13px; }
+.actions-workers .actions-group + .actions-group { border-top: 1px solid var(--line-soft); }
+dialog.details { width: min(720px, calc(100vw - 32px)); max-height: calc(100vh - 64px); background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 14px; padding: 16px 20px 20px; }
+dialog.details::backdrop { background: rgba(0, 0, 0, 0.35); }
+dialog.details .bar { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+dialog.details .bar h3 { margin: 0; flex: 1; font-size: 15px; font-weight: 600; }
+dialog.details .close { background: transparent; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); font: 600 13px var(--sans); padding: 4px 10px; cursor: pointer; }
+dialog.details .close:hover { color: var(--text); border-color: var(--muted-2); }
+dialog.details dl { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; font-size: 12.5px; }
+dialog.details dt { color: var(--muted); font-weight: 600; }
+dialog.details dd { margin: 0; font-family: var(--mono); overflow-wrap: anywhere; white-space: pre-wrap; }
+dialog.details dd.bad { font-weight: 400; }
 .actions th.num, .actions td.num { text-align: right; font-family: var(--mono); white-space: nowrap; }
 .actions tr.actions-group td { padding: 12px 0 4px; border-top: 1px solid var(--line); font-weight: 600; font-size: 13px; }
 .actions tr:first-child + tr.actions-group td { border-top: none; }
@@ -179,8 +199,6 @@ table.actions { border-collapse: collapse; width: 100%; font-size: 12.5px; }
 .actions-group .cells { display: flex; gap: 3px; }
 .actions-group .cell { width: 10px; height: 16px; border-radius: 2px; border: 1px solid var(--line); }
 .actions-group .cell.taken { background: var(--accent); border-color: var(--accent); }
-.actions td.action .facts { margin-top: 3px; font-size: 11.5px; color: var(--muted); }
-.actions td.action .failure { margin-top: 2px; font-size: 11.5px; color: var(--bad); }
 
 @media (max-width: 600px) {
   .page { padding: 0 16px 40px; gap: 16px; }
@@ -548,10 +566,50 @@ function runFacts(p) {
     p.actions ? p.actions[0].toLocaleString() + " of " + p.actions[1].toLocaleString() + " actions" : null,
     p.open.length ? "open: " + p.open.slice(0, 3).join(", ") + (p.open.length > 3 ? " and " + (p.open.length - 3) + " more" : "") : null,
   ].filter(Boolean);
-  return [h("div", {class: "facts"}, facts.join(" \u00b7 ")),
-    ...p.failures.slice(0, 3).map(f => h("div", {class: "failure", title: f}, f)),
-    p.failures.length > 3 ? h("div", {class: "failure"}, (p.failures.length - 3) + " more failures") : null];
+  return [facts.length ? h("span", {class: "facts"}, " \u00b7 " + facts.join(" \u00b7 ")) : null,
+    p.failures.length ? h("span", {class: "failure"}, " \u00b7 " + p.failures.length + (p.failures.length === 1 ? " failure" : " failures")) : null];
 }
+// The details dialog of an action row: opened by a click on the row, closed by
+// Escape, a click outside it or its button. It shows the row with <key> from
+// the latest state, and keeps the last details it showed when the row is gone.
+const detailsDialog = h("dialog", {class: "details", "aria-label": "Action details"});
+let detailsKey = null;
+function detailsRows(key) {
+  const actions = state && state.actions;
+  if (!actions) return null;
+  const dl = (...pairs) => pairs.filter(Boolean);
+  if (key.startsWith("wait:")) {
+    const a = actions.waiting.find(w => "wait:" + w.properties === key);
+    return a && {title: a.asks, rows: dl(
+      ["project", "unknown"], ["agent", "unknown"], ["action", a.asks], ["properties", a.properties],
+      ["count", String(a.count)], ["priority", a.priority], ["waiting", waitedWords(a.waited_ms)])};
+  }
+  const i = actions.invocations.find(r => "run:" + r.checkout + " " + r.command === key);
+  if (!i) return null;
+  const p = i.progress;
+  return {title: "bazel " + i.command, rows: dl(
+    ["project", i.project === null ? "unknown" : i.project], ["agent", i.agent], ["worktree", i.checkout],
+    ["action", "bazel " + i.command],
+    p && p.targets ? ["targets", p.targets_done + " of " + p.targets + (p.targets_failed ? " (" + p.targets_failed + " failed)" : "")] : null,
+    p && p.actions ? ["actions", p.actions[0].toLocaleString() + " of " + p.actions[1].toLocaleString()] : null,
+    p && p.open.length ? ["open targets", p.open.join("\n")] : null,
+    p && p.failures.length ? ["failures", p.failures.join("\n"), "bad"] : null)};
+}
+function showDetails() {
+  const found = detailsKey && detailsRows(detailsKey);
+  if (!detailsKey || (!found && !detailsDialog.open)) return;
+  if (found) {
+    detailsDialog.replaceChildren(
+      h("div", {class: "bar"}, h("h3", {}, "Action"),
+        h("button", {type: "button", class: "close", onclick: () => detailsDialog.close()}, "Close")),
+      h("dl", {}, ...found.rows.flatMap(([k, v, cls]) => [h("dt", {}, k), h("dd", {class: cls || ""}, v)])));
+  }
+  if (!detailsDialog.open) detailsDialog.showModal();
+}
+detailsDialog.addEventListener("click", e => { if (e.target === detailsDialog) detailsDialog.close(); });
+detailsDialog.addEventListener("close", () => { detailsKey = null; });
+document.body.append(detailsDialog);
+
 function actionsView() {
   const actions = state.actions;
   const box = document.getElementById("actions");
@@ -561,32 +619,43 @@ function actionsView() {
   }
   const group = (...kids) => h("tr", {class: "actions-group"}, h("td", {colspan: 6}, h("div", {class: "head"}, ...kids)));
   const unknown = () => h("td", {class: "unknown", title: "NativeLink does not say which Bazel invocation an action is part of"}, "unknown");
-  const workers = actions.workers.map(w => group(
-    h("span", {class: "name"}, w.name),
-    h("span", {class: "cells", title: w.running + " of " + w.slots + " slots taken"},
-      ...Array.from({length: w.slots}, (_, at) => h("span", {class: "cell" + (at < w.running ? " taken" : "")}))),
-    h("span", {class: "n"}, w.running + " / " + w.slots),
-    h("span", {class: "held"}, [...w.held, ...(w.draining ? ["draining"] : [])].join(" \u00b7 "))));
+  // A row opens its details on a click, or on Enter or Space when focused.
+  const row = (key, ...cells) => {
+    const open = () => { detailsKey = key; showDetails(); };
+    return h("tr", {class: "row", tabindex: "0", onclick: open, onkeydown: e => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); }
+    }}, ...cells);
+  };
+  const line = (...kids) => h("div", {class: "actions-group"}, h("div", {class: "head"}, ...kids));
   const queued = actions.waiting.reduce((sum, a) => sum + a.count, 0);
-  const waiting = actions.waiting.length === 0 ? [] : [
-    group(h("span", {class: "name"}, "waiting"), h("span", {class: "n"}, String(queued))),
-    ...actions.waiting.map(a => h("tr", {}, unknown(), unknown(),
-      h("td", {class: "action", title: a.properties}, a.asks),
-      h("td", {class: "num", title: "How many actions wait with this request"}, String(a.count)),
-      h("td", {class: "priority"}, a.priority),
-      h("td", {class: "num", title: "How long the oldest of them has waited"}, waitedWords(a.waited_ms))))];
+  const above = [
+    ...actions.workers.map(w => line(
+      h("span", {class: "name"}, w.name),
+      h("span", {class: "cells", title: w.running + " of " + w.slots + " slots taken"},
+        ...Array.from({length: w.slots}, (_, at) => h("span", {class: "cell" + (at < w.running ? " taken" : "")}))),
+      h("span", {class: "n"}, w.running + " / " + w.slots),
+      h("span", {class: "held"}, [...w.held, ...(w.draining ? ["draining"] : [])].join(" \u00b7 ")))),
+    actions.waiting.length ? line(h("span", {class: "name"}, "waiting"), h("span", {class: "n"}, String(queued))) : null,
+  ].filter(Boolean);
+  const waiting = actions.waiting.map(a => row("wait:" + a.properties, unknown(), unknown(),
+    h("td", {class: "action", title: a.properties}, h("div", {class: "clamp"}, a.asks)),
+    h("td", {class: "num", title: "How many actions wait with this request"}, String(a.count)),
+    h("td", {class: "priority"}, a.priority),
+    h("td", {class: "num", title: "How long the oldest of them has waited"}, waitedWords(a.waited_ms))));
   const invocations = actions.invocations.length === 0 ? [] : [
     group(h("span", {class: "name"}, "Bazel runs"), h("span", {class: "n"}, String(actions.invocations.length))),
-    ...actions.invocations.map(i => h("tr", {},
+    ...actions.invocations.map(i => row("run:" + i.checkout + " " + i.command,
       i.project === null ? h("td", {class: "unknown", title: "builds could not tell the project of " + i.checkout}, "unknown") : h("td", {class: "project"}, i.project),
       h("td", {class: "agent"}, i.agent),
-      h("td", {class: "action"}, h("div", {title: i.checkout}, "bazel " + i.command), ...runFacts(i.progress)),
+      h("td", {class: "action", title: i.checkout}, h("div", {class: "clamp"}, "bazel " + i.command, runFacts(i.progress))),
       h("td", {}), h("td", {}), h("td", {})))];
-  const rows = [...workers, ...waiting, ...invocations];
+  const rows = [...waiting, ...invocations];
   const table = rows.length ? h("div", {class: "actions-card"}, h("table", {class: "actions"},
-    h("tr", {}, h("th", {}, "project"), h("th", {}, "agent"), h("th", {}, "action"), h("th", {class: "num"}, "count"), h("th", {}, "priority"), h("th", {class: "num"}, "waiting")),
-    ...rows)) : null;
-  box.replaceChildren(h("h2", {}, "Actions"), ...actions.errors.map(e => h("div", {class: "error"}, e)), table);
+    h("thead", {}, h("tr", {}, h("th", {}, "project"), h("th", {}, "agent"), h("th", {}, "action"), h("th", {class: "num"}, "count"), h("th", {}, "priority"), h("th", {class: "num"}, "waiting"))),
+    h("tbody", {}, ...rows))) : null;
+  box.replaceChildren(h("h2", {}, "Actions"), ...actions.errors.map(e => h("div", {class: "error"}, e)),
+    above.length ? h("div", {class: "actions-workers"}, ...above) : null, table);
+  showDetails();
 }
 // Puts <items> ({key, data, make}) in <parent> in order, keeping each
 // existing element whose key and data are unchanged and replacing only the
@@ -1509,6 +1578,8 @@ events.addEventListener("lists", e => setLists(JSON.parse(e.data)));
 
 // The top bar stays in view and gets a hairline once the page has scrolled.
 const topBar = document.querySelector(".hdr");
+// The actions table's header sticks just below the top bar.
+new ResizeObserver(() => document.documentElement.style.setProperty("--hdr-h", topBar.offsetHeight + "px")).observe(topBar);
 addEventListener("scroll", () => topBar.classList.toggle("stuck", scrollY > 0), {passive: true});
 setInterval(tick, 1000);
 render();

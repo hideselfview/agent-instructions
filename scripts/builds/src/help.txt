@@ -1184,10 +1184,12 @@ STATUS, FIXES AND THE DASHBOARD
       the iOS simulator devices booted and waited for, in one band with the
       title, side by side while they fit; a Needs attention box, closed until
       the person opens it (work with commits waiting to land and no claim,
-      and each held or kept worktree); the Actions table: a group for each
+      and each held or kept worktree); the Actions section: above its table, a line for each
       NativeLink worker with one cell per slot, filled for each action that
-      runs there, and the cores, simulators and display its actions hold;
-      then the actions that wait in NativeLink's queue, one row for each
+      runs there, and the cores, simulators and display its actions hold, and
+      a line with the count of waiting actions; the table, whose header stays
+      in view, with a row of at most two lines for each action (a click opens
+      its whole action in a dialog): first the actions that wait in NativeLink's queue, one row for each
       request, with what it asks for, how many actions make it, its priority
       and how long the oldest has waited; then the Bazel invocations that
       builds runs, each with its project, worktree and command, and from

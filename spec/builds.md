@@ -944,28 +944,36 @@ The spec uses these words:
   while the band has room for them and one under the other when it has not; a
   Needs attention box, closed until the person opens it, with the count of its
   rows, that lists leftover work and each held or kept worktree; the actions
-  table; under a Worktrees heading, each repo's worktrees; and the lists. The
-  actions table has a group for each NativeLink worker, in name order, whose
-  header draws the worker's slots, one cell per slot, filled for each action
-  that runs there, and the cores, simulators and display its actions hold; then
-  a group of the actions that wait in the scheduler's queue, one row for each
-  request (the properties an action asks for and its priority), highest priority
-  first, each with what it asks for, how many actions make it, its priority and
-  how long the oldest of them has waited; then a group of the Bazel invocations
-  that builds runs, each with its project, worktree and command, and what
-  Bazel's event file says of it so far: its top-level targets done of all (a
-  test target is done when its test's summary comes) and how many failed, the
-  targets still open, its actions done of all as Bazel's last progress line
-  counts them, and each failed action and test. Bazel's event file times no
-  running target or action, and says how many actions ran remotely and how many
-  the cache answered only in its last event, after which builds deletes it, so
-  the table shows neither. A row shows the project, the agent (the worktree) and
-  the action. NativeLink's admin answers do not say which invocation an action
-  is part of, so a waiting action's project and agent read unknown. The
-  dashboard reads the scheduler every 5 seconds while a page is open and every
-  minute otherwise. The action's text wraps within its column, so the table
-  keeps the width of its panel at any text length. The dashboard's buttons that
-  change state work only from this Mac.
+  table; under a Worktrees heading, each repo's worktrees; and the lists. Under
+  the Actions heading, above the table, a line for each NativeLink worker, in
+  name order, draws the worker's slots, one cell per slot, filled for each
+  action that runs there, and the cores, simulators and display its actions
+  hold, and a last line says how many actions wait in the scheduler's queue. The
+  actions table has a header row (project, agent, action, count, priority,
+  waiting) that stays in view just below the top bar while the page scrolls
+  through the table. Its first rows are the actions that wait in the scheduler's
+  queue, one row for each request (the properties an action asks for and its
+  priority), highest priority first, each with what it asks for, how many
+  actions make it, its priority and how long the oldest of them has waited; then
+  a group of the Bazel invocations that builds runs, each with its project,
+  worktree and command, and what Bazel's event file says of it so far: its
+  top-level targets done of all (a test target is done when its test's summary
+  comes) and how many failed, the targets still open, its actions done of all as
+  Bazel's last progress line counts them, and each failed action and test.
+  Bazel's event file times no running target or action, and says how many
+  actions ran remotely and how many the cache answered only in its last event,
+  after which builds deletes it, so the table shows neither. A row shows the
+  project, the agent (the worktree) and the action, which takes at most two
+  lines and ends in an ellipsis when it is longer. A click on a row (or Enter on
+  the focused row) opens a dialog with the row's whole action, such as the full
+  Bazel command line, its targets and actions done, its open targets and its
+  failures, and the row's other columns; Escape, a click outside the dialog and
+  its Close button close it. NativeLink's admin answers do not say which
+  invocation an action is part of, so a waiting action's project and agent read
+  unknown. The dashboard reads the scheduler every 5 seconds while a page is
+  open and every minute otherwise. The action's text wraps within its column, so
+  the table keeps the width of its panel at any text length. The dashboard's
+  buttons that change state work only from this Mac.
 
 ## Disk
 
