@@ -389,24 +389,23 @@ fn a_linux_process_is_read_from_its_stat_line() {
 }
 
 /// Bazel's test-setup.sh starts the test with `set -m`, in a process group of
-/// its own. The log's peak counts that process's memory too.
+/// its own. The memory the peak is read from counts that process's too.
 #[test]
-fn an_actions_peak_counts_a_child_in_a_process_group_of_its_own() {
-    let scratch = Scratch::new("worker-action-peak");
-    let child = "set -m\n/usr/bin/perl -e 'my $x = \"a\" x (200 << 20); sleep 3' &\nwait $!";
-    let status = act(
-        &scratch.places(),
-        &scratch.system(),
-        worker_environment(&scratch),
-        &command_that(&scratch, child),
-    )
-    .unwrap();
-    assert_eq!(status, 0);
-    let log = said(&scratch, "logs/actions.log");
-    let peak: u64 = log
-        .split_whitespace()
-        .find_map(|word| word.strip_prefix("peak_in_use_mb="))
-        .and_then(|peak| peak.parse().ok())
-        .unwrap_or_else(|| panic!("{log}"));
-    assert!(peak >= 200, "{log}");
+fn an_actions_memory_counts_a_child_in_a_process_group_of_its_own() {
+    // perl says when it holds its 200 MB, and holds it until its input ends.
+    let child = "set -m\n/usr/bin/perl -e '$| = 1; my $x = \"a\" x (200 << 20); print \"holds\\n\"; <STDIN>' &\nwait $!";
+    let mut action = std::process::Command::new("/bin/sh")
+        .args(["-c", child])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut said = String::new();
+    let out = action.stdout.take().unwrap();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(out), &mut said).unwrap();
+    assert_eq!(said, "holds\n");
+    let memory = action_memory(&mut HashSet::new()).unwrap();
+    drop(action.stdin.take());
+    assert!(action.wait().unwrap().success());
+    assert!(memory >= 200 << 20, "{memory}");
 }
