@@ -145,7 +145,7 @@ fn a_running_cleanup_is_not_stopped_by_a_repair() {
     write_job_file(&places, "/new/builds");
     let _running = crate::cleanup::hold(&places).unwrap().unwrap();
     let said = repair(&places, &scratch.system()).unwrap().unwrap();
-    assert!(said.contains("a cleanup runs"), "{said}");
+    assert!(said.contains("a cleanup runs or an install"), "{said}");
     assert_eq!(calls(&state), "");
 }
 
