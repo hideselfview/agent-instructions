@@ -308,81 +308,86 @@ Resources:
     Type: AWS::IAM::User
     Properties:
       UserName: builds-cloud-worker
-      Policies:
-        - PolicyName: builds-cloud-worker
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Sid: Read
-                Effect: Allow
-                Action:
-                  - ec2:DescribeInstances
-                  - ec2:DescribeVolumes
-                  - ec2:DescribeInstanceStatus
-                  - ec2:DescribeSpotPriceHistory
-                  - servicequotas:GetServiceQuota
-                Resource: "*"
-                Condition:
-                  StringEquals: { "aws:RequestedRegion": us-east-1 }
-              - Sid: LaunchTheTemplate
-                Effect: Allow
-                Action: ec2:RunInstances
-                Resource: !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:launch-template/${LaunchTemplate}
-                Condition:
-                  StringEquals: { "aws:RequestedRegion": us-east-1 }
-              # The image and the security group come from the template: a
-              # call can't name others.
-              - Sid: LaunchWithTheTemplatesImageAndGroup
-                Effect: Allow
-                Action: ec2:RunInstances
-                Resource:
-                  - arn:aws:ec2:us-east-1::image/*
-                  - !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:security-group/*
-                Condition:
-                  ArnEquals:
-                    "ec2:LaunchTemplate": !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:launch-template/${LaunchTemplate}
-                  Bool: { "ec2:IsLaunchTemplateResource": "true" }
-                  StringEquals: { "aws:RequestedRegion": us-east-1 }
-              - Sid: LaunchFromTheTemplate
-                Effect: Allow
-                Action: ec2:RunInstances
-                Resource:
-                  - !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:instance/*
-                  - !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:volume/*
-                  - !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:network-interface/*
-                  - !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:subnet/*
-                  - !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:spot-instances-request/*
-                Condition:
-                  ArnEquals:
-                    "ec2:LaunchTemplate": !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:launch-template/${LaunchTemplate}
-                  StringEquals: { "aws:RequestedRegion": us-east-1 }
-              - Sid: TagAtLaunch
-                Effect: Allow
-                Action: ec2:CreateTags
-                Resource: !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:instance/*
-                Condition:
-                  StringEquals:
-                    "ec2:CreateAction": RunInstances
-                    "aws:RequestedRegion": us-east-1
-              # AttachVolume checks the volume and the instance.
-              - Sid: AttachTheBoxesVolumes
-                Effect: Allow
-                Action: ec2:AttachVolume
-                Resource:
-                  - !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:volume/*
-                  - !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:instance/*
-                Condition:
-                  StringEquals:
-                    "aws:ResourceTag/builds": cloud-worker
-                    "aws:RequestedRegion": us-east-1
-              - Sid: EndTheBoxes
-                Effect: Allow
-                Action: ec2:TerminateInstances
-                Resource: !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:instance/*
-                Condition:
-                  StringEquals:
-                    "aws:ResourceTag/builds": cloud-worker
-                    "aws:RequestedRegion": us-east-1
+
+  # A managed policy: a user's inline policy may hold only 2,048 bytes.
+  Policy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: builds-cloud-worker
+      Users: [!Ref User]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: Read
+            Effect: Allow
+            Action:
+              - ec2:DescribeInstances
+              - ec2:DescribeVolumes
+              - ec2:DescribeInstanceStatus
+              - ec2:DescribeSpotPriceHistory
+              - servicequotas:GetServiceQuota
+            Resource: "*"
+            Condition:
+              StringEquals: { "aws:RequestedRegion": us-east-1 }
+          - Sid: LaunchTheTemplate
+            Effect: Allow
+            Action: ec2:RunInstances
+            Resource: !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:launch-template/${LaunchTemplate}
+            Condition:
+              StringEquals: { "aws:RequestedRegion": us-east-1 }
+          # The image and the security group come from the template: a
+          # call can't name others.
+          - Sid: LaunchWithTheTemplatesImageAndGroup
+            Effect: Allow
+            Action: ec2:RunInstances
+            Resource:
+              - arn:aws:ec2:us-east-1::image/*
+              - !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:security-group/*
+            Condition:
+              ArnEquals:
+                "ec2:LaunchTemplate": !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:launch-template/${LaunchTemplate}
+              Bool: { "ec2:IsLaunchTemplateResource": "true" }
+              StringEquals: { "aws:RequestedRegion": us-east-1 }
+          - Sid: LaunchFromTheTemplate
+            Effect: Allow
+            Action: ec2:RunInstances
+            Resource:
+              - !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:instance/*
+              - !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:volume/*
+              - !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:network-interface/*
+              - !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:subnet/*
+              - !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:spot-instances-request/*
+            Condition:
+              ArnEquals:
+                "ec2:LaunchTemplate": !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:launch-template/${LaunchTemplate}
+              StringEquals: { "aws:RequestedRegion": us-east-1 }
+          - Sid: TagAtLaunch
+            Effect: Allow
+            Action: ec2:CreateTags
+            Resource: !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:instance/*
+            Condition:
+              StringEquals:
+                "ec2:CreateAction": RunInstances
+                "aws:RequestedRegion": us-east-1
+          # AttachVolume checks the volume and the instance.
+          - Sid: AttachTheBoxesVolumes
+            Effect: Allow
+            Action: ec2:AttachVolume
+            Resource:
+              - !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:volume/*
+              - !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:instance/*
+            Condition:
+              StringEquals:
+                "aws:ResourceTag/builds": cloud-worker
+                "aws:RequestedRegion": us-east-1
+          - Sid: EndTheBoxes
+            Effect: Allow
+            Action: ec2:TerminateInstances
+            Resource: !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:instance/*
+            Condition:
+              StringEquals:
+                "aws:ResourceTag/builds": cloud-worker
+                "aws:RequestedRegion": us-east-1
 
 Outputs:
   LaunchTemplateId:

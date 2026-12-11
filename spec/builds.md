@@ -536,6 +536,10 @@ The spec uses these words:
   `~/Library/Application Support/builds/cloud-worker/aws-credentials` (mode
   0600\) on the server's Mac. `builds cloud-worker credentials` reads the key
   from the terminal, on either Mac, and writes it there.
+- The CloudFormation stack in scripts/builds/cloud-worker/stack.yaml needs the
+  account's default VPC in us-east-1: its security group names no VPC, so AWS
+  creates the group in the default one, and the stack fails to create in an
+  account with none.
 - `builds host list` shows each box's line: its state, why when it is
   unavailable, its type and its slots in use.
 
