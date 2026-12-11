@@ -86,6 +86,9 @@ llvm = use_extension("@toolchains_llvm//toolchain/extensions:llvm.bzl", "llvm")
             exec_arch = "aarch64",
             exec_os = exec_os,
             llvm_version = "22.1.8",
+            # The sysroot has libstdc++.so and no libstdc++.a, which the
+            # toolchain's default links.
+            stdlib = {"linux-aarch64": "dynamic-stdc++"},
             target_settings = target_settings,
         ),
         llvm.sysroot(
