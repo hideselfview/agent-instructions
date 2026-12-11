@@ -7,6 +7,7 @@
 
 use std::path::Path;
 
+use crate::fail;
 use crate::fail::{Context, Result};
 use crate::service_manager::{Manager, run};
 use crate::system::{Program, System};
@@ -37,6 +38,47 @@ fn load(system: &System, uid: u32, file: &Path) -> Result<()> {
     MANAGER.start(system, uid, file)
 }
 
+/// The program that a job file's text names: the first string after its
+/// `ProgramArguments` key.
+fn program_of(text: &str) -> Option<&str> {
+    let after = text.split("<key>ProgramArguments</key>").nth(1)?;
+    let after = after.split("<string>").nth(1)?;
+    after.split("</string>").next()
+}
+
+/// Repairs the job when launchd cannot start it: loads it again from its
+/// file when its state is `spawn failed` or its last exit code is 78, or when
+/// it runs another program than the file names. Returns what it found and
+/// did, or None when the job runs as its file says, launchd has not loaded it
+/// (`builds install` loads it) or a cleanup runs, which a reload would stop.
+/// Fails when it cannot read the job or its file, or cannot load it again.
+pub fn repair(places: &crate::places::Places, system: &System) -> Result<Option<String>> {
+    let Some(job) = MANAGER.read_job(system, places.uid)? else {
+        return Ok(None);
+    };
+    let path = places.home.join(job_file());
+    let text = std::fs::read_to_string(&path).context(|| format!("reading {}", path.display()))?;
+    let Some(program) = program_of(&text) else {
+        fail!("{} names no program", path.display());
+    };
+    let loaded = job.loaded_program()?;
+    if loaded == program && !job.cannot_spawn() {
+        return Ok(None);
+    }
+    // The lock an install holds from its wait for a running cleanup to its
+    // load of the job.
+    let Some(_idle) = crate::cleanup::hold(places)? else {
+        return Ok(None);
+    };
+    MANAGER.stop(system, places.uid)?;
+    MANAGER.start(system, places.uid, &path)?;
+    Ok(Some(format!(
+        "launchd could not start the cleanup service ({}, program {loaded}); builds loaded it again from {}",
+        job.text(),
+        path.display()
+    )))
+}
+
 /// Asks the manager to start the job now, and returns at once. A job that
 /// already runs keeps running and starts nothing more.
 pub fn kickstart(system: &System, uid: u32) -> Result<()> {
@@ -56,8 +98,9 @@ const SERVICE: &str = "cleanup";
 
 /// Puts the copy of this builds for its version in place in <places>' home,
 /// writes the job's files, which name it, and has the manager load the job
-/// when a file changed, as it does when the version changed, or the manager
-/// has not loaded it. A cleanup that runs is not stopped: the install waits
+/// when a file changed, as it does when the version changed, when the manager
+/// has not loaded it, or when launchd's loaded job runs another program than
+/// the file names. A cleanup that runs is not stopped: the install waits
 /// for it to end. Removes the copies of other versions once the job runs
 /// this one. `builds install` runs this on this Mac and `builds host
 /// setup-here` on each host.
@@ -76,7 +119,10 @@ pub fn install(places: &crate::places::Places, system: &System) -> Result<()> {
     }
     let log_dir = log.parent().expect("the log has a folder");
     std::fs::create_dir_all(log_dir).context(|| format!("creating {}", log_dir.display()))?;
-    if !changed && MANAGER.read_job(system, places.uid)?.is_some() {
+    // The job's file may be current while launchd's loaded job is not, as
+    // after an install that wrote the file and then failed before it loaded
+    // the job: launchd then runs the old program, which this install removes.
+    if !changed && MANAGER.runs_program(system, places.uid, &builds)? {
         crate::output::note("the cleanup service already runs this builds under launchd");
         return programs.remove_others(&[version]);
     }

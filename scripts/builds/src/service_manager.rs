@@ -2,7 +2,12 @@
 //! (cleanup_service.rs) and the NativeLink service (nativelink_service.rs).
 //! One `Manager` reads, stops and starts the job of one label.
 
+use std::io::Read;
 use std::path::Path;
+use std::process::{Command, Output, Stdio};
+use std::time::Duration;
+
+use wait_timeout::ChildExt;
 
 use crate::fail;
 use crate::fail::{Context, Result};
@@ -10,6 +15,11 @@ use crate::system::{Program, System};
 
 /// launchctl's exit code when the domain has no service of the label.
 const NO_SUCH_SERVICE: i32 = 113;
+
+/// How long a launchctl command may run. launchd answers each one at once
+/// unless it is stuck: a `kickstart` of a job whose program it cannot spawn
+/// never returns.
+const LAUNCHCTL_LIMIT: Duration = Duration::from_secs(30);
 
 /// launchd's job of one label.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,11 +34,13 @@ impl Manager {
     /// reach over ssh, since the job may then still run.
     pub fn read_job(self, system: &System, uid: u32) -> Result<Option<Job>> {
         let service = format!("gui/{uid}/{}", self.label);
-        let output = system
-            .command(Program::Launchctl)?
-            .args(["print", &service])
-            .output()
-            .context(|| "running launchctl".to_string())?;
+        let output = output_within(
+            system
+                .command(Program::Launchctl)?
+                .args(["print", &service]),
+            LAUNCHCTL_LIMIT,
+            "launchctl",
+        )?;
         match output.status.code() {
             Some(0) => parse_job(&String::from_utf8_lossy(&output.stdout)).map(Some),
             Some(NO_SUCH_SERVICE) => Ok(None),
@@ -70,6 +82,18 @@ impl Manager {
         Ok(())
     }
 
+    /// Whether launchd has loaded the job from a file whose program is
+    /// <program>, the program that the job's file now names. A job that
+    /// launchd loaded before an install changed the file keeps the old
+    /// program, and fails to start once the install removes it.
+    /// Fails when launchctl printed a loaded job with no program.
+    pub fn runs_program(self, system: &System, uid: u32, program: &Path) -> Result<bool> {
+        match self.read_job(system, uid)? {
+            None => Ok(false),
+            Some(job) => Ok(job.loaded_program()? == program.to_string_lossy()),
+        }
+    }
+
     /// Loads the job from its file and starts it.
     pub fn start(self, system: &System, uid: u32, job_file: &Path) -> Result<()> {
         run(
@@ -93,12 +117,38 @@ pub struct Job {
     pub pid: Option<u32>,
     /// How the job's process last exited, as launchctl words it.
     pub last_exit: Option<String>,
+    /// The program launchd runs for the job: the one in the job's file when
+    /// launchd loaded it.
+    pub program: Option<String>,
 }
 
 impl Job {
     /// The pid of the job's process, when the job is running.
     pub fn running_pid(&self) -> Option<u32> {
         (self.state == "running").then_some(self.pid).flatten()
+    }
+
+    /// The program launchd runs for the job. Fails when launchctl printed
+    /// none, since builds then cannot tell which program the job runs.
+    pub fn loaded_program(&self) -> Result<&str> {
+        match &self.program {
+            Some(program) => Ok(program),
+            None => fail!(
+                "launchctl print printed no program for the job ({})",
+                self.text()
+            ),
+        }
+    }
+
+    /// Whether launchd cannot start the job's program: its state is `spawn
+    /// failed`, or its last exit code is 78 (EX_CONFIG), as for a program
+    /// that no longer exists.
+    pub fn cannot_spawn(&self) -> bool {
+        self.state == "spawn failed"
+            || self
+                .last_exit
+                .as_deref()
+                .is_some_and(|exit| exit.split(':').next() == Some("78"))
     }
 
     /// `state = spawn scheduled, last exit code = 2`.
@@ -139,6 +189,7 @@ pub fn parse_job(text: &str) -> Result<Job> {
         state,
         pid,
         last_exit: field("last exit code"),
+        program: field("program"),
     })
 }
 
@@ -146,11 +197,7 @@ pub fn parse_job(text: &str) -> Result<Job> {
 /// fails.
 pub(crate) fn run(system: &System, program: Program, args: &[&str]) -> Result<()> {
     let name = program.name();
-    let output = system
-        .command(program)?
-        .args(args)
-        .output()
-        .context(|| format!("running {name}"))?;
+    let output = output_within(system.command(program)?.args(args), LAUNCHCTL_LIMIT, name)?;
     if !output.status.success() {
         fail!(
             "{name} {} failed ({}): {}",
@@ -160,6 +207,51 @@ pub(crate) fn run(system: &System, program: Program, args: &[&str]) -> Result<()
         );
     }
     Ok(())
+}
+
+/// Runs <command> and returns what it printed, or fails when it has not
+/// ended after <limit>, after it kills the command. <name> names it in the
+/// failure.
+fn output_within(command: &mut Command, limit: Duration, name: &str) -> Result<Output> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context(|| format!("running {name}"))?;
+    let printed = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                pipe.read_to_end(&mut bytes)?;
+            }
+            std::io::Result::Ok(bytes)
+        })
+    };
+    let stdout = printed(child.stdout.take().map(|p| Box::new(p) as _));
+    let stderr = printed(child.stderr.take().map(|p| Box::new(p) as _));
+    let status = child
+        .wait_timeout(limit)
+        .context(|| format!("waiting for {name}"))?;
+    let Some(status) = status else {
+        child.kill().context(|| format!("stopping {name}"))?;
+        child.wait().context(|| format!("waiting for {name}"))?;
+        fail!(
+            "{name} had not ended after {} seconds, so builds stopped it",
+            limit.as_secs()
+        );
+    };
+    Ok(Output {
+        status,
+        stdout: stdout
+            .join()
+            .expect("reading stdout does not panic")
+            .context(|| format!("reading what {name} printed"))?,
+        stderr: stderr
+            .join()
+            .expect("reading stderr does not panic")
+            .context(|| format!("reading what {name} printed"))?,
+    })
 }
 
 #[cfg(test)]
@@ -181,6 +273,7 @@ mod tests {
                 state: "running".to_string(),
                 pid: Some(2914),
                 last_exit: Some("(never exited)".to_string()),
+                program: Some("/bin/sh".to_string()),
             }
         );
         assert_eq!(running.running_pid(), Some(2914));
@@ -200,5 +293,39 @@ mod tests {
         assert!(parse_job("gui/501/x = {\n\tendpoints = {\n\t\tstate = active\n\t}\n}\n").is_err());
         assert!(parse_job("\tstate = running\n\tpid = twelve\n").is_err());
         assert_eq!(parse_job("\tstate = not running\n").unwrap().pid, None);
+    }
+
+    /// A job that launchd cannot spawn, as `launchctl print` shows it.
+    #[test]
+    fn a_job_launchd_cannot_spawn_is_told_from_one_that_failed_once() {
+        let failed = parse_job(
+            "\tstate = spawn failed\n\tprogram = /gone/builds\n\tlast exit code = 78: EX_CONFIG\n",
+        )
+        .unwrap();
+        assert!(failed.cannot_spawn());
+        assert_eq!(failed.program.as_deref(), Some("/gone/builds"));
+        let exit_78 =
+            parse_job("\tstate = not running\n\tlast exit code = 78: EX_CONFIG\n").unwrap();
+        assert!(exit_78.cannot_spawn());
+        let cleanup_failed = parse_job("\tstate = not running\n\tlast exit code = 1\n").unwrap();
+        assert!(!cleanup_failed.cannot_spawn());
+        assert!(!parse_job(RUNNING).unwrap().cannot_spawn());
+    }
+
+    /// A command that does not end is stopped, and one that ends is read whole.
+    #[test]
+    fn a_command_that_does_not_end_is_stopped_after_its_limit() {
+        let mut hung = Command::new("sh");
+        hung.args(["-c", "sleep 30"]);
+        let error = output_within(&mut hung, Duration::from_millis(200), "sh")
+            .unwrap_err()
+            .text();
+        assert!(error.contains("had not ended"), "{error}");
+        let mut quick = Command::new("sh");
+        quick.args(["-c", "echo out; echo err >&2; exit 3"]);
+        let output = output_within(&mut quick, Duration::from_secs(30), "sh").unwrap();
+        assert_eq!(output.stdout, b"out\n");
+        assert_eq!(output.stderr, b"err\n");
+        assert_eq!(output.status.code(), Some(3));
     }
 }

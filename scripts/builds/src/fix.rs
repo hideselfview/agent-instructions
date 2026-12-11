@@ -4,7 +4,8 @@
 //! forward, closes review landings with nothing left to land, tells the judges
 //! of findings that wait, starts a prune on a host under the free-disk floor,
 //! deletes the run folders and the Bazel invocations' files of ended runs,
-//! restarts an fseventsd that holds over 1 GiB (fseventsd.rs), stops processes
+//! restarts an fseventsd that holds over 1 GiB (fseventsd.rs), loads the cleanup
+//! service's job again when launchd cannot start it (cleanup_service.rs `repair`), stops processes
 //! whose caller is gone, releases claims on worktrees that
 //! stood still, loads again each NativeLink server or worker job that launchd
 //! has loaded with no process (nativelink_service.rs `revive`), tells the
@@ -139,6 +140,23 @@ fn fix_pass(tool: &Tool, timing: &mut crate::fix_timing::Timing) -> Result<()> {
         )),
     }
     timing.done("forward mains, close reviews");
+    // Before the prune of a host under the floor, which asks this job to run.
+    let cleanup_job = match crate::cleanup_service::repair(&tool.places, &tool.system) {
+        Ok(None) => Ok(()),
+        Ok(Some(line)) => {
+            log(tool, std::slice::from_ref(&line));
+            Err(Fail::Message(line))
+        }
+        Err(error) => {
+            let said = format!(
+                "Builds could not repair the cleanup service: {}",
+                error.text()
+            );
+            crate::output::note(&said);
+            Err(Fail::Message(said))
+        }
+    };
+    timing.done("repair the cleanup service");
     let projects = stores(&tool.places);
     let running: ClaudeSessions =
         crate::claude_sessions::running_now(&tool.places.claude_sessions());
@@ -312,5 +330,7 @@ fn fix_pass(tool: &Tool, timing: &mut crate::fix_timing::Timing) -> Result<()> {
         "putting a missing UI test setting on the stack, or closing its question".to_string()
     })?;
     timing.done("stack UI test settings");
-    Ok(())
+    // After every other fix ran, so that the dashboard's report of this run's
+    // failure does not hide them.
+    cleanup_job
 }

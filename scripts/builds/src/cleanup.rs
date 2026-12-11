@@ -108,7 +108,8 @@ pub struct Running {
     _lock: File,
 }
 
-fn hold(places: &Places) -> Result<Option<Running>> {
+/// The cleanup lock when no cleanup runs, or None when one does.
+pub fn hold(places: &Places) -> Result<Option<Running>> {
     let dir = places.daemon_dir();
     std::fs::create_dir_all(&dir).context(|| format!("creating {}", dir.display()))?;
     Ok(

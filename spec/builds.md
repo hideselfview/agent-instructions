@@ -894,8 +894,9 @@ The spec uses these words:
   restarting fseventsd on a Mac where it holds over 1 GiB of memory, stopping
   the processes whose caller is gone and whose only work is what they print,
   loading again each NativeLink server or worker job that launchd has loaded
-  with no process, and putting a your-step question on the stack for each Mac
-  that lacks a setting that UI tests need.
+  with no process, loading again the cleanup service's job that launchd cannot
+  start, and putting a your-step question on the stack for each Mac that lacks a
+  setting that UI tests need.
 
 - `builds fix` reads every claim whole. When it cannot read one, it releases no
   claim that depends on the claims and says why in its log. The dashboard says
@@ -1104,9 +1105,20 @@ The spec uses these words:
   writes each copy once and never writes over it, because launchd keeps a code
   requirement for a job's program, which goes stale when the program's file is
   replaced and then keeps the job from starting. An install loads the service
-  again only when its job's file changed, which happens when the copy's folder
-  changes, or when the manager has not loaded it, and removes the copies of the
-  service's other folders once the job runs the new one.
+  again when its job's file changed, which happens when the copy's folder
+  changes, when the manager has not loaded it, or when the manager's loaded job
+  runs another program than the file names, as after an install that wrote the
+  file and failed before it loaded the job. It removes the copies of the
+  service's other folders only once the job runs the new one, so a failed
+  install leaves the loaded job able to start.
+- Each command of launchctl that builds runs ends after 30 seconds: builds stops
+  it and fails, because launchctl never returns from a `kickstart` of a job
+  whose program launchd cannot spawn. When launchd cannot start the cleanup
+  service's job (its state is `spawn failed`, or its last exit code is 78) or
+  runs another program than the job's file names, `builds fix` loads the job
+  again from its file, unless a cleanup runs, and logs it. Either way it fails
+  its run after the other fixes, so the dashboard shows what was wrong until the
+  next run succeeds.
 - On every Mac, `builds install` and `builds host setup-here`, which install
   runs on each host, unload and delete each launchd job that builds ran before
   the build system took over its builds, when the job's file exists: the jobs of

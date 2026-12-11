@@ -871,7 +871,9 @@ lines of the `remote` config. `builds simulator devices <count>` gives each
 worker its new simulator count the same way. `builds host list` prints a line
 for each worker and display worker: whether it is connected to the
 scheduler, how many of its slots run actions, and its counted properties. `builds fix` loads a server or
-worker job again when launchd has it loaded with no process.
+worker job again when launchd has it loaded with no process. `builds fix` also loads the cleanup
+service's job again when launchd cannot start it, and fails its run to say so, and every launchctl command
+builds runs ends after 30 seconds.
 
 A restart of the server ends the actions it runs. A build that runs then
 waits for the server and runs those actions again: the `remote` config of
