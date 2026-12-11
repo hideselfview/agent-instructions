@@ -288,7 +288,7 @@ edit is unfinished
 
 A domain's SQL files are in the same folder as a `.rs` file of the same name,
 with their trigger tests in `<stem>_tests.rs`. The schema is one migration,
-which bae-library assembles (`SCHEMA`) from each crate's parts in crate order. A
+which bae-app-base assembles (`SCHEMA`) from each crate's parts in crate order. A
 schema change edits its domain's SQL file and never adds a second migration. No
 library has to advance from an older schema: `scripts/reset-bae.py` resets
 development data.
