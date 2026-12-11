@@ -1295,8 +1295,6 @@
       {
        "name": "side-3",
        "path": "/Users/builder/dev/bae-worktrees/side-3",
-       "root": "/Volumes/Builds/bae/side-3",
-       "live": true,
        "main": false,
        "branch": "design-airplay-pin",
        "claim": {
@@ -1327,8 +1325,13 @@
         "last_write": null
        },
        "state": "waiting-on-you",
-       "folders": [],
-       "total_kib": 25270682,
+       "build_folder": {
+
+        "path": "/Volumes/Builds/bazel/root/1824f9fdd7380bd81072dbefa46159db",
+
+        "kib": 25270682
+
+       },
        "activity": {
         "processes": [],
         "cpu": 0.0,
@@ -1351,8 +1354,6 @@
       {
        "name": "side-5",
        "path": "/Users/builder/dev/bae-worktrees/side-5",
-       "root": "/Volumes/Builds/bae/side-5",
-       "live": true,
        "main": false,
        "branch": "mac-alerts",
        "claim": {
@@ -1418,8 +1419,13 @@
         "last_write": null
        },
        "state": "ready-to-land",
-       "folders": [],
-       "total_kib": 3040871,
+       "build_folder": {
+
+        "path": "/Volumes/Builds/bazel/root/15249eb2e1e68e8621fcddec540e415e",
+
+        "kib": 3040871
+
+       },
        "activity": {
         "processes": [],
         "cpu": 0.0,
@@ -1444,8 +1450,6 @@
       {
        "name": "side-12",
        "path": "/Users/builder/dev/bae-worktrees/side-12",
-       "root": "/Volumes/Builds/bae/side-12",
-       "live": true,
        "main": false,
        "branch": "naive-reads",
        "claim": {
@@ -1483,8 +1487,13 @@
         "last_write": 1794695520
        },
        "state": "working",
-       "folders": [],
-       "total_kib": 26109543,
+       "build_folder": {
+
+        "path": "/Volumes/Builds/bazel/root/e062f397b0941760be1b6f51eba51007",
+
+        "kib": 26109543
+
+       },
        "activity": {
         "processes": [
          {
@@ -1539,8 +1548,6 @@
       {
        "name": "side-16",
        "path": "/Users/builder/dev/bae-worktrees/side-16",
-       "root": "/Volumes/Builds/bae/side-16",
-       "live": true,
        "main": false,
        "branch": "failed-screens",
        "claim": {
@@ -1585,8 +1592,13 @@
         "last_write": null
        },
        "state": "working",
-       "folders": [],
-       "total_kib": 24956109,
+       "build_folder": {
+
+        "path": "/Volumes/Builds/bazel/root/d06bcaec9866c01730facc5c69083097",
+
+        "kib": 24956109
+
+       },
        "activity": {
         "processes": [],
         "cpu": 0.0,
@@ -1614,8 +1626,6 @@
       {
        "name": "side-11",
        "path": "/Users/builder/dev/bae-worktrees/side-11",
-       "root": "/Volumes/Builds/bae/side-11",
-       "live": true,
        "main": false,
        "branch": "component-shots",
        "claim": {
@@ -1695,8 +1705,13 @@
         "last_write": null
        },
        "state": "working",
-       "folders": [],
-       "total_kib": 22439527,
+       "build_folder": {
+
+        "path": "/Volumes/Builds/bazel/root/b49f0add52ffea4a30c24aca8d71de4e",
+
+        "kib": 22439527
+
+       },
        "activity": {
         "processes": [],
         "cpu": 0.0,
@@ -1724,8 +1739,6 @@
       {
        "name": "side-17",
        "path": "/Users/builder/dev/bae-worktrees/side-17",
-       "root": "/Volumes/Builds/bae/side-17",
-       "live": true,
        "main": false,
        "branch": "mac-ui-ci",
        "claim": {
@@ -1748,8 +1761,13 @@
         "last_write": null
        },
        "state": "working",
-       "folders": [],
-       "total_kib": 24956109,
+       "build_folder": {
+
+        "path": "/Volumes/Builds/bazel/root/767703b8a510abbfe3bb3c8e1d6fe336",
+
+        "kib": 24956109
+
+       },
        "activity": {
         "processes": [],
         "cpu": 0.0,
@@ -1777,8 +1795,6 @@
       {
        "name": "side-18",
        "path": "/Users/builder/dev/bae-worktrees/side-18",
-       "root": "/Volumes/Builds/bae/side-18",
-       "live": true,
        "main": false,
        "branch": "coven-pin-reset",
        "claim": {
@@ -1816,8 +1832,13 @@
         "last_write": 1794696420
        },
        "state": "working",
-       "folders": [],
-       "total_kib": 23383245,
+       "build_folder": {
+
+        "path": "/Volumes/Builds/bazel/root/f9b44b62a8f99f4adf6ab0a5c404ba4b",
+
+        "kib": 23383245
+
+       },
        "activity": {
         "processes": [
          {
@@ -1867,8 +1888,6 @@
       {
        "name": "side-20",
        "path": "/Users/builder/dev/bae-worktrees/side-20",
-       "root": "/Volumes/Builds/bae/side-20",
-       "live": true,
        "main": false,
        "branch": "mac-742",
        "claim": {
@@ -1899,8 +1918,13 @@
         "last_write": null
        },
        "state": "working",
-       "folders": [],
-       "total_kib": 26319258,
+       "build_folder": {
+
+        "path": "/Volumes/Builds/bazel/root/d1c8a6a2c54012db8d937acf9892aebd",
+
+        "kib": 26319258
+
+       },
        "activity": {
         "processes": [],
         "cpu": 0.0,
@@ -1928,8 +1952,6 @@
       {
        "name": "side-19",
        "path": "/Users/builder/dev/bae-worktrees/side-19",
-       "root": "/Volumes/Builds/bae/side-19",
-       "live": true,
        "main": false,
        "branch": "spinner-role",
        "claim": {
@@ -1952,8 +1974,13 @@
         "last_write": 1794695760
        },
        "state": "working",
-       "folders": [],
-       "total_kib": 26109543,
+       "build_folder": {
+
+        "path": "/Volumes/Builds/bazel/root/7bf73f220b082b954aa6f9906224e461",
+
+        "kib": 26109543
+
+       },
        "activity": {
         "processes": [],
         "cpu": 0.0,
@@ -1984,8 +2011,6 @@
       {
        "name": "side-40",
        "path": "/Users/builder/dev/bae-worktrees/side-40",
-       "root": "/Volumes/Builds/bae/side-40",
-       "live": true,
        "main": false,
        "branch": null,
        "claim": null,
@@ -2003,8 +2028,7 @@
         "last_write": null
        },
        "state": "free",
-       "folders": [],
-       "total_kib": null,
+       "build_folder": null,
        "activity": {
         "processes": [],
         "cpu": 0.0,
@@ -2024,8 +2048,6 @@
       {
        "name": "side-41",
        "path": "/Users/builder/dev/bae-worktrees/side-41",
-       "root": "/Volumes/Builds/bae/side-41",
-       "live": true,
        "main": false,
        "branch": null,
        "claim": null,
@@ -2043,8 +2065,7 @@
         "last_write": null
        },
        "state": "free",
-       "folders": [],
-       "total_kib": null,
+       "build_folder": null,
        "activity": {
         "processes": [],
         "cpu": 0.0,
@@ -2064,8 +2085,6 @@
       {
        "name": "side-42",
        "path": "/Users/builder/dev/bae-worktrees/side-42",
-       "root": "/Volumes/Builds/bae/side-42",
-       "live": true,
        "main": false,
        "branch": null,
        "claim": null,
@@ -2083,8 +2102,7 @@
         "last_write": null
        },
        "state": "free",
-       "folders": [],
-       "total_kib": null,
+       "build_folder": null,
        "activity": {
         "processes": [],
         "cpu": 0.0,
@@ -2109,8 +2127,6 @@
       {
        "name": "side-5",
        "path": "/Users/builder/dev/coven-worktrees/side-5",
-       "root": "/Volumes/Builds/coven/side-5",
-       "live": true,
        "main": false,
        "branch": "copy-large",
        "claim": {
@@ -2148,8 +2164,13 @@
         "last_write": null
        },
        "state": "waiting-on-you",
-       "folders": [],
-       "total_kib": 765952,
+       "build_folder": {
+
+        "path": "/Volumes/Builds/bazel/root/4c3eb0c6f1bc8ee156d358cf2e821ce5",
+
+        "kib": 765952
+
+       },
        "activity": {
         "processes": [],
         "cpu": 0.0,
@@ -2177,8 +2198,6 @@
       {
        "name": "side-1",
        "path": "/Users/builder/dev/coven-worktrees/side-1",
-       "root": "/Volumes/Builds/coven/side-1",
-       "live": true,
        "main": false,
        "branch": null,
        "claim": {
@@ -2201,8 +2220,13 @@
         "last_write": null
        },
        "state": "working",
-       "folders": [],
-       "total_kib": 716800,
+       "build_folder": {
+
+        "path": "/Volumes/Builds/bazel/root/950dfb0e4163a587fa74fd3f122901e3",
+
+        "kib": 716800
+
+       },
        "activity": {
         "processes": [],
         "cpu": 0.0,
@@ -2222,8 +2246,6 @@
       {
        "name": "side-9",
        "path": "/Users/builder/dev/coven-worktrees/side-9",
-       "root": "/Volumes/Builds/coven/side-9",
-       "live": true,
        "main": false,
        "branch": "sync-progress-row",
        "claim": null,
@@ -2241,8 +2263,13 @@
         "last_write": null
        },
        "state": "kept",
-       "folders": [],
-       "total_kib": 716800,
+       "build_folder": {
+
+        "path": "/Volumes/Builds/bazel/root/7045aa83c0161d1cfb12ee5856e9094e",
+
+        "kib": 716800
+
+       },
        "activity": {
         "processes": [],
         "cpu": 0.0,
@@ -2267,8 +2294,6 @@
       {
        "name": "side-40",
        "path": "/Users/builder/dev/coven-worktrees/side-40",
-       "root": "/Volumes/Builds/coven/side-40",
-       "live": true,
        "main": false,
        "branch": null,
        "claim": null,
@@ -2286,8 +2311,7 @@
         "last_write": null
        },
        "state": "free",
-       "folders": [],
-       "total_kib": null,
+       "build_folder": null,
        "activity": {
         "processes": [],
         "cpu": 0.0,
@@ -2307,8 +2331,6 @@
       {
        "name": "side-41",
        "path": "/Users/builder/dev/coven-worktrees/side-41",
-       "root": "/Volumes/Builds/coven/side-41",
-       "live": true,
        "main": false,
        "branch": null,
        "claim": null,
@@ -2326,8 +2348,7 @@
         "last_write": null
        },
        "state": "free",
-       "folders": [],
-       "total_kib": null,
+       "build_folder": null,
        "activity": {
         "processes": [],
         "cpu": 0.0,
@@ -2347,8 +2368,6 @@
       {
        "name": "side-42",
        "path": "/Users/builder/dev/coven-worktrees/side-42",
-       "root": "/Volumes/Builds/coven/side-42",
-       "live": true,
        "main": false,
        "branch": null,
        "claim": null,
@@ -2366,8 +2385,7 @@
         "last_write": null
        },
        "state": "free",
-       "folders": [],
-       "total_kib": null,
+       "build_folder": null,
        "activity": {
         "processes": [],
         "cpu": 0.0,
@@ -2387,8 +2405,6 @@
       {
        "name": "side-43",
        "path": "/Users/builder/dev/coven-worktrees/side-43",
-       "root": "/Volumes/Builds/coven/side-43",
-       "live": true,
        "main": false,
        "branch": null,
        "claim": null,
@@ -2406,8 +2422,7 @@
         "last_write": null
        },
        "state": "free",
-       "folders": [],
-       "total_kib": null,
+       "build_folder": null,
        "activity": {
         "processes": [],
         "cpu": 0.0,
@@ -2427,8 +2442,6 @@
       {
        "name": "side-44",
        "path": "/Users/builder/dev/coven-worktrees/side-44",
-       "root": "/Volumes/Builds/coven/side-44",
-       "live": true,
        "main": false,
        "branch": null,
        "claim": null,
@@ -2446,8 +2459,7 @@
         "last_write": null
        },
        "state": "free",
-       "folders": [],
-       "total_kib": null,
+       "build_folder": null,
        "activity": {
         "processes": [],
         "cpu": 0.0,
@@ -2467,8 +2479,6 @@
       {
        "name": "side-45",
        "path": "/Users/builder/dev/coven-worktrees/side-45",
-       "root": "/Volumes/Builds/coven/side-45",
-       "live": true,
        "main": false,
        "branch": null,
        "claim": null,
@@ -2486,8 +2496,7 @@
         "last_write": null
        },
        "state": "free",
-       "folders": [],
-       "total_kib": null,
+       "build_folder": null,
        "activity": {
         "processes": [],
         "cpu": 0.0,
@@ -2507,8 +2516,6 @@
       {
        "name": "side-46",
        "path": "/Users/builder/dev/coven-worktrees/side-46",
-       "root": "/Volumes/Builds/coven/side-46",
-       "live": true,
        "main": false,
        "branch": null,
        "claim": null,
@@ -2526,8 +2533,7 @@
         "last_write": null
        },
        "state": "free",
-       "folders": [],
-       "total_kib": null,
+       "build_folder": null,
        "activity": {
         "processes": [],
         "cpu": 0.0,
@@ -2547,8 +2553,6 @@
       {
        "name": "side-47",
        "path": "/Users/builder/dev/coven-worktrees/side-47",
-       "root": "/Volumes/Builds/coven/side-47",
-       "live": true,
        "main": false,
        "branch": null,
        "claim": null,
@@ -2566,8 +2570,7 @@
         "last_write": null
        },
        "state": "free",
-       "folders": [],
-       "total_kib": null,
+       "build_folder": null,
        "activity": {
         "processes": [],
         "cpu": 0.0,
@@ -2587,8 +2590,6 @@
       {
        "name": "side-48",
        "path": "/Users/builder/dev/coven-worktrees/side-48",
-       "root": "/Volumes/Builds/coven/side-48",
-       "live": true,
        "main": false,
        "branch": null,
        "claim": null,
@@ -2606,8 +2607,7 @@
         "last_write": null
        },
        "state": "free",
-       "folders": [],
-       "total_kib": null,
+       "build_folder": null,
        "activity": {
         "processes": [],
         "cpu": 0.0,
@@ -2632,8 +2632,6 @@
       {
        "name": "side-30",
        "path": "/Users/builder/dev/agent-instructions-worktrees/side-30",
-       "root": "/Volumes/Builds/agent-instructions/side-30",
-       "live": true,
        "main": false,
        "branch": "parked-1",
        "claim": null,
@@ -2651,8 +2649,7 @@
         "last_write": null
        },
        "state": "kept-waiting",
-       "folders": [],
-       "total_kib": null,
+       "build_folder": null,
        "activity": {
         "processes": [],
         "cpu": 0.0,
@@ -2677,8 +2674,6 @@
       {
        "name": "side-31",
        "path": "/Users/builder/dev/agent-instructions-worktrees/side-31",
-       "root": "/Volumes/Builds/agent-instructions/side-31",
-       "live": true,
        "main": false,
        "branch": "parked-2",
        "claim": null,
@@ -2696,8 +2691,7 @@
         "last_write": null
        },
        "state": "kept-waiting",
-       "folders": [],
-       "total_kib": null,
+       "build_folder": null,
        "activity": {
         "processes": [],
         "cpu": 0.0,
@@ -2722,8 +2716,6 @@
       {
        "name": "side-32",
        "path": "/Users/builder/dev/agent-instructions-worktrees/side-32",
-       "root": "/Volumes/Builds/agent-instructions/side-32",
-       "live": true,
        "main": false,
        "branch": "parked-3",
        "claim": null,
@@ -2741,8 +2733,7 @@
         "last_write": null
        },
        "state": "kept-waiting",
-       "folders": [],
-       "total_kib": null,
+       "build_folder": null,
        "activity": {
         "processes": [],
         "cpu": 0.0,
