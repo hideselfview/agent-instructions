@@ -1264,7 +1264,7 @@ declares none, and `builds checks run` fails there. The hook:
      a staged file other than build plumbing (MODULE.bazel and its lock, a
      .bazelrc, files under bazel/, BUILD and BUILD.bazel files, Cargo.toml and
      Cargo.lock, cargo-bazel-lock.json, patches), and, when the commit stages a
-     .rs file's deletion, those whose own definition or sources differ. It
+     file's deletion, those whose own definition or sources differ. It
      only analyzes the other targets, with `bazel build --nobuild` under the
      same config, which builds and tests nothing: a commit of only build
      plumbing formats and analyzes. Bazel's output passes through, and the hook
@@ -1492,7 +1492,7 @@ can be reviewed again at once.
       against origin/main (BAZEL, --affected) and the altered tests tagged
       `check`. Those that read a changed file other than build plumbing it
       checks with `builds bazel test --config=check --keep_going` (and, when
-      the landing deletes a .rs file, every altered target whose own
+      the landing deletes a file, every altered target whose own
       definition or sources differ), which
       builds the Rust targets with their lints and runs the tests; the rest
       it only analyzes, with `bazel build --nobuild` under the same config,

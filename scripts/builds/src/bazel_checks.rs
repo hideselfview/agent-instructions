@@ -106,15 +106,11 @@ pub fn analysis_words(targets: &[String]) -> Vec<String> {
 pub fn is_plumbing(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     path.starts_with("bazel/")
+        || name == MODULE
+        || crate::whole_repo::PACKAGE_FILES.contains(&name)
         || matches!(
             name,
-            "MODULE.bazel"
-                | "MODULE.bazel.lock"
-                | "BUILD"
-                | "BUILD.bazel"
-                | "Cargo.toml"
-                | "Cargo.lock"
-                | "cargo-bazel-lock.json"
+            "MODULE.bazel.lock" | "Cargo.toml" | "Cargo.lock" | "cargo-bazel-lock.json"
         )
         || name.starts_with(".bazelrc")
         || name.ends_with(".patch")
@@ -132,7 +128,7 @@ pub fn read_labels(sources: &[String], changed: &[String]) -> Vec<String> {
 
 /// The query of the targets among <picks> that read a changed source file:
 /// those that read one of <labels>, and, when the landing
-/// deletes a Rust source file that no target reads any more, <deleted>, the
+/// deletes a file that no target names any more, <deleted>, the
 /// targets whose own definition or sources differ, since a glob may have read
 /// it. None when neither applies.
 pub fn read_by_source(picks: &str, labels: &[String], deleted: Option<&str>) -> Option<String> {
@@ -531,7 +527,7 @@ pub fn check_result(
 /// The targets of <picked>, what <picks> queries among those <altered> holds,
 /// that a change of the paths <changed> builds and tests, and the others,
 /// which it only analyzes: those that read a changed file other than build
-/// plumbing, and, when it deletes a Rust file, those whose own definition or
+/// plumbing, and, when it deletes a file, those whose own definition or
 /// sources differ. A change of only build plumbing builds and tests none.
 fn split_picked(
     top: &Path,
@@ -548,9 +544,7 @@ fn split_picked(
         .collect();
     let sources = crate::affected::query(top, &sources_of(picked), project)?;
     let labels = read_labels(&sources, &changed);
-    let deleted = changed
-        .iter()
-        .any(|path| path.ends_with(".rs") && !top.join(path).exists());
+    let deleted = changed.iter().any(|path| !top.join(path).exists());
     let deleting = altered.directly().filter(|_| deleted);
     let read = match read_by_source(picks, &labels, deleting.as_deref()) {
         Some(query) => crate::affected::query(top, &query, project)?,

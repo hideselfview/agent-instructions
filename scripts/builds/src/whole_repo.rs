@@ -12,7 +12,7 @@ use crate::fail;
 use crate::fail::Result;
 
 /// The names of the file that makes its folder a package.
-const PACKAGE_FILES: [&str; 2] = ["BUILD.bazel", "BUILD"];
+pub(crate) const PACKAGE_FILES: [&str; 2] = ["BUILD.bazel", "BUILD"];
 
 /// Fails when an agent's `builds bazel` of <words> names a pattern that
 /// covers every package of the workspace.
