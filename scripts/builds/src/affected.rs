@@ -42,7 +42,7 @@ pub enum Altered {
 }
 
 /// The query expression of <targets>, each quoted, or None for none.
-fn set_of(targets: &[String]) -> Option<String> {
+pub fn set_of(targets: &[String]) -> Option<String> {
     if targets.is_empty() {
         return None;
     }

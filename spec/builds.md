@@ -752,14 +752,18 @@ The spec uses these words:
   formats the staged files with `bazel run //:format` and stages them again, and
   compares the target graph of HEAD with the staged one. It runs through Bazel
   the check tests the staged files alter, and the lints of the rules whose own
-  definition or source files they change. The hook skips a target tagged
-  `no-hook`, which its repo gives a check that takes too long for a commit to
-  wait on; `builds land` and `--config=check` run such a check as every other.
-  The hook and `builds land` refuse a target the change alters that asks
-  NativeLink for more than 4 cores. The hook also refuses while a file those
-  checks read differs from what is staged, since Bazel builds the working tree.
-  Then it runs the checkout's own `scripts/hooks/pre-commit`, for a check that
-  no Bazel target can be.
+  definition or source files they change; of those, it builds and tests only the
+  targets that read a staged file other than build plumbing (and, when a staged
+  change deletes a Rust file, every target whose own definition or sources
+  differ), and only analyzes (`--nobuild`) the rest, so a commit of only build
+  plumbing formats and analyzes, and builds and tests nothing. The hook skips a
+  target tagged `no-hook`, which its repo gives a check that takes too long for
+  a commit to wait on; `builds land` and `--config=check` run such a check as
+  every other. The hook and `builds land` refuse a target the change alters that
+  asks NativeLink for more than 4 cores. The hook also refuses while a file
+  those checks read differs from what is staged, since Bazel builds the working
+  tree. Then it runs the checkout's own `scripts/hooks/pre-commit`, for a check
+  that no Bazel target can be.
 - `builds bazel test --config=check --affected` checks a whole branch without
   moving HEAD.
 - A repo with no MODULE.bazel declares no checks.
@@ -850,10 +854,16 @@ The spec uses these words:
   commit the landing undoes, with its files. When git keeps no record of where
   the branch began, land says that it cannot check this and lands.
 - In a Bazel repo, land checks the result with `--config=check`: it builds and
-  lints the Rust targets whose definition or inputs the result changes against
-  origin/main, runs the altered tests tagged `check`, and builds no app; in a
-  repo with no MODULE.bazel, it runs no check. It pushes nothing when a check
-  fails. When origin/main moves meanwhile, land fetches and tries again.
+  lints the Rust targets that the result changes against origin/main and that
+  read a changed file other than build plumbing (when the result deletes a Rust
+  file, every target whose own definition or sources differ), runs the altered
+  tests tagged `check` that read one, and only analyzes (`--nobuild`) the other
+  altered targets, so a branch that changes only build plumbing (MODULE.bazel
+  and its lock, .bazelrc, files under bazel/, BUILD files, Cargo.toml and
+  Cargo.lock, the crate universe's lock, patches) builds and tests nothing; it
+  builds no app; in a repo with no MODULE.bazel, it runs no check. It pushes
+  nothing when a check fails. When origin/main moves meanwhile, land fetches and
+  tries again.
 - After the push, land closes the items it names, releases the worktree when
   nothing is left to land, and fast-forwards the main checkout.
 

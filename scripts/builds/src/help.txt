@@ -1260,8 +1260,15 @@ declares none, and `builds checks run` fails there. The hook:
      Then it refuses, naming each, an altered target that asks NativeLink for
      more than 4 cores (NATIVELINK), as `land` does. With no test or rule to
      check, it says "no check reads these files" and passes;
-  5. runs `builds bazel test --config=check --keep_going` over them. Bazel's
-     output passes through, and the hook fails when a check fails.
+  5. runs `builds bazel test --config=check --keep_going` over those that read
+     a staged file other than build plumbing (MODULE.bazel and its lock, a
+     .bazelrc, files under bazel/, BUILD and BUILD.bazel files, Cargo.toml and
+     Cargo.lock, cargo-bazel-lock.json, patches), and, when the commit stages a
+     .rs file's deletion, those whose own definition or sources differ. It
+     only analyzes the other targets, with `bazel build --nobuild` under the
+     same config, which builds and tests nothing: a commit of only build
+     plumbing formats and analyzes. Bazel's output passes through, and the hook
+     fails when a check fails.
 
 Then the hook runs the checkout's own scripts/hooks/pre-commit, when it is
 executable, for a check that no Bazel target can be, such as one that compares
@@ -1481,11 +1488,21 @@ can be reviewed again at once.
       names each such commit with its files, and takes the landing once one
       of its commit messages names each of them by its subject or by 7 or
       more characters of its id. Then it checks the result: in a Bazel repo,
-      `builds bazel test --config=check --keep_going` over the Rust targets
-      whose definition or inputs the result changes against origin/main
-      (BAZEL, --affected), which it builds with their lints, and the altered
-      tests tagged `check`, which it runs; in a repo with no MODULE.bazel, no
-      check.
+      it picks the Rust targets whose definition or inputs the result changes
+      against origin/main (BAZEL, --affected) and the altered tests tagged
+      `check`. Those that read a changed file other than build plumbing it
+      checks with `builds bazel test --config=check --keep_going` (and, when
+      the landing deletes a .rs file, every altered target whose own
+      definition or sources differ), which
+      builds the Rust targets with their lints and runs the tests; the rest
+      it only analyzes, with `bazel build --nobuild` under the same config,
+      which builds and tests nothing. Build plumbing is MODULE.bazel and its
+      lock, a .bazelrc, files under bazel/, BUILD and BUILD.bazel files,
+      Cargo.toml and Cargo.lock, cargo-bazel-lock.json and patches (*.patch).
+      A branch that changes only plumbing is analyzed whole, so that its
+      landing does not rebuild and retest the repo on a cold cache, and the
+      next build that real work runs checks what it breaks (decision #1509 in
+      project builds). In a repo with no MODULE.bazel, no check.
       On a failure it prints "CHECK FAILED on the result, nothing pushed:"
       with what failed, and pushes nothing. Land builds no app: CI checks
       main as a whole. When origin/main moved, land fetches

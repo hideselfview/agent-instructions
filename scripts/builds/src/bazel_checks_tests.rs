@@ -51,6 +51,84 @@ fn the_check_runs_the_check_config_over_the_targets() {
     );
 }
 
+/// A landing analyzes without building: `--nobuild` joins the check's words,
+/// before the targets.
+#[test]
+fn the_analysis_adds_nobuild_to_the_check_words() {
+    assert_eq!(
+        analysis_words(&strings(&["//a:lib"])),
+        [
+            "--config=check",
+            "--keep_going",
+            "--nobuild",
+            "--skip_incompatible_explicit_targets",
+            "//a:lib",
+        ]
+    );
+}
+
+/// Build plumbing is Bazel's and Cargo's configuration, and a BUILD file at
+/// any depth; source code is none, even in a folder named like Bazel.
+macro_rules! plumbing_cases {
+    ($($name:ident: $path:expr => $plumbing:expr;)*) => {
+        $(#[test]
+        fn $name() {
+            assert_eq!(is_plumbing($path), $plumbing, "{}", $path);
+        })*
+    };
+}
+
+plumbing_cases! {
+    module_file_is_plumbing: "MODULE.bazel" => true;
+    module_lock_is_plumbing: "MODULE.bazel.lock" => true;
+    bazelrc_is_plumbing: ".bazelrc" => true;
+    bazelrc_variant_is_plumbing: ".bazelrc.user" => true;
+    bazel_folder_file_is_plumbing: "bazel/toolchains/BUILD.bazel" => true;
+    module_patch_is_plumbing: "bazel/patches/rules_rust.patch" => true;
+    build_bazel_is_plumbing: "bae-store/BUILD.bazel" => true;
+    build_is_plumbing: "tools/BUILD" => true;
+    cargo_toml_is_plumbing: "Cargo.toml" => true;
+    crate_cargo_toml_is_plumbing: "bae-store/Cargo.toml" => true;
+    cargo_lock_is_plumbing: "Cargo.lock" => true;
+    universe_lock_is_plumbing: "cargo-bazel-lock.json" => true;
+    rust_source_is_no_plumbing: "bae-store/src/lib.rs" => false;
+    script_named_like_bazel_is_no_plumbing: "scripts/bazelish.rs" => false;
+    folder_named_like_bazel_is_no_plumbing: "bazelish/src/lib.rs" => false;
+    spec_is_no_plumbing: "spec/builds.md" => false;
+    generator_is_no_plumbing: "tools/bazel-gen/gen.py" => false;
+}
+
+/// A landing builds and tests the picked targets that read a changed source
+/// file, those the query's source files name, and no source file that no
+/// target reads.
+#[test]
+fn a_landing_reads_the_labels_whose_path_changed() {
+    let sources = strings(&["//a:src/lib.rs", "//a:src/other.rs", "@dep//:x.rs"]);
+    assert_eq!(
+        read_labels(&sources, &strings(&["a/src/lib.rs", "x.rs", "notes.txt"])),
+        ["//a:src/lib.rs"]
+    );
+}
+
+/// The targets that read a changed source file are those over every target
+/// that read its label, and with a deleted file also the directly altered.
+#[test]
+fn a_landing_builds_the_picked_targets_that_read_a_changed_source() {
+    assert_eq!(read_by_source("P", &[], None), None);
+    assert_eq!(
+        read_by_source("P", &strings(&["//a:src/lib.rs"]), None).unwrap(),
+        r#"(P) intersect rdeps(//..., set("//a:src/lib.rs"))"#
+    );
+    assert_eq!(
+        read_by_source("P", &[], Some("D")).unwrap(),
+        "(P) intersect D"
+    );
+    assert_eq!(
+        read_by_source("P", &strings(&["//a:x"]), Some("D")).unwrap(),
+        r#"(P) intersect rdeps(//..., set("//a:x")) + (P) intersect D"#
+    );
+}
+
 /// The core limit's query takes every altered target: one tagged `manual`
 /// still runs when someone names it.
 #[test]

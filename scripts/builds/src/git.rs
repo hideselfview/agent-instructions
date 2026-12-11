@@ -75,11 +75,22 @@ pub fn merge_base(repo: &Path, commit: &str) -> Result<String> {
         .to_string())
 }
 
+/// The names in <text>, a git listing that `-z` ends with a NUL each.
+pub(crate) fn nul_list(text: &str) -> Vec<String> {
+    text.split('\0')
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 /// The paths that differ between the commits <from> and <to> in <repo>,
-/// relative to its top.
+/// relative to its top, a renamed file as its old path and its new one.
 pub fn paths_between(repo: &Path, from: &str, to: &str) -> Result<Vec<String>> {
-    let diff = text(repo, &["diff", "--name-only", from, to])?;
-    Ok(diff.lines().map(str::to_string).collect())
+    let diff = text(
+        repo,
+        &["diff", "--name-only", "-z", "--no-renames", from, to],
+    )?;
+    Ok(nul_list(&diff))
 }
 
 /// The full object ID of <rev>, or None when Git cannot find it. Quiet

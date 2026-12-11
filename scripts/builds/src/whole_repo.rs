@@ -158,7 +158,7 @@ fn packages(top: &Path) -> Result<Vec<String>> {
         ],
     )?;
     let ignored: Vec<PathBuf> = ignored(top)?.into_iter().map(PathBuf::from).collect();
-    Ok(crate::bazel_checks::nul_list(&listing)
+    Ok(crate::git::nul_list(&listing)
         .iter()
         .map(Path::new)
         .filter(|file| {

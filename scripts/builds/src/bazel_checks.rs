@@ -21,8 +21,10 @@
 //!    the index, so this makes what it checks what the commit holds; then
 //!    refuses an altered target that asks for more than 4 cores
 //!    (`over_core_limit`);
-//! 5. runs `bazel test --config=check --keep_going` over them, with Bazel's
-//!    output passed through and its result the hook's.
+//! 5. runs `bazel test --config=check --keep_going` over those that read a
+//!    staged file other than build plumbing (`is_plumbing`), and only analyzes
+//!    the rest with `bazel build --nobuild`, as the landing does (`split_picked`),
+//!    with Bazel's output passed through and its result the hook's.
 //!
 //! The hook's Bazel actions go before every agent's other actions in
 //! NativeLink's queue (`Queue::Blocking`), since a commit waits on them.
@@ -32,13 +34,17 @@
 //! compares the index with HEAD.
 //!
 //! The landing check (`landing`) refuses an altered target that asks for more
-//! than 4 cores as the hook does, and runs `bazel test --config=check
-//! --keep_going` on the landing's result over the Rust targets that the
-//! result alters against origin/main (affected.rs), whose lints the aspect
-//! runs, and the altered tests tagged `check` (`landing_picks`).
-//! It names no other target, so it builds no app: an app's targets are not
-//! Rust rules. Its actions have the hook's place in the queue, since the
-//! branch cannot land until they finish.
+//! than 4 cores as the hook does, and picks the Rust targets that the
+//! result alters against origin/main (affected.rs), and the altered tests
+//! tagged `check` (`landing_picks`). It runs `bazel test --config=check
+//! --keep_going` over those that read a changed file other than build
+//! plumbing (`is_plumbing`), whose lints the aspect runs, and only analyzes
+//! the rest with `bazel build --nobuild`: a plumbing change busts the cache
+//! of every action it touches, and the next build that real work runs checks
+//! what it breaks (decision 1509 in project builds). It names no other
+//! target, so it builds no app: an app's targets are not Rust rules. Its
+//! actions have the hook's place in the queue, since the branch cannot land
+//! until they finish.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -82,6 +88,59 @@ pub fn check_words(targets: &[String]) -> Vec<String> {
         crate::bazel::affected_words(Verb::Test, targets.to_vec()).expect("test takes targets"),
     );
     words
+}
+
+/// The words after `build` that analyze <targets> as `check_words` checks
+/// them, and build nothing: the lint aspects and the tests are analyzed, none
+/// run.
+pub fn analysis_words(targets: &[String]) -> Vec<String> {
+    let mut words = check_words(targets);
+    words.insert(2, "--nobuild".to_string());
+    words
+}
+
+/// Whether <path>, relative to a repo's top, changes only how the repo
+/// builds, never what a target compiles: MODULE.bazel and its lock, a
+/// .bazelrc, a file under bazel/, a BUILD or BUILD.bazel file, a Cargo.toml or
+/// Cargo.lock, the crate universe's lock file, or a patch of a Bazel module.
+pub fn is_plumbing(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    path.starts_with("bazel/")
+        || matches!(
+            name,
+            "MODULE.bazel"
+                | "MODULE.bazel.lock"
+                | "BUILD"
+                | "BUILD.bazel"
+                | "Cargo.toml"
+                | "Cargo.lock"
+                | "cargo-bazel-lock.json"
+        )
+        || name.starts_with(".bazelrc")
+        || name.ends_with(".patch")
+}
+
+/// The labels among <sources>, the source files that the picked targets
+/// read, whose path <changed> names.
+pub fn read_labels(sources: &[String], changed: &[String]) -> Vec<String> {
+    sources
+        .iter()
+        .filter(|label| path_of(label).is_some_and(|path| changed.contains(&path)))
+        .cloned()
+        .collect()
+}
+
+/// The query of the targets among <picks> that read a changed source file:
+/// those that read one of <labels>, and, when the landing
+/// deletes a Rust source file that no target reads any more, <deleted>, the
+/// targets whose own definition or sources differ, since a glob may have read
+/// it. None when neither applies.
+pub fn read_by_source(picks: &str, labels: &[String], deleted: Option<&str>) -> Option<String> {
+    let reading = crate::affected::set_of(labels)
+        .map(|files| format!("({picks}) intersect rdeps(//..., {files})"));
+    let deleting = deleted.map(|altered| format!("({picks}) intersect {altered}"));
+    let parts: Vec<String> = reading.into_iter().chain(deleting).collect();
+    (!parts.is_empty()).then(|| parts.join(" + "))
 }
 
 /// The words after `run` that format <files>: with `--config=check`, so that
@@ -239,21 +298,13 @@ fn priority(top: &Path) -> Result<Priority> {
     crate::priority::priority_of(&Places::from_env()?, checkout.as_ref())
 }
 
-/// The names in <text>, a git listing that `-z` ends with a NUL each.
-pub(crate) fn nul_list(text: &str) -> Vec<String> {
-    text.split('\0')
-        .filter(|name| !name.is_empty())
-        .map(str::to_string)
-        .collect()
-}
-
 /// Every staged path, deleted ones included.
 pub fn staged_paths(top: &Path) -> Result<Vec<String>> {
     let text = git_text(
         git(top).args(["diff", "--cached", "--name-only", "-z", "--no-renames"]),
         "list the staged files",
     )?;
-    Ok(nul_list(&text))
+    Ok(crate::git::nul_list(&text))
 }
 
 /// The bytes of <file> under <top>, or None when there is no such file.
@@ -300,7 +351,7 @@ fn unstaged_among(top: &Path, files: &[String]) -> Result<Vec<String>> {
             .args(files),
         "list the unstaged changes",
     )?;
-    Ok(nul_list(&text))
+    Ok(crate::git::nul_list(&text))
 }
 
 /// The hook of the repo at <top>; see the module's comment.
@@ -390,8 +441,9 @@ fn head_tree(top: &Path) -> Result<String> {
 /// Steps 3 to 5 of the hook.
 fn check_staged(room: Room, top: &Path, priority: Priority) -> Result<()> {
     let altered = crate::affected::between(top, &head_tree(top)?, &crate::affected::staged(top)?)?;
-    let picked = match picks(&altered) {
-        Some(picks) => crate::affected::query(top, &picks, None)?,
+    let picks = picks(&altered);
+    let picked = match &picks {
+        Some(picks) => crate::affected::query(top, picks, None)?,
         None => Vec::new(),
     };
     if let Some(read) = read_by(&picked, &altered) {
@@ -414,12 +466,25 @@ fn check_staged(room: Room, top: &Path, priority: Priority) -> Result<()> {
     if let Some(refusal) = core_limit_refusal(top, &altered, None)? {
         fail!("{refusal}");
     }
-    if picked.is_empty() {
+    let (Some(picks), false) = (picks, picked.is_empty()) else {
         note("no check reads these files");
         return Ok(());
+    };
+    let changed = staged_paths(top)?;
+    let (read, analyzed) = split_picked(top, None, &altered, &picks, &picked, &changed)?;
+    if !read.is_empty() {
+        hook_run(room, &test_invocation(top, &read, priority, None))?;
     }
-    let code = crate::bazel::run(room, &test_invocation(top, &picked, priority, None))?;
-    match code {
+    if !analyzed.is_empty() {
+        hook_run(room, &analysis_invocation(top, &analyzed, priority, None))?;
+    }
+    Ok(())
+}
+
+/// Runs <invocation> for the hook, which fails with Bazel's exit code unless
+/// it found nothing to run.
+fn hook_run(room: Room, invocation: &Invocation) -> Result<()> {
+    match crate::bazel::run(room, invocation)? {
         0 | NO_TESTS => Ok(()),
         code => {
             note("the checks failed, so nothing is committed");
@@ -463,9 +528,60 @@ pub fn check_result(
     Ok(Ok(()))
 }
 
+/// The targets of <picked>, what <picks> queries among those <altered> holds,
+/// that a change of the paths <changed> builds and tests, and the others,
+/// which it only analyzes: those that read a changed file other than build
+/// plumbing, and, when it deletes a Rust file, those whose own definition or
+/// sources differ. A change of only build plumbing builds and tests none.
+fn split_picked(
+    top: &Path,
+    project: Option<&str>,
+    altered: &Altered,
+    picks: &str,
+    picked: &[String],
+    changed: &[String],
+) -> Result<(Vec<String>, Vec<String>)> {
+    let changed: Vec<String> = changed
+        .iter()
+        .filter(|path| !is_plumbing(path))
+        .cloned()
+        .collect();
+    let sources = crate::affected::query(top, &sources_of(picked), project)?;
+    let labels = read_labels(&sources, &changed);
+    let deleted = changed
+        .iter()
+        .any(|path| path.ends_with(".rs") && !top.join(path).exists());
+    let deleting = altered.directly().filter(|_| deleted);
+    let read = match read_by_source(picks, &labels, deleting.as_deref()) {
+        Some(query) => crate::affected::query(top, &query, project)?,
+        None => Vec::new(),
+    };
+    let analyzed = picked
+        .iter()
+        .filter(|target| !read.contains(target))
+        .cloned()
+        .collect();
+    Ok((read, analyzed))
+}
+
+/// The Bazel run of the analysis of <targets>: `bazel build --nobuild`.
+fn analysis_invocation(
+    top: &Path,
+    targets: &[String],
+    priority: Priority,
+    project: Option<&str>,
+) -> Invocation {
+    Invocation {
+        verb: Verb::Build,
+        args: analysis_words(targets),
+        ..test_invocation(top, targets, priority, project)
+    }
+}
+
 /// The check of a landing's result checked out at <top>: Ok(Err) with what
 /// land prints when Bazel's checks of what the result's changes against
-/// origin/main alter (`landing_picks`) fail. <project> is the landing's, which the
+/// origin/main alter (`landing_picks`) fail: those that read a changed
+/// source file are built and tested, the rest only analyzed. <project> is the landing's, which the
 /// invocation's owner file names. <out> gets what the check found.
 fn landing(
     room: Room,
@@ -483,28 +599,64 @@ fn landing(
             "CHECK FAILED on the result, nothing pushed: {refusal}"
         )));
     }
-    let picked = match landing_picks(&altered) {
-        Some(picks) => crate::affected::query(top, &picks, project)?,
-        None => Vec::new(),
+    let Some(picks) = landing_picks(&altered) else {
+        out.say("the landing's changes alter no Rust target and no check test, so no check runs");
+        return Ok(Ok(()));
     };
+    let picked = crate::affected::query(top, &picks, project)?;
     if picked.is_empty() {
         out.say("the landing's changes alter no Rust target and no check test, so no check runs");
         return Ok(Ok(()));
     }
+    let changed = crate::git::paths_between(top, "origin/main", "HEAD")?;
+    let (read, analyzed) = split_picked(top, project, &altered, &picks, &picked, &changed)?;
     out.say(format!(
-        "checking the {} Rust targets and check tests that the landing's changes alter",
-        picked.len()
+        "checking the {} Rust targets and check tests that read a changed source file, and analyzing the other {} that the landing's changes alter",
+        read.len(),
+        analyzed.len()
     ));
-    let invocation = test_invocation(top, &picked, priority(top)?, project);
-    let (code, kept) = crate::bazel::run_output(room, &invocation)?;
-    Ok(match code {
-        0 | NO_TESTS => Ok(()),
-        code => Err(format!(
-            "CHECK FAILED on the result, nothing pushed: bazel test --config=check (exit {code})\n{}{}",
+    let priority = priority(top)?;
+    if !read.is_empty() {
+        let invocation = test_invocation(top, &read, priority, project);
+        if let Some(failed) = run_landing_check(
+            room,
+            &invocation,
+            "bazel test --config=check",
+            &[0, NO_TESTS],
+        )? {
+            return Ok(Err(failed));
+        }
+    }
+    if !analyzed.is_empty() {
+        let invocation = analysis_invocation(top, &analyzed, priority, project);
+        if let Some(failed) = run_landing_check(
+            room,
+            &invocation,
+            "bazel build --nobuild --config=check",
+            &[0],
+        )? {
+            return Ok(Err(failed));
+        }
+    }
+    Ok(Ok(()))
+}
+
+/// Runs <invocation>, a step of a landing's check that <command> names: the
+/// text land prints when its exit code is not among <accepted>, else None.
+fn run_landing_check(
+    room: Room,
+    invocation: &Invocation,
+    command: &str,
+    accepted: &[i32],
+) -> Result<Option<String>> {
+    let (code, kept) = crate::bazel::run_output(room, invocation)?;
+    Ok((!accepted.contains(&code)).then(|| {
+        format!(
+            "CHECK FAILED on the result, nothing pushed: {command} (exit {code})\n{}{}",
             kept.stdout,
             kept.stderr.trim_end()
-        )),
-    })
+        )
+    }))
 }
 
 /// The Bazel run of the check tests of <targets>, for a commit's hook or a

@@ -658,9 +658,11 @@ the worktree.
     a take that `builds shots picture` ran. Record why the branch drops a
     prefix with `builds shots take <repo> <branch> --drop <prefix> --why
     TEXT`, and land again.
-  - Land checks the result with Bazel: it builds the Rust targets whose
-    definition or inputs the landing changes, with their lints, and runs the
-    altered tests tagged `check`. It builds no app and runs no other test.
+  - Land checks the result with Bazel: it builds the Rust targets that read a
+    changed source file, with their lints, and runs the altered tests tagged
+    `check` that read one. It only analyzes the other targets the landing
+    alters, so a branch that changes only build plumbing builds and tests
+    nothing. It builds no app and runs no other test.
   - CI checks main as a whole (~/.claude/CLAUDE.md, Commits). In a project
     with a coordinator, a CI run on main that fails or stalls is the
     coordinator's to run down and fix.
