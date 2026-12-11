@@ -6,22 +6,22 @@ use crate::fail;
 use crate::fail::Result;
 
 /// The instance types a box may be, each with its vCPUs, in the order a start
-/// asks for them: a box has 32 vCPUs, and 16 when the quota covers no more.
-/// At 32 vCPUs the types AWS takes back least often come first (c7g under 5%
-/// a month, then c8g, m8g, m7g and r8g, by AWS's Spot Instance Advisor).
-const TYPES: [(u64, &str); 7] = [
-    (32, "c7g.8xlarge"),
-    (32, "c8g.8xlarge"),
-    (32, "m8g.8xlarge"),
-    (32, "m7g.8xlarge"),
-    (32, "r8g.8xlarge"),
-    (16, "c8g.4xlarge"),
-    (16, "c7g.4xlarge"),
+/// asks for them: a box has 32 vCPUs, and 16 when the quota covers no more. The
+/// types are AMD x86-64, where a vCPU is a core, in the person's order: c7a,
+/// c6a, m7a, then m6a. AWS's Spot Instance Advisor puts c7a and c6a at 15 to
+/// 20% of boxes taken back a month in us-east-1, and m7a and m6a at 10 to 15%.
+const TYPES: [(u64, &str); 6] = [
+    (32, "c7a.8xlarge"),
+    (32, "c6a.8xlarge"),
+    (32, "m7a.8xlarge"),
+    (32, "m6a.8xlarge"),
+    (16, "c7a.4xlarge"),
+    (16, "c6a.4xlarge"),
 ];
 
 /// The types a start no longer asks for, with their vCPUs: an instance of one
 /// may still run, and its vCPUs count against the quota.
-const RETIRED: [(u64, &str); 8] = [
+const RETIRED: [(u64, &str); 15] = [
     (96, "c8g.24xlarge"),
     (64, "c8g.16xlarge"),
     (64, "m8g.16xlarge"),
@@ -30,6 +30,13 @@ const RETIRED: [(u64, &str); 8] = [
     (64, "c7g.16xlarge"),
     (48, "c8g.12xlarge"),
     (48, "c7g.12xlarge"),
+    (32, "c7g.8xlarge"),
+    (32, "c8g.8xlarge"),
+    (32, "m8g.8xlarge"),
+    (32, "m7g.8xlarge"),
+    (32, "r8g.8xlarge"),
+    (16, "c8g.4xlarge"),
+    (16, "c7g.4xlarge"),
 ];
 
 /// The most boxes the stack makes (cloud-worker/stack.yaml `BoxCount`).

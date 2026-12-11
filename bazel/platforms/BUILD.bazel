@@ -4,8 +4,24 @@ package(default_visibility = ["//visibility:public"])
 
 check_srcs()
 
-# The Linux worker, with the properties NativeLink matches its worker by. The
-# host platform has none, so the Mac's actions keep .bazelrc's.
+# The Linux workers, with the properties NativeLink matches a worker by. The
+# host platform has none, so the Mac's actions keep .bazelrc's. A cloud box is
+# x86-64 (linux_x86_64); linux_arm64 is the other Linux platform that builds'
+# program supports.
+platform(
+    name = "linux_x86_64",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:x86_64",
+    ],
+    exec_properties = {
+        "OSFamily": "linux",
+        "cpu_arch": "x86_64",
+        "cpu_count": "1",
+        "pool": "main",
+    },
+)
+
 platform(
     name = "linux_arm64",
     constraint_values = [

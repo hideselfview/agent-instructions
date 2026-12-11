@@ -48,14 +48,15 @@ use_repo(apple_cc_configure, "local_config_apple_cc", "local_config_apple_cc_too
 
 register_toolchains("@local_config_apple_cc_toolchains//:all")
 
-# The Mac first, since a step runs on the first platform that has its toolchains:
-# Linux then takes only the steps whose Rust toolchain runs nowhere else, which
-# is every compile under //bazel/config:rust_exec=linux. The host platform goes
-# by the label Bazel itself appends it under: by another, Bazel lists it twice
-# and crashes.
+# The Mac is the only registered platform. The Linux worker's platform
+# (//bazel/platforms:linux_x86_64) comes from the `box` config's
+# --extra_execution_platforms, which goes before the Mac: a step runs on the
+# first platform that has its toolchains, so Linux takes only the steps whose
+# Rust toolchain runs nowhere else, which is every compile under
+# //bazel/config:rust_exec=linux. The host platform goes by the label Bazel
+# itself appends it under: by another, Bazel lists it twice and crashes.
 register_execution_platforms(
     "@bazel_tools//tools:host_platform",
-    "//bazel/platforms:linux_arm64",
 )
 
 # The C toolchain for Linux targets, which Xcode's is not for: clang and lld
@@ -84,6 +85,22 @@ http_archive(
     url = "https://commondatastorage.googleapis.com/chrome-linux-sysroot/278c36fe3a785d7f89fbe3f46956899a3bd49fe665f68dc667d6f626a951fcd6",
 )
 
+# The same for x86-64 (the cloud boxes' CPU): Chromium's bullseye amd64 sysroot.
+http_archive(
+    name = "linux_x86_64_sysroot",
+    build_file_content = """filegroup(
+    name = "sysroot",
+    srcs = glob(
+        ["*/**"],
+        exclude = ["lib/systemd/**"],
+    ),
+    visibility = ["//visibility:public"],
+)""",
+    sha256 = "f851add76bdae472fb6c94b4f920bc4a132d85ac607951391297f636af7e934e",
+    type = "tar.xz",
+    url = "https://commondatastorage.googleapis.com/chrome-linux-sysroot/f851add76bdae472fb6c94b4f920bc4a132d85ac607951391297f636af7e934e",
+)
+
 llvm = use_extension("@toolchains_llvm//toolchain/extensions:llvm.bzl", "llvm")
 
 [
@@ -96,7 +113,10 @@ llvm = use_extension("@toolchains_llvm//toolchain/extensions:llvm.bzl", "llvm")
             llvm_version = "22.1.8",
             # The sysroot has libstdc++.so and no libstdc++.a, which the
             # toolchain's default links.
-            stdlib = {"linux-aarch64": "dynamic-stdc++"},
+            stdlib = {
+                "linux-aarch64": "dynamic-stdc++",
+                "linux-x86_64": "dynamic-stdc++",
+            },
             target_settings = target_settings,
         ),
         llvm.sysroot(
@@ -116,16 +136,45 @@ llvm = use_extension("@toolchains_llvm//toolchain/extensions:llvm.bzl", "llvm")
             "llvm_macos",
             "darwin",
             "LLVM-22.1.8-macOS-ARM64.tar.xz",
-            {"linux-aarch64": ["@@//bazel/config:rust_exec_macos"]},
+            {
+                "linux-aarch64": ["@@//bazel/config:rust_exec_macos"],
+                "linux-x86_64": ["@@//bazel/config:rust_exec_macos"],
+            },
         ),
     ]
 ]
 
-use_repo(llvm, "llvm_linux", "llvm_macos")
+# What builds' Linux binary links with on a Mac, for x86-64 Linux.
+llvm.sysroot(
+    name = "llvm_macos",
+    label = "@linux_x86_64_sysroot//:sysroot",
+    targets = ["linux-x86_64"],
+)
+
+# The cloud boxes' x86-64 Linux: clang and lld that run there, for targets
+# there.
+llvm.toolchain(
+    name = "llvm_linux_x86_64",
+    distribution = "LLVM-22.1.8-Linux-X64.tar.xz",
+    exec_arch = "x86_64",
+    exec_os = "linux",
+    llvm_version = "22.1.8",
+    stdlib = {"linux-x86_64": "dynamic-stdc++"},
+)
+
+llvm.sysroot(
+    name = "llvm_linux_x86_64",
+    label = "@linux_x86_64_sysroot//:sysroot",
+    targets = ["linux-x86_64"],
+)
+
+use_repo(llvm, "llvm_linux", "llvm_linux_x86_64", "llvm_macos")
 
 register_toolchains(
     "@llvm_macos//:cc-toolchain-aarch64-linux",
+    "@llvm_macos//:cc-toolchain-x86_64-linux",
     "@llvm_linux//:cc-toolchain-aarch64-linux",
+    "@llvm_linux_x86_64//:cc-toolchain-x86_64-linux",
 )
 
 # A crate may compile on a platform other than the one that links it and runs
@@ -157,6 +206,12 @@ RUST_SHA256S = {
     "rustc-1.95.0-aarch64-unknown-linux-gnu.tar.xz": "0fe3689eeaed603e5ef24572d11597d3edadaefd2cb181674ad621260f2501d2",
     "rustfmt-1.95.0-aarch64-apple-darwin.tar.xz": "c54af79adfdc790d27fc56e24407e370c80be5a89ad537eef9fbd45d3c3e28e8",
     "rustfmt-1.95.0-aarch64-unknown-linux-gnu.tar.xz": "64cce868f0f3d29f1524e11e9bab01ac9d538a31665fea1cd6b78af46a1c0a41",
+    "cargo-1.95.0-x86_64-unknown-linux-gnu.tar.xz": "e74edd2cf7d0f1f1383b4f00eb90c843750bc489e2ccf7214e6476678a907425",
+    "clippy-1.95.0-x86_64-unknown-linux-gnu.tar.xz": "ac779bc9839dd47180806b133e4e2563c4a34716284cd5b8fede8ef289f452ca",
+    "llvm-tools-1.95.0-x86_64-unknown-linux-gnu.tar.xz": "037d534bb21bf1d833bb9ef6e2304878ecc5cc04176b6674a90a73fa7a4ac0b1",
+    "rust-std-1.95.0-x86_64-unknown-linux-gnu.tar.xz": "047ea7098803d3500fa1072e9cee5392697e21525559e4458128a2bf874aa382",
+    "rustc-1.95.0-x86_64-unknown-linux-gnu.tar.xz": "8426a3d170a5879f5682f5fbdd024a1779b3951e7baba685af2d6dc32a6dfc15",
+    "rustfmt-1.95.0-x86_64-unknown-linux-gnu.tar.xz": "f1b2a7301513ffdd95ebf22ebbdd932e4d17fc806f748d93924740d0297b1396",
 }
 
 rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
@@ -210,6 +265,15 @@ rust.toolchain(
             ],
             "@@//bazel/config:rust_exec_linux",
         ),
+        (
+            "rust_linux_x86_64",
+            "x86_64-unknown-linux-gnu",
+            [
+                "@platforms//os:linux",
+                "@platforms//cpu:x86_64",
+            ],
+            "@@//bazel/config:rust_exec_linux",
+        ),
     ]
 ]
 
@@ -228,9 +292,27 @@ rust.toolchain(
     ]
 ]
 
+# The cloud boxes' x86-64 Linux, a target of the Mac's compiler too (builds'
+# Linux binary) and of the box's own.
+[
+    rust.repository_set(
+        name = name,
+        target_compatible_with = [
+            "@platforms//os:linux",
+            "@platforms//cpu:x86_64",
+        ],
+        target_triple = "x86_64-unknown-linux-gnu",
+    )
+    for name in [
+        "rust_linux_x86_64",
+        "rust_macos_aarch64",
+    ]
+]
+
 use_repo(
     rust,
     "rust_linux_aarch64__aarch64-unknown-linux-gnu__stable_tools",
+    "rust_linux_x86_64__x86_64-unknown-linux-gnu__stable_tools",
     "rust_macos_aarch64__aarch64-apple-darwin__stable_tools",
     "rust_toolchains",
 )

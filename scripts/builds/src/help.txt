@@ -883,8 +883,8 @@ each repo's .bazelrc has Bazel call again for about four minutes
 
 CLOUD BOXES
 
-A cloud box is an AWS spot instance in us-east-1 whose NativeLink worker runs
-Linux actions. The CloudFormation template scripts/builds/cloud-worker/stack.yaml
+A cloud box is an AWS spot instance in us-east-1, running Debian 13 amd64
+(ssh user admin), whose NativeLink worker runs x86-64 Linux actions. The CloudFormation template scripts/builds/cloud-worker/stack.yaml
 makes what each box needs, and each box keeps its own cache volume while it
 has no instance. The Mac that runs the NativeLink server keeps the AWS access
 key and the tunnel's ssh key in
@@ -900,8 +900,8 @@ actions is at least 15 minutes and higher than when the box connected, up to
 the number of boxes. A box has 32 vCPUs, or 16 when the account's spot vCPU
 quota covers less than 32. A start asks for each type that the quota's
 vCPUs, less those of the running boxes, cover, the largest size first, and at
-32 vCPUs the types AWS takes back least often first (c7g.8xlarge, c8g.8xlarge,
-m8g.8xlarge, m7g.8xlarge, r8g.8xlarge, then c8g.4xlarge and c7g.4xlarge), in
+32 vCPUs c7a.8xlarge, c6a.8xlarge, m7a.8xlarge, then m6a.8xlarge (AMD x86-64,
+then c7a.4xlarge and c6a.4xlarge at 16), in
 the zone of the box's volume, then in the next box's zone. When no zone has
 room, or the running boxes leave no type's vCPUs of the quota, the job tries
 again 10 minutes later, and starts no on-demand instance.

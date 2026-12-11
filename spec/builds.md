@@ -510,25 +510,29 @@ The spec uses these words:
   `builds shots take` and the doc tests, runs its Rust (compiles, clippy, lints,
   test binaries and the tests) on a cloud box while a box's worker is connected
   to the scheduler: `builds bazel` adds the repo's `box` config, which sets
-  `--//bazel/config:rust_exec=linux`. When the config selects a Linux platform
-  (`--extra_execution_platforms=//bazel/platforms:linux_<cpu>`), builds adds it
-  only while a connected box states that platform's `cpu_arch`: a box of another
-  `cpu_arch` takes none of the platform's actions, so the Rust stays on the
-  Macs, and the first line says so. A `box` config that selects no platform
-  takes any box. A build with no box connected, and every other build, runs its
-  Rust on the Macs (`rust_exec=macos`, the default), which is where builds' own
-  Linux binary compiles too. A doc test, which runs the rustdoc of the platform
-  it runs on, always compiles and runs on the Mac. `builds bazel` says on its
-  first line where the Rust runs. A compile has one cache entry whichever box
-  ran it, and the entries of app builds stay apart from it because their
-  configuration differs.
-- builds' program also builds for Linux on arm64
-  (`--platforms=//bazel/platforms:linux_arm64`), for the Linux workers. On
-  Linux, it runs `builds worker-action` and `builds version`. Every other
-  command needs macOS and fails, naming itself and saying that it runs on macOS
-  only.
+  `--//bazel/config:rust_exec=linux` and selects the Linux platform of the boxes
+  (`--extra_execution_platforms=//bazel/platforms:linux_<cpu>`: linux_arm64
+  while the running box is ARM, then linux_x86_64). builds adds
+  the config only while a connected box states the `cpu_arch` of that platform:
+  a box of another `cpu_arch` takes none of the platform's actions, so the Rust
+  stays on the Macs, and the first line says so. A `box` config that selects no
+  platform takes any box. A build with no box connected, and every other build,
+  runs its Rust on the Macs (`rust_exec=macos`, the default), which is where
+  builds' own Linux binary compiles too. A doc test, which runs the rustdoc of
+  the platform it runs on, always compiles and runs on the Mac. `builds bazel`
+  says on its first line where the Rust runs. A compile has one cache entry
+  whichever box ran it, and the entries of app builds stay apart from it because
+  their configuration differs.
+- builds' program also builds for Linux on x86-64
+  (`--platforms=//bazel/platforms:linux_x86_64`), for the Linux workers, which
+  are x86-64 cloud boxes. A box's worker states `cpu_arch` x86_64, and the
+  platform's `cpu_arch` is the same, so a box takes the actions that its
+  platform names. The `box` config's Rust runs on that platform, with the x86-64
+  Linux Rust toolchain and C toolchain. On Linux, it runs `builds worker-action`
+  and `builds version`. Every other command needs macOS and fails, naming itself
+  and saying that it runs on macOS only.
 - No build on a Mac compiles builds' Linux code, so agent-instructions declares
-  a check test that builds builds for linux_arm64. `builds land` runs it for a
+  a check test that builds builds for linux_x86_64. `builds land` runs it for a
   change that alters builds, and fails one that does not compile there. The
   compile takes more than the commit hook's 45 seconds, so the check is tagged
   `no-hook` and the hook skips it.
@@ -555,17 +559,27 @@ The spec uses these words:
   than when the box connected, up to the boxes the account's spot quota allows.
   It ends a box's instance after 10 minutes with no action. A start asks for
   each type that the quota's vCPUs, less those of the running boxes, cover, the
-  largest first, and at 32 vCPUs c7g.8xlarge, c8g, m8g, m7g, then r8g, the types
-  AWS takes back least often first, in the zone of the box's cache volume, then
-  in the next box's zone. When no zone has room, or the running boxes leave no
-  type's vCPUs of the quota, builds tries again 10 minutes later and starts no
-  on-demand instance.
+  largest first, and at 32 vCPUs c7a.8xlarge, c6a, m7a, then m6a (AMD, where a
+  vCPU is a core), in the zone of the box's cache volume, then in the next box's
+  zone. When no zone has room, or the running boxes leave no type's vCPUs of the
+  quota, builds tries again 10 minutes later and starts no on-demand instance.
 - A box has 32 vCPUs, or 16 when the account's spot vCPU quota covers less than
   32\. The quota covers as many boxes as it has that many vCPUs, at most 10, and
   `builds cloud-worker quota` prints the size and that count.
 - A box that AWS takes back loses its running actions to other workers, and the
   build goes on.
 - A box offers its cores less 4, since it runs nothing else.
+- A box runs Debian 13 (trixie) amd64, the image of the SSM parameter
+  `/aws/service/debian/release/13/latest/amd64`. Debian's default user is
+  `admin`, so builds' ssh to a box names `admin`, and cloud-init's
+  `ssh_authorized_keys` gives the tunnel's key to that user. The image's root
+  device is `/dev/xvda`, which the launch template sizes. Debian's
+  openssh-server has both `ssh.service` and `ssh.socket`, and the boot script
+  stops both, installs the box's host key and starts `ssh.service` alone.
+  cloud-init makes no host key (`ssh_genkeytypes` is empty). The boot script and
+  setup.sh need `udevadm`, `stdbuf`, `blkid`, `lsblk`, `mkfs.ext4`, `flock` and
+  `useradd`, which the image has (the packages udev, coreutils, util-linux,
+  e2fsprogs and passwd).
 - A box's worker reaches the scheduler and the store through an ssh tunnel that
   the server's Mac keeps up to it. The same Mac copies the box's action log to
   /Volumes/Builds/nativelink/logs/cloud/<n>/actions.log, and logs each start,

@@ -2,13 +2,13 @@
 builds it (the names gen.py's Settings lists). gen.py defines Config, HOST and
 ROOT."""
 
-# Every crate's tests, on this Mac. The Linux triple gives each third-party
-# crate targets that build for Linux, where //bazel/config:rust_exec=linux
-# compiles proc macros.
+# Every crate's tests, on this Mac. The Linux triples give each third-party
+# crate targets that build for Linux (x86-64 on the cloud boxes), where
+# //bazel/config:rust_exec=linux compiles proc macros.
 CONFIGS = [
     Config(  # noqa: F821
         "dev",
-        [HOST, "aarch64-unknown-linux-gnu"],  # noqa: F821
+        [HOST, "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"],  # noqa: F821
         ["--workspace"],
         edges="normal,build,dev",
         what="cargo test --workspace on this Mac",

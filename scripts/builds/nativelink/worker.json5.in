@@ -69,7 +69,7 @@
         drain_on_shutdown: true,
         platform_properties: {
           OSFamily: { values: ["@OS@"] },
-          cpu_arch: { values: ["arm64"] },
+          cpu_arch: { values: ["@ARCH@"] },
 @XCODE_BUILD@
           cpu_count: { values: ["@CPU_COUNT@"] },
           simulator: { values: ["@SIMULATORS@"] },

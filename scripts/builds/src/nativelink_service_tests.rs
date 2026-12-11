@@ -731,7 +731,7 @@ fn a_cloud_box_worker_is_a_linux_worker_on_the_tunnel() {
     assert!(text.contains("name: \"cloud-2-\""));
     assert!(text.contains("max_inflight_tasks: \"${NL_SLOTS}\","));
     assert!(text.contains("OSFamily: { values: [\"linux\"] },"));
-    assert!(text.contains("cpu_arch: { values: [\"arm64\"] },"));
+    assert!(text.contains("cpu_arch: { values: [\"x86_64\"] },"));
     assert!(text.contains("cpu_count: { values: [\"${NL_SLOTS}\"] },"));
     assert!(text.contains("pool: { values: [\"main\"] },"));
     assert!(text.contains("simulator: { values: [\"0\"] },"));

@@ -91,12 +91,12 @@ pub const VERSION: &str = "1.9.4";
 const URL: &str = "https://github.com/TraceMachina/nativelink/releases/download/v1.9.4/nativelink-1.9.4-aarch64-apple-darwin.tar.gz";
 const BINARY_SHA256: &str = "c434321d057680526ba71626a6bb55858132014cea0f4560755942186069660b";
 
-/// The release's Linux build, which a cloud box and a Mac's Linux container
-/// run, and the sha256 of the `nativelink` file its tarball holds. To move
-/// the pin, change these with the Mac's.
-pub const LINUX_URL: &str = "https://github.com/TraceMachina/nativelink/releases/download/v1.9.4/nativelink-1.9.4-aarch64-unknown-linux-musl.tar.gz";
+/// The release's x86-64 Linux build, which a cloud box runs, and the sha256 of
+/// the `nativelink` file its tarball holds. To move the pin, change these with
+/// the Mac's.
+pub const LINUX_URL: &str = "https://github.com/TraceMachina/nativelink/releases/download/v1.9.4/nativelink-1.9.4-x86_64-unknown-linux-musl.tar.gz";
 pub const LINUX_BINARY_SHA256: &str =
-    "44c55d26bc0b3a5900852eb76f10c31a7993515e4c26e4fb09b58f8d4162c3d0";
+    "466a6825a2e24338b29678cdbb11a1c5adde7650f6e044a06585212469fce0eb";
 
 /// The server's port for clients and its port for workers, on 127.0.0.1.
 pub const CLIENT_PORT: u16 = 50051;
@@ -518,6 +518,8 @@ struct WorkerValues<'a> {
     name: &'a str,
     host: &'a str,
     os: &'a str,
+    /// The CPU as the worker states it in `cpu_arch`.
+    arch: &'a str,
     slots: &'a str,
     cpu_count: &'a str,
     simulators: usize,
@@ -574,6 +576,7 @@ fn fill_worker(template: &str, values: &WorkerValues) -> String {
         .replace("@NAME@", values.name)
         .replace("@HOST@", values.host)
         .replace("@OS@", values.os)
+        .replace("@ARCH@", values.arch)
         .replace("@SLOTS@", values.slots)
         .replace("@CPU_COUNT@", values.cpu_count)
         .replace("@SIMULATORS@", &values.simulators.to_string())
@@ -640,6 +643,7 @@ pub fn worker_config(
             name: &role.worker_name(&here.host),
             host: &here.host,
             os: "macos",
+            arch: "arm64",
             slots: &slots.to_string(),
             cpu_count: &cpu_count.to_string(),
             simulators,
@@ -689,6 +693,7 @@ pub fn cloud_worker_config(number: usize) -> String {
             name: &name,
             host: &name,
             os: "linux",
+            arch: "x86_64",
             // `max_inflight_tasks` is a number, which NativeLink reads from a
             // variable only when it is a string; `cpu_count`'s value is quoted
             // already.

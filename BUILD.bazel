@@ -73,14 +73,14 @@ py_test(
     tags = ["check"],
 )
 
-# builds also runs on the Linux workers, and no build on a Mac compiles its
-# Linux code, so this check builds it for them. The compile takes more than the
+# builds also runs on the Linux workers (x86-64 cloud boxes), and no build on a
+# Mac compiles its Linux code, so this check builds it for them. The compile takes more than the
 # commit hook's 45 seconds, so the hook skips it (`no-hook`).
 platform_transition_filegroup(
-    name = "builds_linux_arm64",
+    name = "builds_linux_x86_64",
     srcs = ["//scripts/builds:builds"],
     tags = ["manual"],
-    target_platform = "//bazel/platforms:linux_arm64",
+    target_platform = "//bazel/platforms:linux_x86_64",
 )
 
 build_test(
@@ -89,7 +89,7 @@ build_test(
         "check",
         "no-hook",
     ],
-    targets = [":builds_linux_arm64"],
+    targets = [":builds_linux_x86_64"],
 )
 
 # The checks of formatting.

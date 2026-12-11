@@ -59,6 +59,10 @@ common:bootstrap --spawn_strategy=sandboxed,local
 # A test or a check, while a cloud box is connected, runs its Rust there
 # (builds bazel adds this config); an app's Rust stays on the Macs.
 build:box --//bazel/config:rust_exec=linux
+# The platform the box's workers have. builds adds this config only while a box
+# with this platform's cpu_arch is connected. The boxes are x86-64 now: this
+# names linux_arm64 until the AMD box runs, and then linux_x86_64.
+build:box --extra_execution_platforms=//bazel/platforms:linux_arm64
 
 # A build script runs where its C toolchain does, which may be a platform that
 # no registered Rust toolchain accepts (the Mac, under rust_exec=linux), so this

@@ -272,8 +272,10 @@ pub enum BoxConfig {
 
 /// What the text of a .bazelrc says of the config `box`: a line whose first
 /// word is `<command>:box` declares it, and its `--extra_execution_platforms`
-/// flag names the platform.
-pub fn box_config(bazelrc: &str) -> BoxConfig {
+/// flag names the platform. Fails on such a flag that is not
+/// `--extra_execution_platforms=//<package>:linux_<cpu>`, since a box of
+/// another CPU would then take the Rust and never run it.
+pub fn box_config(bazelrc: &str) -> Result<BoxConfig> {
     let mut found = BoxConfig::Absent;
     for line in bazelrc.lines() {
         let mut words = line.split_whitespace();
@@ -284,16 +286,22 @@ pub fn box_config(bazelrc: &str) -> BoxConfig {
         if !declares {
             continue;
         }
-        let cpu = words
-            .filter_map(|word| word.strip_prefix("--extra_execution_platforms="))
-            .filter_map(|label| label.rsplit_once(':'))
-            .find_map(|(_, name)| name.strip_prefix("linux_"));
-        match cpu {
-            Some(cpu) => return BoxConfig::Cpu(cpu.to_string()),
-            None => found = BoxConfig::Any,
+        found = BoxConfig::Any;
+        for word in words.filter(|word| word.starts_with("--extra_execution_platforms")) {
+            let cpu = word
+                .strip_prefix("--extra_execution_platforms=")
+                .and_then(|label| label.rsplit_once(':'))
+                .and_then(|(_, name)| name.strip_prefix("linux_"))
+                .filter(|cpu| !cpu.is_empty());
+            match cpu {
+                Some(cpu) => return Ok(BoxConfig::Cpu(cpu.to_string())),
+                None => fail!(
+                    "the box config's `{word}` is not --extra_execution_platforms=//<package>:linux_<cpu>, so builds cannot tell which boxes can take the Rust"
+                ),
+            }
         }
     }
-    found
+    Ok(found)
 }
 
 /// Where the Rust of <invocation> runs, given what its repo's .bazelrc says of
@@ -660,7 +668,7 @@ fn start<T>(
         let config = box_config(
             &std::fs::read_to_string(&bazelrc)
                 .context(|| format!("reading {}", bazelrc.display()))?,
-        );
+        )?;
         let route = route(invocation, &config, |cpu| {
             Ok(crate::nativelink_workers::boxes(
                 &crate::nativelink_workers::read(

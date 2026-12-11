@@ -20,11 +20,11 @@ use crate::host::{Host, Ssh, sh_quote};
 use crate::output::note;
 use crate::tool::Tool;
 
-/// The flags of the Linux build: a Mac compiles it, since no Linux worker may
-/// run yet.
+/// The flags of the Linux build, for the boxes' x86-64: a Mac compiles it,
+/// since no Linux worker may run yet.
 const BUILD_FLAGS: [&str; 3] = [
     "--compilation_mode=opt",
-    "--platforms=//bazel/platforms:linux_arm64",
+    "--platforms=//bazel/platforms:linux_x86_64",
     "--//bazel/config:rust_exec=macos",
 ];
 const TARGET: &str = "//scripts/builds:builds";

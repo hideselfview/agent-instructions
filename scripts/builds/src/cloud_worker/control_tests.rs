@@ -38,7 +38,7 @@ impl Aws {
                 .collect(),
             instances: RefCell::default(),
             room: (1..=boxes)
-                .map(|number| (zone(number), "c7g.8xlarge".to_string()))
+                .map(|number| (zone(number), "c7a.8xlarge".to_string()))
                 .collect(),
             quota: 32 * boxes as u64,
             calls: RefCell::default(),
@@ -274,7 +274,7 @@ fn one_step_waiting_14_minutes_starts_no_box() {
 
 #[test]
 fn one_step_waiting_15_minutes_starts_a_box() {
-    assert_eq!(launched_for(vec![15 * MINUTE]), ["launch 1 c7g.8xlarge"]);
+    assert_eq!(launched_for(vec![15 * MINUTE]), ["launch 1 c7a.8xlarge"]);
 }
 
 #[test]
@@ -284,7 +284,7 @@ fn steps_29_waiting_30_seconds_each_start_no_box() {
 
 #[test]
 fn steps_30_waiting_30_seconds_each_start_a_box() {
-    assert_eq!(launched_for(vec![30; 30]), ["launch 1 c7g.8xlarge"]);
+    assert_eq!(launched_for(vec![30; 30]), ["launch 1 c7a.8xlarge"]);
 }
 
 #[test]
@@ -292,7 +292,7 @@ fn each_next_box_waits_for_the_last_to_connect_and_the_wait_to_grow() {
     let mut job = Job::with(2);
     job.waits = vec![20 * MINUTE];
     job.tick();
-    assert_eq!(job.launches(), ["launch 1 c7g.8xlarge"]);
+    assert_eq!(job.launches(), ["launch 1 c7a.8xlarge"]);
 
     // Not connected yet, however long the wait grows.
     job.waits = vec![40 * MINUTE];
@@ -312,7 +312,7 @@ fn each_next_box_waits_for_the_last_to_connect_and_the_wait_to_grow() {
 
     job.waits = vec![41 * MINUTE];
     job.tick();
-    assert_eq!(job.launches(), ["launch 2 c7g.8xlarge"]);
+    assert_eq!(job.launches(), ["launch 2 c7a.8xlarge"]);
 
     job.connected.insert(2, 1);
     job.tick();
@@ -334,10 +334,10 @@ fn a_start_tries_each_type_then_the_next_box_and_waits_10_minutes_for_room() {
     assert_eq!(
         job.launches(),
         [
-            "launch 1 c8g.4xlarge",
-            "launch 1 c7g.4xlarge",
-            "launch 2 c8g.4xlarge",
-            "launch 2 c7g.4xlarge",
+            "launch 1 c7a.4xlarge",
+            "launch 1 c6a.4xlarge",
+            "launch 2 c7a.4xlarge",
+            "launch 2 c6a.4xlarge",
         ]
     );
 
@@ -345,13 +345,13 @@ fn a_start_tries_each_type_then_the_next_box_and_waits_10_minutes_for_room() {
     assert_eq!(job.tick(), [unavailable.clone(), unavailable]);
     assert_eq!(job.launches(), [""; 0]);
 
-    job.aws.room = vec![(zone(2), "c7g.4xlarge".to_string())];
+    job.aws.room = vec![(zone(2), "c6a.4xlarge".to_string())];
     job.now += 1;
     assert_eq!(
         job.tick(),
         [
             BoxState::Off,
-            BoxState::Starting(live("c7g.4xlarge", "i-1"))
+            BoxState::Starting(live("c6a.4xlarge", "i-1"))
         ]
     );
     assert_eq!(job.launches().len(), 4);
@@ -365,7 +365,7 @@ fn a_box_ends_after_10_minutes_with_no_step() {
     job.waits.clear();
     job.connected.insert(1, 1);
     job.now += 20 * MINUTE;
-    assert_eq!(job.tick(), [BoxState::Running(live("c7g.8xlarge", "i-1"))]);
+    assert_eq!(job.tick(), [BoxState::Running(live("c7a.8xlarge", "i-1"))]);
 
     job.connected.insert(1, 0);
     job.now += 10 * MINUTE - 1;
@@ -380,8 +380,8 @@ fn a_box_ends_after_10_minutes_with_no_step() {
     assert_eq!(
         job.lines(),
         [
-            "box=1 start type=c7g.8xlarge wait_min=15.0 steps=1",
-            "box=1 end type=c7g.8xlarge wait_min=0.0 steps=0",
+            "box=1 start type=c7a.8xlarge wait_min=15.0 steps=1",
+            "box=1 end type=c7a.8xlarge wait_min=0.0 steps=0",
         ]
     );
 }
@@ -399,24 +399,23 @@ fn an_instance_that_aws_ends_leaves_its_box_off() {
     job.tick();
     assert_eq!(
         job.lines()[1..],
-        ["box=1 reclaimed type=c7g.8xlarge wait_min=0.0 steps=0"]
+        ["box=1 reclaimed type=c7a.8xlarge wait_min=0.0 steps=0"]
     );
 }
 
 #[test]
 fn a_type_with_no_room_has_its_line() {
     let mut job = Job::with(1);
-    job.aws.room = vec![(zone(1), "r8g.8xlarge".to_string())];
+    job.aws.room = vec![(zone(1), "m6a.8xlarge".to_string())];
     job.waits = vec![15 * MINUTE];
     job.tick();
     assert_eq!(
         job.lines(),
         [
-            "box=1 no-room type=c7g.8xlarge wait_min=15.0 steps=1",
-            "box=1 no-room type=c8g.8xlarge wait_min=15.0 steps=1",
-            "box=1 no-room type=m8g.8xlarge wait_min=15.0 steps=1",
-            "box=1 no-room type=m7g.8xlarge wait_min=15.0 steps=1",
-            "box=1 start type=r8g.8xlarge wait_min=15.0 steps=1",
+            "box=1 no-room type=c7a.8xlarge wait_min=15.0 steps=1",
+            "box=1 no-room type=c6a.8xlarge wait_min=15.0 steps=1",
+            "box=1 no-room type=m7a.8xlarge wait_min=15.0 steps=1",
+            "box=1 start type=m6a.8xlarge wait_min=15.0 steps=1",
         ]
     );
 }
@@ -479,17 +478,17 @@ fn with_a_running_box(quota: u64, kind: &str) -> Job {
 
 #[test]
 fn the_next_box_asks_for_what_the_running_boxes_leave_of_the_quota() {
-    let mut job = with_a_running_box(48, "c7g.8xlarge");
+    let mut job = with_a_running_box(48, "c7a.8xlarge");
     job.tick();
     assert_eq!(
         job.launches(),
-        ["launch 2 c8g.4xlarge", "launch 2 c7g.4xlarge"]
+        ["launch 2 c7a.4xlarge", "launch 2 c6a.4xlarge"]
     );
 }
 
 #[test]
 fn running_boxes_that_use_the_whole_quota_are_why_the_next_does_not_start() {
-    let mut job = with_a_running_box(32, "c7g.8xlarge");
+    let mut job = with_a_running_box(32, "c7a.8xlarge");
     let states = job.tick();
     assert_eq!(states[1], unavailable("no spot quota"));
     assert_eq!(job.launches(), [""; 0]);

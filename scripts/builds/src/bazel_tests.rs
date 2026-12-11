@@ -328,11 +328,11 @@ fn a_scheduler_that_lists_no_workers_leaves_the_rust_on_the_macs_and_says_why() 
 #[test]
 fn the_box_config_is_declared_by_a_line_that_starts_with_it() {
     assert_eq!(
-        box_config("build --a\nbuild:box --//bazel/config:rust_exec=linux\n"),
+        box_config("build --a\nbuild:box --//bazel/config:rust_exec=linux\n").unwrap(),
         BoxConfig::Any
     );
     assert_eq!(
-        box_config("# build:box is not set\nbuild:check --x\n"),
+        box_config("# build:box is not set\nbuild:check --x\n").unwrap(),
         BoxConfig::Absent
     );
 }
@@ -342,9 +342,25 @@ fn the_box_config_names_the_cpu_of_the_platform_it_selects() {
     assert_eq!(
         box_config(
             "build:box --//bazel/config:rust_exec=linux\nbuild:box --extra_execution_platforms=//bazel/platforms:linux_x86_64\n"
-        ),
+        )
+        .unwrap(),
         BoxConfig::Cpu("x86_64".to_string())
     );
+}
+
+#[test]
+fn a_platform_flag_that_names_no_linux_cpu_fails_instead_of_taking_any_box() {
+    for flag in [
+        "--extra_execution_platforms=//bazel/platforms:builder",
+        "--extra_execution_platforms=linux_x86_64",
+        "--extra_execution_platforms //bazel/platforms:linux_x86_64",
+        "--extra_execution_platforms=//bazel/platforms:linux_",
+    ] {
+        let said = box_config(&format!("build:box {flag}\n"))
+            .unwrap_err()
+            .text();
+        assert!(said.contains(flag), "{said}");
+    }
 }
 
 /// A box of another cpu_arch than the platform the config selects takes none

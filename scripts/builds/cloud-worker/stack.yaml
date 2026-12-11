@@ -186,9 +186,9 @@ Resources:
       # builds names the template in each launch (src/cloud_worker/aws.rs).
       LaunchTemplateName: builds-cloud-worker
       LaunchTemplateData:
-        # Ubuntu 24.04 LTS arm64, the release Canonical publishes when the
-        # stack is made or updated.
-        ImageId: "{{resolve:ssm:/aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id}}"
+        # Debian 13 (trixie) amd64, the image Debian publishes when the stack is
+        # made or updated.
+        ImageId: "{{resolve:ssm:/aws/service/debian/release/13/latest/amd64}}"
         InstanceMarketOptions:
           MarketType: spot
           SpotOptions:
@@ -196,7 +196,8 @@ Resources:
         MetadataOptions:
           HttpTokens: required
         BlockDeviceMappings:
-          - DeviceName: /dev/sda1
+          # Debian's root device is /dev/xvda: another name adds a second volume.
+          - DeviceName: /dev/xvda
             Ebs: { VolumeSize: 30, VolumeType: gp3, DeleteOnTermination: true }
         SecurityGroupIds:
           - !GetAtt SecurityGroup.GroupId

@@ -6,8 +6,8 @@ use crate::cloud_worker::Files;
 use crate::fail::Result;
 use crate::system::{Program, System};
 
-/// The user of the Ubuntu image, whom the boxes' sshd lets in.
-const USER: &str = "ubuntu";
+/// The user of the Debian image, whom the boxes' sshd lets in.
+const USER: &str = "admin";
 
 /// How ssh checks the box's host key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,7 +19,7 @@ pub enum HostKey {
     Record,
 }
 
-/// `ssh <options> <flags> ubuntu@<ip> [<command>]` to box <number> at <ip>.
+/// `ssh <options> <flags> admin@<ip> [<command>]` to box <number> at <ip>.
 pub fn command(
     system: &System,
     files: &Files,
