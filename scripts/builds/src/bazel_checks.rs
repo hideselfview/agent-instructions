@@ -13,8 +13,8 @@
 //!    changed;
 //! 3. compares the target graph of HEAD with the staged one (affected.rs),
 //!    and picks the altered tests tagged `check`, and the rules whose own
-//!    definition or source files changed, whose lints the aspects run
-//!    (`picks`);
+//!    definition or source files changed, whose lints the aspects run, none
+//!    tagged `no-hook` (`picks`);
 //! 4. refuses while a source file of the main repo that those targets read, or
 //!    a BUILD or .bzl file that defines an altered target (`read_by`), is
 //!    unstaged or untracked (`differing`): Bazel reads the working tree, not
@@ -101,21 +101,32 @@ pub fn format_words(files: &[String]) -> Vec<String> {
 /// files alter: its tests tagged `check`, and the rules whose own definition
 /// or source files changed, other than filegroups, which compile and lint
 /// nothing (a check that reads a filegroup is among the tests). None when
-/// nothing is altered. Neither takes a target tagged `manual`.
+/// nothing is altered. Neither takes a target tagged `manual`, and the hook
+/// takes none tagged `no-hook`: a check too long for a commit to wait on,
+/// which the landing runs.
 pub fn picks(altered: &Altered) -> Option<String> {
     let reach = altered.reach()?;
     let tests = check_tests(&reach);
-    Some(match altered.directly() {
+    let picked = match altered.directly() {
         Some(owners) => {
             format!("{tests} + (kind(rule, {owners}) except kind(filegroup, {owners}))")
         }
         None => tests,
-    })
+    };
+    Some(format!(
+        "let picked = {picked} in $picked except {}",
+        tagged("no-hook", "$picked")
+    ))
+}
+
+/// The query of the targets of <set> tagged <tag>.
+fn tagged(tag: &str, set: &str) -> String {
+    format!(r#"attr(tags, "[\[ ]{tag}[,\]]", {set})"#)
 }
 
 /// The query of the tests tagged `check` among the targets of <reach>.
 fn check_tests(reach: &str) -> String {
-    format!(r#"attr(tags, "[\[ ]check[,\]]", tests({reach}))"#)
+    tagged("check", &format!("tests({reach})"))
 }
 
 /// The query of the targets a landing checks for <altered>, what its changes

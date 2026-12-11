@@ -467,9 +467,10 @@ The spec uses these words:
   command needs macOS and fails, naming itself and saying that it runs on macOS
   only.
 - No build on a Mac compiles builds' Linux code, so agent-instructions declares
-  a check test that builds builds for linux_arm64. The commit hook and
-  `builds land` run it for a change that alters builds, and fail one that does
-  not compile there.
+  a check test that builds builds for linux_arm64. `builds land` runs it for a
+  change that alters builds, and fails one that does not compile there. The
+  compile takes more than the commit hook's 45 seconds, so the check is tagged
+  `no-hook` and the hook skips it.
 - A test action whose environment names a simulator device type
   (`BUILDS_SIMULATOR_TYPE`) runs in one of the simulator devices builds keeps
   booted on its Mac, of that type, which builds leases to that action alone and
@@ -674,11 +675,14 @@ The spec uses these words:
   formats the staged files with `bazel run //:format` and stages them again, and
   compares the target graph of HEAD with the staged one. It runs through Bazel
   the check tests the staged files alter, and the lints of the rules whose own
-  definition or source files they change. The hook and `builds land` refuse a
-  target the change alters that asks NativeLink for more than 4 cores. The hook
-  also refuses while a file those checks read differs from what is staged, since
-  Bazel builds the working tree. Then it runs the checkout's own
-  `scripts/hooks/pre-commit`, for a check that no Bazel target can be.
+  definition or source files they change. The hook skips a target tagged
+  `no-hook`, which its repo gives a check that takes too long for a commit to
+  wait on; `builds land` and `--config=check` run such a check as every other.
+  The hook and `builds land` refuse a target the change alters that asks
+  NativeLink for more than 4 cores. The hook also refuses while a file those
+  checks read differs from what is staged, since Bazel builds the working tree.
+  Then it runs the checkout's own `scripts/hooks/pre-commit`, for a check that
+  no Bazel target can be.
 - `builds bazel test --config=check --affected` checks a whole branch without
   moving HEAD.
 - A repo with no MODULE.bazel declares no checks.

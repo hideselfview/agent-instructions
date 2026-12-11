@@ -113,15 +113,18 @@ fn altered() -> Altered {
 }
 
 /// The hook takes the altered tests tagged `check`, and the rules that changed
-/// themselves other than filegroups, neither tagged `manual`.
+/// themselves other than filegroups, none tagged `manual` or `no-hook`.
 #[test]
 fn the_hook_picks_the_altered_check_tests_and_the_rules_that_changed() {
     let all = r#"(set("//a:lib" "//a:t") except attr(tags, "[\[ ]manual[,\]]", //...))"#;
     let direct = r#"(set("//a:lib") except attr(tags, "[\[ ]manual[,\]]", //...))"#;
+    let picked = format!(
+        r#"attr(tags, "[\[ ]check[,\]]", tests({all})) + (kind(rule, {direct}) except kind(filegroup, {direct}))"#
+    );
     assert_eq!(
         picks(&altered()).unwrap(),
         format!(
-            r#"attr(tags, "[\[ ]check[,\]]", tests({all})) + (kind(rule, {direct}) except kind(filegroup, {direct}))"#
+            r#"let picked = {picked} in $picked except attr(tags, "[\[ ]no-hook[,\]]", $picked)"#
         )
     );
     assert_eq!(

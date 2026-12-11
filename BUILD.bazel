@@ -74,7 +74,8 @@ py_test(
 )
 
 # builds also runs on the Linux workers, and no build on a Mac compiles its
-# Linux code, so this check builds it for them.
+# Linux code, so this check builds it for them. The compile takes more than the
+# commit hook's 45 seconds, so the hook skips it (`no-hook`).
 platform_transition_filegroup(
     name = "builds_linux_arm64",
     srcs = ["//scripts/builds:builds"],
@@ -84,7 +85,10 @@ platform_transition_filegroup(
 
 build_test(
     name = "builds_compiles_for_linux",
-    tags = ["check"],
+    tags = [
+        "check",
+        "no-hook",
+    ],
     targets = [":builds_linux_arm64"],
 )
 

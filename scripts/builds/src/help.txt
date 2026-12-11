@@ -1212,7 +1212,9 @@ declares none, and `builds checks run` fails there. The hook:
   3. compares the target graph of HEAD with that of the staged files, as
      --affected does (BAZEL), and picks the altered tests tagged `check`, and
      the rules whose own definition or source files changed, other than
-     filegroups, whose lints the aspects run;
+     filegroups, whose lints the aspects run. It picks none tagged `no-hook`,
+     the tag a repo gives a check that takes too long for a commit to wait on,
+     which `land` and `--config=check` run as every other;
   4. refuses while a source file that those targets read, or a BUILD or .bzl
      file that defines an altered target, is unstaged or untracked: "these
      files that the checks read differ from what you staged: stage them or
