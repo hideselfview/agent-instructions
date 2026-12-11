@@ -138,7 +138,7 @@ fn the_action_summary_sums_by_kind() {
     let line = |what: &str, wall: &str, cpu: &str, peak: &str| {
         format!(
             "end=2026-12-10T13:14:54 tool=rustc what={what} cpu_count=1 \
-             wall_s={wall} cpu_s={cpu} peak_mb={peak} status=0\n"
+             wall_s={wall} cpu_s={cpu} peak_in_use_mb={peak} status=0\n"
         )
     };
     let text = [
@@ -149,6 +149,9 @@ fn the_action_summary_sums_by_kind() {
             "4700",
         ),
         line("crates/store/unit_tests-3.params", "2.000", "2.000", "-"),
+        // A line that gave its peak as a footprint counts no peak.
+        "end=2026-12-09T13:14:54 tool=rustc what=crates/sync/libsync-158129784.rlib-0.params cpu_count=1 wall_s=1.000 cpu_s=1.000 peak_mb=9000 status=0\n"
+            .to_string(),
         line(
             "crates/sync/libsync-158129784.rlib-0.params",
             "4.000",
@@ -180,7 +183,7 @@ fn the_action_summary_sums_by_kind() {
         rows,
         [
             "2 1 2.7 3.0 10.0 4700 rustc crates/store/unit_tests",
-            "1 1 1.0 1.0 4.0 900 rustc crates/sync/libsync.rlib",
+            "2 1 1.0 1.0 4.0 900 rustc crates/sync/libsync.rlib",
         ]
     );
 }

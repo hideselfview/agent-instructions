@@ -834,9 +834,14 @@ logs/<role>.launchd.log.
 
 `builds worker-action` appends a line for each action to logs/actions.log: its tool
 and what it makes, the cpu_count it asked for, its wall time, the CPU time of
-its processes, its peak memory footprint (for an action that ran a second or
-more) and its exit status. To sum the log by kind of action, with the cores
-each kind used and its largest footprint, run
+its processes, the most memory in use they had at once (`peak_in_use_mb`, for an
+action that ran a second or more) and its exit status. Every memory figure
+builds measures and shows is memory in use: each process's resident anonymous
+memory plus its compressed memory at the share of its size that the compressor
+occupies now, never its physical footprint, which counts compressed memory at
+its uncompressed size. A line with no `peak_in_use_mb` gave a footprint, and the
+summary counts no peak for it. To sum the log by kind of action, with the cores
+each kind used and its largest peak, run
 
   python3 ~/.local/lib/builds-services/nativelink/current/action-summary.py
 

@@ -149,7 +149,7 @@ impl Retiring {
         Ok(Retiring {
             every: crate::lists::store::every_lists(&tool.places)?,
             commits: crate::procs::git_commits(&processes),
-            builds: build_processes(&processes, &places, &BUILD_NAMES),
+            builds: build_processes(&processes, &places, &BUILD_NAMES)?,
             places,
             occupied: occupied_folders(tool)?,
         })

@@ -1480,7 +1480,7 @@ impl Model {
                         started: b.started,
                         name: b.name.clone(),
                         cpu: state.cpu_percent.get(&b.pid).copied(),
-                        memory: b.footprint,
+                        memory: b.memory,
                     })
                     .collect(),
                 _ => Vec::new(),

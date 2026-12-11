@@ -424,6 +424,14 @@ The spec uses these words:
 - Each worker logs every action's tool, the cores it asked for and used, its
   wall time and its peak memory, and a script beside the worker sums the log by
   kind of action, from which the person raises the cores and requests.
+- Every memory figure that builds measures and shows (an action's peak and a
+  build process's on the dashboard) is the memory that the processes take from
+  the Mac's memory in use, so the figures add up to what the Mac uses: each
+  process's resident anonymous memory, plus its compressed memory at the share
+  of its size that the compressor occupies at that moment. builds never shows a
+  process's physical footprint, which counts compressed memory at its
+  uncompressed size. A log line says which way its peak was measured, and the
+  summary counts only the peaks of memory in use.
 - Each worker runs every action 5 nice values below its own process, so the
   agents' sessions, the dashboard and ssh keep their share of the CPU when a
   host is busy.

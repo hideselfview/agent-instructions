@@ -38,8 +38,9 @@
 //!    would be part of every action's cache key and split the cache.
 //! 6. Appends a line for the action to NL_LOGS/actions.log: its tool and
 //!    output, the cpu_count it asked for, its wall time, the CPU time of its
-//!    processes, its peak memory footprint (for an action that ran a second or
-//!    more) and its exit status. action-summary.py sums the log.
+//!    processes, the most memory in use they had at once (`peak_in_use_mb`,
+//!    for an action that ran a second or more) and its exit status.
+//!    action-summary.py sums the log.
 //!
 //! The worker starts it with no HOME and no store, and it reads no list: it
 //! runs before every other start-up step of builds (main.rs).
@@ -411,15 +412,15 @@ impl<'a> Simulator<'a> {
     }
 }
 
-/// The largest sum, in KiB, of the physical footprints of the processes of
-/// this process's group but itself, read every second until <ended> closes.
+/// The largest sum, in KiB, of the memory in use of the processes of this
+/// process's group but itself, read every second until <ended> closes.
 /// None when it read none, as for a command that ended within a second, or
 /// when it could not list the group, which it says. A process that starts and
 /// ends between two reads is missed.
 fn peak_footprint(ended: mpsc::Receiver<()>) -> Option<u64> {
     let mut peak = None;
     while ended.recv_timeout(SECOND) == Err(RecvTimeoutError::Timeout) {
-        let sum = match group_footprint() {
+        let sum = match group_memory() {
             Ok(sum) => sum,
             Err(error) => {
                 note(error.text());
@@ -458,29 +459,15 @@ fn group_processes() -> Result<Vec<i32>> {
     Ok(pids[..count].to_vec())
 }
 
-/// The sum, in bytes, of the physical footprints of the processes of this
-/// process's group but itself.
-fn group_footprint() -> Result<u64> {
+/// The sum, in bytes, of the memory in use (procs.rs `memory_in_use`) of the
+/// processes of this process's group but itself.
+fn group_memory() -> Result<u64> {
     let me = std::process::id() as i32;
-    let mut sum = 0;
-    for pid in group_processes()? {
-        if pid == 0 || pid == me {
-            continue;
-        }
-        match crate::procs::usage(pid) {
-            Some((_, footprint)) => sum += footprint,
-            None => {
-                let error = std::io::Error::last_os_error();
-                // A process that has ended has no footprint.
-                if error.raw_os_error() != Some(libc::ESRCH) {
-                    note(format!(
-                        "could not read the memory of process {pid}: {error}"
-                    ));
-                }
-            }
-        }
-    }
-    Ok(sum)
+    let others: Vec<i32> = group_processes()?
+        .into_iter()
+        .filter(|pid| *pid != 0 && *pid != me)
+        .collect();
+    Ok(crate::procs::memory_in_use(&others)?.values().sum())
 }
 
 /// The CPU time of the processes this one has waited for, in seconds.
@@ -589,7 +576,7 @@ fn act(
         &worker.logs,
         "actions.log",
         &format!(
-            "end={} tool={tool} what={what} cpu_count={} wall_s={:.3} cpu_s={:.3} peak_mb={} status={status}",
+            "end={} tool={tool} what={what} cpu_count={} wall_s={:.3} cpu_s={:.3} peak_in_use_mb={} status={status}",
             now(),
             worker.cores,
             ran.wall.as_secs_f64(),

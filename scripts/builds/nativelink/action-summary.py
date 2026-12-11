@@ -8,7 +8,10 @@ one row for each kind of action: the tool and what it makes, with numbers and
 hashes taken out of the name. --tools sums by tool alone. Each row gives the
 actions' count, the cpu_count they asked for, the cores they used (CPU time
 over wall time, on average and at most), their longest wall time and their
-largest peak memory footprint. The rows with the largest footprint come first.
+largest peak memory in use. The rows with the largest memory come first. A
+line without peak_in_use_mb gave its peak as a physical footprint, which counts
+compressed pages at their uncompressed size, so its peak counts in no row; a
+row with no peak says "-".
 """
 
 import re
@@ -52,11 +55,11 @@ def main(argv):
                     asked = int(fields["cpu_count"])
                 except (KeyError, ValueError):
                     continue
-                peak = fields.get("peak_mb", "-")
+                peak = fields.get("peak_in_use_mb", "-")
                 row = rows.setdefault(
                     kind(fields, tools),
                     {"n": 0, "asked": 0, "cpu": 0.0, "wall": 0.0, "most": 0.0,
-                     "longest": 0.0, "peak": 0},
+                     "longest": 0.0, "peak": None},
                 )
                 row["n"] += 1
                 row["asked"] = max(row["asked"], asked)
@@ -66,14 +69,15 @@ def main(argv):
                     row["most"] = max(row["most"], cpu / wall)
                 row["longest"] = max(row["longest"], wall)
                 if peak.isdigit():
-                    row["peak"] = max(row["peak"], int(peak))
+                    row["peak"] = max(row["peak"] or 0, int(peak))
     print(f"{'count':>6} {'asked':>5} {'cores':>5} {'most':>5} {'wall_s':>7} "
           f"{'peak_mb':>7}  kind")
-    ordered = sorted(rows.items(), key=lambda kv: (-kv[1]["peak"], -kv[1]["cpu"]))
+    ordered = sorted(rows.items(), key=lambda kv: (-(kv[1]["peak"] or 0), -kv[1]["cpu"]))
     for name, row in ordered[:top]:
         cores = row["cpu"] / row["wall"] if row["wall"] else 0
+        peak = "-" if row["peak"] is None else row["peak"]
         print(f"{row['n']:>6} {row['asked']:>5} {cores:>5.1f} {row['most']:>5.1f} "
-              f"{row['longest']:>7.1f} {row['peak']:>7}  {name}")
+              f"{row['longest']:>7.1f} {peak:>7}  {name}")
 
 
 main(sys.argv[1:])

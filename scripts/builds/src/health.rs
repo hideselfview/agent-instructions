@@ -176,7 +176,7 @@ pub struct Machine {
 /// design commands and agent shells.
 pub fn sample(places: &[Place], machine: &crate::places::Places, now: i64) -> Result<Machine> {
     let processes = Processes::read()?;
-    let builds = build_processes(&processes, places, &BUILD_NAMES);
+    let builds = build_processes(&processes, places, &BUILD_NAMES)?;
     let mut unread = Vec::new();
     let mut landings = Vec::new();
     let mut design_runs = Vec::new();

@@ -1,6 +1,7 @@
 //! macOS's side of procs.rs: the machine's processes, read through libproc
 //! and sysctl.
 
+use std::collections::HashMap;
 use std::ffi::{CStr, OsString};
 use std::io;
 use std::os::unix::ffi::OsStringExt;
@@ -301,8 +302,9 @@ pub fn environment(pid: i32) -> Option<Vec<OsString>> {
     split_procargs(&procargs(pid)?).map(|(_, env)| env)
 }
 
-/// CPU time used so far, in seconds, and the physical footprint in bytes.
-pub fn usage(pid: i32) -> Option<(f64, u64)> {
+/// CPU time <pid> has used so far, in seconds; None when it has ended or is
+/// not this user's to read.
+pub fn cpu(pid: i32) -> Option<f64> {
     let mut info: libc::rusage_info_v2 = unsafe { std::mem::zeroed() };
     let rc = unsafe {
         libc::proc_pid_rusage(
@@ -315,7 +317,219 @@ pub fn usage(pid: i32) -> Option<(f64, u64)> {
         return None;
     }
     let ticks = info.ri_user_time + info.ri_system_time;
-    Some((ticks as f64 * timebase() / 1e9, info.ri_phys_footprint))
+    Some(ticks as f64 * timebase() / 1e9)
+}
+
+/// The host's compressor: how many pages it stores and how many pages it
+/// occupies to store them.
+#[derive(Clone, Copy, Debug)]
+struct Compression {
+    stored_pages: u64,
+    occupied_pages: u64,
+}
+
+impl Compression {
+    /// What <bytes> of compressed memory, counted at their uncompressed size,
+    /// take from the host's memory in use: their share of the pages that the
+    /// compressor occupies, rounded to the nearest byte.
+    fn in_use(self, bytes: u64) -> u64 {
+        // A compressor that stores nothing has no share to take, and no
+        // process has compressed pages in it.
+        if self.stored_pages == 0 {
+            return bytes;
+        }
+        let stored = u128::from(self.stored_pages);
+        ((u128::from(bytes) * u128::from(self.occupied_pages) + stored / 2) / stored) as u64
+    }
+
+    /// The host's compressor now.
+    fn now() -> Result<Compression> {
+        static HOST: std::sync::OnceLock<libc::mach_port_t> = std::sync::OnceLock::new();
+        let mut stats: libc::vm_statistics64 = unsafe { std::mem::zeroed() };
+        let mut count = libc::HOST_VM_INFO64_COUNT;
+        // SAFETY: host_statistics64 writes at most <count> integers of the
+        // statistics into <stats>, which holds them. libc marks its Mach
+        // functions deprecated in favor of the mach2 crate; the calls are the
+        // same.
+        #[allow(deprecated)]
+        let status = unsafe {
+            libc::host_statistics64(
+                *HOST.get_or_init(|| libc::mach_host_self()),
+                libc::HOST_VM_INFO64,
+                (&mut stats as *mut libc::vm_statistics64).cast(),
+                &mut count,
+            )
+        };
+        if status != libc::KERN_SUCCESS {
+            fail!("reading this Mac's compressor: host_statistics64 returned {status}");
+        }
+        Ok(Compression {
+            stored_pages: stats.total_uncompressed_pages_in_compressor,
+            occupied_pages: u64::from(stats.compressor_page_count),
+        })
+    }
+}
+
+// The kernel's `ledger` call (<sys/syscall.h> SYS_ledger), which no public
+// header declares. It gives the counts that `task_info`'s TASK_VM_INFO gives
+// as `internal` and `compressed`, for any process of this user; `task_info`
+// needs the process's Mach task port, which a program that is not root cannot
+// open. The commands, structures and entry names are XNU's
+// (osfmk/kern/ledger.h).
+unsafe extern "C" {
+    fn ledger(
+        command: libc::c_int,
+        first: *mut libc::c_void,
+        second: *mut libc::c_void,
+        third: *mut libc::c_void,
+    ) -> libc::c_int;
+}
+
+const LEDGER_ENTRY_INFO: libc::c_int = 1;
+const LEDGER_TEMPLATE_INFO: libc::c_int = 2;
+
+/// XNU's struct ledger_template_info: the name, group and unit of an entry.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct LedgerTemplate {
+    name: [u8; 32],
+    group: [u8; 32],
+    unit: [u8; 32],
+}
+
+/// XNU's struct ledger_entry_info.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct LedgerEntry {
+    balance: i64,
+    credit: i64,
+    debit: i64,
+    limit: u64,
+    refill_period: u64,
+    last_refill: u64,
+}
+
+/// Where a task's ledger keeps its resident anonymous memory (`internal`) and
+/// its compressed memory at its uncompressed size (`internal_compressed`),
+/// and how many entries it has.
+struct LedgerLayout {
+    entries: usize,
+    internal: usize,
+    compressed: usize,
+}
+
+impl LedgerLayout {
+    /// The entries of this kernel's task ledgers.
+    fn read() -> Result<LedgerLayout> {
+        let empty = LedgerTemplate {
+            name: [0; 32],
+            group: [0; 32],
+            unit: [0; 32],
+        };
+        let mut templates = vec![empty; 256];
+        let mut count = templates.len() as libc::c_int;
+        // SAFETY: the kernel writes at most <count> templates into
+        // <templates>, and the number it wrote into <count>.
+        let read = unsafe {
+            ledger(
+                LEDGER_TEMPLATE_INFO,
+                templates.as_mut_ptr().cast(),
+                (&mut count as *mut libc::c_int).cast(),
+                std::ptr::null_mut(),
+            )
+        };
+        if read != 0 {
+            fail!(
+                "reading the entries of the kernel's task ledgers (ledger LEDGER_TEMPLATE_INFO): {}",
+                io::Error::last_os_error()
+            );
+        }
+        templates.truncate(count as usize);
+        let entry = |name: &str| -> Result<usize> {
+            let found = templates.iter().position(|template| {
+                template.name.split(|byte| *byte == 0).next() == Some(name.as_bytes())
+            });
+            match found {
+                Some(at) => Ok(at),
+                None => fail!("the kernel's task ledgers have no entry {name:?}"),
+            }
+        };
+        Ok(LedgerLayout {
+            entries: templates.len(),
+            internal: entry("internal")?,
+            compressed: entry("internal_compressed")?,
+        })
+    }
+
+    /// The resident anonymous and the compressed bytes of <pid>; None when it
+    /// has ended, a zombie included, which has no task left.
+    fn read_task(&self, pid: i32) -> Result<Option<(u64, u64)>> {
+        let empty = LedgerEntry {
+            balance: 0,
+            credit: 0,
+            debit: 0,
+            limit: 0,
+            refill_period: 0,
+            last_refill: 0,
+        };
+        let mut entries = vec![empty; self.entries];
+        let mut count = entries.len() as libc::c_int;
+        // SAFETY: the kernel writes at most <count> entries into <entries>,
+        // and the number it wrote into <count>; the first argument is the pid
+        // itself.
+        let read = unsafe {
+            ledger(
+                LEDGER_ENTRY_INFO,
+                pid as usize as *mut libc::c_void,
+                entries.as_mut_ptr().cast(),
+                (&mut count as *mut libc::c_int).cast(),
+            )
+        };
+        if read != 0 {
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() == Some(libc::ESRCH) {
+                return Ok(None);
+            }
+            fail!("reading the memory of process {pid} (ledger LEDGER_ENTRY_INFO): {error}");
+        }
+        if (count as usize) < self.entries {
+            fail!(
+                "the kernel's ledger of process {pid} gave {count} entries, not the {} its template lists",
+                self.entries
+            );
+        }
+        let balance = |at: usize, name: &str| -> Result<u64> {
+            let balance = entries[at].balance;
+            match u64::try_from(balance) {
+                Ok(bytes) => Ok(bytes),
+                Err(_) => fail!("the {name} entry of process {pid}'s ledger is {balance}"),
+            }
+        };
+        Ok(Some((
+            balance(self.internal, "internal")?,
+            balance(self.compressed, "internal_compressed")?,
+        )))
+    }
+}
+
+/// The memory each of <pids> takes from the host's memory in use, in bytes,
+/// by its pid: its resident anonymous memory, plus its compressed memory at
+/// the share of its size that the compressor occupies now, read once for all
+/// of them. Activity Monitor's Memory Used counts the same memory, anonymous
+/// pages and the pages the compressor occupies. A process's physical
+/// footprint (`ri_phys_footprint`) counts its compressed pages at their
+/// uncompressed size instead. A process that has ended is left out; fails
+/// when one that has not cannot be read.
+pub fn memory_in_use(pids: &[i32]) -> Result<HashMap<i32, u64>> {
+    let layout = LedgerLayout::read()?;
+    let compression = Compression::now()?;
+    let mut held = HashMap::new();
+    for pid in pids {
+        if let Some((internal, compressed)) = layout.read_task(*pid)? {
+            held.insert(*pid, internal + compression.in_use(compressed));
+        }
+    }
+    Ok(held)
 }
 
 /// CPU time <pid> and every child it has waited for have used, in seconds:
@@ -451,6 +665,69 @@ pub fn open_files(pid: i32) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A compressor that occupies 1 page for each 2 it stores takes half of
+    /// a process's compressed bytes from the memory in use; one that stores
+    /// nothing leaves them whole.
+    #[test]
+    fn compressed_bytes_count_at_the_share_the_compressor_occupies() {
+        let half = Compression {
+            stored_pages: 2_000,
+            occupied_pages: 1_000,
+        };
+        assert_eq!(half.in_use(10 << 20), 5 << 20);
+        assert_eq!(half.in_use(0), 0);
+        assert_eq!(half.in_use(3), 2, "1.5 rounds up");
+        let tight = Compression {
+            stored_pages: 49,
+            occupied_pages: 22,
+        };
+        assert_eq!(tight.in_use(49 << 20), 22 << 20);
+        let empty = Compression {
+            stored_pages: 0,
+            occupied_pages: 0,
+        };
+        assert_eq!(empty.in_use(7), 7);
+    }
+
+    /// A process reads the memory it just wrote to as memory in use, from
+    /// the entries the kernel's ledger names.
+    #[test]
+    fn memory_in_use_counts_the_memory_a_process_writes_to() {
+        let own = std::process::id() as i32;
+        let held = || memory_in_use(&[own]).unwrap()[&own];
+        let before = held();
+        let written = std::hint::black_box(vec![1u8; 256 << 20]);
+        let after = held();
+        drop(written);
+        // The compressor may take some of it, at no less than a tenth of its
+        // size, before the second reading.
+        assert!(after > before + (25 << 20), "{before} then {after}");
+    }
+
+    /// A zombie keeps its CPU time and has no memory, and a process that has
+    /// been reaped has neither.
+    #[test]
+    fn a_zombie_has_cpu_time_and_no_memory() {
+        let mut child = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+        let pid = child.id() as i32;
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        // SAFETY: waitid writes into <info>, and WNOWAIT leaves the child to
+        // be waited for.
+        let waited = unsafe {
+            libc::waitid(
+                libc::P_PID,
+                pid as libc::id_t,
+                &mut info,
+                libc::WEXITED | libc::WNOWAIT,
+            )
+        };
+        assert_eq!(waited, 0);
+        assert!(cpu(pid).is_some());
+        assert!(!memory_in_use(&[pid]).unwrap().contains_key(&pid));
+        child.wait().unwrap();
+        assert!(cpu(pid).is_none());
+    }
 
     #[test]
     fn a_procargs_buffer_splits_into_arguments_and_environment() {

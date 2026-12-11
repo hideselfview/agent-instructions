@@ -138,6 +138,7 @@ fn an_action_that_asks_for_no_simulator_runs_with_its_xcode_and_cores() {
         "{log}"
     );
     assert!(log.ends_with(" status=3\n"), "{log}");
+    assert!(log.contains(" peak_in_use_mb="), "{log}");
 }
 
 /// An action that asks for a simulator runs with the id of a booted device,

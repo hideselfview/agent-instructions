@@ -13,8 +13,8 @@ use crate::fail::Result;
 mod os;
 
 pub use os::{
-    args, cwd, ended, environment, exit_after, open_files, output_paths, terminate_and_wait,
-    tree_cpu, usage,
+    args, cpu, cwd, ended, environment, exit_after, memory_in_use, open_files, output_paths,
+    terminate_and_wait, tree_cpu,
 };
 
 /// The bytes of one value in the process's NUL-separated environment.
@@ -349,7 +349,8 @@ pub struct BuildProcess {
     pub started: i64,
     /// CPU time so far, seconds.
     pub cpu_seconds: f64,
-    pub footprint: u64,
+    /// Its memory in use, in bytes (`memory_in_use`).
+    pub memory: u64,
 }
 
 /// Does the text <text> name <path> or something inside it?
@@ -370,11 +371,13 @@ fn mentions(text: &str, path: &str) -> bool {
 /// directory, else by an argument naming a checkout or its output base (a
 /// compiler that runs in the registry's source folder with `--out-dir
 /// <checkout>/target/...`), else by the nearest ancestor placed either way.
+/// A process that ends while it is read is left out; fails when one that
+/// still runs cannot be read.
 pub fn build_processes(
     processes: &Processes,
     places: &[Place],
     names: &[&str],
-) -> Vec<BuildProcess> {
+) -> Result<Vec<BuildProcess>> {
     let mut order: Vec<usize> = (0..places.len()).collect();
     // The longest path first: ~/dev/bae-worktrees/side-1 before ~/dev/bae.
     order.sort_by_key(|at| std::cmp::Reverse(places[*at].top.as_os_str().len()));
@@ -404,7 +407,7 @@ pub fn build_processes(
         cache.insert(pid, found);
         found
     };
-    let mut found = Vec::new();
+    let mut placed = Vec::new();
     for process in &processes.list {
         if !names.contains(&process.name.as_str()) {
             continue;
@@ -417,17 +420,35 @@ pub fn build_processes(
         else {
             continue;
         };
-        let (cpu_seconds, footprint) = usage(process.pid).unwrap_or((0.0, 0));
+        placed.push((process, place));
+    }
+    let pids: Vec<i32> = placed.iter().map(|(process, _)| process.pid).collect();
+    let memory = memory_in_use(&pids)?;
+    let mut found = Vec::new();
+    for (process, place) in placed {
+        // A process with no memory has ended.
+        let Some(&memory) = memory.get(&process.pid) else {
+            continue;
+        };
+        let Some(cpu_seconds) = cpu(process.pid) else {
+            if runs(process.pid) {
+                crate::fail!(
+                    "builds cannot read the CPU time of process {}, which still runs",
+                    process.pid
+                );
+            }
+            continue;
+        };
         found.push(BuildProcess {
             pid: process.pid,
             name: process.name.clone(),
             place,
             started: process.started,
             cpu_seconds,
-            footprint,
+            memory,
         });
     }
-    found
+    Ok(found)
 }
 
 #[cfg(test)]
@@ -490,7 +511,8 @@ mod tests {
         let found = processes.get(pid).map(|p| (p.name.clone(), p.ppid));
         let place = cwd(pid);
         let argv = args(pid);
-        let used = usage(pid);
+        let used = cpu(pid);
+        let held = memory_in_use(&[pid]).unwrap().get(&pid).copied();
         child.kill().unwrap();
         child.wait().unwrap();
         assert_eq!(
@@ -502,7 +524,8 @@ mod tests {
             Some(std::fs::canonicalize(&dir).unwrap())
         );
         assert_eq!(argv, Some(vec!["sleep".to_string(), "30".to_string()]));
-        assert!(used.is_some_and(|(_, footprint)| footprint > 0));
+        assert!(used.is_some());
+        assert!(held.is_some_and(|memory| memory > 0));
         assert!(
             processes
                 .ancestry(pid)
@@ -554,7 +577,8 @@ mod tests {
             .current_dir("/")
             .spawn()
             .unwrap();
-        let found = build_processes(&Processes::read().unwrap(), &places, &["sleep", "bash"]);
+        let found =
+            build_processes(&Processes::read().unwrap(), &places, &["sleep", "bash"]).unwrap();
         for child in [&mut in_folder, &mut by_argument] {
             child.kill().unwrap();
             child.wait().unwrap();
