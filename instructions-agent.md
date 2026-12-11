@@ -217,7 +217,8 @@ the approach, not a list of changes. The test plan may be a list.
 
 **A commit hook formats and statically checks what changed, nothing else.** It
 runs formatters and static checks on the staged files or their crates, within 45
-seconds, and never runs tests or checks the developer's machine
+seconds, and never runs tests or checks the developer's machine; a commit of
+only build plumbing gets formatting and an analysis-only check, no build
 (`rules/commits-and-repo-contents/a-commit-hook-formats-and-statically-checks-what-changed.md`).
 
 **Skip hooks only when the user asks.** Use `--no-verify` only on the user's

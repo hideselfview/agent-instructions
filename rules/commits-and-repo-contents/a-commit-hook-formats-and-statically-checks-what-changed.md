@@ -10,6 +10,13 @@ blocking: true
 
 ## A commit hook formats and statically checks what changed, nothing else
 
+**Exception, mandatory:** a change that touches only build plumbing gets
+formatting and an analysis-only check (`--nobuild`), in the hook and in the
+landing, and no build or test. Build plumbing is MODULE.bazel and its lock,
+.bazelrc, files under bazel/, BUILD and BUILD.bazel files, Cargo.toml and
+Cargo.lock, the crate universe's lock file, and patches of Bazel modules. The
+next build that real work runs checks the rest.
+
 A pre-commit hook runs these, and only these:
 
 - **Formatters** of the staged files' languages (`cargo fmt`, swift-format,
