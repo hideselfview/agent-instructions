@@ -146,12 +146,19 @@ llvm = use_extension("@toolchains_llvm//toolchain/extensions:llvm.bzl", "llvm")
     ]
 ]
 
-# What builds' Linux binary links with on a Mac, for x86-64 Linux.
-llvm.sysroot(
-    name = "llvm_macos",
-    label = "@linux_x86_64_sysroot//:sysroot",
-    targets = ["linux-x86_64"],
-)
+# What builds' Linux binary links with, for x86-64 Linux: on a Mac, and on an
+# arm64 box (the check that builds it for the boxes' CPU).
+[
+    llvm.sysroot(
+        name = name,
+        label = "@linux_x86_64_sysroot//:sysroot",
+        targets = ["linux-x86_64"],
+    )
+    for name in [
+        "llvm_linux",
+        "llvm_macos",
+    ]
+]
 
 # The cloud boxes' x86-64 Linux: clang and lld that run there, for targets
 # there.
@@ -176,6 +183,7 @@ register_toolchains(
     "@llvm_macos//:cc-toolchain-aarch64-linux",
     "@llvm_macos//:cc-toolchain-x86_64-linux",
     "@llvm_linux//:cc-toolchain-aarch64-linux",
+    "@llvm_linux//:cc-toolchain-x86_64-linux",
     "@llvm_linux_x86_64//:cc-toolchain-x86_64-linux",
 )
 
