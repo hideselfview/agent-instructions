@@ -877,8 +877,11 @@ minutes, and the scheduler holds at most two workers at once.
 A BUILD file asks for a counted property with `exec_properties`, such as
 `exec_properties = {"simulator": "1"}`. READY's lines make every action ask
 for one core (`--remote_default_exec_properties=cpu_count=1`), and a target's
-exec_properties replace that default for its actions. Every property is part
-of the action's cache key.
+exec_properties replace that default for its actions. No target asks for more
+than 4 cores: an action that asks for several waits until one worker has that
+many free, so a repo's commit hook and `builds land` refuse a target the change
+alters that asks for more. A test that needs longer on one core runs in shards
+(`shard_count`). Every property is part of the action's cache key.
 
 The stores evict the least recently used first: the server's CAS keeps at
 most 230 GiB, its action cache 2 GiB, and each worker's copy of the actions'
@@ -1247,8 +1250,10 @@ declares none, and `builds checks run` fails there. The hook:
   3. compares the target graph of HEAD with that of the staged files, as
      --affected does (BAZEL), and picks the altered tests tagged `check`, and
      the rules whose own definition or source files changed, other than
-     filegroups, whose lints the aspects run. With neither, it says "no check
-     reads these files" and passes;
+     filegroups, whose lints the aspects run. It refuses, naming each, an
+     altered target that asks NativeLink for more than 4 cores (NATIVELINK),
+     as `land` does. With no test or rule to check, it says "no check reads
+     these files" and passes;
   4. refuses while a source file that those targets read is unstaged or
      untracked: "these files that the checks read differ from what you
      staged: stage them or move them out of the way", naming each. Bazel

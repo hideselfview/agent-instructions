@@ -14,7 +14,8 @@
 //! 3. compares the target graph of HEAD with the staged one (affected.rs),
 //!    and picks the altered tests tagged `check`, and the rules whose own
 //!    definition or source files changed, whose lints the aspects run
-//!    (`picks`);
+//!    (`picks`), and refuses an altered target that asks for more than 4
+//!    cores (`over_core_limit`);
 //! 4. refuses while a source file of the main repo that those targets read is
 //!    unstaged or untracked (`differing`): Bazel builds the working tree, not
 //!    the index, so this makes what it checks what the commit holds;
@@ -28,7 +29,8 @@
 //! is executable, for a check that no Bazel target can be, such as one that
 //! compares the index with HEAD.
 //!
-//! The landing check (`landing`) runs `bazel test --config=check
+//! The landing check (`landing`) refuses an altered target that asks for more
+//! than 4 cores as the hook does, and runs `bazel test --config=check
 //! --keep_going` on the landing's result over the Rust targets that the
 //! result alters against origin/main (affected.rs), whose lints the aspect
 //! runs, and the altered tests tagged `check` (`landing_picks`).
@@ -122,6 +124,35 @@ pub fn landing_picks(altered: &Altered) -> Option<String> {
         r#"{} + kind("^rust_", {reach})"#,
         check_tests(&reach)
     ))
+}
+
+/// The query of the targets of <reach> that ask NativeLink for more than 4
+/// cores: an `exec_properties` key `cpu_count`, or one of an exec group such as
+/// `test.cpu_count`, above 4. An action that asks for that many cores waits
+/// until one worker has them all free while other actions run. The query reads
+/// the loaded targets, so it sees a count that a macro computes.
+pub fn over_core_limit(reach: &str) -> String {
+    format!(r#"attr(exec_properties, "[{{ .]cpu_count=([5-9]|[1-9][0-9]+)[,}}]", {reach})"#)
+}
+
+/// What the hook and land say of the targets that ask for more than 4 cores
+/// among those a change alters, `altered`, in the checkout at <top>; None when
+/// none does.
+fn core_limit_refusal(
+    top: &Path,
+    altered: &Altered,
+    project: Option<&str>,
+) -> Result<Option<String>> {
+    let Some(reach) = altered.reach() else {
+        return Ok(None);
+    };
+    let over = crate::affected::query(top, &over_core_limit(&reach), project)?;
+    Ok((!over.is_empty()).then(|| {
+        format!(
+            "no target may ask NativeLink for more than 4 cores (`cpu_count` in `exec_properties`), and these do; ask for 4 at most, and split a longer test into shards (`shard_count`):\n  {}",
+            over.join("\n  ")
+        )
+    }))
 }
 
 /// The query of the source files that <targets> read.
@@ -330,6 +361,9 @@ fn head_tree(top: &Path) -> Result<String> {
 /// Steps 3 to 5 of the hook.
 fn check_staged(top: &Path, priority: Priority) -> Result<()> {
     let altered = crate::affected::between(top, &head_tree(top)?, &crate::affected::staged(top)?)?;
+    if let Some(refusal) = core_limit_refusal(top, &altered, None)? {
+        fail!("{refusal}");
+    }
     let picked = match picks(&altered) {
         Some(picks) => crate::affected::query(top, &picks, None)?,
         None => Vec::new(),
@@ -411,6 +445,11 @@ fn landing(
         &crate::affected::committed(top, "origin/main")?,
         &crate::affected::committed(top, "HEAD")?,
     )?;
+    if let Some(refusal) = core_limit_refusal(top, &altered, project)? {
+        return Ok(Err(format!(
+            "CHECK FAILED on the result, nothing pushed: {refusal}"
+        )));
+    }
     let picked = match landing_picks(&altered) {
         Some(picks) => crate::affected::query(top, &picks, project)?,
         None => Vec::new(),

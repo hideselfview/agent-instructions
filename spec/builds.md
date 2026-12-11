@@ -437,15 +437,16 @@ The spec uses these words:
   restarts, and no server restarts. Removing a host forgets its share. Each
   action takes from its worker the cores it asks for, and the worker holds it to
   them, or to one core when it names none: rustc, cargo build scripts, make and
-  Rust's test harness use no more cores at once than the action asked for. A
-  worker also offers counted resources: the simulator devices its Mac keeps
-  booted, and a display, which each Mac's display worker offers (Shots). Each
-  action names what it needs, and the scheduler runs it only on a worker where
-  that is free, the oldest action first. The other actions wait in the
-  scheduler's queue. An action that asks for several cores starts about when
-  that many cores of one worker free up: once it has waited 10 seconds while
-  younger actions took the cores that freed, the scheduler gives one worker that
-  fits it no other action until it fits, for at most 10 minutes.
+  Rust's test harness use no more cores at once than the action asked for. No
+  target asks for more than 4 cores. A worker also offers counted resources: the
+  simulator devices its Mac keeps booted, and a display, which each Mac's
+  display worker offers (Shots). Each action names what it needs, and the
+  scheduler runs it only on a worker where that is free, the oldest action
+  first. The other actions wait in the scheduler's queue. An action that asks
+  for several cores starts about when that many cores of one worker free up:
+  once it has waited 10 seconds while younger actions took the cores that freed,
+  the scheduler gives one worker that fits it no other action until it fits, for
+  at most 10 minutes.
 - Only this Mac's keychain holds the person's signing identity, so an action
   that signs with it asks for signing, and only this Mac's worker offers it.
 - A worker takes no new action while its Mac's memory pressure is above normal:
@@ -645,10 +646,11 @@ The spec uses these words:
   formats the staged files with `bazel run //:format` and stages them again, and
   compares the target graph of HEAD with the staged one. It runs through Bazel
   the check tests the staged files alter, and the lints of the rules whose own
-  definition or source files they change. It refuses while a file those checks
-  read differs from what is staged, since Bazel builds the working tree. Then it
-  runs the checkout's own `scripts/hooks/pre-commit`, for a check that no Bazel
-  target can be.
+  definition or source files they change. The hook and `builds land` refuse a
+  target the change alters that asks NativeLink for more than 4 cores. The hook
+  also refuses while a file those checks read differs from what is staged, since
+  Bazel builds the working tree. Then it runs the checkout's own
+  `scripts/hooks/pre-commit`, for a check that no Bazel target can be.
 - `builds bazel test --config=check --affected` checks a whole branch without
   moving HEAD.
 - A repo with no MODULE.bazel declares no checks.
