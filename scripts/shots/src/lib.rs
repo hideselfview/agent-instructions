@@ -1,13 +1,12 @@
 //! The shots checker: checks an app's shots against its design boards.
 //! builds runs it as `builds shots …` (`main`), in the builds program; it
 //! reads the repo it runs in, its design files and the `shots-` lines of its
-//! `.app-build` (settings.rs), and names no app.
+//! `.shots` (settings.rs), and names no app.
 
 mod backend;
 mod before;
 mod board_sizes;
 mod capture;
-mod capture_marks;
 mod cli;
 mod compare;
 mod component_files;
@@ -32,13 +31,11 @@ mod states;
 mod verify;
 mod web_picture;
 
-pub use crate::capture_marks::{CAPTURE_MARKS_DIR, CaptureMarkError, CaptureMarks};
 use crate::cli::{Action, Cli, Selection};
 pub use crate::declared::Declared;
 pub use crate::library::{declared_scenes, preview_name_selector};
 use crate::names::{App, Platform};
 pub use crate::names::{ComponentName, Name, NameError, Prefix, ScreenName, selects};
-pub use crate::pictures::app_picture_tree;
 pub use crate::report::{board_picture, shot_picture};
 use crate::settings::Settings;
 pub use crate::web_picture::{
@@ -120,30 +117,9 @@ pub struct Checker<'a> {
 }
 
 impl Selection {
-    fn mark_taken(
-        &self,
-        pictures: &pictures::Pictures,
-        app: &App,
-        tree: &str,
-    ) -> Result<(), String> {
-        // A mark says the folder keeps every shot of a prefix, and a run
-        // with `--only` takes some of them.
-        if !self.only.is_empty() {
-            return Ok(());
-        }
-        pictures
-            .mark_taken(
-                app,
-                tree,
-                &taken_prefixes(app, &self.prefixes),
-                self.windows,
-            )
-            .map_err(|error| error.to_string())
-    }
-
     /// The apps the run takes shots of: those named with `--app`, else those
-    /// the `--select` prefixes start with, else every app the settings give a
-    /// capture command. Fails for a name that is no app of the settings.
+    /// the `--select` prefixes start with, else every app the settings
+    /// declare shots of. Fails for a name that is no app of the settings.
     fn apps(&self, settings: &Settings) -> Result<Vec<App>, String> {
         let names: Vec<&str> = if !self.apps.is_empty() {
             self.apps.iter().map(String::as_str).collect()
@@ -151,14 +127,14 @@ impl Selection {
             self.prefixes.iter().map(Prefix::app).collect()
         };
         let mut apps = if names.is_empty() {
-            settings.capturing_apps()
+            settings.declaring_apps()
         } else {
             names
                 .into_iter()
                 .map(|name| {
                     settings.app(name).ok_or_else(|| {
                         format!(
-                            "{name} is no app: .app-build names an app with an `app` line, and mac, ios, android and web need none"
+                            "{name} is no app: .shots names an app with an `app` line, and mac, ios, android and web need none"
                         )
                     })
                 })
@@ -170,20 +146,18 @@ impl Selection {
     }
 }
 
-/// Takes the shots `selection` selects, each app's into the folder
-/// `out_for` gives, with the repo's capture commands. With a picture folder
-/// and an app source tree (<kept>), an app whose every selected shot the
-/// folder keeps for the tree takes none and gets those, and each shot an
-/// app takes is kept there. Returns the declared shots the selection
-/// takes and those it leaves out because they take the focus and the run was
-/// not given `--windows`.
+/// The shots `selection` selects, each app's collected into the folder
+/// `out_for` gives: a web app's from the pages its stage serves, any other's
+/// from <taken>, the folder the app's shots test wrote. Returns the declared
+/// shots the selection takes, those with no usable files, and those it leaves
+/// out because they take the focus and the run was not given `--windows`.
 fn capture(
     root: &Path,
     checker: &Checker,
     settings: &Settings,
     declared: &[Declared],
     selection: &Selection,
-    kept: Option<Kept>,
+    taken: Option<&Path>,
     out_for: impl Fn(&App) -> PathBuf,
 ) -> Result<capture::Taken, String> {
     let mut all = capture::Taken {
@@ -193,91 +167,22 @@ fn capture(
     };
     for app in &selection.apps(settings)? {
         let out = std::path::absolute(out_for(app)).map_err(|e| e.to_string())?;
-        if let Some(Kept {
-            pictures,
-            tree,
-            lacking: when_lacking,
-        }) = kept
-        {
-            let taken = capture::taken(
-                declared,
-                app,
-                &selection.prefixes,
-                &selection.only,
-                selection.windows,
-                selection.base,
-            )
-            .map_err(|e| e.to_string())?;
-            capture::clear(&out, app, &settings.apps).map_err(|e| e.to_string())?;
-            let lacking = if when_lacking == WhenLacking::Retake {
-                taken.names.clone()
-            } else {
-                pictures.take_shots(app, tree, &taken.names, &out)?
-            };
-            if lacking.is_empty() {
-                crate::log::note(format_args!(
-                    "took the {} {} shots of app tree {tree} from the picture folder; capturing none",
-                    taken.names.len(),
+        let one = if backend::of(app.platform).holds_capture_code() {
+            let from = taken.ok_or_else(|| {
+                format!(
+                    "{} takes its shots inside its own tests: name the folder they wrote with --taken",
                     app.name
-                ));
-                selection.mark_taken(pictures, app, tree)?;
-                all.names.extend(taken.names);
-                all.not_taken.extend(taken.not_taken);
-                continue;
-            }
-            if when_lacking == WhenLacking::Refuse {
-                return Err(format!(
-                    "the picture folder keeps not every selected {} shot of app tree {tree}, and the run may capture none (--no-capture)",
-                    app.name
-                ));
-            }
-            // The capture before this run tried every selected shot: the
-            // folder lacks those it wrote no usable shot of, which the run
-            // reports as failed.
-            if when_lacking == WhenLacking::FailEach {
-                let kept: Vec<Name> = taken
-                    .names
-                    .iter()
-                    .filter(|name| !lacking.contains(name))
-                    .cloned()
-                    .collect();
-                let gone = pictures.take_shots(app, tree, &kept, &out)?;
-                if !gone.is_empty() {
-                    return Err(format!(
-                        "the picture folder stopped keeping {} of app tree {tree} while the run took it",
-                        gone.iter()
-                            .map(Name::to_string)
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    ));
-                }
-                all.failed.extend(lacking.into_iter().map(|name| capture::Failed {
-                    why: format!(
-                        "the picture folder keeps no shot of {name} for app tree {tree}: the capture before this run wrote none (--after-capture)"
-                    ),
-                    name,
-                }));
-                all.names.extend(kept);
-                all.not_taken.extend(taken.not_taken);
-                continue;
-            }
-        }
-        let taken = if backend::of(app.platform).holds_capture_code() {
-            let command = settings::of_app(&settings.capture, app).map(Vec::as_slice);
-            capture::capture(
-                root,
-                command,
+                )
+            })?;
+            capture::collect(
+                from,
                 declared,
                 app,
                 &settings.apps,
                 &selection.prefixes,
-                &selection.only,
                 selection.windows,
                 selection.base,
-                &capture::Target {
-                    out: &out,
-                    measure: &|names| board_sizes::measure(root, checker, settings, names),
-                },
+                &out,
             )
         } else {
             let command = settings::of_app(&settings.stage, app).map(Vec::as_slice);
@@ -288,7 +193,6 @@ fn capture(
                 app,
                 apps: &settings.apps,
                 prefixes: &selection.prefixes,
-                only: &selection.only,
                 base: selection.base,
                 out: &out,
                 settings,
@@ -297,78 +201,11 @@ fn capture(
             })
         }
         .map_err(|e| e.to_string())?;
-        if let Some(Kept { pictures, tree, .. }) = kept {
-            pictures.keep_shots(app, tree, &taken.names, &out)?;
-            // The mark says the folder keeps every shot the prefixes select,
-            // which a failed shot makes untrue.
-            if taken.failed.is_empty() {
-                selection.mark_taken(pictures, app, tree)?;
-            }
-        }
-        all.names.extend(taken.names);
-        all.not_taken.extend(taken.not_taken);
-        all.failed.extend(taken.failed);
+        all.names.extend(one.names);
+        all.not_taken.extend(one.not_taken);
+        all.failed.extend(one.failed);
     }
     Ok(all)
-}
-
-/// What a run with `--capture-only` ends with, once it took the shots: it
-/// prints each shot the harness wrote no usable files of, and passes when
-/// there is none. The run marks a prefix taken only when none failed
-/// (`capture`), so a later run with `--no-capture` fails on a prefix whose
-/// shots are missing.
-fn capture_only_outcome(taken: &capture::Taken) -> bool {
-    capture::print_failed(&taken.failed);
-    taken.failed.is_empty()
-}
-
-/// A picture folder and the app source tree a run keeps its shots by.
-#[derive(Clone, Copy)]
-struct Kept<'a> {
-    pictures: &'a pictures::Pictures,
-    tree: &'a str,
-    /// What the run does when the folder lacks a selected shot.
-    lacking: WhenLacking,
-}
-
-/// What a run does when the picture folder lacks a selected shot of the app
-/// tree.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum WhenLacking {
-    /// Capture every selected shot and keep them in the folder.
-    Capture,
-    /// Capture every selected shot, whether or not the folder keeps it, and
-    /// replace the kept pictures (`--retake`).
-    Retake,
-    /// Fail the run, capturing none (`--no-capture`).
-    Refuse,
-    /// Report each shot the folder lacks as one the capture before this run
-    /// wrote no usable shot of, capturing none (`--after-capture`).
-    FailEach,
-}
-
-impl WhenLacking {
-    fn of(no_capture: bool, after_capture: bool, retake: bool) -> Self {
-        match (no_capture, after_capture, retake) {
-            (_, true, _) => Self::FailEach,
-            (true, false, _) => Self::Refuse,
-            (false, false, true) => Self::Retake,
-            (false, false, false) => Self::Capture,
-        }
-    }
-}
-
-/// The prefixes of <app> a run of <prefixes> takes every shot of: those of the
-/// app, or the app's every shot when none is given.
-fn taken_prefixes(app: &App, prefixes: &[Prefix]) -> Vec<Prefix> {
-    if prefixes.is_empty() {
-        return vec![Prefix::all_of(app)];
-    }
-    prefixes
-        .iter()
-        .filter(|prefix| prefix.app() == app.name)
-        .cloned()
-        .collect()
 }
 
 /// The commit at the checkout's head.
@@ -455,11 +292,8 @@ fn run(checker: &Checker, action: Action) -> Result<bool, String> {
             before,
             empty_before,
             pictures,
-            app_tree,
-            no_capture,
-            after_capture,
-            retake,
-            capture_only,
+            taken,
+            into,
         } => {
             // The one time the run marks each picture it takes used.
             let now = std::time::SystemTime::now();
@@ -488,27 +322,16 @@ fn run(checker: &Checker, action: Action) -> Result<bool, String> {
                 }
             };
             let declared = read_declared()?;
-            let shots = root.join("shots");
-            let kept = pictures
-                .as_ref()
-                .zip(app_tree.as_deref())
-                .map(|(pictures, tree)| Kept {
-                    pictures,
-                    tree,
-                    lacking: WhenLacking::of(no_capture, after_capture, retake),
-                });
+            let shots = into.unwrap_or_else(|| root.join("shots"));
             let taken = capture(
                 &root,
                 checker,
                 &settings,
                 &declared,
                 &selection,
-                kept,
+                taken.as_deref(),
                 |app| shots.join(&app.name),
             )?;
-            if capture_only {
-                return Ok(capture_only_outcome(&taken));
-            }
             let outcome = verify::verify(&verify::Verification {
                 root: &root,
                 settings: &settings,
@@ -531,42 +354,30 @@ fn run(checker: &Checker, action: Action) -> Result<bool, String> {
             let header = header(checker, &taken.names, commit(&root)?, base, &outcome);
             finish(&outcome, &header, &shots.join("report"))
         }
-        Action::Scenes { selection } => {
+        Action::BoardSizes { selection } => {
             let declared = read_declared()?;
-            let mut count = 0;
+            let mut names = Vec::new();
             for app in &selection.apps(&settings)? {
                 let taken = capture::taken(
                     &declared,
                     app,
                     &selection.prefixes,
-                    &selection.only,
                     selection.windows,
                     selection.base,
                 )
                 .map_err(|e| e.to_string())?;
-                count += taken.names.len();
+                names.extend(taken.names);
             }
-            println!("{count}");
+            println!(
+                "{}",
+                board_sizes::entries(&board_sizes::measure(&root, checker, &settings, &names)?)
+            );
             Ok(true)
-        }
-        Action::Capture { selection, out } => {
-            let declared = read_declared()?;
-            let taken = capture(
-                &root,
-                checker,
-                &settings,
-                &declared,
-                &selection,
-                None,
-                |_| out.clone(),
-            )?;
-            capture::print_failed(&taken.failed);
-            Ok(taken.failed.is_empty())
         }
         Action::Check { shots, out, sha } => {
             let declared = read_declared()?;
             let names: Vec<Name> = declared.iter().map(|d| d.name.clone()).collect();
-            for app in &settings.capturing_apps() {
+            for app in &settings.declaring_apps() {
                 let wanted: Vec<Name> = names.iter().filter(|n| n.app() == app).cloned().collect();
                 capture::check_complete(&shots, app, &settings.apps, &wanted, &names)
                     .map_err(|e| e.to_string())?;
@@ -702,247 +513,6 @@ mod tests {
         assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
     }
 
-    #[test]
-    fn a_capture_only_run_needs_the_picture_folder_and_refuses_a_comparison_or_a_failing_capture() {
-        let ok = parse(&[
-            "run",
-            "--capture-only",
-            "--pictures",
-            "pictures",
-            "--app-tree",
-            "tree",
-            "--select",
-            "mac.a.",
-            "--select",
-            "mac.b.",
-        ]);
-        assert!(ok.is_ok());
-        for refused in [
-            &["--before", "findings.json"][..],
-            &["--no-capture"][..],
-            &["--base"][..],
-        ] {
-            let mut args = vec![
-                "run",
-                "--capture-only",
-                "--pictures",
-                "pictures",
-                "--app-tree",
-                "tree",
-            ];
-            args.extend_from_slice(refused);
-            let error = parse(&args)
-                .err()
-                .unwrap_or_else(|| panic!("clap refuses --capture-only with {refused:?}"));
-            assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
-        }
-        let error = parse(&["run", "--capture-only"])
-            .err()
-            .expect("without an app tree the shots have nowhere to be kept");
-        assert_eq!(
-            error.kind(),
-            clap::error::ErrorKind::MissingRequiredArgument
-        );
-    }
-
-    /// A shot's element list and picture, as a harness writes them.
-    fn write_shot(dir: &Path, name: &str) {
-        let name = Name::parse(name, &Apps::default()).unwrap();
-        let list = crate::shots::tests::LIST.replace("mac.welcome.a", &name.to_string());
-        crate::shots::tests::write_pair(dir, &name, &list, 800, 380);
-    }
-
-    fn declared(names: &[&str]) -> Vec<Declared> {
-        names
-            .iter()
-            .map(|name| Declared {
-                name: Name::parse(name, &Apps::default()).unwrap(),
-                file: PathBuf::from("Scenes.swift"),
-                marks: crate::declared::Marks::default(),
-            })
-            .collect()
-    }
-
-    #[test]
-    fn one_capture_of_several_prefixes_fills_the_picture_folder_so_each_prefix_runs_without_capturing()
-     {
-        let dir = tempfile::tempdir().unwrap();
-        let ready = dir.path().join("ready");
-        std::fs::create_dir_all(&ready).unwrap();
-        // The frames of the boards, which a capture measures before it starts.
-        let canvas = dir.path().join(boards::CANVAS);
-        std::fs::create_dir_all(canvas.parent().unwrap()).unwrap();
-        std::fs::write(&canvas, r#"{"boards": {}}"#).unwrap();
-        write_shot(&ready, "mac.welcome.a");
-        write_shot(&ready, "mac.settings.b");
-        let script = dir.path().join("copy.sh");
-        std::fs::write(
-            &script,
-            format!("cp {}/* \"$BUILDS_SHOTS_OUT\"\n", ready.display()),
-        )
-        .unwrap();
-        let settings =
-            Settings::parse(&format!("shots-capture mac sh {}\n", script.display())).unwrap();
-        let versions = CheckerVersions {
-            boards: "c".to_string(),
-            mac: "c".to_string(),
-            ios: "c".to_string(),
-            android: "c".to_string(),
-            web: "c".to_string(),
-            comparison: "k".to_string(),
-        };
-        let folders = boards::Folders {
-            cache: dir.path().to_path_buf(),
-            fonts: None,
-            volume: dir.path().to_path_buf(),
-        };
-        let checker = Checker {
-            versions: &versions,
-            folders: &folders,
-        };
-        let shots = declared(&["mac.welcome.a", "mac.settings.b", "mac.other.c"]);
-        let pictures =
-            pictures::Pictures::new(dir.path().join("pictures"), std::time::SystemTime::now());
-        let selection = |prefixes: &[&str]| Selection {
-            apps: Vec::new(),
-            prefixes: prefixes.iter().map(|p| Prefix::parse(p).unwrap()).collect(),
-            only: Vec::new(),
-            windows: false,
-            base: false,
-        };
-        let kept = |lacking| {
-            Some(Kept {
-                pictures: &pictures,
-                tree: "tree",
-                lacking,
-            })
-        };
-        let out = |_: &App| dir.path().join("out");
-        let first = capture(
-            dir.path(),
-            &checker,
-            &settings,
-            &shots,
-            &selection(&["mac.welcome.", "mac.settings."]),
-            kept(WhenLacking::Capture),
-            out,
-        )
-        .unwrap();
-        assert!(capture_only_outcome(&first));
-        let marks = |prefix: &str| {
-            dir.path()
-                .join(format!("pictures/mac/tree/.taken/{prefix}@no-windows"))
-        };
-        assert!(marks("mac.welcome.").is_file());
-        assert!(marks("mac.settings.").is_file());
-        // A run of one prefix that may capture none takes its shots from the folder.
-        std::fs::remove_dir_all(&ready).unwrap();
-        let second = capture(
-            dir.path(),
-            &checker,
-            &settings,
-            &shots,
-            &selection(&["mac.settings."]),
-            kept(WhenLacking::Refuse),
-            out,
-        )
-        .unwrap();
-        assert_eq!(
-            second.names,
-            vec![Name::parse("mac.settings.b", &Apps::default()).unwrap()]
-        );
-    }
-
-    /// The lane's one capture of several prefixes can fail on some shots:
-    /// each prefix's run after it reports the shots the folder lacks as
-    /// failed, so a merge base's run still caches what the branch compares
-    /// with. A run with no capture before it that finds a shot missing from
-    /// the folder fails, merge base or not.
-    #[test]
-    fn a_run_after_a_capture_fails_each_shot_the_folder_lacks() {
-        let dir = tempfile::tempdir().unwrap();
-        let settings = Settings::parse("shots-capture mac false\n").unwrap();
-        let versions = CheckerVersions {
-            boards: "c".to_string(),
-            mac: "c".to_string(),
-            ios: "c".to_string(),
-            android: "c".to_string(),
-            web: "c".to_string(),
-            comparison: "k".to_string(),
-        };
-        let folders = boards::Folders {
-            cache: dir.path().to_path_buf(),
-            fonts: None,
-            volume: dir.path().to_path_buf(),
-        };
-        let checker = Checker {
-            versions: &versions,
-            folders: &folders,
-        };
-        let shots = declared(&["mac.welcome.a", "mac.welcome.b"]);
-        let pictures =
-            pictures::Pictures::new(dir.path().join("pictures"), std::time::SystemTime::now());
-        let kept_shots = dir.path().join("kept");
-        std::fs::create_dir_all(&kept_shots).unwrap();
-        write_shot(&kept_shots, "mac.welcome.a");
-        let mac = App::named_for(Platform::Mac);
-        pictures
-            .keep_shots(
-                &mac,
-                "tree",
-                &[Name::parse("mac.welcome.a", &Apps::default()).unwrap()],
-                &kept_shots,
-            )
-            .unwrap();
-        let selection = Selection {
-            apps: Vec::new(),
-            prefixes: vec![Prefix::parse("mac.welcome.").unwrap()],
-            only: Vec::new(),
-            windows: false,
-            base: true,
-        };
-        let kept = |lacking| {
-            Some(Kept {
-                pictures: &pictures,
-                tree: "tree",
-                lacking,
-            })
-        };
-        let out = |_: &App| dir.path().join("out");
-        let taken = capture(
-            dir.path(),
-            &checker,
-            &settings,
-            &shots,
-            &selection,
-            kept(WhenLacking::FailEach),
-            out,
-        )
-        .unwrap();
-        assert_eq!(
-            taken.names,
-            vec![Name::parse("mac.welcome.a", &Apps::default()).unwrap()]
-        );
-        assert_eq!(taken.failed.len(), 1);
-        assert_eq!(taken.failed[0].name.to_string(), "mac.welcome.b");
-        assert!(
-            taken.failed[0].why.contains("app tree tree"),
-            "{}",
-            taken.failed[0].why
-        );
-        let refused = capture(
-            dir.path(),
-            &checker,
-            &settings,
-            &shots,
-            &selection,
-            kept(WhenLacking::Refuse),
-            out,
-        )
-        .expect_err("a run with no capture before it fails on a shot the folder lacks");
-        assert!(refused.contains("--no-capture"), "{refused}");
-    }
-
     /// A merge base whose capture fails to build writes no shot, and its run
     /// is still a run of the platform: builds keys the runs it compares with
     /// on the platform's capture version, which the findings.json names.
@@ -982,15 +552,14 @@ mod tests {
     }
 
     #[test]
-    fn a_run_takes_the_apps_it_names_or_its_prefixes_start_or_its_capture_lines_give() {
+    fn a_run_takes_the_apps_it_names_or_its_prefixes_start_or_its_declared_lines_give() {
         let settings = Settings::parse(
-            "app windows web\nshots-capture mac ./a.sh\nshots-stage windows ./b.sh {shot}\n",
+            "app windows web\nshots-declared mac Shots\nshots-declared windows fixtures\n",
         )
         .unwrap();
         let selection = |apps: &[&str], prefixes: &[&str]| Selection {
             apps: apps.iter().map(|a| a.to_string()).collect(),
             prefixes: prefixes.iter().map(|p| Prefix::parse(p).unwrap()).collect(),
-            only: Vec::new(),
             windows: false,
             base: false,
         };

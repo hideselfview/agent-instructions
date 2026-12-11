@@ -1,9 +1,9 @@
 use super::*;
-use crate::app_timing::{RunRecord, StepKind, StepRecord, StepResult, record};
 use crate::lane::Lane;
+use crate::lists::Stamp;
 use crate::lists::fixtures::make_store_named;
-use crate::run_end::RunEnd;
 use crate::shots_cache::{Key, stage};
+use crate::shots_records::{Take, record_take};
 use crate::testing::{Scratch, git, git_out, repo};
 
 const BAE: &str = "bae";
@@ -44,45 +44,42 @@ fn cache(places: &Places, commit: &str, prefix: &str, comparison: &str) -> PathB
     )
 }
 
-fn build(branch: &str, commit: &str, prefix: &str) -> RunRecord {
-    RunRecord {
-        purpose: crate::app_build_purpose::Purpose::Check,
-        started_at: 4_000_000_000,
-        repo: BAE.to_string(),
-        lane: Lane::MAC,
-        checkout: "side-1".to_string(),
-        built_ref: branch.to_string(),
-        requested_commit: None,
-        built_commit: Some(commit.to_string().into()),
-        who: None,
-        wait_ms: 0,
-        outcome: RunEnd::Passed,
-        load: None,
-        steps: vec![StepRecord {
-            at_merge_base: None,
-            name: format!("shots {prefix}"),
-            kind: StepKind::Shots,
-            started_at: 4_000_000_000,
-            wall_ms: 1,
-            result: StepResult::Passed,
-            shots: None,
-            usage: None,
-            swift: Vec::new(),
-        }],
-    }
+/// A repo at <source> whose `.shots` gives its mac app shots.
+fn shots_repo(source: &Path) {
+    repo(source, "");
+    std::fs::write(source.join(".shots"), "shots-declared mac bae-macos\n").unwrap();
+    git(source, &["add", ".shots"]);
+    git(source, &["commit", "-q", "-m", "Shots"]);
+}
+
+/// Records in the store at <path> that a take of <branch> at <commit> ran
+/// <prefix>.
+fn took(path: &Path, branch: &str, commit: &str, prefix: &str) {
+    let db = crate::db::open(path, crate::db::Make::Never).unwrap();
+    let take = Take {
+        branch: branch.to_string(),
+        commit: commit.to_string(),
+        prefix: prefix.to_string(),
+        passed: true,
+    };
+    let stamp = Stamp {
+        at: 4_000_000_000,
+        by: "agent".to_string(),
+    };
+    record_take(&db, BAE, &take, &stamp).unwrap();
 }
 
 /// A branch with a commit origin/main lacks is waiting to land, and the run
-/// that covers its build and the run of the build's merge base are named; a
+/// that covers its take and the run of the take's merge base are named; a
 /// branch whose commit landed, a run of another capture version and a run of
 /// another prefix are not. A run of another comparison version is named, since
 /// the next lookup compares its pictures again (shots_compare_again.rs).
 #[test]
-fn a_waiting_branchs_builds_name_their_covering_runs_and_their_base_runs() {
+fn a_waiting_branchs_takes_name_their_covering_runs_and_their_base_runs() {
     let scratch = Scratch::new("in-use-named");
     let places = scratch.places();
     let source = scratch.repo_path(BAE);
-    repo(&source, "");
+    shots_repo(&source);
     git(&source, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
     let base = git_out(&source, &["rev-parse", "HEAD"]);
     git(&source, &["switch", "-q", "-c", "waiting"]);
@@ -134,11 +131,11 @@ fn a_waiting_branchs_builds_name_their_covering_runs_and_their_base_runs() {
 
     let store = make_store_named(&places, "demo", &[BAE]);
     let path = store.database();
-    record(&path, &build("waiting", &waiting, "mac.welcome.")).unwrap();
-    record(&path, &build("landed", &landed, "mac.welcome.")).unwrap();
+    took(&path, "waiting", &waiting, "mac.welcome.");
+    took(&path, "landed", &landed, "mac.welcome.");
     let conn = crate::db::open_reader(&path).unwrap().unwrap();
 
-    let named = named_in(&places, BAE, &source, &conn, &path).unwrap();
+    let named = named_in(&places, BAE, &source, &conn).unwrap();
     let work = BTreeSet::from(["waiting".to_string()]);
     assert_eq!(named.get(&covering), Some(&work));
     assert_eq!(
@@ -154,7 +151,7 @@ fn a_waiting_branchs_builds_name_their_covering_runs_and_their_base_runs() {
     assert_eq!(
         named.get(&other_environment),
         Some(&work),
-        "a run made in another environment is the build's run too"
+        "a run made in another environment is the take's run too"
     );
     assert_eq!(named.get(&other_capture), None);
     assert_eq!(named.get(&other_prefix), None);
@@ -162,13 +159,13 @@ fn a_waiting_branchs_builds_name_their_covering_runs_and_their_base_runs() {
 }
 
 /// A repo two projects hold keeps one folder of cached runs, and a branch
-/// waiting to land names runs through the app builds of either project.
+/// waiting to land names runs through the takes of either project.
 #[test]
-fn a_repo_two_projects_hold_names_the_runs_of_each_projects_builds() {
+fn a_repo_two_projects_hold_names_the_runs_of_each_projects_takes() {
     let scratch = Scratch::new("in-use-two-projects");
     let places = scratch.places();
     let source = scratch.repo_path(BAE);
-    repo(&source, "");
+    shots_repo(&source);
     git(&source, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
     git(&source, &["switch", "-q", "-c", "waiting"]);
     std::fs::write(source.join("waits"), "w").unwrap();
@@ -182,11 +179,7 @@ fn a_repo_two_projects_hold_names_the_runs_of_each_projects_builds() {
 
     make_store_named(&places, "first", &[BAE]);
     let second = make_store_named(&places, "second", &[BAE]);
-    record(
-        &second.database(),
-        &build("waiting", &waiting, "mac.welcome."),
-    )
-    .unwrap();
+    took(&second.database(), "waiting", &waiting, "mac.welcome.");
 
     let named = named(&places, BAE).unwrap();
     assert_eq!(

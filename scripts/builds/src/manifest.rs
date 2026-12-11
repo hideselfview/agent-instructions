@@ -181,7 +181,7 @@ fn parse(top: &Path) -> Result<Manifest> {
 }
 
 /// The lanes of <words>, the comma-separated value of <line>'s `lane` field
-/// in the manifest <file>: each an app that the `.app-build` beside it names.
+/// in the manifest <file>: each an app that the `.shots` beside it names.
 fn lanes_of(words: &str, line: &str, file: &Path) -> Result<Lanes> {
     let apps = apps_beside(file)?;
     let mut lanes = Vec::new();
@@ -193,7 +193,7 @@ fn lanes_of(words: &str, line: &str, file: &Path) -> Result<Lanes> {
                 file.display()
             ),
             None => fail!(
-                "{}: '{line}' names the lane '{word}', which no .app-build app names",
+                "{}: '{line}' names the lane '{word}', which no .shots app names",
                 file.display()
             ),
         }
@@ -312,10 +312,10 @@ pub const SHARED_CACHES: &[SharedCache] = &[
     },
 ];
 
-/// The apps of the `.app-build` beside the manifest <file>, in the same
+/// The apps of the `.shots` beside the manifest <file>, in the same
 /// checkout; a checkout with none names only the apps named for platforms.
 fn apps_beside(file: &Path) -> Result<boards::app_build::Apps> {
-    let config = file.with_file_name(crate::app_config::CONFIG);
+    let config = file.with_file_name(crate::shots_config::FILE);
     match std::fs::read_to_string(&config) {
         Ok(text) => boards::app_build::Apps::read(&text)
             .map_err(|error| crate::fail::Fail::Message(error.text())),

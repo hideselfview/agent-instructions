@@ -1189,7 +1189,7 @@ impl crate::command::Command {
             | Main(main_sync::Sync)
             | Bazel
             | Checks(checks::Run)
-            | AppBuild(app_build::DropShots)
+            | Shots(shots::Take)
             | Pause
             | Resume
             | Prune

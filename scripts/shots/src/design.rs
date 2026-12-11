@@ -95,7 +95,7 @@ impl DesignSystem {
 
 /// Runs <use_it> over the design files of the repo at <root> as they are at
 /// revision <rev>, written into a scratch folder of <cache> (the design
-/// system's inputs and the repo's `.app-build` included).
+/// system's inputs and the repo's `.shots` included).
 pub(crate) fn at_revision<T>(
     root: &Path,
     rev: &str,

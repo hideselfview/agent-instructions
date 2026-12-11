@@ -6,7 +6,7 @@
 //! commit's findings reads what an earlier run printed.
 //!
 //! A run is cached under the repo, the full commit id, the platform, the
-//! environment it was made in (app_platform.rs), the prefix the run was
+//! environment it was made in (shots_environment.rs), the prefix the run was
 //! given and the two versions of the shots checker (`versions` in
 //! shots_program.rs: hashes of the platform's capture sources and of the
 //! comparison sources, which each
@@ -87,7 +87,8 @@ pub fn says_unrendered(line: &str) -> bool {
 /// The full id of the commit <git_ref> names in <repo>, read from the repo's
 /// checkout on this Mac (checkout.rs `local_source`).
 pub fn commit_of(places: &Places, repo: &str, git_ref: &str) -> Result<String> {
-    let (_, commit, _) = crate::app_config::commit_and_config(places, repo, git_ref)?;
+    let source = crate::checkout::fetched_local_source(places, repo)?;
+    let commit = crate::git::resolve(&source, git_ref)?;
     Ok(commit)
 }
 

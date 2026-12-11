@@ -1,13 +1,11 @@
-//! `builds simulator run -- <command> [<args>...]`: runs a command outside the
-//! repo's app build, such as the tests of builds' iOS shots harness, as an
-//! ios lane's test and shots runs did: leasing one of this Mac's
+//! `builds simulator run -- <command> [<args>...]`: runs a command outside
+//! Bazel, such as the tests of builds' iOS shots harness: leasing one of this Mac's
 //! simulator devices through this Mac's record (reservations.rs), with the
 //! device booted and its id in `BUILDS_SIMULATOR` (simulator.rs).
 //!
-//! The device is of the type the `simulator` line of the `.app-build` of the
-//! repo at the current folder names. A repo whose `.app-build` names none,
-//! such as agent-instructions, uses the device as app builds left builds'
-//! devices.
+//! The device is of the type the `simulator` line of the `.shots` of the repo
+//! at the current folder names. A repo whose `.shots` names none, such as
+//! agent-instructions, uses a device of builds' as it is.
 
 use std::path::Path;
 use std::process::Command;
@@ -99,32 +97,25 @@ pub fn cmd_simulator(
     })
 }
 
-/// The device type that the `.app-build` of the repo at <here> names in its
+/// The device type that the `.shots` of the repo at <here> names in its
 /// `simulator` lines; None when <here> is in no repo, or its repo has no
-/// `.app-build` or names no type. Fails for a repo whose apps name several.
+/// `.shots` or names no type. Fails for a repo whose apps name several.
 fn device_type_at(here: &Path) -> Result<Option<String>> {
     let Some(checkout) = crate::checkout::Checkout::at(here)? else {
         return Ok(None);
     };
-    let file = checkout.top.join(crate::app_config::CONFIG);
+    let file = checkout.top.join(crate::shots_config::FILE);
     let text = match std::fs::read_to_string(&file) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => fail!("reading {}: {error}", file.display()),
     };
-    let config = crate::app_config::parse_config(&text)?;
-    let mut types: Vec<&str> = config
-        .simulators
-        .iter()
-        .map(|(_, device_type)| device_type.as_str())
-        .collect();
-    types.sort();
-    types.dedup();
-    match types[..] {
+    let types = crate::shots_config::simulator_types(&text)?;
+    match &types[..] {
         [] => Ok(None),
         [one] => Ok(Some(one.to_string())),
         _ => fail!(
-            "{} names the simulator device types {}, and a run readies a device of one type: run the command in an app build of one of its apps",
+            "{} names the simulator device types {}, and a run readies a device of one type: a run needs the file to name one",
             file.display(),
             types.join(", ")
         ),

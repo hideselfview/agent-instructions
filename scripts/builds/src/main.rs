@@ -35,13 +35,7 @@ mod app_build_step_shots;
 mod app_build_step_swift;
 mod app_build_step_tokens;
 mod app_build_step_usage;
-mod app_config;
-mod app_design_shots;
-mod app_landing;
-mod app_platform;
-mod app_shots_drop;
 mod app_timing;
-mod app_tree;
 mod args;
 mod awake;
 mod bazel;
@@ -79,7 +73,6 @@ mod coordinator;
 mod core_foundation;
 mod daemon;
 mod db;
-mod derive;
 mod design_artifacts;
 mod design_canvas;
 mod design_publish;
@@ -188,10 +181,17 @@ mod shot_warning_calls;
 mod shots_cache;
 mod shots_check_program;
 mod shots_compare_again;
+mod shots_config;
 mod shots_declared;
+mod shots_design;
+mod shots_drop;
+mod shots_environment;
 mod shots_in_use;
+mod shots_landing;
 mod shots_picture;
 mod shots_program;
+mod shots_records;
+mod shots_take;
 mod side_git;
 mod simulator;
 mod simulator_devices;
@@ -610,9 +610,7 @@ fn run(
         Waits => waits::cmd_waits(args),
         InstallHook => install_hook::cmd_install_hook(args),
         Simulator => simulator_run::cmd_simulator(&Places::from_env()?, system, args),
-        AppBuild(app_build::DropShots) => {
-            crate::app_shots_drop::cmd_drop_shots(&as_called(session)?, args)
-        }
+        Shots(shots::Take) => shots_take::cmd(&as_called(session)?, args),
         Shots(shots::Picture) => shots_picture::cmd(&as_called(session)?, args),
         Shots(shots::WarningCall) => shot_warning_calls::cmd_call(&as_called(session)?, args),
         Shots(shots::WarningCalls) => shot_warning_calls::cmd_calls(&Places::from_env()?, args),

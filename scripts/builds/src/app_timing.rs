@@ -1,8 +1,7 @@
-//! The record of every `builds app-build` run: each app's build writes one
-//! row to `builds.sqlite` in the store of the project that records the build
-//! (`recording_project`), with every step it started and every shots
-//! comparison it reused. What reads the runs of a repo reads the store of every
-//! project that holds it (`BuildRecords`).
+//! The records of the app builds that ran before `builds bazel` built the
+//! apps: one row of each run, with every step it started, in the store of the
+//! project that recorded it. The waits (waits.rs) and the branches' last
+//! activity (branch_end.rs) read them; nothing adds to them.
 //!
 //! A run records when it started, how long it took before its tree was ready
 //! (its placement, its tree and the commit gates), the tree, the ref and the
@@ -20,11 +19,14 @@
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, params};
+use rusqlite::Connection;
+#[cfg(test)]
+use rusqlite::params;
 
-use crate::app_config::PickKind;
+#[cfg(test)]
 use crate::fail;
 use crate::fail::{Context, Result};
+#[cfg(test)]
 use crate::lane::Lane;
 #[cfg(test)]
 use crate::run_end::RunEnd;
@@ -177,11 +179,13 @@ pub struct RunRecord {
 
 /// The checked-out commit and the comparisons the run reused for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg(test)]
 pub struct BuiltCommit {
     pub sha: String,
     pub reused_shots: Vec<shots::Prefix>,
 }
 
+#[cfg(test)]
 impl BuiltCommit {
     fn read(conn: &Connection, run: i64, sha: String) -> Result<Self> {
         Ok(Self {
@@ -191,6 +195,7 @@ impl BuiltCommit {
     }
 }
 
+#[cfg(test)]
 impl From<String> for BuiltCommit {
     fn from(sha: String) -> Self {
         Self {
@@ -205,103 +210,6 @@ pub fn now() -> i64 {
         .duration_since(UNIX_EPOCH)
         .expect("the clock is after 1970")
         .as_secs() as i64
-}
-
-/// The app build records of one repository, as read while planning a build
-/// or checking a landing: the store of every project that holds the repo,
-/// since each build is recorded in one of them.
-pub struct BuildRecords<'a> {
-    pub repo: &'a str,
-    pub stores: Vec<RecordStore>,
-}
-
-/// One project's store, open to read.
-pub struct RecordStore {
-    pub conn: crate::db::Held,
-    pub path: std::path::PathBuf,
-}
-
-impl RecordStore {
-    pub fn open(path: std::path::PathBuf) -> Result<Self> {
-        let conn = crate::db::open(&path, crate::db::Make::Never)?;
-        Ok(Self { conn, path })
-    }
-}
-
-impl<'a> BuildRecords<'a> {
-    /// None for a repo in no project.
-    pub fn open(places: &crate::places::Places, repo: &'a str) -> Result<Option<Self>> {
-        let stores = crate::lists::store::databases_holding(places, repo)?
-            .into_iter()
-            .map(RecordStore::open)
-            .collect::<Result<Vec<_>>>()?;
-        Ok((!stores.is_empty()).then_some(Self { repo, stores }))
-    }
-
-    /// The lists of each project that holds the repo.
-    pub fn lists(&self) -> Result<Vec<crate::lists::Lists>> {
-        self.stores
-            .iter()
-            .map(|store| crate::lists::store::read(&store.conn))
-            .collect()
-    }
-
-    /// `passed_runs` of every store, newest first.
-    pub fn passed_runs(
-        &self,
-        lane: Lane,
-        named: Option<&str>,
-        commits: &[String],
-    ) -> Result<Vec<PassedRun>> {
-        let mut found = Vec::new();
-        for store in &self.stores {
-            found.extend(passed_runs(
-                &store.conn,
-                self.repo,
-                lane,
-                &store.path,
-                named,
-                commits,
-            )?);
-        }
-        // Stable, so that two runs of one store keep that store's order.
-        found.sort_by_key(|run| std::cmp::Reverse(run.started_at));
-        Ok(found)
-    }
-
-    /// `shots_ran` of every store: each prefix once, in name order.
-    pub fn shots_ran(
-        &self,
-        lane: Lane,
-        named: &str,
-        commits: &[String],
-        since: i64,
-    ) -> Result<Vec<String>> {
-        let mut found = std::collections::BTreeSet::new();
-        for store in &self.stores {
-            found.extend(shots_ran(
-                &store.conn,
-                self.repo,
-                lane,
-                named,
-                commits,
-                since,
-                &store.path,
-            )?);
-        }
-        Ok(found.into_iter().collect())
-    }
-
-    #[cfg(test)]
-    pub fn has_passing_run(
-        &self,
-        lane: Lane,
-        commit: &str,
-        covered: impl FnMut(&PassedRun) -> bool,
-    ) -> Result<bool> {
-        let own = [commit.to_string()];
-        Ok(self.passed_runs(lane, None, &own)?.iter().any(covered))
-    }
 }
 
 /// Writes <run>, its steps and the commit it built (app_build_commit.rs) to
@@ -501,262 +409,6 @@ pub fn read_named_run(path: &Path) -> Result<RunRecord> {
         });
     }
     Ok(run)
-}
-
-/// A passing app build run: the commit it built (app_build_commit.rs) and
-/// the steps that passed and the comparisons it reused.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PassedRun {
-    /// When the app's build started, seconds since 1970.
-    pub started_at: i64,
-    pub commit: BuiltCommit,
-    pub steps: Vec<String>,
-}
-
-impl PassedRun {
-    /// The prefixes of the shots comparisons that passed or were reused.
-    pub fn shots_prefixes(&self) -> impl Iterator<Item = &str> {
-        self.steps
-            .iter()
-            .filter_map(|step| PickKind::Shots.argument_of_step(step))
-            .flat_map(str::split_whitespace)
-            .chain(self.commit.reused_shots.iter().map(shots::Prefix::as_str))
-    }
-
-    /// Whether a shots step of the run covers <prefix>: a run of the prefix,
-    /// or of a prefix it starts with (`mac.` runs every shot of the lane).
-    pub fn ran_shots(&self, prefix: &str) -> bool {
-        self.shots_prefixes().any(|ran| prefix.starts_with(ran))
-    }
-
-    /// Whether a shots step of the run took the scene <name>: one of its
-    /// prefixes selects it (`shots::selects`: `mac.welcome.` takes the scene
-    /// `mac.welcome`, though it does not cover the prefix `mac.welcome`).
-    pub fn took_scene(&self, name: &str) -> bool {
-        self.shots_prefixes().any(|ran| shots::selects(ran, name))
-    }
-}
-
-/// A run belongs to a branch by its requested ref or its commit. The query
-/// supplies the commit column or expression it reads.
-fn branch_run_match(commit: &str, named: &str, commits: &str) -> String {
-    format!("(r.built_ref IS {named} OR {commit} IN (SELECT value FROM json_each({commits})))")
-}
-
-/// The passing runs of <repo>'s <lane> that recorded the commit they built
-/// and are a branch's: the ref the caller named (`built_ref`) is <named>, when
-/// there is one, or the commit they built is one of <commits>, the branch's
-/// commits since its merge base. The database is open as <conn> at <path>. Newest first, however
-/// many other runs came after them.
-pub fn passed_runs(
-    conn: &Connection,
-    repo: &str,
-    lane: Lane,
-    path: &Path,
-    named: Option<&str>,
-    commits: &[String],
-) -> Result<Vec<PassedRun>> {
-    let what = || format!("reading {}", path.display());
-    let commits = serde_json::to_string(commits).context(what)?;
-    let matches_branch = branch_run_match("c.built_commit", "?3", "?4");
-    let mut runs = conn
-        .prepare(
-            format!(
-                "SELECT r.id, r.started_at, c.built_commit FROM app_build_runs r
-                 JOIN app_build_run_commit c ON c.run_id = r.id
-                 WHERE r.repo = ?1 AND r.lane = ?2 AND r.outcome = 'passed'
-                   AND {matches_branch}
-                 ORDER BY r.started_at DESC, r.id DESC"
-            )
-            .as_str(),
-        )
-        .context(what)?;
-    let found: Vec<(i64, i64, String)> = runs
-        .query_map(params![repo, lane.word(), named, commits], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-        })
-        .context(what)?
-        .collect::<std::result::Result<_, _>>()
-        .context(what)?;
-    found
-        .into_iter()
-        .map(|(id, started_at, commit)| {
-            Ok(PassedRun {
-                started_at,
-                commit: BuiltCommit::read(conn, id, commit)?,
-                steps: passed_steps(conn, id, path)?,
-            })
-        })
-        .collect()
-}
-
-/// The names of the steps that passed at the commit the run <id> built.
-fn passed_steps(conn: &Connection, id: i64, path: &Path) -> Result<Vec<String>> {
-    let what = || format!("reading {}", path.display());
-    conn.prepare(
-        "SELECT name FROM app_build_steps
-         WHERE run_id = ?1 AND at_merge_base IS NOT 1 AND result = 'passed'
-         ORDER BY position",
-    )
-    .context(what)?
-    .query_map([id], |row| row.get(0))
-    .context(what)?
-    .collect::<std::result::Result<_, _>>()
-    .context(what)
-}
-
-/// The shots prefixes that app builds of <repo>'s <lane> ran to a verdict or
-/// reused, when asked for <named> or targeting one of <commits>. A run that
-/// checked out its commit counts only what it ran there: its steps at the
-/// merge base name the scenes it needed a run to compare with. A picture
-/// build (app_build_purpose.rs) counts nothing. The target
-/// matches even if the run ended before reaching its checkout.
-/// Counts runs that started at or after <since> (seconds since 1970),
-/// whatever their outcome, in the database open as <conn> at <path>.
-/// Returns each prefix once, in name order.
-pub fn shots_ran(
-    conn: &Connection,
-    repo: &str,
-    lane: Lane,
-    named: &str,
-    commits: &[String],
-    since: i64,
-    path: &Path,
-) -> Result<Vec<String>> {
-    let what = || format!("reading {}", path.display());
-    let commits = serde_json::to_string(commits).context(what)?;
-    // A recorded checkout can also identify the target when a run recorded
-    // only the checkout, and a run named by one of the commits matches by its
-    // name when it recorded neither. A raw ref is matched by name, as refs can
-    // move.
-    let matches_branch = format!(
-        "({} OR r.built_ref IN (SELECT value FROM json_each(?5)))",
-        branch_run_match("COALESCE(q.requested_commit, c.built_commit)", "?4", "?5")
-    );
-    let mut statement = conn
-        .prepare(
-            format!(
-                "{SHOTS_VERDICTS}
-                 SELECT DISTINCT s.name FROM shots_verdicts s
-                 JOIN app_build_runs r ON r.id = s.run_id
-                 LEFT JOIN app_build_run_commit c ON c.run_id = r.id
-                 LEFT JOIN app_build_requested_commit q ON q.run_id = r.id
-                 WHERE r.repo = ?2 AND r.lane = ?3 AND r.started_at >= ?6
-                   AND (s.at_merge_base IS NOT 1 OR c.built_commit IS NULL)
-                   AND r.id NOT IN (SELECT run_id FROM app_build_picture_runs)
-                   AND {matches_branch}
-                 ORDER BY s.name"
-            )
-            .as_str(),
-        )
-        .context(what)?;
-    let names: Vec<String> = statement
-        .query_map(
-            params![
-                PickKind::Shots.step_prefix(),
-                repo,
-                lane.word(),
-                named,
-                commits,
-                since
-            ],
-            |row| row.get(0),
-        )
-        .context(what)?
-        .collect::<std::result::Result<_, _>>()
-        .context(what)?;
-    let mut prefixes = Vec::new();
-    for name in &names {
-        prefixes.extend(shots_prefixes(name, path)?.map(str::to_string));
-    }
-    Ok(prefixes)
-}
-
-/// The shots comparisons that reached a verdict during a build or were
-/// reused from a passing build.
-const SHOTS_VERDICTS: &str = "WITH shots_verdicts AS (
-    SELECT run_id, name, at_merge_base FROM app_build_steps
-    WHERE kind = 'shots' AND result IN ('passed', 'failed', 'timed out')
-    UNION ALL
-    SELECT run_id, ?1 || prefix, 0 FROM app_build_reused_shots
-)";
-
-/// The shots prefixes a shots step <name> names, in the database at <path>.
-fn shots_prefixes<'a>(name: &'a str, path: &Path) -> Result<impl Iterator<Item = &'a str>> {
-    let kind = PickKind::Shots;
-    match kind.argument_of_step(name) {
-        Some(prefixes) => Ok(prefixes.split_whitespace()),
-        None => fail!(
-            "{} holds a shots step named {name:?}, which does not start with {:?}",
-            path.display(),
-            kind.step_prefix()
-        ),
-    }
-}
-
-/// One shots comparison that an app build ran or reused: the branch the build
-/// named, the commit it built, and the shots prefix it covered.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ShotsBuild {
-    pub branch: String,
-    pub commit: String,
-    /// The app's name.
-    pub lane: String,
-    pub prefix: String,
-    /// When the app build joined the lane's queue, seconds since 1970.
-    pub started_at: i64,
-}
-
-/// The shots comparisons that app builds of <repo> ran to a verdict or
-/// reused at or after <since> (seconds since 1970). A build that recorded no
-/// commit has none. Reads the database open as <conn> at <path>.
-pub fn shots_builds(
-    conn: &Connection,
-    repo: &str,
-    since: i64,
-    path: &Path,
-) -> Result<Vec<ShotsBuild>> {
-    let what = || format!("reading {}", path.display());
-    let mut statement = conn
-        .prepare(
-            format!(
-                "{SHOTS_VERDICTS}
-                 SELECT DISTINCT r.built_ref, c.built_commit, r.lane, s.name, r.started_at
-                 FROM shots_verdicts s
-                 JOIN app_build_runs r ON r.id = s.run_id
-                 JOIN app_build_run_commit c ON c.run_id = r.id
-                 WHERE r.repo = ?2 AND r.started_at >= ?3
-                 ORDER BY r.started_at, s.name"
-            )
-            .as_str(),
-        )
-        .context(what)?;
-    let rows: Vec<(String, String, String, String, i64)> = statement
-        .query_map(params![PickKind::Shots.step_prefix(), repo, since], |row| {
-            Ok((
-                row.get(0)?,
-                row.get(1)?,
-                row.get(2)?,
-                row.get(3)?,
-                row.get(4)?,
-            ))
-        })
-        .context(what)?
-        .collect::<std::result::Result<_, _>>()
-        .context(what)?;
-    let mut builds = Vec::new();
-    for (branch, commit, lane, name, started_at) in rows {
-        for prefix in shots_prefixes(&name, path)? {
-            builds.push(ShotsBuild {
-                branch: branch.clone(),
-                commit: commit.clone(),
-                lane: lane.clone(),
-                prefix: prefix.to_string(),
-                started_at,
-            });
-        }
-    }
-    Ok(builds)
 }
 
 /// Each app build run's queue wait and each step, of the runs and steps that

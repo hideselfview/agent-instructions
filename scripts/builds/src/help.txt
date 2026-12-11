@@ -451,12 +451,15 @@ metadata` to read the workspace.
 
 SHOTS
 
-builds takes no shots now: the shots commands read the runs that app builds
-cached. A run is of one app (mac, ios, android or web) and one prefix of the
-scenes' names: a prefix with a trailing dot selects the scene of its own name
-too, so mac.welcome. holds mac.welcome and every scene under mac.welcome..
+A repo's `.shots` names the apps that take shots (mac, ios, android and web)
+and gives the checker's settings. Each app's platform has one Bazel test
+tagged `shots-<platform>`, which takes the shots: `builds shots take` runs it
+on NativeLink and compares what it wrote on this Mac. A run is of one app and
+one prefix of the scenes' names: a prefix with a trailing dot selects the
+scene of its own name too, so mac.welcome. holds mac.welcome and every scene
+under mac.welcome.. builds takes no web shots yet.
 
-builds caches each shots run by commit, lane, prefix and the host software
+builds caches each shots run by commit, app, prefix and the host software
 that took the shots. A shots run of a commit that origin/main lacks compares
 with the run of its merge base with origin/main: it
 fails only on the pairs the branch makes worse, which have a finding or a
@@ -477,22 +480,34 @@ and the base commit, and `builds shots findings` marks it `new warning`. A
 scene the branch adds has its findings listed as first observations and fails
 nothing, and so does a pair the merge base could not render; `builds land`
 prints those pairs. A merge base that does not build in the lane renders no
-pair: the run counts each scene that the merge base declares under a prefix
-it lacks a run of as a pair it could not render. A
+pair: the take counts each scene that the merge base declares under a prefix
+it lacks a run of as a pair it could not render. builds takes the merge
+base's shots in a worktree it keeps for that, <repo>-worktrees/shots-base. A
 scene with no board, or whose capture wrote no picture, still fails. A run of
 a commit on origin/main compares with nothing. After a change to the shots
 checker's comparison, the next read of a cached run checks it again with the
 installed program and says so.
 
-  {app-build --drop-shots}
-      Records that the landing of <branch> needs no run of the shots prefix
-      <prefix> in <lane>, which the branch's app builds ran, for the reason in
-      --why. Run it in the branch's worktree. `builds land` prints each
-      dropped prefix, who dropped it and why, except a prefix that the
-      covering build ran. The drop counts for the branch's later runs and
-      landings only. Drop only a prefix the branch no longer reaches, never
-      shots that fail because the app does not match a board yet: change the
-      app to match, and run the shots.
+  {shots take #1}
+      Takes the shots that each <prefix> selects at <ref>'s commit, compares
+      each prefix with the merge base's run, prints the findings and the
+      verdict, and fails when a prefix fails. It records each prefix against
+      <ref> for `builds land`. --design adds the shots of the boards and
+      components the commit's branch changes, and --all <app> every shot of
+      an app. Bazel keeps each test's result, so a take of files that did not
+      change takes no shot again; --fresh runs the tests again. A Mac or iOS
+      test runs on the Mac whose cached run of the merge base it compares
+      with, else on this Mac. Run it as a background task. The test's time
+      limit is its target's `timeout`, and a Mac harness gives each scene 90
+      seconds.
+  {shots take #2}
+      Records that the landing of <branch> needs no passing take of the shots
+      prefix <prefix>, which the branch's takes ran, for the reason in --why.
+      Run it in the branch's worktree. `builds land` prints each dropped
+      prefix, who dropped it and why. A drop never removes the shots of a
+      board the branch edits. Drop only a prefix the branch no longer
+      reaches, never shots that fail because the app does not match a board
+      yet: change the app to match, and take the shots.
   {shots findings}
       Prints the findings of the cached run of <ref>'s commit, the lane and
       the prefix, one line each (`scene: level: sentence`), and a count, with
@@ -522,12 +537,12 @@ installed program and says so.
       Prints the path of the picture of a scene's board or shot at <ref>'s
       commit. This is how an agent sees a board or a shot: no agent draws a
       board or takes a shot itself. Any cached run of the commit that took
-      the scene gives the picture. builds refuses a scene that the commit
-      declares no shot of, even one with a board, and fails when no cached
-      run took the scene.
+      the scene gives the picture, and with none builds takes the scene's
+      shots first, which records nothing of the branch. builds refuses a scene
+      that the commit declares no shot of, even one with a board.
   {shots check-program}
       Checks a change to the shots program before it lands, with no install
-      and no app build: it builds the builds program of <folder> (default:
+      and no shot: it builds the builds program of <folder> (default:
       the checkout of the working directory), compares again what the cached
       run of <ref>'s commit, lane and prefix took, and prints, scene by
       scene, each finding or warning the change clears and each it adds,
@@ -575,19 +590,19 @@ installed program and says so.
       subclass of `BoardShot`, which names the app's Robolectric runner with
       `@RunWith` and gives its look, a `ShotLook`. The files in the app's
       `shots-declared` folder declare each shot with a `shot("<board
-      name>")` or `component("<board name>")` call. The app's build gives
-      the test JVM the system properties builds.shotsDir, builds.shotsSelect
-      and builds.shotsBoardSizes from BUILDS_SHOTS_OUT, BUILDS_SHOTS_SELECT
-      and BUILDS_SHOTS_BOARD_SIZES. The test source set needs JUnit 4,
-      Robolectric, Roborazzi, activity-compose and Compose's ui-test-junit4.
+      name>")` or `component("<board name>")` call. The harness reads its
+      variables (below) from the test's environment. The test source set needs
+      JUnit 4, Robolectric, Roborazzi, activity-compose and Compose's
+      ui-test-junit4.
       BoardShot.kt and ShotLook.kt state the interface.
   {shots #5}
       Runs the shots checker, which checks the shots of the repo it runs in
       against the repo's boards. On a machine with no build volume, such as
       a CI runner, set BUILDS_ROOT to a folder. `builds shots <command>
       --help` lists a command's arguments. An agent runs none of `run`,
-      `capture` and `check` itself: it asks for a picture with `builds shots
-      picture`. The commands an agent runs:
+      `capture` and `check` itself: it takes shots with `builds shots take`
+      and asks for a picture with `builds shots picture`. The commands an
+      agent runs:
       - `lint` names each declared shot with no board.
       - `components [<Component>...]` lists each preview row whose shot the
         component's capture file does not declare, each capture file whose
@@ -624,10 +639,9 @@ installed program and says so.
       edge by half a pixel. It takes a thin glyph's paler colour as its
       colour when the strokes are too thin to show it in full, and a shot
       text box that spans its container as placed where the board's is.
-      The checker reads these `.app-build` lines: `app <name> <platform>`
+      The checker reads these `.shots` lines: `app <name> <platform>`
       names an app and the platform that takes its shots (an app named for
-      its platform needs none); `shots-capture <app> <command>...` takes the
-      shots of a mac, ios or android app; `shots-stage <app> <command>...`
+      its platform needs none); `shots-stage <app> <command>...`
       serves one shot's page of a web app (`{shot}` is the shot's name; the
       command prints the page's URL first and exits when its input closes),
       whose fixture `<name>.json` in `shots-declared` gives the `ready`
@@ -644,17 +658,19 @@ installed program and says so.
       `shots-glyph <selector>` marks a glyph drawn as its ink;
       `shots-window <app> <selector>` marks the elements that draw a window;
       and `shots-body-class <app> <class>` gives the class of a component
-      preview page's body. The checker runs a capture command from the
-      repo's top with BUILDS_SHOTS_OUT (the folder for each
-      <name>@<platform word>.png and .json), BUILDS_SHOTS_SELECT (the shots
-      to take, comma separated, each a name prefix or =<name>; unset for
-      every shot), BUILDS_SHOTS_BOARD_SIZES (a JSON file of each selected
-      component scene's board size in points) and BUILDS_SHOTS_WINDOWS=1
-      (take the shots that take the keyboard focus too); on mac also
-      BUILDS_SHOTS_DISPLAY, the tool that leases the shot display. On mac
-      and ios each variable is also set with TEST_RUNNER_ in front. An ios
-      run uses one simulator device, whose id the step gives in
-      BUILDS_SIMULATOR.
+      preview page's body.
+      `builds shots take` gives each shots test these variables:
+      BUILDS_SHOTS_SELECT (the shots to take, separated by colons, each a name
+      prefix or =<name>), BUILDS_SHOTS_BOARD_SIZES (each selected component
+      scene's board size in points, as <scene>@<width>x<height>, separated by
+      semicolons), BUILDS_SHOTS_ENVIRONMENT (the host software that draws the
+      shots) and, for a Mac test, BUILDS_SHOTS_WINDOWS=1 (take the shots that
+      take the keyboard focus too). The harness writes each
+      <name>@<platform word>.png and .json into the test's
+      TEST_UNDECLARED_OUTPUTS_DIR. A repo whose test runs on a Mac or in the
+      iOS simulator selects its execution properties from the build setting
+      `//bazel:shots_host`, which builds passes, so that the test runs on that
+      Mac.
   {simulator}
       Leases one of this Mac's simulator devices, waiting while runs and Bazel
       test actions lease every one, then runs the command with the device booted and its id in
@@ -804,6 +820,8 @@ action's. OSFamily (macos), cpu_arch (arm64), xcode_build (the build of the
 Xcode that xcode-select names on the worker) and signing (1 on this Mac,
 whose keychain holds the person's signing identity, and 0 on every host)
 must match, so an action that asks for `signing` 1 runs only on this Mac.
+host (the Mac's name) must match too, so an action that asks for `host`, as
+a shots test does, runs only on that Mac.
 pool must match too: it is `main` on each Mac's worker and `display` on its
 display worker, READY's lines make every action ask for `main`
 (`--remote_default_exec_properties=pool=main`), and an action that shows
@@ -1423,10 +1441,10 @@ can be reviewed again at once.
       the branch has a commit this landing leaves, or while item N has a
       change made after its take that no agent read (land prints the change;
       read it with `builds item changes N` and land again); and a branch that edits a
-      board whose shots no passing app build of the branch ran ("BOARD SHOTS
-      NOT RUN"). That build must also have run each shots prefix the branch's
-      app builds ran since its merge base, other than one dropped with
-      `app-build --drop-shots`. The branch
+      board whose shots no passing `builds shots take` of the branch ran
+      ("BOARD SHOTS NOT RUN"). Passing takes must also cover each shots prefix
+      the branch's takes ran of that app since its merge base, other than one
+      dropped with `builds shots take --drop`. The branch
       began at the oldest commit of its reflog; for a detached HEAD or an
       empty reflog, land says it cannot tell and checks nothing. The landing
       undoes a hunk of

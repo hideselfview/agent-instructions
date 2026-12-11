@@ -584,6 +584,6 @@ pub fn local_source(places: &Places, repo: &str) -> Result<PathBuf> {
 /// commits origin has now.
 pub fn fetched_local_source(places: &Places, repo: &str) -> Result<PathBuf> {
     let source = local_source(places, repo)?;
-    crate::app_config::run_git(&source, &["fetch", "-q", "origin"])?;
+    crate::git::text(&source, &["fetch", "-q", "origin"])?;
     Ok(source)
 }

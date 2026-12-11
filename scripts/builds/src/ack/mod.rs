@@ -672,7 +672,7 @@ impl Args {
             | Discard
             | Main(main_sync::Sync)
             | Bazel
-            | AppBuild(app_build::DropShots)
+            | Shots(shots::Take)
             | Pause
             | Resume
             | Simulator

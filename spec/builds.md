@@ -329,25 +329,25 @@ The spec uses these words:
   uses (a simulator device, the windows or the Gradle daemons), gets all of them
   at once on one host or waits holding none, and holds them until its last
   process exits. A job that uses none of them gets its place at once, unless
-  builds is paused. A simulator or shots step uses one device, whatever the
-  number of its scenes: it takes a booted device that no job holds first, then
-  another device builds knows, then a new one, among the first `devices-N`; it
-  takes one that is shut down, which boots it. Two jobs never share a device,
-  and two jobs share the windows only when both share them. Each thing has its
-  own line: the jobs that wait for one thing take it in this order, then by when
-  they began to wait: the person's own job, then the builds of items placed
-  first in the queue, then every other job. A job passes the jobs ahead of it
-  that wait for things it does not use. When a step that ran in a device ends,
-  builds ends the apps that run in the device (`simctl terminate` of each) and
-  uninstalls each app that is not Apple's (`simctl uninstall` of each bundle id
-  of `simctl listapps` that is not `com.apple.*` and has
-  `ApplicationType = User`), so an idle device holds only the simulator's own
-  processes and apps, and no data container of a test app. A step that ran to
-  its end fails, naming the device, when either fails. `builds host list` shows,
-  for each host, how many jobs run there, what holds its things and which jobs
-  wait for it, and then, for each Mac's NativeLink worker, whether it is
-  connected to the scheduler, how many of its slots run actions and its counted
-  resources, as the scheduler lists them.
+  builds is paused. A simulator step uses one device, whatever the number of its
+  scenes: it takes a booted device that no job holds first, then another device
+  builds knows, then a new one, among the first `devices-N`; it takes one that
+  is shut down, which boots it. Two jobs never share a device, and two jobs
+  share the windows only when both share them. Each thing has its own line: the
+  jobs that wait for one thing take it in this order, then by when they began to
+  wait: the person's own job, then the builds of items placed first in the
+  queue, then every other job. A job passes the jobs ahead of it that wait for
+  things it does not use. When a step that ran in a device ends, builds ends the
+  apps that run in the device (`simctl terminate` of each) and uninstalls each
+  app that is not Apple's (`simctl uninstall` of each bundle id of
+  `simctl listapps` that is not `com.apple.*` and has `ApplicationType = User`),
+  so an idle device holds only the simulator's own processes and apps, and no
+  data container of a test app. A step that ran to its end fails, naming the
+  device, when either fails. `builds host list` shows, for each host, how many
+  jobs run there, what holds its things and which jobs wait for it, and then,
+  for each Mac's NativeLink worker, whether it is connected to the scheduler,
+  how many of its slots run actions and its counted resources, as the scheduler
+  lists them.
 - A host's record says whether it keeps simulator devices
   (`builds host simulators <name> keep|none`); this Mac always keeps them. The
   builds daemon shuts down each device on a host that keeps none that no job
@@ -465,8 +465,23 @@ The spec uses these words:
 
 ## Shots
 
-- builds takes no shots: the shots commands read the runs that app builds
-  cached, and the rules below say what those runs found.
+- A repo's `.shots` names the apps that take shots (mac, ios, android and web)
+  and gives the checker's settings. Each app's platform has one Bazel test
+  tagged `shots-<platform>`, which takes the shots:
+  `builds shots take <repo> <ref> <prefix>...` runs it on NativeLink with the
+  selected scenes and their boards' sizes, and compares what it wrote with the
+  boards on this Mac. A prefix starts with its app's name. Bazel keeps each
+  test's result, so a take of files that did not change takes no shot again. The
+  target's `timeout` limits the test, and a Mac harness gives each scene 90
+  seconds. builds takes no web shots yet.
+- The shots of a branch and of its merge base are drawn in one environment: a
+  Mac's macOS and Xcode builds for mac, its Xcode and iOS simulator runtime
+  builds for ios, its system and architecture for android. Each worker offers
+  its Mac's name as the property `host`, and a repo's Mac and iOS shots tests
+  ask for the Mac that `builds shots take` names: the Mac of the environment of
+  the merge base's cached run, else this Mac. builds takes the merge base's
+  shots in a worktree it keeps detached at the merge base,
+  `<repo>-worktrees/shots-base`.
 - An action that opens windows or drives the UI (XCTest UI tests, shots shown in
   a window) asks for a display. Each Mac runs a display worker beside its
   worker, which runs such actions one at a time and no other action, and takes
@@ -494,12 +509,11 @@ The spec uses these words:
   commit it compared with. A scene the branch adds lists its findings and
   warnings without failing.
 - When the branch's merge base does not build in a lane, as when the branch
-  fixes a main that does not build, the app build says that origin/main is
-  broken in that lane and goes on with the branch. The branch's run then lists
-  the findings and warnings of each scene the merge base declares without
-  failing on them, since the merge base rendered none of those scenes, and
-  `builds land` names those scenes. The lane passes or fails on the branch's own
-  steps and on its other scenes.
+  fixes a main that does not build, the take says that origin/main is broken in
+  that lane and goes on with the branch. The branch's run then lists the
+  findings and warnings of each scene the merge base declares without failing on
+  them, since the merge base rendered none of those scenes, and `builds land`
+  names those scenes. The lane passes or fails on its other scenes.
 - A warning that an element moved or changed size is new only if the app draws
   the element somewhere else in the window, or at another size, than the base's
   shot does, by more than one pixel. A shot that lines up with the board another
@@ -552,15 +566,14 @@ The spec uses these words:
   warnings it is about, in the database of the caller's project. Whoever changes
   how the checker warns reads the calls of every project with
   `builds shots warning-calls`. A call changes no run's verdict.
-- An iOS shots run uses one simulator device and launches the shots host app on
-  it once. The app shows the run's scenes one after another. Before it shows the
-  next scene, it closes the scene's windows, drops the scene's view state and
-  dressing, and waits for the keyboard to go down, so no shot contains anything
-  of the scene before it. A scene that fails gives its reason and the run goes
-  on to the next scene. When the app stops answering, the run launches it again
-  for the scenes it has not shown. When the UI test's own process ends and
-  xcodebuild starts the test again, the run fails at once and names the scene
-  the test was on.
+- An iOS shots run launches the shots host app on its simulator once. The app
+  shows the run's scenes one after another. Before it shows the next scene, it
+  closes the scene's windows, drops the scene's view state and dressing, and
+  waits for the keyboard to go down, so no shot contains anything of the scene
+  before it. A scene that fails gives its reason and the run goes on to the next
+  scene. When the app stops answering, the run launches it again for the scenes
+  it has not shown. When the UI test's own process ends and xcodebuild starts
+  the test again, the run fails at once and names the scene the test was on.
 - A Mac or iOS shot draws a focused field with no text caret, as its board does.
   The field keeps the focus, and an iOS shot keeps the keyboard up. The caret
   blinks, so two shots of one screen would otherwise differ where it shows.
@@ -596,10 +609,11 @@ The spec uses these words:
 - The Mac shots host captures a scene's window at the place where the window
   server shows it, so a window that the host has just moved onto the shot
   display is captured there.
-- No agent draws a board or takes a shot itself: it asks builds for the picture
-  with `builds shots picture`. builds gives the picture from any cached run of
-  the commit that took the scene, and fails when none did. builds refuses a
-  scene that the commit declares no shot of.
+- No agent draws a board or takes a shot itself: it takes shots with
+  `builds shots take` and asks builds for a picture with `builds shots picture`.
+  builds gives the picture from any cached run of the commit that took the
+  scene, and with none takes the scene's shots first, which records nothing of
+  the branch. builds refuses a scene that the commit declares no shot of.
 - Before an implementing agent lands a branch that changes a screen, it opens
   the pictures of a sample of the scenes the branch changes, and its report
   names them.
@@ -681,7 +695,7 @@ The spec uses these words:
   refuses a `--project` that differs from the claim's project.
 - Before it fetches anything, land refuses: uncommitted changes, an unclaimed
   worktree, a branch with unreviewed changes, unsettled or open findings, and a
-  board edit whose shots no passing shots run of the branch took.
+  board edit whose shots no passing `builds shots take` of the branch ran.
 - Before it fetches anything, land also refuses a landing that undoes lines that
   another landing put on main after the branch began, such as a rebase whose
   conflict took the branch's old side, unless a message of the landing's commits
@@ -707,8 +721,13 @@ The spec uses these words:
   nothing; the person reviews the landed boards. A board edit that the project's
   rules have an agent make without the person, such as one that makes a bae
   board agree with its app, cites that rule instead.
-- `builds land` takes a branch that edits a board only when a passing shots run
-  of the branch took the shots of each board it edits.
+- `builds land` takes a branch that edits a board only when passing takes of
+  `builds shots take` ran the shots of each board it edits, in each app that has
+  them, and every other shots prefix of those apps that the branch's takes ran
+  since its merge base, unless someone recorded why the branch drops that prefix
+  (`builds shots take --drop`). A drop never removes a board's own shots. The
+  shots a take makes of the merge base, to compare with, and those
+  `builds shots picture` takes add no prefix.
 - A board edit that draws a component state that no row of the component's
   preview shows adds that row to the preview (decision #391).
 - Nothing publishes the designs to claude.ai until the person asks.
@@ -885,11 +904,10 @@ The spec uses these words:
   newer ones fill the cap: the agent that asked for it reads it by its path
   later, and builds cannot tell when. A unit larger than the cap is not kept.
 - The shots runs and pictures of each repo keep their cap in the cleanup, which
-  deletes their least recently used runs, pictures and app source trees' shots
-  while the repo's folder is over its cap. A shots step reads earlier runs, such
-  as its base's, by path while it holds the folder's lock shared for the whole
-  step, so a run is safe to delete only while no step holds that lock, which a
-  step that adds a run never sees.
+  deletes their least recently used runs and board pictures while the repo's
+  folder is over its cap. A take reads earlier runs, such as its base's, by path
+  while it holds the folder's lock shared, so a run is safe to delete only while
+  no take holds that lock.
 - Besides the floor's deletions, the cleanup deletes, whatever the volume's free
   space, only what nothing references and what no later build reads:
   - what nothing references: the build roots and the Bazel output bases of

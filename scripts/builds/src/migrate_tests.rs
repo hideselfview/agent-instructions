@@ -525,3 +525,20 @@ fn a_store_from_before_job_tokens_gains_their_tables() {
         db::schema_rows(&db::memory()).unwrap()
     );
 }
+
+#[test]
+fn a_store_from_before_shots_takes_gains_their_table() {
+    let scratch = Scratch::new("move-shots-take");
+    let places = scratch.places();
+    let path = store_at(
+        &places.lists.join("bae"),
+        &db::schema_before_shots_take(),
+        BEFORE_SHOTS_TAKE_STAMP,
+    );
+    migrate_stores(&places).unwrap();
+    let conn = db::open(&path, db::Make::Never).unwrap();
+    assert_eq!(
+        db::schema_rows(&conn).unwrap(),
+        db::schema_rows(&db::memory()).unwrap()
+    );
+}

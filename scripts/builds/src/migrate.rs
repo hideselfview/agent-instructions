@@ -92,6 +92,8 @@ const BEFORE_NO_REPORT_RECORDS_STAMP: i64 = 505_469_321;
 /// The stamp of the schema before builds recorded the token time of each app
 /// build step's job and what each cargo run used beside the tokens it held.
 pub(crate) const BEFORE_JOB_TOKENS_STAMP: i64 = 1_034_605_360;
+/// The schema before builds recorded the shots takes.
+pub(crate) const BEFORE_SHOTS_TAKE_STAMP: i64 = 708_881_807;
 
 /// The stamp of today's schema (`db::STAMP`). A change to the schema changes
 /// its stamp, and builds then fails to compile until the change gives it a
@@ -99,7 +101,7 @@ pub(crate) const BEFORE_JOB_TOKENS_STAMP: i64 = 1_034_605_360;
 /// change adds the move, puts that stamp in `STAMPS` under a name that says
 /// what the schema lacked, and sets this to the new schema's stamp, which the
 /// compiler's error names.
-const SCHEMA_STAMP: i64 = 708_881_807;
+const SCHEMA_STAMP: i64 = 375_846_500;
 
 // The compiler refuses a schema whose stamp is not SCHEMA_STAMP. A const
 // assert could not print the new stamp, so the check compares two array
@@ -108,7 +110,8 @@ const SCHEMA_STAMP: i64 = 708_881_807;
 const _: [(); SCHEMA_STAMP as usize] = [(); db::STAMP as usize];
 
 /// Every stamp a store can carry that `move_store` moves.
-const STAMPS: [i64; 21] = [
+const STAMPS: [i64; 22] = [
+    BEFORE_SHOTS_TAKE_STAMP,
     BEFORE_JOB_TOKENS_STAMP,
     BEFORE_NO_REPORT_RECORDS_STAMP,
     BEFORE_NO_JOB_GRANTS_STAMP,
@@ -239,6 +242,36 @@ pub fn move_store(path: &Path) -> Result<()> {
             path.display()
         );
     }
+    // A store of the schema before this one lacks only the shots takes.
+    if found != BEFORE_SHOTS_TAKE_STAMP {
+        move_to_job_tokens(&tx, found)?;
+    }
+    tx.execute_batch(db::SHOTS_TAKE_PART).sql()?;
+    tx.pragma_update(None, "user_version", db::stamp()).sql()?;
+    let broken: Option<String> = tx
+        .query_row("PRAGMA foreign_key_check", [], |row| row.get(0))
+        .optional()
+        .sql()?;
+    if let Some(table) = broken {
+        fail!(
+            "{} holds a row of {table} that points at no row after the move; it is left as it was",
+            path.display()
+        );
+    }
+    if db::schema_rows(&tx)? != db::schema_rows(&db::memory())? {
+        fail!(
+            "{} holds a schema that is not the one this builds makes; it is left as it was",
+            path.display()
+        );
+    }
+    tx.commit().sql()?;
+    crate::output::note(format!("moved {} to today's schema", path.display()));
+    Ok(())
+}
+
+/// Brings the store of <found>, a stamp from before the shots takes, to the
+/// schema with each job's token time.
+fn move_to_job_tokens(tx: &rusqlite::Transaction, found: i64) -> Result<()> {
     // Every store older than these lacks the units each build compiled, and a
     // store of the schema before them lacks only those.
     if found != BEFORE_JOB_TOKENS_STAMP
@@ -323,25 +356,6 @@ pub fn move_store(path: &Path) -> Result<()> {
     // cargo run used beside its tokens.
     tx.execute_batch(db::APP_BUILD_STEP_TOKENS_PART).sql()?;
     tx.execute_batch(db::CARGO_RUN_CORES_PART).sql()?;
-    tx.pragma_update(None, "user_version", db::stamp()).sql()?;
-    let broken: Option<String> = tx
-        .query_row("PRAGMA foreign_key_check", [], |row| row.get(0))
-        .optional()
-        .sql()?;
-    if let Some(table) = broken {
-        fail!(
-            "{} holds a row of {table} that points at no row after the move; it is left as it was",
-            path.display()
-        );
-    }
-    if db::schema_rows(&tx)? != db::schema_rows(&db::memory())? {
-        fail!(
-            "{} holds a schema that is not the one this builds makes; it is left as it was",
-            path.display()
-        );
-    }
-    tx.commit().sql()?;
-    crate::output::note(format!("moved {} to today's schema", path.display()));
     Ok(())
 }
 

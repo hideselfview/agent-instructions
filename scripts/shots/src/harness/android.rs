@@ -17,5 +17,4 @@ pub(crate) static ANDROID: Harness = Harness {
         file!("android", "TestAnimatorScale.kt"),
         file!("android", "WindowOverScreen.kt"),
     ],
-    display: None,
 };

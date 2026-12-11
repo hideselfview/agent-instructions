@@ -40,6 +40,17 @@ pub(crate) fn measure(
     Ok(sizes)
 }
 
+/// <sizes> as a harness reads them: `<scene>@<width>x<height>` entries
+/// joined by `;`, with no comma, which Apple's test runner would split a
+/// test's environment at.
+pub(crate) fn entries(sizes: &BTreeMap<Name, Size>) -> String {
+    let each: Vec<String> = sizes
+        .iter()
+        .map(|(name, size)| format!("{name}@{}x{}", size.width, size.height))
+        .collect();
+    each.join(";")
+}
+
 /// The sizes of the component scenes in `names`, measured from their boards.
 fn components(
     root: &Path,

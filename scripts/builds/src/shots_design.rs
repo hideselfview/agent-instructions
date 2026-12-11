@@ -1,13 +1,14 @@
 //! The shots prefixes of a design branch, picked from what it changes.
 //!
-//! `builds app-build <repo> <ref> --design-shots` runs the shots of each
-//! board and each component the branch changes, so an agent lists no prefix
-//! by hand. A board's shot is named for the board (`mac.welcome.add-code` is
+//! `builds shots take <repo> <ref> --design` takes the shots of each board
+//! and each component the branch changes, so an agent lists no prefix by
+//! hand, and `builds land` requires the same shots of the boards a branch
+//! edits. A board's shot is named for the board (`mac.welcome.add-code` is
 //! design/mocks/mac.welcome.add-code.dc.html). A component's shots are its
 //! preview's rows, named `<platform>.component.<thing>.<state>`
-//! (`boards::component_key`), on its own platform, or on every lane that
+//! (`boards::component_key`), on its own platform, or on every app that
 //! declares them for a component every platform shares. A change that names no
-//! declared shot gets no pick, and the build says which and why.
+//! declared shot gets no pick, and the command says which and why.
 
 use crate::fail::Result;
 use crate::lane::Lane;
@@ -85,7 +86,7 @@ pub fn picked(
     }
     if !changes.sources.is_empty() {
         left_out.push(
-            "a shared design-system source changed, and it can change any component's drawing: name the shots of the components it affects with --shots"
+            "a shared design-system source changed, and it can change any component's drawing: name the shots of the components it affects"
                 .to_string(),
         );
     }
@@ -94,25 +95,25 @@ pub fn picked(
     Ok(Picked { prefixes, left_out })
 }
 
-/// What `picked_in_lanes` picks: each prefix with its lane, and each change
+/// What `picked_in_apps` picks: each prefix with its app, and each change
 /// that picked no shot, said in a line.
-pub struct LanePicks {
+pub struct AppPicks {
     pub shots: Vec<(Lane, String)>,
     pub left_out: Vec<String>,
 }
 
 /// `picked` for a caller that has a repo's lists and a commit's shot
-/// declarations: the picks with each one's lane, and the changes that picked
-/// no shot. <who> names the caller in the failure to read a lane's
+/// declarations: the picks with each one's app, and the changes that picked
+/// no shot. <who> names the caller in the failure to read an app's
 /// declarations at <commit>.
-pub fn picked_in_lanes(
+pub fn picked_in_apps(
     lists: &[crate::lists::Lists],
     repo: &str,
     changed: &[String],
     lanes: &[Lane],
     (declarations, commit): (&mut crate::shots_declared::ShotDeclarations<'_>, &str),
     who: &str,
-) -> Result<LanePicks> {
+) -> Result<AppPicks> {
     let globs = Globs::of_each(lists, repo);
     let found = picked(&globs, changed, lanes, &mut |lane| {
         declarations.names(lane, commit).ok_or_else(|| {
@@ -125,14 +126,14 @@ pub fn picked_in_lanes(
     let shots = found
         .prefixes
         .into_iter()
-        .map(|prefix| Ok((crate::derive::lane_of_prefix(&prefix, lanes)?, prefix)))
+        .map(|prefix| Ok((crate::shots_take::lane_of(lanes, &prefix)?, prefix)))
         .collect::<Result<_>>()?;
-    Ok(LanePicks {
+    Ok(AppPicks {
         shots,
         left_out: found.left_out,
     })
 }
 
 #[cfg(test)]
-#[path = "app_design_shots_tests.rs"]
+#[path = "shots_design_tests.rs"]
 mod tests;

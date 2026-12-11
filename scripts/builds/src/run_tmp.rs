@@ -182,7 +182,7 @@ impl crate::command::Command {
         use crate::command::*;
         match self {
             Bazel
-            | AppBuild(app_build::DropShots)
+            | Shots(shots::Take | shots::Picture)
             | Simulator
             | Shots(shots::Checker)
             | Web(web::Picture) => true,
@@ -221,11 +221,7 @@ impl crate::command::Command {
                 | agent::Record,
             )
             | Shots(
-                shots::Findings
-                | shots::WarningCall
-                | shots::WarningCalls
-                | shots::Picture
-                | shots::CheckProgram,
+                shots::Findings | shots::WarningCall | shots::WarningCalls | shots::CheckProgram,
             )
             | Host(
                 host::Add

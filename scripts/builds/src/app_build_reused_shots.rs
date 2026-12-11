@@ -1,12 +1,14 @@
 //! The cached shots comparisons a lane reused for the commit it built.
 //! app_timing.rs records them in the transaction that writes the lane run.
 
-use rusqlite::Connection;
 #[cfg(test)]
-use rusqlite::{Transaction, params};
+use rusqlite::{Connection, Transaction, params};
+#[cfg(test)]
 use shots::Prefix;
 
+#[cfg(test)]
 use crate::db::Sql;
+#[cfg(test)]
 use crate::fail::{Context, Result};
 
 #[cfg(test)]
@@ -23,6 +25,7 @@ pub fn record(tx: &Transaction, run: i64, prefixes: &[Prefix]) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
 pub fn read(conn: &Connection, run: i64) -> Result<Vec<Prefix>> {
     let mut statement = conn
         .prepare("SELECT prefix FROM app_build_reused_shots WHERE run_id = ?1 ORDER BY prefix")

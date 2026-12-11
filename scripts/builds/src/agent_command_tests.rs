@@ -895,7 +895,7 @@ fn resume_takes_an_item_on_a_new_branch_of_the_agents_worktree_and_records_it() 
         }
         add_item(&demo, "Do the third thing now");
         let side = demo.main.parent().unwrap().join("demo-worktrees/side-1");
-        crate::app_config::run_git(&side, &["switch", "-q", "-c", "next"]).unwrap();
+        crate::git::text(&side, &["switch", "-q", "-c", "next"]).unwrap();
         let brief = demo.brief("next.md");
         take(&demo, &["3"], &side, "next", &brief);
         let socket = demo.scratch.dir.join("s.sock");

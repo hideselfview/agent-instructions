@@ -1,0 +1,6 @@
+# The shots checker's settings (`builds shots`) of agent-instructions. Its one
+# app is the builds dashboard, whose boards are design/mocks.
+shots-declared web scripts/builds/src/daemon/shots
+# The stage is the checkout's own builds, not the installed one.
+shots-stage web scripts/builds/target/debug/builds dashboard stage --fixtures scripts/builds/src/daemon/shots {shot}
+shots-slot .dz-frame

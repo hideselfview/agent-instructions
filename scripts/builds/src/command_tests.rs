@@ -214,16 +214,10 @@ fn the_commands_that_run_work_keep_this_mac_awake_and_the_rest_do_not() {
 
 #[test]
 fn the_commands_that_start_build_work_make_a_run_folder() {
-    for line in ["bazel", "shots run"] {
+    for line in ["bazel", "shots run", "shots take", "shots picture"] {
         assert!(command(line).makes_run_folder(), "{line}");
     }
-    for line in [
-        "fix",
-        "item list",
-        "shots findings",
-        "shots check-program",
-        "shots picture",
-    ] {
+    for line in ["fix", "item list", "shots findings", "shots check-program"] {
         assert!(!command(line).makes_run_folder(), "{line}");
     }
 }

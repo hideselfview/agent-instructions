@@ -2,22 +2,19 @@
 //! that no one queues work from one run's flaky shot.
 //!
 //! Two runs of a scene measure the same thing when they were made in the same
-//! environment by the same shots program, and the scene's board and the
-//! lane's app code are the same in both: the board's hash in each run's
-//! findings.json (`Run::boards`) is equal, and so is the app source tree
-//! (app_tree.rs) of the runs' commits. A finding of the run is unconfirmed
+//! environment by the same shots program, and the scene's board and the app's
+//! code are the same in both: the board's hash in each run's findings.json
+//! (`Run::boards`) is equal, and the runs' commits have the same files outside
+//! `design/`. A finding of the run is unconfirmed
 //! when at least one other such run of its scene lacks the same finding (the
 //! same level and sentence). A scene no other run measures the same way has
 //! no mark: nothing says its findings are flaky.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::app_config::config_in;
-use crate::app_tree;
 use crate::checkout::fetched_local_source;
 use crate::fail;
 use crate::fail::Result;
-use crate::lane::Lane;
 use crate::output::note;
 use crate::places::Places;
 use crate::shot_causes::{self, Others, Run};
@@ -37,7 +34,7 @@ pub fn mark(places: &Places, cached: &Cached, run: &mut Run) -> Result<()> {
     }
     let key = &cached.key;
     let _reading = shots_cache::writing(places)?;
-    let mut trees = AppTrees::new(places, &key.repo, key.lane)?;
+    let mut trees = AppTrees::new(places, &key.repo)?;
     let Some(own_tree) = trees.of(&key.commit)? else {
         fail!(
             "the checkout of {} lacks commit {}, so no other run can be compared with its app code",
@@ -143,34 +140,39 @@ fn shown_of(record: &shot_causes::Record) -> Shown {
     )
 }
 
-/// The app source trees of a repo's commits on one lane, read from the repo's
-/// checkout on this Mac.
+/// The app code of a repo's commits, read from the repo's checkout on this
+/// Mac: each commit's files outside `design/`.
 struct AppTrees {
     top: std::path::PathBuf,
-    lane: Lane,
-    known: BTreeMap<String, String>,
+    known: BTreeMap<String, Vec<String>>,
 }
 
 impl AppTrees {
-    fn new(places: &Places, repo: &str, lane: Lane) -> Result<Self> {
+    fn new(places: &Places, repo: &str) -> Result<Self> {
         Ok(Self {
             top: fetched_local_source(places, repo)?,
-            lane,
             known: BTreeMap::new(),
         })
     }
 
-    /// The app source tree of <commit>; none when the checkout lacks the
-    /// commit. Any other failure fails the read.
-    fn of(&mut self, commit: &str) -> Result<Option<String>> {
+    /// The entries of <commit>'s tree outside `design/`; none when the
+    /// checkout lacks the commit. Any other failure fails the read.
+    fn of(&mut self, commit: &str) -> Result<Option<Vec<String>>> {
         if let Some(tree) = self.known.get(commit) {
             return Ok(Some(tree.clone()));
         }
         if !crate::git::commit_exists(&self.top, commit)? {
             return Ok(None);
         }
-        let config = config_in(&self.top, commit)?;
-        let tree = app_tree::of(&self.top, commit, &config, self.lane)?;
+        let tree: Vec<String> = crate::git::text(&self.top, &["ls-tree", "--full-tree", commit])?
+            .lines()
+            .filter(|entry| {
+                entry
+                    .split_once('\t')
+                    .is_none_or(|(_, name)| name != "design")
+            })
+            .map(str::to_string)
+            .collect();
         self.known.insert(commit.to_string(), tree.clone());
         Ok(Some(tree))
     }

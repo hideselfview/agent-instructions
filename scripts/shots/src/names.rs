@@ -56,7 +56,7 @@ impl Name {
             return Err(invalid("every segment is lower-case words joined by '-'"));
         }
         let app = find(segments[0]).ok_or_else(|| {
-            invalid("it starts with no app (an app line of .app-build, or mac, ios, android, web)")
+            invalid("it starts with no app (an app line of .shots, or mac, ios, android, web)")
         })?;
         match segments[1..] {
             ["component", thing, state] => Ok(Self::Component(ComponentName {
@@ -138,7 +138,7 @@ pub fn selects(prefix: &str, name: &str) -> bool {
 
 /// The start of board names a run is limited to: `mac.welcome.` is the Mac
 /// welcome boards, `mac.component.row.` one component's states. A prefix names
-/// its app by the first segment, which the run's `.app-build` says is an app.
+/// its app by the first segment, which the run's `.shots` says is an app.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Prefix {
     text: String,

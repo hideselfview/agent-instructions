@@ -278,6 +278,7 @@ impl crate::command::Command {
             | Checks(checks::Run)
             | Item(item::Take)
             | Bazel
+            | Shots(shots::Take | shots::Picture)
             | Host(
                 host::Add
                 | host::Setup
@@ -297,7 +298,6 @@ impl crate::command::Command {
             | Retire
             | Discard
             | Main(main_sync::Sync)
-            | AppBuild(app_build::DropShots)
             | Du
             | Status
             | InstallHook
@@ -314,7 +314,6 @@ impl crate::command::Command {
                 shots::Findings
                 | shots::WarningCall
                 | shots::WarningCalls
-                | shots::Picture
                 | shots::CheckProgram
                 | shots::Checker,
             )

@@ -511,13 +511,27 @@ pub fn sweep(
 /// Runs <invocation> with Bazel's output passed through as it comes, and
 /// returns Bazel's exit code; see the module's comment.
 pub fn run(invocation: &Invocation) -> Result<i32> {
-    start(invocation, false).map(|(code, _)| code)
+    start(invocation, false, |_| Ok(())).map(|(code, _, ())| code)
+}
+
+/// `run` of a test, which also returns, for each test it ran, where that
+/// test's folder is, relative to Bazel's output path (`bazel info
+/// output_path`).
+pub fn test(invocation: &Invocation) -> Result<(i32, Vec<(String, PathBuf)>)> {
+    start(invocation, false, |events| {
+        if events.is_file() {
+            crate::bazel_events::test_folders(events)
+        } else {
+            Ok(Vec::new())
+        }
+    })
+    .map(|(code, _, folders)| (code, folders))
 }
 
 /// `run`, with Bazel's stdout and stderr kept and returned instead of passed
 /// through: for a query whose answer builds reads.
 pub fn output(invocation: &Invocation) -> Result<(i32, Kept)> {
-    start(invocation, true)
+    start(invocation, true, |_| Ok(())).map(|(code, kept, ())| (code, kept))
 }
 
 /// What Bazel printed, for `output`.
@@ -527,7 +541,13 @@ pub struct Kept {
     pub stderr: String,
 }
 
-fn start(invocation: &Invocation, keep: bool) -> Result<(i32, Kept)> {
+/// Runs <invocation>, and gives <read> its event file before the invocation's
+/// folder is deleted.
+fn start<T>(
+    invocation: &Invocation,
+    keep: bool,
+    read: impl FnOnce(&Path) -> Result<T>,
+) -> Result<(i32, Kept, T)> {
     let places = Places::from_env()?;
     if invocation.verb.executes() {
         if invocation.priority != Priority::Person {
@@ -566,7 +586,8 @@ fn start(invocation: &Invocation, keep: bool) -> Result<(i32, Kept)> {
         stdout: String::from_utf8_lossy(&finished.stdout).into_owned(),
         stderr: String::from_utf8_lossy(&finished.stderr).into_owned(),
     };
-    Ok((crate::fail::exit_code(finished.status), kept))
+    let read = read(&owned.0.join(EVENTS_FILE))?;
+    Ok((crate::fail::exit_code(finished.status), kept, read))
 }
 
 /// `builds bazel [--person] [--download] <verb> [--affected] [<args>...]`:

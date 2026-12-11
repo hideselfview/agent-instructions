@@ -39,7 +39,7 @@ enum ShotRenderer {
         do {
             let request = try ShotRequest(environment)
             selected = try request.selected(of: scenes, id: \.id)
-            boardSizes = try ShotBoardSizes(contentsOf: request.boardSizes)
+            boardSizes = try ShotBoardSizes(request.boardSizes)
             out = request.out
         }
         catch {

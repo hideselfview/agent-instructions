@@ -743,65 +743,6 @@ struct ShotDisplayTests {
         #expect(!stray.isVisible)
     }
 
-    /// A display lease that fails to close fails the capture, and the
-    /// failures of its scenes stay in the list.
-    @Test
-    func aFailedLeaseCloseKeepsTheScenesFailures() async throws {
-        let display = try await ShotDisplay.add(size: ShotDisplay.sharedSize)
-        let folder = FileManager.default.temporaryDirectory
-            .appendingPathComponent("lease-close-\(UUID())")
-        try FileManager.default.createDirectory(
-            at: folder,
-            withIntermediateDirectories: true
-        )
-        defer {
-            do { try FileManager.default.removeItem(at: folder) }
-            catch { Issue.record("\(folder.path) stays: \(error)") }
-        }
-        // A lease tool that lends this display and fails as it is released.
-        let tool = folder.appendingPathComponent("lease.py")
-        try Data(
-            """
-            import os, sys
-            print("\(display.id) 0", flush=True)
-            os.close(sys.stdout.fileno())
-            sys.stdin.buffer.read()
-            sys.exit(3)
-            """
-            .utf8
-        )
-        .write(to: tool)
-        let sizes = folder.appendingPathComponent("board-sizes.json")
-        try Data("{}".utf8).write(to: sizes)
-        let tooWide = ShotScene(
-            id: "a window wider than its slot",
-            size: CGSize(width: ShotDisplay.size.width + 100, height: 300),
-            frame: .window(title: "Shot")
-        ) {
-            ShotStage(Color.clear)
-        }
-        let error = await #expect(throws: ShotRunner.Failed.self) {
-            try await ShotRunner.capture(
-                [tooWide],
-                in: PlainLook(),
-                environment: [
-                    "BUILDS_SHOTS_OUT": folder.path,
-                    "BUILDS_SHOTS_BOARD_SIZES": sizes.path,
-                    "BUILDS_SHOTS_DISPLAY": tool.path,
-                ]
-            )
-        }
-        let failures = try #require(error).failures
-        #expect(failures.count == 2, "\(failures)")
-        #expect(failures.first?.hasPrefix(tooWide.id) == true, "\(failures)")
-        #expect(
-            failures.last?.contains("exited with status 3") == true,
-            "\(failures)"
-        )
-    }
-
-    /// An event the HID system stamps comes from the person, and one a test
-    /// makes, as an `NSEvent` or as a Quartz event with no source, does not.
     @Test
     func onlyTheHIDSystemsEventsComeFromThePerson() throws {
         let hid = CGEventSource(stateID: .hidSystemState)

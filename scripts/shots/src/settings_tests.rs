@@ -1,11 +1,9 @@
 use super::*;
 use crate::names::Platform;
 
-const APP_BUILD: &str = "\
+const SHOTS_FILE: &str = "\
 mac build ./run.sh
 shots mac builds shots run --app mac --select {select}
-shots-capture mac ./mac/shots-capture.sh --quiet
-shots-capture android ./android/shots-capture.sh
 shots-declared mac mac/Shots
 shots-declared android android/shots
 shots-preview .row .row-name .row-cell
@@ -15,22 +13,9 @@ shots-unshot .keyboard .other
 
 #[test]
 fn the_shots_lines_are_read_and_the_others_skipped() {
-    let settings = Settings::parse(APP_BUILD).unwrap();
+    let settings = Settings::parse(SHOTS_FILE).unwrap();
     assert_eq!(
-        settings.capture,
-        [
-            (
-                App::named_for(Platform::Mac),
-                vec!["./mac/shots-capture.sh".to_string(), "--quiet".to_string()]
-            ),
-            (
-                App::named_for(Platform::Android),
-                vec!["./android/shots-capture.sh".to_string()]
-            ),
-        ]
-    );
-    assert_eq!(
-        settings.capturing_apps(),
+        settings.declaring_apps(),
         [
             App::named_for(Platform::Mac),
             App::named_for(Platform::Android)
@@ -143,9 +128,10 @@ fn a_design_only_line_names_single_rows_as_component_dot_row() {
 #[test]
 fn a_shots_line_it_cannot_read_is_refused() {
     for (line, why) in [
-        ("shots-capture", "names no app"),
-        ("shots-capture tv ./x.sh", "names no app"),
-        ("shots-capture mac", "nothing else"),
+        ("shots-stage", "names no app"),
+        ("shots-stage tv ./x.sh", "names no app"),
+        ("shots-stage web", "nothing else"),
+        ("shots-capture mac ./x.sh", "no line builds shots knows"),
         ("shots-declared mac a b", "more than one declare folder"),
         ("shots-declared mac ../out", "outside the repo"),
         ("shots-preview .row .name", "selectors"),
@@ -183,13 +169,6 @@ fn a_shots_line_it_cannot_read_is_refused() {
         let error = Settings::parse(line).unwrap_err().to_string();
         assert!(error.contains(why), "{line}: {error}");
     }
-    let twice = "shots-capture mac a\nshots-capture mac b\n";
-    assert!(
-        Settings::parse(twice)
-            .unwrap_err()
-            .to_string()
-            .contains("second command")
-    );
 }
 
 #[test]
@@ -207,7 +186,7 @@ fn app_lines_name_the_apps_the_other_lines_are_keyed_by() {
         (windows.platform, linux.platform),
         (Platform::Web, Platform::Web)
     );
-    assert_eq!(settings.capturing_apps(), [linux.clone(), windows.clone()]);
+    assert_eq!(settings.declaring_apps(), [linux.clone(), windows.clone()]);
     assert_eq!(
         settings.declared,
         [
@@ -219,9 +198,8 @@ fn app_lines_name_the_apps_the_other_lines_are_keyed_by() {
 }
 
 #[test]
-fn an_app_is_shot_by_the_command_its_platform_takes() {
-    let settings =
-        Settings::parse("shots-capture mac ./mac.sh\nshots-stage web ./serve.sh {shot}\n").unwrap();
+fn a_stage_serves_the_pages_of_a_web_app_alone() {
+    let settings = Settings::parse("shots-stage web ./serve.sh {shot}\n").unwrap();
     assert_eq!(
         settings.stage,
         [(
@@ -229,10 +207,8 @@ fn an_app_is_shot_by_the_command_its_platform_takes() {
             vec!["./serve.sh".to_string(), "{shot}".to_string()]
         )]
     );
-    assert_eq!(settings.capturing_apps().len(), 2);
     for (line, why) in [
-        ("shots-stage mac ./x.sh", "shots-capture"),
-        ("shots-capture web ./x.sh", "shots-stage"),
+        ("shots-stage mac ./x.sh", "own tests take its shots"),
         ("shots-stage web a\nshots-stage web b\n", "second command"),
     ] {
         let error = Settings::parse(line).unwrap_err().to_string();
@@ -243,7 +219,7 @@ fn an_app_is_shot_by_the_command_its_platform_takes() {
 #[test]
 fn a_line_that_names_an_app_no_line_gives_is_refused() {
     for line in [
-        "shots-capture windows ./x.sh",
+        "shots-stage windows ./x.sh",
         "shots-declared windows app/x",
         "shots-design-only windows Sym",
     ] {

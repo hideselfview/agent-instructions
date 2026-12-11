@@ -135,7 +135,7 @@ pub const MARKED_MECHANICAL_PART: &str = include_str!("review/marked_mechanical.
 /// The shots prefixes an agent dropped from a branch's landing
 /// (app_shots_drop.sql); the schema holds it after the branches marked as
 /// mechanical work.
-pub const APP_SHOTS_DROP_PART: &str = include_str!("app_shots_drop.sql");
+pub const APP_SHOTS_DROP_PART: &str = include_str!("shots_drop.sql");
 
 /// What each shots step of an app build used (app_build_step_shots.sql); the
 /// schema holds it after the shots prefixes dropped from a landing.
@@ -158,6 +158,8 @@ pub const APP_BUILD_REQUESTED_COMMIT_PART: &str = include_str!("app_build_reques
 
 /// The cached shots comparisons reused by app builds.
 pub const APP_BUILD_REUSED_SHOTS_PART: &str = include_str!("app_build_reused_shots.sql");
+/// The prefixes `builds shots take` ran of each branch (shots_records.rs).
+pub const SHOTS_TAKE_PART: &str = include_str!("shots_records.sql");
 
 /// The agents `builds agent run` started and their processes
 /// (agent_record.sql); the schema holds it after the judge's corrections.
@@ -242,10 +244,11 @@ pub const COMPILE_REASON_PARTS: [&str; 2] = [CARGO_RUN_UNIT_PART, APP_BUILD_STEP
 /// the cargo runs' outcomes, then the commits of the cargo runs and the app
 /// builds, then what the failed hook checks said, then what the failed app
 /// build steps said, then what builds told the judge, then the branches over the
-/// review's cap, then when each judge last gave a verdict, then the calls on shot warnings, then the app builds that make pictures, then each app build step's CPU time over its run, then the units each cargo run compiled and the Swift files each app build step compiled, then the token time of each app build step's job, then what each cargo run used beside the tokens it held. A table points at ones earlier or
+/// review's cap, then when each judge last gave a verdict, then the calls on shot warnings, then the app builds that make pictures, then each app build step's CPU time over its run, then the units each cargo run compiled and the Swift files each app build step compiled, then the token time of each app build step's job, then what each cargo run used beside the tokens it held, then the shots
+/// takes. A table points at ones earlier or
 /// later (SQLite resolves foreign keys when rows are written), but the order is
 /// the one to read the schema in. A part that joins the schema goes at the end.
-const SCHEMA_PARTS: [&str; 58] = [
+const SCHEMA_PARTS: [&str; 59] = [
     include_str!("lists/project.sql"),
     include_str!("lists/area.sql"),
     include_str!("lists/record.sql"),
@@ -304,6 +307,7 @@ const SCHEMA_PARTS: [&str; 58] = [
     APP_BUILD_STEP_SWIFT_PART,
     APP_BUILD_STEP_TOKENS_PART,
     CARGO_RUN_CORES_PART,
+    SHOTS_TAKE_PART,
 ];
 
 /// The length of <parts> joined with a newline between each two.
@@ -478,6 +482,13 @@ pub fn schema_before_compile_reasons() -> String {
     without_parts(schema_before_run_usage(), &COMPILE_REASON_PARTS)
 }
 
+/// The schema as it was before builds recorded the shots takes, which is
+/// `migrate::BEFORE_SHOTS_TAKE_STAMP`.
+#[cfg(test)]
+pub fn schema_before_shots_take() -> String {
+    without_parts(schema(), &[SHOTS_TAKE_PART])
+}
+
 /// The schema as it was before builds recorded the token time of each app
 /// build step's job and what each cargo run used beside the tokens it held:
 /// a store that lacks only what today's schema adds, under
@@ -485,7 +496,7 @@ pub fn schema_before_compile_reasons() -> String {
 #[cfg(test)]
 pub fn schema_before_job_tokens() -> String {
     without_parts(
-        schema(),
+        schema_before_shots_take(),
         &[APP_BUILD_STEP_TOKENS_PART, CARGO_RUN_CORES_PART],
     )
 }

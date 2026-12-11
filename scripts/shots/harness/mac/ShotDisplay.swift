@@ -2,8 +2,7 @@ import AppKit
 import ObjectiveC
 
 /// A virtual display beside the Mac's own displays. A capture draws its
-/// windows in a 1600 by 1200 point area at two pixels per point. The capture
-/// borrows one area from the keeper. Renderer tests own a display. A shot taken from a real display
+/// windows in its 1600 by 1200 point area at two pixels per point. A shot taken from a real display
 /// would depend on that display: a small display leaves less free area than the
 /// library window's scenes need, and a display at 1 pixel a
 /// point would back the window at half the shot's scale. On this display
@@ -22,37 +21,20 @@ final class ShotDisplay {
     static let size = CGSize(width: 1_600, height: 1_200)
     /// The display draws at the scale every shot is captured at.
     nonisolated static let scale = 2
-    static let sharedSize = CGSize(width: size.width * 2, height: size.height)
 
     let id: CGDirectDisplayID
 
-    private enum Backing {
-        case owned(NSObject)
-        case borrowed(slot: Int, leaseProcess: pid_t)
-    }
+    /// The `CGVirtualDisplay`, which the system removes with its last
+    /// reference.
+    private let virtual: NSObject
 
-    private let backing: Backing
-
-    private init(id: CGDirectDisplayID, backing: Backing) {
+    private init(id: CGDirectDisplayID, virtual: NSObject) {
         self.id = id
-        self.backing = backing
+        self.virtual = virtual
     }
 
     func visibleFrame() throws -> CGRect {
-        let screen = try screen()
-        switch backing {
-        case .owned:
-            return screen.visibleFrame
-        case .borrowed(let slot, _):
-            let frame = screen.frame
-            let slotFrame = CGRect(
-                x: frame.minX + CGFloat(slot) * Self.size.width,
-                y: frame.minY,
-                width: Self.size.width,
-                height: Self.size.height
-            )
-            return screen.visibleFrame.intersection(slotFrame)
-        }
+        try screen().visibleFrame
     }
 
     /// The screen AppKit lists for the display, with its free area.
@@ -113,7 +95,7 @@ final class ShotDisplay {
         }
         try select(mode, for: id)
         try await listed(id, at: size)
-        return ShotDisplay(id: id, backing: .owned(display))
+        return ShotDisplay(id: id, virtual: display)
     }
 
     private static func listed(
@@ -292,31 +274,8 @@ final class ShotDisplay {
 }
 
 extension ShotDisplay {
-    /// The leased slot of a display held by the capture process's keeper.
-    /// `leaseProcess` is the process that holds the lease for the capture.
-    static func borrow(
-        id: CGDirectDisplayID,
-        slot: Int,
-        leaseProcess: pid_t
-    ) async throws -> ShotDisplay {
-        try await listed(id, at: sharedSize)
-        return ShotDisplay(
-            id: id,
-            backing: .borrowed(slot: slot, leaseProcess: leaseProcess)
-        )
-    }
-
-    /// Who holds the display, for a failure that names it: the slot and the
-    /// process that holds its lease, or that this process owns the display.
-    var holder: String {
-        switch backing {
-        case .owned:
-            "owned by this process (pid \(getpid()))"
-        case .borrowed(let slot, let leaseProcess):
-            "slot \(slot) of the shared display, leased by pid \(leaseProcess) "
-                + "for the capture in pid \(getpid())"
-        }
-    }
+    /// Who holds the display, for a failure that names it.
+    var holder: String { "owned by this process (pid \(getpid()))" }
 
     static func waitUntilRemoved(_ id: CGDirectDisplayID) async throws {
         try await Wait.until(notices: [screenChanges]) {

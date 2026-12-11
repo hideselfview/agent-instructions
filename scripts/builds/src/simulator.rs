@@ -1,10 +1,10 @@
 //! The iOS simulator devices of a host, which the test and shots runs of a
-//! lane whose platform uses the simulator (app_platform.rs) run in. builds
+//! lane whose platform uses the simulator (`Platform::Ios`) run in. builds
 //! help (DISK, iOS simulators) keeps one iOS runtime on a Mac, the read-only
 //! image every device boots from, so a host that can take such runs has
 //! exactly one iOS runtime. builds keeps devices on it named `builds-1`,
-//! `builds-2` and on, each of the device type the repo's `.app-build` names
-//! (`simulator <app> <device type id>`, app_config.rs), and each run leases
+//! `builds-2` and on, each of the device type the repo's `.shots` names
+//! (`simulator <app> <device type id>`), and each run leases
 //! one (simulator_lock.rs), so runs on one host go at once, each in a device
 //! of its own, as many as the host's memory books (reservations.rs).
 //!
@@ -30,7 +30,7 @@
 //! The runtime is the build of iOS that the host's Xcode chose for its iOS
 //! SDK (`xcrun simctl runtime match list`, `XcodeChoice`), since several
 //! builds of one iOS version exist, such as 24B8117 and 24B91016s of iOS
-//! 27.2, and each draws the shots of the host's environment (app_platform.rs).
+//! 27.2, and each draws the shots of the host's environment (`Platform::Ios`).
 //!
 //! A host with no iOS runtime, with more than one, whose runtime is not the
 //! build its Xcode chose, or whose runtime lacks the device type cannot take

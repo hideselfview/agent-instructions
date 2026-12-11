@@ -85,8 +85,7 @@ pub(crate) trait Backend {
     /// The word in a shot's file name: `<name>@<file word>.png`.
     fn file_word(&self) -> &'static str;
     /// Whether the platform's harness source holds capture code that declares
-    /// its shots and takes them with the app's `shots-capture` command,
-    /// rather than a fixture file that declares each shot by its name and a
+    /// its shots and takes them inside the app's own tests, rather than a fixture file that declares each shot by its name and a
     /// `shots-stage` command that serves its page.
     fn holds_capture_code(&self) -> bool;
     /// The shots of <app> that one harness file or fixture declares, read
@@ -95,10 +94,6 @@ pub(crate) trait Backend {
     /// The extension of the files that declare shots: a harness's source
     /// files, or a fixture's.
     fn declaring_extension(&self) -> &'static str;
-    /// Whether the capture command also gets each `BUILDS_SHOTS_*` variable
-    /// as `TEST_RUNNER_BUILDS_SHOTS_*`, which `xcodebuild test` passes on to
-    /// its test runner.
-    fn test_runner_copies(&self) -> bool;
     /// The harness of the platform that the checker holds, for an app's own
     /// tests to take its shots with.
     fn harness(&self) -> Option<&'static Harness>;
@@ -133,9 +128,6 @@ impl Backend for Mac {
     }
     fn declared_in(&self, file: &Path, app: &App) -> Result<Vec<Declared>, DeclaredError> {
         crate::declared::declared_in_swift(file, app)
-    }
-    fn test_runner_copies(&self) -> bool {
-        true
     }
     fn harness(&self) -> Option<&'static Harness> {
         Some(&crate::harness::MAC)
@@ -186,9 +178,6 @@ impl Backend for Ios {
     fn declared_in(&self, file: &Path, app: &App) -> Result<Vec<Declared>, DeclaredError> {
         crate::declared::declared_in_swift(file, app)
     }
-    fn test_runner_copies(&self) -> bool {
-        true
-    }
     fn harness(&self) -> Option<&'static Harness> {
         Some(&crate::harness::IOS)
     }
@@ -238,9 +227,6 @@ impl Backend for Android {
     fn declared_in(&self, file: &Path, app: &App) -> Result<Vec<Declared>, DeclaredError> {
         crate::declared::declared_in_kotlin(file, app)
     }
-    fn test_runner_copies(&self) -> bool {
-        false
-    }
     fn harness(&self) -> Option<&'static Harness> {
         Some(&crate::harness::ANDROID)
     }
@@ -284,9 +270,6 @@ impl Backend for Web {
     }
     fn declared_in(&self, file: &Path, app: &App) -> Result<Vec<Declared>, DeclaredError> {
         crate::declared::declared_by_name(file, app)
-    }
-    fn test_runner_copies(&self) -> bool {
-        false
     }
     fn harness(&self) -> Option<&'static Harness> {
         None

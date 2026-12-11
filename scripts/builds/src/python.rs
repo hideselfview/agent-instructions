@@ -191,7 +191,7 @@ impl crate::command::Command {
         use crate::command::*;
         match self {
             Land
-            | AppBuild(app_build::DropShots)
+            | Shots(shots::Take | shots::Picture)
             | New
             | Checks(checks::Run | checks::Changelog) => true,
             Help
@@ -232,7 +232,6 @@ impl crate::command::Command {
                 shots::Findings
                 | shots::WarningCall
                 | shots::WarningCalls
-                | shots::Picture
                 | shots::CheckProgram
                 | shots::Checker,
             )

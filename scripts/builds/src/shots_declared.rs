@@ -1,15 +1,14 @@
-//! The shots the harnesses declare at a commit: `builds shots picture`
-//! refuses a scene with no declared shot, which no run could take, and a
-//! landing reads the names of the shots a board edit needs.
+//! The shots the harnesses declare at a commit: `builds shots take` and
+//! `picture` refuse a prefix or scene with no declared shot, which no run
+//! could take, and a landing reads the names of the shots a board edit needs.
 //! The declared shots come from the harnesses' source at the commit (the
-//! `shots-declared` lines of its `.app-build`, read by the shots checker), so
+//! `shots-declared` lines of its `.shots`, read by the shots checker), so
 //! reading them runs no test and builds no app.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
 
-use crate::app_config::{CONFIG, run_git};
 use crate::fail;
 use crate::fail::{Fail, Result};
 use crate::lane::Lane;
@@ -17,6 +16,17 @@ use crate::output::note;
 
 /// How many nearest prefixes a refusal names.
 const NEAREST: usize = 6;
+
+/// Fails when the harness for <lane> declares no shot that <prefix> selects at
+/// <commit> of the repo at <top>.
+pub fn refuse_unselecting_prefix(top: &Path, commit: &str, lane: Lane, prefix: &str) -> Result<()> {
+    let declared = declared_names_in_lane(top, commit, lane)?;
+    if declared.iter().any(|name| shots::selects(prefix, name)) {
+        return Ok(());
+    }
+    let hint = hint(&declared, prefix);
+    fail!("the repo declares no shot that {prefix} selects at {commit}. {hint}");
+}
 
 /// Fails when the harness for <lane> declares no shot named exactly <scene>
 /// at <commit> of the repo at <top>: no run can take that scene's pictures,
@@ -28,7 +38,7 @@ pub fn refuse_undeclared_scene(top: &Path, commit: &str, lane: Lane, scene: &str
     }
     let hint = hint(&declared, scene);
     fail!(
-        "the repo declares no shot named {scene} at {commit}, so no app build can make its board or shot picture. {hint}"
+        "the repo declares no shot named {scene} at {commit}, so no take can make its board or shot picture. {hint}"
     );
 }
 
@@ -43,8 +53,8 @@ fn hint(declared: &[String], prefix: &str) -> String {
 }
 
 /// The names of the shots the harness for <lane> declares at <commit> of the
-/// repo at <top>, empty when the commit has no `.app-build` or its
-/// `.app-build` names no harness for that lane.
+/// repo at <top>, empty when the commit has no `.shots` or its `.shots`
+/// names no harness for that lane.
 pub fn declared_names_in_lane(top: &Path, commit: &str, lane: Lane) -> Result<Vec<String>> {
     Ok(declared_at(top, commit, lane)?
         .into_iter()
@@ -86,13 +96,12 @@ impl<'a> ShotDeclarations<'a> {
     }
 }
 
-/// The shots the commit's `.app-build` declares for <lane>; none when the
-/// commit has no `.app-build`.
+/// The shots the commit's `.shots` declares for <lane>; none when the commit
+/// has no `.shots`.
 fn declared_at(top: &Path, commit: &str, lane: Lane) -> Result<Vec<shots::Declared>> {
-    if !boards::exists_in(top, commit, CONFIG).map_err(|error| Fail::Message(error.to_string()))? {
+    let Some(config) = crate::shots_config::text_at(top, commit)? else {
         return Ok(Vec::new());
-    }
-    let config = run_git(top, &["show", &format!("{commit}:{CONFIG}")])?;
+    };
     let app = lane.app();
     let Some(folder) = boards::app_build::declared_folder(&config, &app.name)
         .map_err(|error| Fail::Message(error.text()))?

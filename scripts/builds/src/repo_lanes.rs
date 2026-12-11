@@ -1,11 +1,9 @@
-//! The lanes of a repo: the apps its `.app-build` names. A command that has a
-//! commit reads them from that commit's config (`Config::lanes`); a command
-//! with only the repo reads them from the `.app-build` that origin/main has in
-//! the repo's local source (`of`).
+//! The lanes of a repo: the apps its `.shots` gives shots. A command with
+//! only the repo reads them from the `.shots` that origin/main has in the
+//! repo's local source (`of`).
 
 use std::path::Path;
 
-use crate::app_config::{CONFIG, config_in};
 use crate::checkout::local_source;
 use crate::fail::Result;
 use crate::lane::Lane;
@@ -18,14 +16,12 @@ pub fn of(places: &Places, repo: &str) -> Result<Vec<Lane>> {
 }
 
 /// The lanes at origin/main of the repo whose checkout or clone is at
-/// <source>; none when origin/main has no `.app-build`, so no app builds.
+/// <source>; none when origin/main has no `.shots`, so no app takes shots.
 pub fn in_source(source: &Path) -> Result<Vec<Lane>> {
-    if !boards::exists_in(source, "origin/main", CONFIG)
-        .map_err(|error| crate::fail::Fail::Message(error.to_string()))?
-    {
-        return Ok(Vec::new());
+    match crate::shots_config::text_at(source, "origin/main")? {
+        Some(text) => crate::shots_config::lanes(&text),
+        None => Ok(Vec::new()),
     }
-    Ok(config_in(source, "origin/main")?.lanes)
 }
 
 /// The lane that <word> names for a repo whose apps are <lanes>: the app

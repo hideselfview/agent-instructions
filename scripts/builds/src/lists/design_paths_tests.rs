@@ -424,7 +424,7 @@ fn a_checkout_gives_its_capture_folders_and_one_without_an_app_build_gives_none(
     let without = scratch.dir.join("without");
     std::fs::create_dir_all(&with).unwrap();
     std::fs::create_dir_all(&without).unwrap();
-    std::fs::write(with.join(".app-build"), "shots-declared mac app/shots\n").unwrap();
+    std::fs::write(with.join(".shots"), "shots-declared mac app/shots\n").unwrap();
     let read = |top: &std::path::Path| Globs::default().with_capture_folders(top).unwrap();
     assert_eq!(read(&with).capture, ["app/shots"]);
     assert!(read(&without).capture.is_empty());

@@ -1,9 +1,6 @@
 //! The picture folder (`--pictures`): the board pictures earlier runs drew,
 //! kept by the hash of everything each picture depends on (design.rs), so a
-//! run draws only the boards whose hash the folder lacks; and the app's
-//! shots earlier runs took, kept by the app source tree builds names
-//! (`--app-tree`), so a run of an app tree the folder holds every selected
-//! shot of takes none again. builds passes its
+//! run draws only the boards whose hash the folder lacks. builds passes its
 //! folder on the build volume and keeps it under a cap, deleting the
 //! pictures used least recently; a run sets a picture's time when it uses it.
 //!
@@ -11,23 +8,11 @@
 //! `boards/<hash>.json`; a board or a component's preview page with no shot
 //! name is kept the same way, and `boards/<hash>.instances.json` holds the
 //! components it draws once `states` has read them (a hash with no picture
-//! can hold it alone). An app's shot is
-//! `<app>/<app tree>/<name>@<file word>.png` with its element list. Once
-//! a run has kept every shot a prefix selects, it marks the prefix taken in
-//! `<app>/<app tree>/.taken/<prefix>@windows` (or `@no-windows` for a
-//! run without `--windows`), so builds knows without the harness sources
-//! which runs need no app built. A run writes each file under a hidden temporary name
+//! can hold it alone). A run writes each file under a hidden temporary name
 //! and renames it into place, the element list before the picture, so a
 //! picture whose element list is missing is never there.
 
-use crate::names::{App, Name, Prefix};
-use crate::{CaptureMarkError, CaptureMarks};
 use std::path::{Path, PathBuf};
-
-/// The folder that holds screenshots captured for one app tree of <app>.
-pub fn app_picture_tree(root: &Path, app: &App, tree: &str) -> PathBuf {
-    root.join(&app.name).join(tree)
-}
 
 /// A picture folder.
 pub(crate) struct Pictures {
@@ -151,75 +136,6 @@ impl Pictures {
                 file.display()
             )
         })
-    }
-}
-
-impl Pictures {
-    /// Copies the shots <names> of <app> kept for the app source tree
-    /// <tree> into <out>, and marks them used, when the folder keeps every
-    /// one. Returns the shots of <names> the folder lacks, and copies nothing
-    /// when there is one.
-    pub(crate) fn take_shots(
-        &self,
-        app: &App,
-        tree: &str,
-        names: &[Name],
-        out: &Path,
-    ) -> Result<Vec<Name>, String> {
-        let dir = app_picture_tree(&self.dir, app, tree);
-        let files = |name: &Name| [name.file_name("json"), name.file_name("png")];
-        let lacking: Vec<Name> = names
-            .iter()
-            .filter(|name| !files(name).iter().all(|file| dir.join(file).is_file()))
-            .cloned()
-            .collect();
-        if !lacking.is_empty() {
-            return Ok(lacking);
-        }
-        let files: Vec<String> = names.iter().flat_map(files).collect();
-        std::fs::create_dir_all(out)
-            .map_err(|e| format!("cannot prepare {}: {e}", out.display()))?;
-        for file in &files {
-            copy(&dir.join(file), &out.join(file))?;
-        }
-        for name in names {
-            self.mark_used(&dir.join(name.file_name("png")))?;
-        }
-        Ok(Vec::new())
-    }
-
-    /// Marks each of <prefixes> taken for <app>'s source tree
-    /// <tree>, by a run with or without the shots that take the keyboard focus
-    /// (<windows>): the folder keeps every shot each selects.
-    pub(crate) fn mark_taken(
-        &self,
-        app: &App,
-        tree: &str,
-        prefixes: &[Prefix],
-        windows: bool,
-    ) -> Result<(), CaptureMarkError> {
-        CaptureMarks::of(&app_picture_tree(&self.dir, app, tree)).write(prefixes, windows)
-    }
-
-    /// Keeps the shots <names> of <app> taken into <out> for the app
-    /// source tree <tree>.
-    pub(crate) fn keep_shots(
-        &self,
-        app: &App,
-        tree: &str,
-        names: &[Name],
-        out: &Path,
-    ) -> Result<(), String> {
-        let dir = app_picture_tree(&self.dir, app, tree);
-        std::fs::create_dir_all(&dir)
-            .map_err(|e| format!("cannot prepare {}: {e}", dir.display()))?;
-        for name in names {
-            for extension in ["json", "png"] {
-                let file = name.file_name(extension);
-                place(&out.join(&file), &dir.join(&file))?;
-            }
-        }
-        Ok(())
     }
 }
 

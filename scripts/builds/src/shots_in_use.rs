@@ -1,15 +1,14 @@
 //! The cached shots runs (shots_cache.rs) that a branch waiting to land still
-//! needs. A branch with commits origin/main lacks lands only when its app
-//! build's shots runs compare with the run of the build's merge base, and
-//! `builds land` reads the run of the passing build that covers the branch
-//! (app_landing.rs). So a branch names two runs for each shots prefix of each
-//! of its app builds: the run of the build's commit, which covers the prefix,
-//! and the run of that commit's merge base with origin/main, which the run
-//! compared with, made in any environment. The cap never deletes a run that a
-//! branch names (capped_store.rs `Kept::InUse`).
+//! needs. A branch with commits origin/main lacks lands only when its takes
+//! (`builds shots take`) compare with the run of their merge base, and
+//! `builds land` reads the runs of the takes that cover the branch
+//! (shots_landing.rs). So a branch names two runs for each prefix it took:
+//! the run of the take's commit, and the run of that commit's merge base with
+//! origin/main, which the run compared with, made in any environment. The cap
+//! never deletes a run that a branch names (capped_store.rs `Kept::InUse`).
 //!
-//! Which app builds a branch made is in the project's store
-//! (app_timing.sql); which branches wait to land is in git.
+//! Which takes a branch made is in the project's store (shots_records.rs);
+//! which branches wait to land is in git.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -18,6 +17,7 @@ use rusqlite::Connection;
 
 use crate::fail;
 use crate::fail::Result;
+use crate::lane::Lane;
 use crate::places::Places;
 use crate::side_git::MainCopies;
 
@@ -25,10 +25,10 @@ use crate::side_git::MainCopies;
 /// name it.
 pub type Named = BTreeMap<PathBuf, BTreeSet<String>>;
 
-/// The runs of <repo> that a branch waiting to land names, through the app
-/// builds of every project that holds <repo>, since the repo has one folder
-/// of cached runs; nothing when no project's store holds <repo>, which
-/// records no app builds.
+/// The runs of <repo> that a branch waiting to land names, through the takes
+/// that every project that holds <repo> records, since the repo has one folder
+/// of cached runs; nothing when no project's store holds <repo>, which records
+/// no takes.
 pub fn named(places: &Places, repo: &str) -> Result<Named> {
     let mut named = Named::new();
     let mut source = None;
@@ -40,74 +40,61 @@ pub fn named(places: &Places, repo: &str) -> Result<Named> {
             Some(source) => source,
             None => source.insert(crate::checkout::local_source(places, repo)?),
         };
-        for (folder, branches) in named_in(places, repo, source, &conn, &path)? {
+        for (folder, branches) in named_in(places, repo, source, &conn)? {
             named.entry(folder).or_default().extend(branches);
         }
     }
     Ok(named)
 }
 
-/// `named`, reading the branches from the checkout <source> and the app
-/// builds from the database open as <conn> at <path>.
-pub fn named_in(
-    places: &Places,
-    repo: &str,
-    source: &Path,
-    conn: &Connection,
-    path: &Path,
-) -> Result<Named> {
+/// `named`, reading the branches from the checkout <source> and the takes
+/// from the database open as <conn>.
+pub fn named_in(places: &Places, repo: &str, source: &Path, conn: &Connection) -> Result<Named> {
     let waiting = waiting_branches(source)?;
     let mut named = Named::new();
     let Some(since) = waiting.values().min() else {
         return Ok(named);
     };
-    let mut bases: HashMap<String, Option<String>> = HashMap::new();
-    let lanes = crate::repo_lanes::in_source(source)?;
-    for build in crate::app_timing::shots_builds(conn, repo, *since, path)? {
-        match waiting.get(&build.branch) {
-            Some(first) if build.started_at >= *first => {}
+    // Of each taken commit: its merge base with origin/main, and the apps of
+    // its own `.shots`, which the take chose its prefix's app from.
+    let mut taken: HashMap<String, (Option<String>, Vec<Lane>)> = HashMap::new();
+    for take in crate::shots_records::takes_since(conn, repo, *since)? {
+        match waiting.get(&take.branch) {
+            Some(first) if take.at >= *first => {}
             _ => continue,
         }
-        if !bases.contains_key(&build.commit) {
-            let base = merge_base_of(source, &build.commit)?;
-            bases.insert(build.commit.clone(), base);
+        // Land counts no take of a commit git does not have.
+        if !crate::git::commit_exists(source, &take.commit)? {
+            continue;
         }
-        let base = bases[&build.commit].as_ref();
-        let lane = crate::repo_lanes::parse_among(&lanes, &build.lane)?;
+        if !taken.contains_key(&take.commit) {
+            let base = crate::git::merge_base(source, &take.commit)?;
+            let base = (base != take.commit).then_some(base);
+            let lanes = crate::shots_config::lanes_at(source, &take.commit)?;
+            taken.insert(take.commit.clone(), (base, lanes));
+        }
+        let (base, lanes) = &taken[&take.commit];
+        let lane = crate::shots_take::lane_of(lanes, &take.prefix)?;
         let versions = crate::shots_program::versions(lane.platform());
-        for commit in std::iter::once(&build.commit).chain(base) {
+        for commit in std::iter::once(&take.commit).chain(base.as_ref()) {
             for folder in crate::shots_cache::covering_folders(
                 places,
                 repo,
                 commit,
                 lane,
-                &build.prefix,
+                &take.prefix,
                 versions,
             )? {
-                named
-                    .entry(folder)
-                    .or_default()
-                    .insert(build.branch.clone());
+                named.entry(folder).or_default().insert(take.branch.clone());
             }
         }
     }
     Ok(named)
 }
 
-/// The merge base of <commit> with origin/main in <source>, when it differs
-/// from <commit>; None for a commit on origin/main and for one that git no
-/// longer has, whose runs no landing compares.
-fn merge_base_of(source: &Path, commit: &str) -> Result<Option<String>> {
-    if !crate::git::commit_exists(source, commit)? {
-        return Ok(None);
-    }
-    let base = crate::derive::merge_base(source, commit)?;
-    Ok((base != commit).then_some(base))
-}
-
 /// Each local branch of <source> that holds commits origin/main lacks, with
-/// the author time of its first such commit, which an app build of the
-/// branch started after.
+/// the author time of its first such commit, which a take of the branch ran
+/// after.
 fn waiting_branches(source: &Path) -> Result<BTreeMap<String, i64>> {
     let branches: Vec<String> = crate::unlanded::unmerged_branches(source)?
         .into_iter()

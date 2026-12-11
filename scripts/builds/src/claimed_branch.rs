@@ -101,7 +101,7 @@ impl crate::command::Command {
         use crate::command::Command::*;
         use crate::command::*;
         match self {
-            AppBuild(app_build::DropShots)
+            Shots(shots::Take)
             | Land
             | Bazel
             | Review(

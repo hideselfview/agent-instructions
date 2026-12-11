@@ -51,7 +51,7 @@ pub enum Program {
     Defaults,
     /// The windows on a Mac's screen (host_display.rs `SCRIPT`).
     Osascript,
-    /// Xcode's version (app_platform.rs).
+    /// Xcode's version (shots_environment.rs).
     Xcodebuild,
     /// The simulators (simulator.rs).
     Xcrun,

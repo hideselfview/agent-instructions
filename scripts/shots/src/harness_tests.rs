@@ -42,18 +42,12 @@ fn the_program_carries_every_file_of_the_android_harness() {
 fn the_program_carries_every_file_of_the_ios_harness() {
     let harness = Path::new(env!("CARGO_MANIFEST_DIR")).join("harness/ios");
     assert_eq!(carried(IOS.bundle), paths(&harness));
-    assert!(IOS.display.is_none());
 }
 
 #[test]
 fn the_program_carries_every_file_of_the_mac_harness() {
     let harness = Path::new(env!("CARGO_MANIFEST_DIR")).join("harness/mac");
     assert_eq!(carried(MAC.bundle), names(&harness));
-    let display = carried(MAC.display.unwrap());
-    for name in names(&harness.join("display")) {
-        assert!(display.contains(&name), "{name}");
-    }
-    assert!(display.contains(DISPLAY_TOOL));
 }
 
 #[test]

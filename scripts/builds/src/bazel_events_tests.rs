@@ -89,3 +89,22 @@ fn terminal_progress_and_a_failed_test_read() {
     );
     assert_eq!(tested.failures, vec!["//bae-types:unit_tests: test FAILED"]);
 }
+
+/// A test's folder is under the output of the configuration it ran in, which
+/// the events name apart.
+#[test]
+fn a_tests_outputs_are_in_the_testlogs_of_its_configuration() {
+    let text = concat!(
+        r#"{"id":{"configuration":{"id":"c1"}},"configuration":{"mnemonic":"darwin_arm64-dbg"}}"#,
+        "\n",
+        r#"{"id":{"testResult":{"label":"//bae-macos/bae:baeShots","configuration":{"id":"c1"}}},"testResult":{}}"#,
+        "\n",
+    );
+    assert_eq!(
+        test_folders_in(text).unwrap(),
+        [(
+            "//bae-macos/bae:baeShots".to_string(),
+            PathBuf::from("darwin_arm64-dbg/testlogs/bae-macos/bae/baeShots")
+        )]
+    );
+}

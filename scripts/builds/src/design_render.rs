@@ -21,9 +21,9 @@ use boards::{
 };
 use serde_json::{Value, json};
 
-use crate::app_config::CONFIG;
 use crate::fail;
 use crate::fail::{Context, Result};
+use crate::shots_config::FILE as CONFIG;
 use boards::Folders;
 
 const BOARD_PAGE: &str = include_str!("design_render/board.html");
@@ -227,8 +227,8 @@ pub fn render_preview(from: Source, name: &str, dirs: &Folders) -> Result<String
     }
 }
 
-/// The selector of a preview row's name that <from>'s `.app-build` gives
-/// (`shots-preview`); None when <from> has no `.app-build` or the file has
+/// The selector of a preview row's name that <from>'s `.shots` gives
+/// (`shots-preview`); None when <from> has no `.shots` or the file has
 /// no such line, so its previews' rows have no names to read.
 fn preview_name_selector(from: &Source) -> Result<Option<String>> {
     if !from.has(CONFIG)? {

@@ -12,7 +12,7 @@
 //!                  pictures that page shows and findings.json
 //!
 //! <commit> is the full commit id the run built, <environment> the host
-//! software that drew the shots (app_platform.rs), <prefix> the shot-name
+//! software that drew the shots (shots_environment.rs), <prefix> the shot-name
 //! prefix it was given (`mac.` for a lane's every shot), <capture> the capture
 //! version of the shots program that took the shots and drew the boards, and
 //! <comparison> the comparison version of the program that compared them
@@ -29,53 +29,41 @@
 //! nothing leaves no folder under `runs` (capped_store.rs).
 //!
 //! Beside the runs, each repo has a picture folder,
-//! `<volume>/shots/<repo>/pictures/`, which app-build passes to the shots
+//! `<volume>/shots/<repo>/pictures/`, which builds passes to the shots
 //! program (`run --pictures`): the program caches each board picture it draws
 //! there as `boards/<board hash>.png` and `.json`, the hash of everything the
 //! picture depends on, and draws only the boards whose hash the folder lacks.
 //! `builds shots draws` and `states` keep a page the same way and, beside the
 //! picture or alone, the components the page draws as
 //! `boards/<hash>.instances.json`; the cap deletes it with its picture. The
-//! program caches each shot the app takes as
-//! `<platform>/<app source tree>/<shot>.png` and `.json` (app_tree.rs), and
-//! takes no shot again when the folder caches every one the run selects. The
-//! folder's key for a shot is the app source tree combined with the
-//! environment (`app_tree::in_environment`), so builds reuses a cached shot
-//! only in the environment that took it.
+//! app's own shots are the outputs of a Bazel test action, which Bazel caches
+//! (shots_take.rs).
 //!
 //! builds holds each repo's folder in `shots` under `CAP_KIB`: `setup` and
-//! `prune` delete the repo's whole runs, board pictures and app source
-//! trees' shots, least recently used first, while it is over (prune.rs calls
-//! `prune`). A run's last use is the time of its run-v2.json, which the run
-//! sets as it ends and each read sets again; a board picture's is the time of
-//! its picture, and an app source tree's shots' the newest time in their
-//! folder, which the shots program sets each time it takes them; so what
-//! agents keep using stays.
+//! `prune` delete the repo's whole runs and board pictures, least recently
+//! used first, while it is over (prune.rs calls `prune`). A run's last use is
+//! the time of its run-v2.json, which the run sets as it ends and each read
+//! sets again; a board picture's is the time of its picture; so what agents
+//! keep using stays.
 //!
 //! The prune never deletes a run that a branch waiting to land names, as the
-//! run that covers one of the branch's app builds or as the run that build
-//! compared with (shots_in_use.rs), however long ago the run was used. When
-//! those runs alone pass `CAP_KIB`, the prune keeps them all.
+//! run of one of the branch's takes or as the run that take compared with
+//! (shots_in_use.rs), however long ago the run was used. When those runs alone
+//! pass `CAP_KIB`, the prune keeps them all.
 //!
 //! The folder `shots` is a capped store (capped_store.rs): its lock on
 //! `shots/.writing` is held by each run that caches its output, and by
 //! a recheck while it reads a cached run, so the prune deletes nothing a run
 //! reads or writes.
-//! A lane holds its app tree separately from before it checks its taken
-//! marks through its last comparison of that tree (`AppPictures`), so
-//! pruning other pictures between its steps leaves the ones it needs.
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-#[cfg(test)]
-use shots::CAPTURE_MARKS_DIR;
-use shots::CaptureMarks;
 
 use crate::app_timing::now;
 use crate::capped_store::{self, Group, Kept, Use, entries_in, folders_in};
 use crate::fail;
-use crate::fail::{Context, Fail, Result};
+use crate::fail::{Context, Result};
 use crate::lane::Lane;
 use crate::output::note;
 use crate::places::Places;
@@ -104,9 +92,6 @@ pub const BOARD_PICTURES: &str = "boards";
 /// The ending of the file that keeps the components a board or preview page
 /// draws, beside its picture `<hash>.png`.
 const INSTANCES: &str = ".instances.json";
-/// What the name of a folder starts with that holds, in a picture folder,
-/// the pictures a run on a host made while builds moves them into place.
-const INCOMING: &str = ".incoming-";
 
 /// What a cached run is found by.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,7 +100,7 @@ pub struct Key {
     /// The full commit id.
     pub commit: String,
     pub lane: Lane,
-    /// The host software that drew the run's shots (app_platform.rs).
+    /// The host software that drew the run's shots (shots_environment.rs).
     pub environment: String,
     pub prefix: String,
     /// The versions of the shots program that made the run's shots and board
@@ -157,7 +142,6 @@ struct Ending {
 
 impl Ending {
     /// How a comparison ended that exited <exit_code> at <recorded_at>.
-    #[cfg(test)]
     fn comparison(exit_code: i64, recorded_at: i64) -> Result<Ending> {
         let exit_code = u8::try_from(exit_code)
             .context(|| "recording the shots comparison's exit status".to_string())?;
@@ -237,154 +221,6 @@ fn check_key(key: &Key) -> Result<()> {
 /// board pictures to.
 pub fn pictures(places: &Places, repo: &str) -> PathBuf {
     root(places).join(repo).join("pictures")
-}
-
-/// The app pictures of one tree and the directory the lane locks while it
-/// captures or compares them.
-#[cfg(test)]
-pub struct AppPictures {
-    root: PathBuf,
-    marks: CaptureMarks,
-}
-
-#[cfg(test)]
-impl AppPictures {
-    #[cfg(test)]
-    pub fn of(places: &Places, repo: &str, lane: Lane, tree: &str) -> Self {
-        let dir = app_picture_tree(places, repo, lane, tree);
-        Self {
-            root: root(places),
-            marks: CaptureMarks::of(&dir),
-        }
-    }
-
-    /// Keep this tree in the cache while the lane runs <work>.
-    #[cfg(test)]
-    pub fn while_held<T>(
-        &self,
-        query: Option<&CaptureQuery>,
-        work: impl FnOnce(bool) -> T,
-    ) -> PictureLeaseResult<T> {
-        let _reader = {
-            // Take the shared lock while prune cannot replace the directory inode.
-            let _root = capped_store::writing(&self.root)?;
-            let marks = self.marks.directory();
-            std::fs::create_dir_all(marks).context(|| format!("creating {}", marks.display()))?;
-            let reader =
-                std::fs::File::open(marks).context(|| format!("opening {}", marks.display()))?;
-            crate::flock::lock(&reader, libc::LOCK_SH, marks)?;
-            reader
-        };
-        let cached = match query {
-            Some(query) => self.marks.cover(&query.prefixes, query.windows)?,
-            None => false,
-        };
-        Ok(work(cached))
-    }
-}
-
-#[derive(Debug)]
-pub enum PictureLeaseError {
-    Access(Fail),
-    Mark(shots::CaptureMarkError),
-}
-
-impl From<Fail> for PictureLeaseError {
-    fn from(error: Fail) -> Self {
-        Self::Access(error)
-    }
-}
-
-impl From<shots::CaptureMarkError> for PictureLeaseError {
-    fn from(error: shots::CaptureMarkError) -> Self {
-        Self::Mark(error)
-    }
-}
-
-impl From<PictureLeaseError> for Fail {
-    fn from(error: PictureLeaseError) -> Self {
-        match error {
-            PictureLeaseError::Access(error) => error,
-            PictureLeaseError::Mark(error) => Fail::Message(error.to_string()),
-        }
-    }
-}
-
-#[cfg(test)]
-pub type PictureLeaseResult<T> = std::result::Result<T, PictureLeaseError>;
-
-#[cfg(test)]
-pub struct CaptureQuery {
-    pub prefixes: Vec<shots::Prefix>,
-    pub windows: bool,
-}
-
-#[cfg(test)]
-pub(super) fn app_picture_tree(places: &Places, repo: &str, lane: Lane, tree: &str) -> PathBuf {
-    shots::app_picture_tree(&pictures(places, repo), &lane.app(), tree)
-}
-
-/// A new folder in the picture folder <pictures> for the pictures a run on a
-/// host made, which `merge_pictures` then moves into place.
-#[cfg(test)]
-pub fn incoming(pictures: &Path) -> PathBuf {
-    pictures.join(format!("{INCOMING}{}-{}", std::process::id(), now()))
-}
-
-/// Moves each picture file and taken mark in <incoming> that <pictures>
-/// lacks to the same place in <pictures>, and deletes <incoming>. Element
-/// lists go before pictures, so that the shots program never finds a picture
-/// without its element list, and marks go last, so that builds never finds a
-/// mark before the shots it says are cached. A file <pictures> already has
-/// stays as it is: its key names the same inputs. A hidden file outside a
-/// marks folder is one the shots program left half written: it stays out,
-/// and the merge says so.
-#[cfg(test)]
-pub fn merge_pictures(incoming: &Path, pictures: &Path) -> Result<()> {
-    let mut files = Vec::new();
-    let mut folders = vec![incoming.to_path_buf()];
-    while let Some(folder) = folders.pop() {
-        for (name, path) in entries_in(&folder)? {
-            if path.is_dir() {
-                folders.push(path);
-            } else if name.starts_with('.') {
-                note(format!(
-                    "left out {}, a picture file the run on the host left half written",
-                    path.display()
-                ));
-            } else {
-                files.push(path);
-            }
-        }
-    }
-    let order = |file: &PathBuf| {
-        if file
-            .parent()
-            .is_some_and(|parent| parent.ends_with(CAPTURE_MARKS_DIR))
-        {
-            2
-        } else if file.extension().is_some_and(|ext| ext == "png") {
-            1
-        } else {
-            0
-        }
-    };
-    files.sort_by_key(|file| (order(file), file.clone()));
-    for file in files {
-        let relative = file
-            .strip_prefix(incoming)
-            .expect("the file was found in the folder");
-        let into = pictures.join(relative);
-        if into.exists() {
-            continue;
-        }
-        if let Some(parent) = into.parent() {
-            std::fs::create_dir_all(parent).context(|| format!("creating {}", parent.display()))?;
-        }
-        std::fs::rename(&file, &into)
-            .context(|| format!("moving {} to {}", file.display(), into.display()))?;
-    }
-    capped_store::remove_all(incoming)
 }
 
 /// The folder of the runs of <repo>'s <commit> on <lane>, one folder per
@@ -498,15 +334,19 @@ impl Staging {
         self.inner.dir().join(REPORT)
     }
 
+    /// A folder of the staging folder for the checker's output, which the
+    /// run does not keep.
+    pub fn scratch(&self) -> PathBuf {
+        self.inner.dir().join("scratch")
+    }
+
     /// Writes how the run ended, with exit status <exit_code>, and what the
     /// shots program printed (<findings>), and puts the folder in place of
     /// any earlier run of the key.
-    #[cfg(test)]
     pub fn finish(self, exit_code: i64, findings: &str) -> Result<Cached> {
         self.finish_at(exit_code, findings, now())
     }
 
-    #[cfg(test)]
     pub(crate) fn finish_at(
         self,
         exit_code: i64,
@@ -942,8 +782,7 @@ pub fn covering_run(
 }
 
 /// What the folder of <repo> in `shots` holds, as the cap sees it: its
-/// runs, board pictures and app source trees' shots, and the leftovers of
-/// runs that ended.
+/// runs and board pictures, and the leftovers of runs that ended.
 fn group(places: &Places, repo: &str, named: &Named) -> Result<Group> {
     let mut kept = Vec::new();
     for (_, commit) in folders_in(&root(places).join(repo).join("runs"))? {
@@ -979,22 +818,6 @@ fn group(places: &Places, repo: &str, named: &Named) -> Result<Group> {
                         }
                     }
                 }
-            }
-        }
-    }
-    for (name, platform) in folders_in(&pictures(places, repo))? {
-        if name.starts_with(INCOMING) {
-            kept.push(Kept::Staging { folder: platform });
-        } else if name != BOARD_PICTURES && !name.starts_with('.') {
-            for (_, tree) in folders_in(&platform)? {
-                kept.push(Kept::Folder {
-                    folder: capped_store::Folder {
-                        reader_lock: Some(CaptureMarks::of(&tree).directory().to_path_buf()),
-                        path: tree,
-                    },
-                    last_use: Use::NewestInside,
-                    what: "an app source tree's shots",
-                });
             }
         }
     }
@@ -1053,7 +876,7 @@ fn group(places: &Places, repo: &str, named: &Named) -> Result<Group> {
     })
 }
 
-/// Deletes the runs, board pictures and app source trees' shots that hold a
+/// Deletes the runs and board pictures that hold a
 /// repo's folder in `shots` over `CAP_KIB` (prune.rs).
 pub fn prune(tool: &Tool, run: Run) -> Result<()> {
     prune_runs(tool, run, CAP_KIB)

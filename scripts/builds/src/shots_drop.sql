@@ -1,9 +1,8 @@
--- A shots prefix an agent dropped from the landing of its branch
--- (`builds app-build --drop-shots`; app_shots_drop.rs owns this table and is
--- the only code that writes it). Land requires the app build that covers a
--- branch to run every shots prefix the branch's own app builds ran since its
--- merge base, unless a row here drops the prefix. `why` says why the branch
--- needs no run of it, and `builds land` prints each row it honors.
+-- Each shots prefix that an agent dropped from a branch's landing with
+-- `builds shots take <repo> <branch> --drop <prefix> --why TEXT`, who and why
+-- (shots_drop.rs owns this table and is the only code that writes it). Land
+-- requires no passing take of a dropped prefix, except of a board the branch
+-- edits.
 CREATE TABLE app_shots_drop (
     id INTEGER PRIMARY KEY,
     repo TEXT NOT NULL REFERENCES repo (name),

@@ -57,6 +57,31 @@ pub fn file_text(repo: &Path, rev: &str, path: &str) -> Result<Option<String>> {
     }
 }
 
+/// The full id of the commit <rev> names in <repo>; fails for a rev that
+/// names none.
+pub fn resolve(repo: &Path, rev: &str) -> Result<String> {
+    Ok(text(
+        repo,
+        &["rev-parse", "--verify", &format!("{rev}^{{commit}}")],
+    )?
+    .trim()
+    .to_string())
+}
+
+/// The commit where <commit>'s branch left origin/main in <repo>.
+pub fn merge_base(repo: &Path, commit: &str) -> Result<String> {
+    Ok(text(repo, &["merge-base", commit, "origin/main"])?
+        .trim()
+        .to_string())
+}
+
+/// The paths that differ between the commits <from> and <to> in <repo>,
+/// relative to its top.
+pub fn paths_between(repo: &Path, from: &str, to: &str) -> Result<Vec<String>> {
+    let diff = text(repo, &["diff", "--name-only", from, to])?;
+    Ok(diff.lines().map(str::to_string).collect())
+}
+
 /// The full object ID of <rev>, or None when Git cannot find it. Quiet
 /// verification exits 1 both for a missing revision and for a broken ref,
 /// but emits a diagnostic for the broken ref.

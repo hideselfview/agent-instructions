@@ -2,13 +2,14 @@
 //! picture of a scene's board or shot at a commit. An agent never runs the board drawer or
 //! the shots program itself, so it asks builds, which hands back the picture
 //! from the pictures of any cached run of that commit that took the scene
-//! (shots_cache.rs). builds runs no app build, so a scene that no cached run
-//! took has no picture.
+//! (shots_cache.rs). When no cached run took it, builds takes the scene's
+//! shots first (shots_take.rs), which records nothing of the branch.
 
 use crate::daemon::component_shots::{Side, picture_file};
 use crate::fail;
 use crate::fail::Result;
 use crate::lane::Lane;
+use crate::shots_take::Asked;
 use crate::tool::Tool;
 
 /// The lane of <repo> that takes the shots of <scene>, named by the app its
@@ -34,16 +35,26 @@ pub fn cmd(tool: &Tool, args: &crate::args::Args) -> Result<()> {
         );
     };
     let lane = lane_of(&tool.places, repo, scene)?;
-    let (top, commit, _) = crate::app_config::commit_and_config(&tool.places, repo, git_ref)?;
+    let top = crate::checkout::fetched_local_source(&tool.places, repo)?;
+    let commit = crate::git::resolve(&top, git_ref)?;
     let find = || picture_file(&tool.places, repo, &commit, lane, scene, side);
     let picture = match find()? {
         Some(picture) => picture,
         None => {
             crate::shots_declared::refuse_undeclared_scene(&top, &commit, lane, scene)?;
-            fail!(
-                "no cached run of {git_ref} holds the {} of {scene}, and builds runs no app build to take one",
-                side.word()
-            );
+            let asked = Asked {
+                prefixes: vec![scene.to_string()],
+                for_picture: true,
+                ..Asked::default()
+            };
+            crate::shots_take::take(tool, repo, &commit, &asked)?;
+            match find()? {
+                Some(picture) => picture,
+                None => fail!(
+                    "the take of {scene} at {git_ref} made no {} picture of it",
+                    side.word()
+                ),
+            }
         }
     };
     crate::output::answer_line(picture.display());

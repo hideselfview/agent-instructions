@@ -11,9 +11,7 @@ let package = Package(
     targets: [
         .target(
             name: "ShotHarness",
-            path: "harness/mac",
-            // The display keeper, which `shot-display.py` compiles by itself.
-            exclude: ["display"]
+            path: "harness/mac"
         ),
         .testTarget(
             name: "ShotHarnessTests",

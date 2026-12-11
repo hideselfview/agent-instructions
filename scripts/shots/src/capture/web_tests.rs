@@ -208,7 +208,6 @@ fn take(
         app: &app,
         apps: &Apps::default(),
         prefixes: &[],
-        only: &[],
         base: false,
         out: out.path(),
         settings: &settings,
@@ -339,7 +338,6 @@ fn a_capture_of_an_app_with_no_stage_line_is_refused() {
         app: &App::named_for(Platform::Web),
         apps: &Apps::default(),
         prefixes: &[],
-        only: &[],
         base: false,
         out: out.path(),
         settings: &Settings::default(),
@@ -349,6 +347,6 @@ fn a_capture_of_an_app_with_no_stage_line_is_refused() {
     .unwrap_err();
     assert_eq!(
         refused.to_string(),
-        "the repo's .app-build has no shots-capture or shots-stage line for the app web"
+        "the repo's .shots has no shots-stage line for the app web"
     );
 }

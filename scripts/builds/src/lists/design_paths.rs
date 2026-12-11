@@ -140,10 +140,10 @@ impl Globs {
         }
     }
 
-    /// These globs with the capture folders that the `.app-build` of the
-    /// checkout at <top> declares; none when it has no `.app-build`.
+    /// These globs with the capture folders that the `.shots` of the checkout
+    /// at <top> declares; none when it has no `.shots`.
     pub fn with_capture_folders(mut self, top: &Path) -> Result<Globs> {
-        let file = top.join(".app-build");
+        let file = top.join(crate::shots_config::FILE);
         self.capture = match std::fs::read_to_string(&file) {
             Ok(text) => boards::app_build::declared(&text)
                 .map_err(|e| fail::Fail::Message(e.text()))?

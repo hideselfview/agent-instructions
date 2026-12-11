@@ -151,7 +151,7 @@ impl Landing<'_> {
                 continue;
             }
             let picking = self.timing(StepKind::Pick);
-            crate::app_config::run_git(dir, &["checkout", "-q", "--detach", "origin/main"])?;
+            crate::git::text(dir, &["checkout", "-q", "--detach", "origin/main"])?;
             let on_main = match self.pick()? {
                 Picked::Applied(on_main) => on_main,
                 Picked::OnMain { on_main, said } => {
@@ -163,7 +163,7 @@ impl Landing<'_> {
                     return Err(refuse(out, said));
                 }
             };
-            let landed = crate::app_config::run_git(dir, &["rev-parse", "HEAD"])?
+            let landed = crate::git::text(dir, &["rev-parse", "HEAD"])?
                 .trim()
                 .to_string();
             drop(picking);
@@ -179,7 +179,7 @@ impl Landing<'_> {
             // and the push of origin/main to itself would report success. Land
             // compares HEAD with the commit it made, not its patch id: another
             // commit that holds the same change has the same patch id.
-            let head = crate::app_config::run_git(dir, &["rev-parse", "HEAD"])?
+            let head = crate::git::text(dir, &["rev-parse", "HEAD"])?
                 .trim()
                 .to_string();
             if head != landed {
@@ -231,7 +231,7 @@ impl Landing<'_> {
         let dir = &self.workdir;
         let shas = &self.request.shas;
         let last = shas.last().expect("a landing names a commit").as_str();
-        let base = crate::app_config::resolve(dir, "HEAD")?;
+        let base = crate::git::resolve(dir, "HEAD")?;
         // A fast-forward lands every commit between the result and the last
         // one, so it is taken only when those are exactly the commits named:
         // an unnamed commit below them (an earlier one on the agent's branch)
@@ -251,8 +251,7 @@ impl Landing<'_> {
             let mut todo: Vec<&String> = Vec::new();
             for sha in shas {
                 let parent = format!("{sha}^");
-                let marks =
-                    crate::app_config::run_git(dir, &["cherry", "origin/main", sha, &parent])?;
+                let marks = crate::git::text(dir, &["cherry", "origin/main", sha, &parent])?;
                 let firsts: Vec<String> = marks
                     .lines()
                     .map(|line| line.chars().take(1).collect())
@@ -282,11 +281,10 @@ impl Landing<'_> {
                 return Ok(Picked::Refused(self.pick_refusal(paths.as_deref(), &said)));
             }
         }
-        let on_main =
-            crate::app_config::run_git(dir, &["rev-list", "--reverse", &format!("{base}..HEAD")])?
-                .lines()
-                .map(str::to_string)
-                .collect();
+        let on_main = crate::git::text(dir, &["rev-list", "--reverse", &format!("{base}..HEAD")])?
+            .lines()
+            .map(str::to_string)
+            .collect();
         Ok(Picked::Applied(on_main))
     }
 }

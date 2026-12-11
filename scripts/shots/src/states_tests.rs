@@ -315,7 +315,7 @@ fn the_components_of_each_page_come_from_the_picture_folder_by_its_hash() {
     )
     .unwrap();
     std::fs::write(
-        repo.path().join(".app-build"),
+        repo.path().join(".shots"),
         "shots-preview .preview-row .preview-name .preview-cell\n",
     )
     .unwrap();

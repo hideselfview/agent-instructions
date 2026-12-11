@@ -14,7 +14,7 @@
 //! while it runs. The targets configured and not yet done are those the run
 //! still builds or tests.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -120,6 +120,60 @@ pub fn parse(text: &str) -> Result<Progress> {
     progress.actions = last_counts(&progress_text);
     Ok(progress)
 }
+/// Where the file at <path>, a finished invocation's event file, says each
+/// test it ran keeps its outputs, relative to Bazel's output path: the
+/// label's `testlogs` folder in the configuration it ran in. A test's
+/// undeclared outputs are in its `test.outputs` folder.
+pub fn test_folders(path: &Path) -> Result<Vec<(String, PathBuf)>> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) => fail!("reading {}: {error}", path.display()),
+    };
+    test_folders_in(&text)
+}
+
+fn test_folders_in(text: &str) -> Result<Vec<(String, PathBuf)>> {
+    let mut configurations = std::collections::BTreeMap::new();
+    let mut tests = Vec::new();
+    for (at, line) in text.lines().enumerate() {
+        let event: Value = match serde_json::from_str(line) {
+            Ok(event) => event,
+            Err(error) => fail!("Bazel's event {} is not JSON: {error}", at + 1),
+        };
+        let id = &event["id"];
+        if let Some(configuration) = id.get("configuration") {
+            if let Some(mnemonic) = event["configuration"]["mnemonic"].as_str() {
+                configurations.insert(configuration["id"].to_string(), mnemonic.to_string());
+            }
+        } else if let Some(test) = id.get("testResult") {
+            tests.push((
+                label(test).to_string(),
+                test["configuration"]["id"].to_string(),
+            ));
+        }
+    }
+    tests.sort();
+    tests.dedup();
+    tests
+        .into_iter()
+        .map(|(label, configuration)| {
+            let Some(mnemonic) = configurations.get(&configuration) else {
+                fail!("Bazel's events name no configuration of {label}");
+            };
+            let Some((package, name)) = label
+                .strip_prefix("//")
+                .and_then(|label| label.split_once(':'))
+            else {
+                fail!("{label} is no label of the main repository");
+            };
+            let folder = [mnemonic.as_str(), "testlogs", package, name]
+                .into_iter()
+                .collect();
+            Ok((label, folder))
+        })
+        .collect()
+}
+
 /// Whether <event>, a target's completion, announces its test's summary, so
 /// the target is done only when the summary comes.
 fn has_test_summary(event: &Value) -> bool {

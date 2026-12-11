@@ -128,8 +128,8 @@ data, or that draws only part of the page the board draws, so that the next
 measurement counts those screens. A staging fix can raise a screen's findings,
 because more of the page now draws and its components' faults show. The staging
 agent then lands the staging and drops that shots prefix with
-`builds app-build --drop-shots`, with a reason that names the component items
-the new findings belong to.
+`builds shots take <repo> <branch> --drop <prefix> --why TEXT`, with a reason
+that names the component items the new findings belong to.
 
 **Previews.** A preview is a picture of one component on its own, one row for
 each of its configurations. A component's shots compare the app with its preview

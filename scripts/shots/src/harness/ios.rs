@@ -25,5 +25,4 @@ pub(crate) static IOS: Harness = Harness {
         file!("ios", "tests/ShotElementList.swift"),
         file!("ios", "tests/ShotRunner.swift"),
     ],
-    display: None,
 };

@@ -105,7 +105,7 @@ impl Pictures {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg(test)]
 pub struct ShotsUse {
-    /// The host software that drew the step's shots (app_platform.rs).
+    /// The host software that drew the step's shots (shots_environment.rs).
     pub environment: String,
     pub base_run: BaseRun,
     pub pictures: Option<Pictures>,

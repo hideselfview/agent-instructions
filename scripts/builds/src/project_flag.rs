@@ -141,8 +141,7 @@ impl Args {
                 | review::CasePropose
                 | review::CaseAdd,
             )
-            | AppBuild(app_build::DropShots)
-            | Shots(shots::WarningCall) => true,
+            | Shots(shots::Take | shots::WarningCall) => true,
             Help
             | Setup
             | Note

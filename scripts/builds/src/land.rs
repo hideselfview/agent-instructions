@@ -50,7 +50,7 @@
 //! holds a commit the landing does not put on origin/main; `--part N` lands
 //! the earlier commits. A board edit is a change of its branch like any other,
 //! and lands only once a passing app build of the branch ran the shots of each
-//! board it edits (app_landing.rs). A repo in no project takes none of these
+//! board it edits (shots_landing.rs). A repo in no project takes none of these
 //! flags and lands as before.
 //!
 //! A cherry-picked result is a tree no hook has seen, so before it is pushed
@@ -93,7 +93,7 @@
 //! as landed and starts the audit of a sampled one, which never fails the
 //! landing.
 //!
-//! In a repo of a project, land checks the board-edit rule (app_landing.rs)
+//! In a repo of a project, land checks the board-edit rule (shots_landing.rs)
 //! after the lists' checks and before it fetches anything, and a board edit
 //! with no covering build ends the landing at once with the refusal. Land runs
 //! no app build and takes no turn among landings: landings that change the
@@ -699,7 +699,7 @@ impl Landing<'_> {
     }
 
     /// In a repo of a project, checks that a passing app build of the branch
-    /// ran the shots of each board the landing's commits edit (app_landing.rs),
+    /// ran the shots of each board the landing's commits edit (shots_landing.rs),
     /// before anything is fetched, and prints the lines it says of dropped
     /// shots prefixes and of pairs the base never rendered. A board edit with
     /// no covering build ends the landing with the refusal.
@@ -708,7 +708,7 @@ impl Landing<'_> {
             return Ok(());
         }
         let branch = self.request.shas.last().expect("a landing names a commit");
-        let checked = crate::app_landing::landing(
+        let checked = crate::shots_landing::landing(
             self.places,
             &self.workdir,
             branch,
@@ -729,7 +729,7 @@ impl Landing<'_> {
             Err(error) => Err(refuse(
                 out,
                 format!(
-                    "BOARD SHOTS NOT RUN on the branch, nothing fetched or pushed: land could not read the app builds: {}",
+                    "BOARD SHOTS NOT RUN on the branch, nothing fetched or pushed: land could not read the shots takes: {}",
                     error.text()
                 ),
             )),

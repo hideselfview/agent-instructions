@@ -3,7 +3,7 @@ import XCTest
 @MainActor
 final class ShotRunnerTests: XCTestCase {
     private var out: URL!
-    private var boardSizes: URL!
+    private var boardSizes: String!
 
     override func setUp() async throws {
         out = FileManager.default.temporaryDirectory
@@ -12,22 +12,15 @@ final class ShotRunnerTests: XCTestCase {
             at: out,
             withIntermediateDirectories: true
         )
-        boardSizes = out.appendingPathComponent("board-sizes.json")
-        try Data(
-            #"""
-            {"ios.component.harness-label": {"width": 120, "height": 44},
-             "ios.component.harness-wide": {"width": 842, "height": 44},
-             "ios.harness.tall": {"width": 402, "height": 1200}}
-            """#
-            .utf8
-        )
-        .write(to: boardSizes)
+        boardSizes =
+            "ios.component.harness-label@120x44;"
+            + "ios.component.harness-wide@842x44;ios.harness.tall@402x1200"
     }
 
     private func capture(_ select: String) throws {
         let environment = [
-            "BUILDS_SHOTS_OUT": out.path,
-            "BUILDS_SHOTS_BOARD_SIZES": boardSizes.path,
+            "TEST_UNDECLARED_OUTPUTS_DIR": out.path,
+            "BUILDS_SHOTS_BOARD_SIZES": boardSizes,
             "BUILDS_SHOTS_SELECT": select,
         ]
         try ShotRunner.capture(XCUIApplication(), environment: environment)
@@ -262,8 +255,8 @@ final class ShotRunnerTests: XCTestCase {
     func testTheSystemKeyboardIsLeftOut() throws {
         let host = XCUIApplication()
         host.launchEnvironment = [
-            "BUILDS_SHOTS_OUT": out.path,
-            "BUILDS_SHOTS_BOARD_SIZES": boardSizes.path,
+            "TEST_UNDECLARED_OUTPUTS_DIR": out.path,
+            "BUILDS_SHOTS_BOARD_SIZES": boardSizes,
             "BUILDS_SHOTS_SELECT": "=ios.harness.keyboard",
         ]
         host.launch()

@@ -27,9 +27,10 @@ pub(crate) enum Action {
     /// Print the checker's boards version, each platform's capture version
     /// and its comparison version.
     Version,
-    /// Take the shots into shots/, a folder for each app, and check them.
-    /// With --before, only pairs worse against that run fail the run,
-    /// and the rest are listed; without it, every pair with a finding fails.
+    /// Check the shots the apps' shots tests took (a web app's, which the
+    /// run takes from its stage) into shots/, a folder for each app. With
+    /// --before, only pairs worse against that run fail the run, and the rest
+    /// are listed; without it, every pair with a finding fails.
     Run {
         #[command(flatten)]
         selection: Selection,
@@ -52,53 +53,20 @@ pub(crate) enum Action {
         /// drawing.
         #[arg(long)]
         pictures: Option<PathBuf>,
-        /// The app source tree the shots are taken of, which builds names:
-        /// when the picture folder keeps every selected shot of an app
-        /// for it, the run takes none and uses those, and otherwise it keeps
-        /// the shots it takes there.
-        #[arg(long, requires = "pictures")]
-        app_tree: Option<String>,
-        /// Fail instead of capturing when the picture folder lacks a selected
-        /// shot of the app tree: builds passes it when it built no app, and
-        /// to each prefix's run after a lane's one capture.
-        #[arg(long, requires = "app_tree")]
-        no_capture: bool,
-        /// A capture before this run tried every selected shot, as builds
-        /// passes to each prefix's run after a lane's one capture: the run
-        /// captures none, and reports each shot the picture folder lacks as
-        /// one that capture wrote no usable shot of.
-        #[arg(long, requires = "no_capture")]
-        after_capture: bool,
-        /// Take every selected shot again, even when the picture folder keeps
-        /// it for the app tree, and replace the kept pictures with the new
-        /// ones. A shot taken before its window had loaded stays wrong in the
-        /// folder until a run takes it again.
-        #[arg(long, requires = "app_tree", conflicts_with = "no_capture")]
-        retake: bool,
-        /// Take every selected shot into the picture folder, mark each
-        /// selected prefix taken, and end without drawing boards or comparing
-        /// anything: builds takes the shots of all a lane's prefixes in one
-        /// run, then runs each prefix with --no-capture.
-        #[arg(
-            long,
-            requires = "app_tree",
-            conflicts_with_all = ["before", "no_capture", "base"]
-        )]
-        capture_only: bool,
-    },
-    /// Print the number of shots a run of the same selection takes, which
-    /// builds counts to give the run a time limit that grows with its work.
-    Scenes {
-        #[command(flatten)]
-        selection: Selection,
-    },
-    /// Take the shots into a directory.
-    Capture {
-        #[command(flatten)]
-        selection: Selection,
-        /// The directory the PNGs and element lists are written to.
+        /// The folder the app's shots test wrote its shots into, which a mac,
+        /// ios or android app needs.
         #[arg(long)]
-        out: PathBuf,
+        taken: Option<PathBuf>,
+        /// The folder to write the shots and the report into, instead of
+        /// shots/ in the checkout.
+        #[arg(long)]
+        into: Option<PathBuf>,
+    },
+    /// Print the board size of each scene a run of the same selection takes,
+    /// as the app's shots test reads them to draw each component scene.
+    BoardSizes {
+        #[command(flatten)]
+        selection: Selection,
     },
     /// Check shots already taken against their boards.
     Check {
@@ -168,8 +136,7 @@ pub(crate) enum Action {
 #[derive(Args)]
 pub(crate) struct Selection {
     /// An app to take shots of; repeat for several. With none, the apps of
-    /// the --select prefixes, or every app the repo's .app-build gives a
-    /// shots-capture line.
+    /// the --select prefixes, or every app the repo's .shots declares.
     #[arg(long = "app")]
     pub(crate) apps: Vec<String>,
     /// A board-name prefix: `mac.welcome.` is the Mac welcome boards,
@@ -177,12 +144,6 @@ pub(crate) struct Selection {
     /// none, every shot the app declares.
     #[arg(long = "select", value_parser = Prefix::parse)]
     pub(crate) prefixes: Vec<Prefix>,
-    /// A shot's whole name: among the shots --select selects, take only the
-    /// named ones. Repeat for several. builds passes it for the shots of a
-    /// merge base that no cached run holds. A run with it marks no prefix
-    /// taken in the picture folder.
-    #[arg(long = "only")]
-    pub(crate) only: Vec<String>,
     /// Also take the shots that take the keyboard focus, which bring the app to
     /// the front.
     #[arg(long)]

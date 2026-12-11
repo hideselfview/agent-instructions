@@ -10,8 +10,8 @@ struct ShotRequestTests {
     private func picked(_ select: String, of names: [String]) throws -> [String]
     {
         let request = try ShotRequest([
-            "BUILDS_SHOTS_OUT": "/tmp/out",
-            "BUILDS_SHOTS_BOARD_SIZES": "/tmp/sizes",
+            "TEST_UNDECLARED_OUTPUTS_DIR": "/tmp/out",
+            "BUILDS_SHOTS_BOARD_SIZES": "",
             "BUILDS_SHOTS_SELECT": select,
         ])
         let scenes = names.map { name in

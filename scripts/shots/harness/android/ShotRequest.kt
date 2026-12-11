@@ -3,23 +3,27 @@ package builds.shots
 import java.io.File
 
 /**
- * What the checker asks a capture for. It runs the app's capture command with the `BUILDS_SHOTS_*` variables
- * (`builds help`, APP BUILDS), and the app's build passes each on to the test JVM as a system property:
- * `builds.shotsDir`, `builds.shotsSelect` and `builds.shotsBoardSizes`.
+ * What `builds shots take` asks a capture for, in the environment of the app's shots test (`builds help`, SHOTS):
+ * the `BUILDS_SHOTS_*` variables, and the folder Bazel keeps a test's own outputs in.
  */
 internal object ShotRequest {
-    /** The folder each shot is written to; null in a test run that takes no shots. */
+    /** The folder each shot is written to; null in a test run that takes no shots, which names no board sizes. */
     val directory: File?
-        get() = property("builds.shotsDir")?.let(::File)
+        get() =
+            if (System.getenv("BUILDS_SHOTS_BOARD_SIZES") == null) {
+                null
+            } else {
+                File(checkNotNull(variable("TEST_UNDECLARED_OUTPUTS_DIR")) { "TEST_UNDECLARED_OUTPUTS_DIR names no folder" })
+            }
 
-    /** Whether [board] is in the run's selection, the comma-separated entries of `builds.shotsSelect`. */
-    fun selects(board: String): Boolean = isSelected(board, property("builds.shotsSelect"))
+    /** Whether [board] is in the run's selection, the entries of `BUILDS_SHOTS_SELECT`, joined by `:`. */
+    fun selects(board: String): Boolean = isSelected(board, variable("BUILDS_SHOTS_SELECT"))
 
-    /** The file of the boards' sizes. */
-    val boardSizes: File
-        get() = File(checkNotNull(property("builds.shotsBoardSizes")) { "builds.shotsBoardSizes names no board sizes file" })
+    /** The boards' sizes ([ShotBoardSizes]). */
+    val boardSizes: String
+        get() = checkNotNull(System.getenv("BUILDS_SHOTS_BOARD_SIZES")) { "BUILDS_SHOTS_BOARD_SIZES is unset" }
 
-    private fun property(name: String): String? = System.getProperty(name)?.takeIf { it.isNotEmpty() }
+    private fun variable(name: String): String? = System.getenv(name)?.takeIf { it.isNotEmpty() }
 }
 
 /**
@@ -32,7 +36,7 @@ internal fun isSelected(
     select: String?,
 ): Boolean =
     select.isNullOrEmpty() ||
-        select.split(',').any {
+        select.split(':').any {
             if (it.startsWith('=')) {
                 board == it.drop(1)
             } else {

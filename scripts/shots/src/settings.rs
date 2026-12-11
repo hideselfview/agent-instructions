@@ -1,12 +1,9 @@
-//! An app's screenshot settings: the lines of its repo's `.app-build` that
-//! start with `shots-`. builds reads the file's other lines and passes these
-//! through; this program reads only these, and refuses a `shots-` line it
-//! does not know.
+//! The checker's settings: the lines of a repo's `.shots`. This program
+//! reads the `app` lines and those that start with `shots-`, and refuses a
+//! `shots-` line it does not know.
 //!
 //! ```text
 //! app windows web
-//! shots-capture mac ./app-macos/shots-capture.sh
-//! shots-capture android ./app-android/shots-capture.sh
 //! shots-stage windows builds dashboard stage {shot}
 //! shots-declared mac app-macos/Shots
 //! shots-declared android app-android/src/test/java/app/shots
@@ -24,10 +21,8 @@
 //! - `app <name> <platform>`: an app and the platform whose backend takes its
 //!   shots (`boards::app_build`). An app named for a platform (`mac`) needs
 //!   no line. Every other line below names an app by its name.
-//! - `shots-capture <app> <command>...`: the command that takes the app's
-//!   shots, run from the repo's top (capture.rs).
-//! - `shots-stage <app> <command>...`: for an app of the web platform, in
-//!   place of `shots-capture`: the command that serves the page of one shot
+//! - `shots-stage <app> <command>...`: for an app of the web platform, the
+//!   command that serves the page of one shot
 //!   (`{shot}` stands for the shot's name), run from the repo's top
 //!   (capture/web.rs).
 //! - `shots-declared <app> <folder>`: the folder of the harness source
@@ -97,7 +92,7 @@ pub(crate) fn of_app<'a, T>(entries: &'a [(App, T)], app: &App) -> Option<&'a T>
 }
 
 /// The file the settings are read from, at the repo's top.
-pub(crate) const FILE: &str = ".app-build";
+pub(crate) const FILE: &str = ".shots";
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub(crate) enum SettingsError {
@@ -124,8 +119,6 @@ pub(crate) struct Preview {
 pub(crate) struct Settings {
     /// The apps the `app` lines name.
     pub(crate) apps: Apps,
-    /// Each app's capture command, in the order written.
-    pub(crate) capture: Vec<(App, Vec<String>)>,
     /// Each web app's stage command, in the order written.
     pub(crate) stage: Vec<(App, Vec<String>)>,
     /// Each app's declare folder, relative to the repo's top.
@@ -155,7 +148,7 @@ pub(crate) struct Markers<'a> {
 }
 
 impl Settings {
-    /// The settings of the repo at <root>; none when it has no `.app-build`.
+    /// The settings of the repo at <root>; none when it has no `.shots`.
     pub(crate) fn load(root: &Path) -> Result<Self, SettingsError> {
         let path = root.join(FILE);
         match std::fs::read_to_string(&path) {
@@ -182,7 +175,7 @@ impl Settings {
             let bad = |why| SettingsError::Line(line.to_string(), why);
             let rest: Vec<String> = words.map(str::to_string).collect();
             match keyword {
-                "shots-capture" | "shots-stage" => {
+                "shots-stage" => {
                     let [app, value @ ..] = rest.as_slice() else {
                         return Err(bad("names no app"));
                     };
@@ -190,28 +183,13 @@ impl Settings {
                     if value.is_empty() {
                         return Err(bad("names its app and nothing else"));
                     }
-                    let (commands, own) = if keyword == "shots-capture" {
-                        (
-                            &mut settings.capture,
-                            backend::of(app.platform).holds_capture_code(),
-                        )
-                    } else {
-                        (
-                            &mut settings.stage,
-                            !backend::of(app.platform).holds_capture_code(),
-                        )
-                    };
-                    if !own {
-                        return Err(bad(if keyword == "shots-capture" {
-                            "names an app whose pages a stage serves (shots-stage)"
-                        } else {
-                            "names an app whose harness captures its shots (shots-capture)"
-                        }));
+                    if backend::of(app.platform).holds_capture_code() {
+                        return Err(bad("names an app whose own tests take its shots"));
                     }
-                    if of_app(commands, &app).is_some() {
+                    if of_app(&settings.stage, &app).is_some() {
                         return Err(bad("gives an app a second command"));
                     }
-                    commands.push((app, value.to_vec()));
+                    settings.stage.push((app, value.to_vec()));
                 }
                 "shots-slot" | "shots-glyph" => {
                     let selector = after(line, keyword);
@@ -310,14 +288,9 @@ impl Settings {
         self.apps.get(name)
     }
 
-    /// The apps that have a capture or a stage command, in name order.
-    pub(crate) fn capturing_apps(&self) -> Vec<App> {
-        let mut apps: Vec<App> = self
-            .capture
-            .iter()
-            .chain(&self.stage)
-            .map(|(a, _)| a.clone())
-            .collect();
+    /// The apps the settings declare shots of, in name order.
+    pub(crate) fn declaring_apps(&self) -> Vec<App> {
+        let mut apps: Vec<App> = self.declared.iter().map(|(a, _)| a.clone()).collect();
         apps.sort();
         apps
     }

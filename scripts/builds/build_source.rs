@@ -126,11 +126,10 @@ const SHARED: [&str; 8] = [
 /// side reads: taking shots, drawing boards and keeping their pictures. The
 /// harness sources beside `src` (`shots/harness`) take shots too, inside an
 /// app's tests.
-const CAPTURE_ONLY: [&str; 9] = [
+const CAPTURE_ONLY: [&str; 8] = [
     "capture",
     "harness",
     "harness.rs",
-    "capture_marks.rs",
     "render",
     "render.rs",
     "design.rs",

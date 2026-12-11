@@ -237,7 +237,7 @@ impl crate::command::Command {
             | Retire
             | Discard
             | Main(main_sync::Sync)
-            | AppBuild(app_build::DropShots)
+            | Shots(shots::Take)
             | Simulator
             | Prune
             | Cleanup

@@ -12,7 +12,6 @@ pub(crate) static MAC: Harness = Harness {
         file!("mac", "ShotBoardSizes.swift"),
         file!("mac", "ShotCaret.swift"),
         file!("mac", "ShotDisplay.swift"),
-        file!("mac", "ShotDisplayLease.swift"),
         file!("mac", "ShotDisplaySerial.swift"),
         file!("mac", "ShotElementList.swift"),
         file!("mac", "ShotError.swift"),
@@ -29,14 +28,4 @@ pub(crate) static MAC: Harness = Harness {
         file!("mac", "Wait.swift"),
         file!("mac", "WindowBackdrop.swift"),
     ],
-    display: Some(&[
-        file!("mac/display", "shot-display.py"),
-        file!("mac/display", "ShotDisplayKeeper.swift"),
-        file!("mac", "HangGuard.swift"),
-        file!("mac", "NSScreen+ShotDisplayNumber.swift"),
-        file!("mac", "ShotDisplay.swift"),
-        file!("mac", "ShotDisplaySerial.swift"),
-        file!("mac", "ShotLog.swift"),
-        file!("mac", "Wait.swift"),
-    ]),
 };

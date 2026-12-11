@@ -175,13 +175,13 @@ declare! {
                  [--window N] [--project P]",
             ];
         }
-        AppBuild(app_build::AppBuild) {
-            DropShots => [["app-build", "--drop-shots"]], [
-                "builds app-build --drop-shots <repo> <branch> <lane> <prefix> --why TEXT [--by WHO] \
+        Shots(shots::Shots) {
+            Take => [["shots", "take"]], [
+                "builds shots take <repo> <ref> <prefix>... [--design] [--all <app>] [--fresh] \
+                 [--by WHO] [--project P]",
+                "builds shots take <repo> <branch> --drop <prefix> --why TEXT [--by WHO] \
                  [--project P]",
             ];
-        }
-        Shots(shots::Shots) {
             Findings => [["shots", "findings"]], [
                 "builds shots findings <repo> <ref> <app> <prefix> [--by-cause]",
             ];
@@ -204,7 +204,7 @@ declare! {
                 "builds shots harness ios --into <folder>",
                 "builds shots harness android --into <folder>",
                 "builds shots \
-                 run|scenes|capture|check|lint|runtime|chrome|components|states|version|recheck \
+                 run|scenes|board-sizes|capture|check|lint|runtime|chrome|components|states|version|recheck \
                  [<args>...]",
             ];
         }

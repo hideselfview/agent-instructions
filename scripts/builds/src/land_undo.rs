@@ -33,7 +33,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::*;
-use crate::derive::merge_base;
+use crate::git::merge_base;
 use crate::review::files::{LineRange, Patch, git_prefix_args, hunk_ranges};
 
 /// A commit of origin/main whose hunks the landing undoes.
@@ -82,7 +82,7 @@ fn has_word(line: &str) -> bool {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
-    crate::app_config::run_git(dir, args)
+    crate::git::text(dir, args)
 }
 
 /// The files and hunks of the diff that `git <verb> <args>` prints, run with

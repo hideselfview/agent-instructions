@@ -1,6 +1,6 @@
 //! The leases on a host's iOS simulator devices. builds keeps devices on a
 //! host named `builds-1`, `builds-2` and on, and each test and shots run of
-//! a lane whose platform uses the simulator (app_platform.rs) leases one
+//! a lane whose platform uses the simulator (`Platform::Ios`) leases one
 //! while it runs, on this Mac as on a host, across repos, so two runs never
 //! install their apps over each other's. The run asks the host's record for
 //! its device with the rest of what it needs (reservations.rs), which takes

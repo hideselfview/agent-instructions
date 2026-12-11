@@ -6,8 +6,7 @@ import Foundation
 /// scenes and its look.
 @MainActor
 enum ShotRunner {
-    /// The scenes that failed to render, encode or write, and a display lease
-    /// that failed to close, each with why.
+    /// The scenes that failed to render, encode or write, each with why.
     struct Failed: Error, CustomStringConvertible {
         let failures: [String]
 
@@ -19,7 +18,9 @@ enum ShotRunner {
     /// Captures the scenes of `scenes` that `environment` asks for, in
     /// `look`. Every selected scene is attempted, and any failure fails the
     /// capture with the full list, so a broken scene is never a silent skip.
-    /// Scenes shown in their windows lease a slot on the host's shot display.
+    /// A capture with scenes shown in their windows adds a shot display of its
+    /// own, which no other capture on the Mac draws on while it runs, since a
+    /// display worker runs one test at a time.
     /// Nothing the person does at the Mac reaches a scene while it runs.
     static func capture(
         _ scenes: [ShotScene],
@@ -35,13 +36,10 @@ enum ShotRunner {
         // A scene's window is key and would take the person's typing.
         let personInput = try PersonInputDrop()
         defer { personInput.stop() }
-        let boardSizes = try ShotBoardSizes(contentsOf: request.boardSizes)
-        var lease: ShotDisplayLease?
+        let boardSizes = try ShotBoardSizes(request.boardSizes)
+        var display: ShotDisplay?
         if selected.contains(where: { $0.frame.isWindow }) {
-            guard let tool = request.displayTool else {
-                throw ShotError.unset("BUILDS_SHOTS_DISPLAY")
-            }
-            lease = try await ShotDisplayLease.acquire(tool: tool)
+            display = try await ShotDisplay.add(size: ShotDisplay.size)
         }
 
         var failures: [String] = []
@@ -51,7 +49,7 @@ enum ShotRunner {
                     scene,
                     in: look,
                     boardSizes: boardSizes,
-                    on: lease?.display
+                    on: display
                 )
                 let url = request.out
                     .appendingPathComponent("\(scene.id)@macos.png")
@@ -67,8 +65,6 @@ enum ShotRunner {
             }
         }
 
-        do { try lease?.close() }
-        catch { failures.append("the shot display lease: \(error)") }
         guard failures.isEmpty else { throw Failed(failures: failures) }
     }
 }

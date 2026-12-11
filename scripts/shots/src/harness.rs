@@ -1,7 +1,7 @@
 //! The platform harnesses the checker holds: the sources of the code that
 //! takes an app's shots inside the app's own tests, which `builds shots
-//! harness` writes into the app's checkout for its test bundle to compile,
-//! and the host tools a capture runs beside them. The program carries each
+//! harness` writes into the app's checkout for its test bundle to compile.
+//! The program carries each
 //! file, so the harness an app compiles is the one of the builds that takes
 //! its shots, and the capture version covers it (builds' build_source.rs).
 
@@ -28,14 +28,7 @@ pub(crate) struct Harness {
     /// folders of the two halves: `host` and `shared` in its shots host app,
     /// `tests` and `shared` in its UI-testing bundle.
     pub(crate) bundle: &'static [File],
-    /// The tool that leases the shot display, `DISPLAY_TOOL`, with the
-    /// sources it builds the display's keeper from; none for a platform
-    /// whose shots need no display.
-    pub(crate) display: Option<&'static [File]>,
 }
-
-/// The file of `Harness::display` that a shot's test runs.
-pub(crate) const DISPLAY_TOOL: &str = "shot-display.py";
 
 /// The file <name> of the harness folder <folder>, as the program carries
 /// it. A <name> with a `/` is a file of a folder inside it.
@@ -113,17 +106,6 @@ impl Harness {
         }
         std::fs::rename(&fresh, &into).map_err(write_error(&into))
     }
-}
-
-/// A display tool and its keeper's sources in a new temporary folder, which
-/// goes away when the value is dropped.
-pub(crate) fn write_display_tool(files: &[File]) -> Result<tempfile::TempDir, HarnessError> {
-    let folder = tempfile::Builder::new()
-        .prefix("builds-shot-display-tool-")
-        .tempdir()
-        .map_err(write_error(&std::env::temp_dir()))?;
-    write_files(folder.path(), files)?;
-    Ok(folder)
 }
 
 /// Writes <files> into the folder <folder>, which it makes with the folders

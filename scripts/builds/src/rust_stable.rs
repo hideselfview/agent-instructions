@@ -196,9 +196,9 @@ const FILES: [&str; 2] = ["rust-toolchain", "rust-toolchain.toml"];
 /// its name; None when the commit has none.
 fn file_at(repo: &Path, revision: &str) -> Result<Option<(&'static str, String)>> {
     for file in FILES {
-        let listed = crate::app_config::run_git(repo, &["ls-tree", "--name-only", revision, file])?;
+        let listed = crate::git::text(repo, &["ls-tree", "--name-only", revision, file])?;
         if !listed.trim().is_empty() {
-            let text = crate::app_config::run_git(repo, &["show", &format!("{revision}:{file}")])?;
+            let text = crate::git::text(repo, &["show", &format!("{revision}:{file}")])?;
             return Ok(Some((file, text)));
         }
     }

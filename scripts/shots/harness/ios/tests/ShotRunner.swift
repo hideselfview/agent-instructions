@@ -75,6 +75,7 @@ enum ShotRunner {
     ) throws {
         var launching = environment.filter {
             $0.key.hasPrefix(ShotLaunch.variablePrefix)
+                || $0.key == ShotRequest.outputsVariable
         }
         var failures: [String] = []
         // The scenes a launch after the first is for: those the host had

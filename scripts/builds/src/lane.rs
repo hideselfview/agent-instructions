@@ -1,4 +1,4 @@
-//! An app of a repo, which its `.app-build` names (`boards::app_build`): a
+//! An app of a repo, which its `.shots` names (`boards::app_build`): a
 //! Mac app (Xcode, the macOS bridge), an iOS app or an Android app (Gradle,
 //! the Android bridge). An app build ran each app's steps in a process of
 //! its own, and the code calls an app a lane.
@@ -105,7 +105,7 @@ impl Lane {
     }
 
     /// The app named for a platform, when <word> is a platform's word. Such
-    /// an app needs no `.app-build` line, and no line gives its name to an
+    /// an app needs no `app` line, and no line gives its name to an
     /// app on another platform.
     pub fn named_for(word: &str) -> Option<Lane> {
         match Platform::parse(word)? {
@@ -126,7 +126,7 @@ impl Lane {
         match apps.iter().find(|lane| lane.word() == word) {
             Some(lane) => Ok(*lane),
             None => fail!(
-                "{word:?} is no app of this repo's .app-build ({})",
+                "{word:?} is no app of this repo's .shots ({})",
                 apps.iter()
                     .map(|lane| lane.word())
                     .collect::<Vec<_>>()
@@ -140,14 +140,7 @@ impl Lane {
         self.name.text()
     }
 
-    /// The shots prefix that every shot name of the lane starts with
-    /// (`mac.`): the prefix of a run of the lane's full set of shots.
-    pub fn all_shots_prefix(self) -> String {
-        format!("{}.", self.word())
-    }
-
-    /// The platform whose shots this lane builds, and whose row of the
-    /// platform table (app_platform.rs) holds the lane's facts about its host.
+    /// The platform whose shots this lane builds.
     pub fn platform(self) -> Platform {
         self.platform
     }

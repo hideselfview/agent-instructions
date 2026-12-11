@@ -327,7 +327,9 @@ WHAT AN IMPLEMENTING AGENT DOES
        it is real or noise with the `builds shots warning-call` command the
        run prints. Fix a real one. A call changes no verdict, so report a
        noise warning that keeps the run failing to the coordinator.
-     - An agent never draws a board or takes a shot itself, and runs no
+     - An agent takes shots with `builds shots take <repo> <branch>
+       <prefix>...`, which runs each platform's shots test through Bazel and
+       compares what it wrote. It never draws a board itself, and runs no
        `builds shots run`, `capture` or `check`. To see a board or a shot at
        a commit, such as the branch's base, it runs `builds shots picture
        <repo> <ref> <scene> board|shot`, which prints the path of the
@@ -616,17 +618,17 @@ the worktree.
     work, and a rebase that resolves conflicts needs a new review only for the
     lines the resolution changed (REVIEW).
   - A branch that edits a board (a file under design/mocks or design/system)
-    lands only when an app build of the branch passed the shots of each board
-    it edits, in each lane that has them. A board edit with no shots of its
+    lands only when passing takes of `builds shots take` ran the shots of each
+    board it edits, in each app that has them. A board edit with no shots of its
     own is still a change of the branch, and land treats it as it treats a
     branch with no shots to run.
   - When land prints BOARD SHOTS NOT RUN on the branch, it fetched and pushed
-    nothing. The passing app build that ran the shots of the boards the
-    branch edits must also cover every shots prefix that any app build of the
-    branch ran since its merge base, including prefixes of runs that failed,
-    but none of a build that `builds shots picture` ran. Record why the
-    branch drops a prefix with `builds app-build --drop-shots`, and land
-    again.
+    nothing. Passing takes must cover the shots of the boards the branch edits
+    and also every shots prefix of those apps that any take of the branch ran
+    since its merge base, including prefixes of takes that failed, but none of
+    a take that `builds shots picture` ran. Record why the branch drops a
+    prefix with `builds shots take <repo> <branch> --drop <prefix> --why
+    TEXT`, and land again.
   - Land checks the result with Bazel: it builds the Rust targets that depend
     on a file the landing changes, with their lints, and runs the tests tagged
     `check` that depend on one. It builds no app and runs no other test.

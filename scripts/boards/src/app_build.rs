@@ -1,5 +1,5 @@
 //! The `app <name> <platform>` and `shots-declared <app> <folder>` lines of a
-//! repo's `.app-build`, which builds and its shots checker both read: the
+//! repo's `.shots`, which builds and its shots checker both read: the
 //! apps and the platform of each, and the folder below which an app's shots
 //! are declared.
 //!
@@ -91,7 +91,7 @@ fn name_fault(name: &str) -> Option<&'static str> {
     (!is_segment(name)).then_some("names an app that is not lower-case words joined by '-'")
 }
 
-/// The apps a repo's `.app-build` names with `app` lines. An app named for a
+/// The apps a repo's `.shots` names with `app` lines. An app named for a
 /// platform needs no line, so `get` finds it with none.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Apps {
@@ -99,7 +99,7 @@ pub struct Apps {
 }
 
 impl Apps {
-    /// The apps of the `app` lines of <text>, an `.app-build` file. A line is
+    /// The apps of the `app` lines of <text>, a `.shots` file. A line is
     /// wrong when it names no app or no platform, a platform other than
     /// `Platform`, more words, an app that an earlier line named, or a
     /// platform's word as the name of an app on another platform.
@@ -170,12 +170,12 @@ pub struct LineError {
 impl LineError {
     /// The sentence that names the file, the line and what is wrong.
     pub fn text(&self) -> String {
-        format!(".app-build: the line {:?} {}", self.line, self.why)
+        format!(".shots: the line {:?} {}", self.line, self.why)
     }
 }
 
-/// The app and folder of each `shots-declared` line of <text>, an
-/// `.app-build` file, in the order written, each folder without a trailing
+/// The app and folder of each `shots-declared` line of <text>, a `.shots`
+/// file, in the order written, each folder without a trailing
 /// `/`. A line is wrong when it names no app, an app that no `app` line and
 /// no platform's word names, no folder or more than one, a folder outside the
 /// repo, or an app that an earlier line declared.

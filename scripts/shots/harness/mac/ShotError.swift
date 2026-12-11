@@ -36,12 +36,15 @@ enum ShotError: Error, CustomStringConvertible {
     )
     case unknownSelection(String)
     case noBoardSize(String)
+    case unreadableBoardSize(String)
 
     var description: String {
         switch self {
         case .unset(let variable):
-            "\(variable) is unset: take the shots through builds shots, which "
-                + "sets it and its TEST_RUNNER_ copy"
+            "\(variable) is unset: take the shots with builds shots take, "
+                + "which sets it"
+        case .unreadableBoardSize(let entry):
+            "the board sizes hold the unreadable entry \(entry)"
         case .bitmapAllocationFailed(let id):
             "failed to allocate the capture bitmap for scene \(id)"
         case .pngEncodingFailed(let id):

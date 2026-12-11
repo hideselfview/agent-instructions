@@ -70,6 +70,10 @@
           // The scheduler does not declare it, so a worker without the key
           // would take a signing action; every worker states it, 0 or 1.
           signing: { values: ["@SIGNING@"] },
+          // The Mac's name. A shots test asks for the Mac whose environment
+          // its take compares in (`--//bazel:shots_host`). The scheduler does
+          // not declare it, so only an action that asks for it compares it.
+          host: { values: ["@HOST@"] },
         },
         additional_environment: {
           NL_WORKER: { value: "@HOST@" },

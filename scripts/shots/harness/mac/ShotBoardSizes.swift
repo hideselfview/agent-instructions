@@ -2,21 +2,27 @@ import CoreGraphics
 import Foundation
 
 /// The size of each component scene's board, in points: the preview row's
-/// cell, which `builds shots` measures and writes as `board-sizes.json`
-/// before the capture starts, naming the file in `BUILDS_SHOTS_BOARD_SIZES`.
+/// cell, which `builds shots` measures before the capture starts and passes
+/// in `BUILDS_SHOTS_BOARD_SIZES`, as `<scene>@<width>x<height>` entries
+/// joined by `;`. Apple's test runner splits a test's environment at commas,
+/// so the entries hold none.
 struct ShotBoardSizes {
-    private struct Entry: Decodable {
-        let width: Double
-        let height: Double
-    }
-
     private let sizes: [String: CGSize]
 
-    /// The sizes the file at `url` lists.
-    init(contentsOf url: URL) throws {
-        sizes = try JSONDecoder()
-            .decode([String: Entry].self, from: Data(contentsOf: url))
-            .mapValues { CGSize(width: $0.width, height: $0.height) }
+    /// The sizes `entries` lists.
+    init(_ entries: String) throws {
+        var sizes: [String: CGSize] = [:]
+        for entry in entries.split(separator: ";") {
+            let parts = entry.split(separator: "@")
+            let size = parts.count == 2 ? parts[1].split(separator: "x") : []
+            guard size.count == 2, let width = Double(size[0]),
+                let height = Double(size[1])
+            else {
+                throw ShotError.unreadableBoardSize(String(entry))
+            }
+            sizes[String(parts[0])] = CGSize(width: width, height: height)
+        }
+        self.sizes = sizes
     }
 
     /// The board size of component scene `id`; a scene with no entry fails.

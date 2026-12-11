@@ -1,72 +1,31 @@
-//! Running an app's harness and collecting the shots it writes.
+//! The shots a run checks.
 //!
-//! The app's `shots-capture <app> <command>` line names the command that
-//! takes the app's shots. The checker runs it from the repo's top with
-//! these variables, and the command passes them to its harness:
-//!
-//! - `BUILDS_SHOTS_OUT`: the absolute folder the harness writes each shot to,
-//!   as `<name>@<file word>.png` and `<name>@<file word>.json`, the file
-//!   word being the platform's.
-//! - `BUILDS_SHOTS_SELECT`: the shots to take, comma separated, each a name
-//!   prefix, or `=<name>` for the shot of exactly that name; unset for every
-//!   shot of the app.
-//! - `BUILDS_SHOTS_BOARD_SIZES`: the absolute path of `board-sizes.json` in
-//!   the out folder: one JSON object that maps the name of each selected
-//!   scene to `{"width": <points>, "height": <points>}`, the size of the
-//!   scene's board, a screen's frame on the canvas or a component's preview
-//!   cell. A scene whose board is missing has no entry. The checker writes
-//!   the whole file before it starts the command.
-//! - `BUILDS_SHOTS_WINDOWS`: `1` when the harness also takes the shots that
-//!   take the keyboard focus, which bring the app to the front; unset
-//!   otherwise.
-//! - `BUILDS_SHOTS_DISPLAY`: on mac, the absolute path of the tool that leases
-//!   the shot display for the shots shown in a window, which the harness the
-//!   checker holds runs (harness.rs). The checker writes the tool before it
-//!   starts the command and removes it after.
-//!
-//! On mac and ios each variable is also set with `TEST_RUNNER_` in front,
-//! which Xcode passes to the test process under the plain name. The ios
-//! harness's UI test passes them on to the shots host app it launches.
+//! An app's shots test takes the mac, ios and android shots with the harness
+//! the checker holds (harness.rs), as `builds shots take` runs it through
+//! Bazel: it writes each shot into its folder as `<name>@<file word>.png` and
+//! `<name>@<file word>.json`, the file word being the platform's, and the run
+//! collects the selected shots from that folder (`collect`).
 //!
 //! A web app has no harness: its `shots-stage` line names the command that
 //! serves each shot's page, and the checker takes the shot itself (web.rs).
 
 pub(crate) mod web;
 
-use crate::backend;
 use crate::declared::Declared;
-use crate::names::{App, Apps, Name, Platform, Prefix};
-use crate::shots::{Shot, Size};
-use std::collections::BTreeMap;
+use crate::names::{App, Apps, Name, Prefix};
+use crate::shots::Shot;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum CaptureError {
-    #[error("cannot start {step}: {source}")]
-    Start {
-        step: String,
-        source: std::io::Error,
-    },
-    #[error("{step} failed: {status}")]
-    Failed {
-        step: String,
-        status: std::process::ExitStatus,
-    },
-    #[error("the repo's .app-build has no shots-capture or shots-stage line for the app {0}")]
+    #[error("the repo's .shots has no shots-stage line for the app {0}")]
     NoCommand(String),
     #[error("cannot prepare {0}: {1}")]
     Directory(PathBuf, std::io::Error),
     #[error("the prefix '{0}' selects no declared shot")]
     UnknownPrefix(String),
-    #[error("--only names '{0}', which no --select prefix selects among the declared shots")]
-    NotSelected(String),
     #[error("no declared {0} shot is selected")]
     NothingSelected(String),
-    #[error("cannot measure the boards: {0}")]
-    Measure(String),
-    #[error("cannot write {0}: {1}")]
-    BoardSizes(PathBuf, std::io::Error),
     #[error(transparent)]
     Harness(#[from] crate::harness::HarnessError),
     #[error("cannot take shots in Chrome: {0}")]
@@ -149,23 +108,11 @@ pub(crate) fn taken(
     declared: &[Declared],
     app: &App,
     prefixes: &[Prefix],
-    only: &[String],
     windows: bool,
     base: bool,
 ) -> Result<Taken, CaptureError> {
     let all: Vec<Name> = declared.iter().map(|d| d.name.clone()).collect();
-    let mut chosen = selected(&all, app, prefixes, base)?;
-    if !only.is_empty() {
-        let own = only
-            .iter()
-            .filter(|name| name.split('.').next() == Some(app.name.as_str()));
-        for name in own {
-            if !chosen.iter().any(|shot| shot.to_string() == *name) {
-                return Err(CaptureError::NotSelected(name.clone()));
-            }
-        }
-        chosen.retain(|shot| only.contains(&shot.to_string()));
-    }
+    let chosen = selected(&all, app, prefixes, base)?;
     let (names, not_taken) = chosen.into_iter().partition(|name| {
         windows
             || !declared
@@ -214,189 +161,57 @@ pub(crate) fn clear(out: &Path, app: &App, apps: &Apps) -> Result<(), CaptureErr
     Ok(())
 }
 
-/// The board size of each of the shots, in points.
-pub(crate) type Sizes = BTreeMap<Name, Size>;
-
-/// Where a capture writes and how it learns the boards' sizes.
-pub(crate) struct Target<'a> {
-    /// The absolute folder the harness writes the shots to.
-    pub(crate) out: &'a Path,
-    /// Gives the board size of each of the shots a run takes.
-    pub(crate) measure: &'a dyn Fn(&[Name]) -> Result<Sizes, String>,
-}
-
-/// Takes the shots of `app` that `prefixes` select (all when empty) into
-/// `target.out`, an absolute path, with the `command` the app's `shots-capture` line
-/// gives, run from `root`; with shots to take and no `command`, it fails.
-/// Without `windows`, a shot that takes the keyboard focus is left out and
-/// said on stderr. Before the command starts, the run writes the host tools
-/// that the platform's harness has, and `target.measure` gives the board size of each
-/// shot the run takes, which the run writes to `board-sizes.json` in
-/// `target.out` (the module's doc). Returns the shots taken, those the
-/// harness wrote no usable shot of (a failed shot does not fail the capture
-/// itself) and those left out.
+/// Copies the shots of `app` that `prefixes` select (all when empty) from
+/// `from`, the folder the app's shots test wrote, into `out`, which it empties
+/// of shots first. Without `windows`, a shot that takes the keyboard focus is
+/// left out and said on stderr. Returns the shots collected, those `from`
+/// holds no usable files of (each fails the run), and those left out.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn capture(
-    root: &Path,
-    command: Option<&[String]>,
+pub(crate) fn collect(
+    from: &Path,
     declared: &[Declared],
     app: &App,
     apps: &Apps,
     prefixes: &[Prefix],
-    only: &[String],
     windows: bool,
     base: bool,
-    target: &Target,
+    out: &Path,
 ) -> Result<Taken, CaptureError> {
-    let Target { out, measure } = *target;
-    let taken = taken(declared, app, prefixes, only, windows, base)?;
+    let taken = taken(declared, app, prefixes, windows, base)?;
     for name in &taken.not_taken {
         crate::log::note(format_args!("{name}: {TAKES_FOCUS}"));
     }
     clear(out, app, apps)?;
-    if taken.names.is_empty() {
-        return Ok(taken);
-    }
-    let sizes = write_board_sizes(out, &measure(&taken.names).map_err(CaptureError::Measure)?)?;
-    let step = format!("the {} shots-capture command", app.name);
-    let command = command.ok_or_else(|| CaptureError::NoCommand(app.name.clone()))?;
-    let (program, args) = command.split_first().expect("the command has a program");
-    let display = backend::of(app.platform)
-        .harness()
-        .and_then(|harness| harness.display)
-        .map(crate::harness::write_display_tool)
-        .transpose()?;
-    let tool = display
-        .as_ref()
-        .map(|folder| folder.path().join(crate::harness::DISPLAY_TOOL));
-    crate::log::note(command.join(" "));
-    let status = Command::new(program)
-        .args(args)
-        .current_dir(root)
-        .envs(variables(
-            app.platform,
-            out,
-            &sizes,
-            &harness_selection(app, prefixes, only, &taken.names),
-            windows,
-            tool.as_deref(),
-        ))
-        .status()
-        .map_err(|source| CaptureError::Start {
-            step: step.clone(),
-            source,
-        })?;
     let declared_here: Vec<Name> = declared
         .iter()
         .map(|d| d.name.clone())
         .filter(|n| n.app() == app)
         .collect();
-    let stray = undeclared_problems(out, app, apps, &declared_here)?;
+    let stray = undeclared_problems(from, app, apps, &declared_here)?;
     if !stray.is_empty() {
         return Err(CaptureError::Incomplete(stray));
     }
     let mut failed = Vec::new();
     let mut names = Vec::new();
     for name in taken.names {
-        let problems = scene_problems(out, &name);
-        if problems.is_empty() {
-            names.push(name);
-        } else {
-            let why = if status.success() {
-                problems.join("; ")
-            } else {
-                format!("{step} failed ({status}): {}", problems.join("; "))
-            };
+        let problems = scene_problems(from, &name);
+        if !problems.is_empty() {
+            let why = problems.join("; ");
             failed.push(Failed { name, why });
+            continue;
         }
-    }
-    if failed.is_empty() && !status.success() {
-        return Err(CaptureError::Failed { step, status });
+        for extension in EXTENSIONS {
+            let file = name.file_name(extension);
+            std::fs::copy(from.join(&file), out.join(&file))
+                .map_err(|e| CaptureError::Directory(from.join(&file), e))?;
+        }
+        names.push(name);
     }
     Ok(Taken {
         names,
         not_taken: taken.not_taken,
         failed,
     })
-}
-
-/// What the harness is told to take. With `only`, that is each shot this run
-/// takes, as `=<name>`, which names that shot alone. Otherwise it is the
-/// prefixes of `app` that start a shot this run takes: a harness may fail on a
-/// prefix that starts none of the shots it draws, and without `--windows` it
-/// draws no shot that takes the focus.
-fn harness_selection(
-    app: &App,
-    prefixes: &[Prefix],
-    only: &[String],
-    taken: &[Name],
-) -> Vec<String> {
-    if !only.is_empty() {
-        return taken.iter().map(|name| format!("={name}")).collect();
-    }
-    prefixes
-        .iter()
-        .filter(|p| p.app() == app.name && taken.iter().any(|n| p.matches(n)))
-        .map(|p| p.as_str().to_string())
-        .collect()
-}
-
-const BOARD_SIZES_FILE: &str = "board-sizes.json";
-
-/// Writes `board-sizes.json` into `out` whole: to a temporary file in `out`,
-/// then renamed over the name, so a reader never sees half of it. Returns its
-/// path.
-fn write_board_sizes(out: &Path, sizes: &BTreeMap<Name, Size>) -> Result<PathBuf, CaptureError> {
-    let by_name: BTreeMap<String, &Size> = sizes.iter().map(|(n, s)| (n.to_string(), s)).collect();
-    let file = out.join(BOARD_SIZES_FILE);
-    let temporary = out.join(format!(".{BOARD_SIZES_FILE}.tmp"));
-    let fail = |path: &Path| {
-        let path = path.to_path_buf();
-        move |e: std::io::Error| CaptureError::BoardSizes(path, e)
-    };
-    let text = serde_json::to_vec_pretty(&by_name).expect("sizes serialize");
-    std::fs::write(&temporary, text).map_err(fail(&temporary))?;
-    std::fs::rename(&temporary, &file).map_err(fail(&file))?;
-    Ok(file)
-}
-
-/// The variables the capture command runs with (the module's doc).
-fn variables(
-    platform: Platform,
-    out: &Path,
-    sizes: &Path,
-    prefixes: &[String],
-    windows: bool,
-    display_tool: Option<&Path>,
-) -> Vec<(String, String)> {
-    let mut plain = vec![
-        ("BUILDS_SHOTS_OUT", out.to_string_lossy().into_owned()),
-        (
-            "BUILDS_SHOTS_BOARD_SIZES",
-            sizes.to_string_lossy().into_owned(),
-        ),
-    ];
-    if !prefixes.is_empty() {
-        plain.push(("BUILDS_SHOTS_SELECT", prefixes.join(",")));
-    }
-    if windows {
-        plain.push(("BUILDS_SHOTS_WINDOWS", "1".to_string()));
-    }
-    if let Some(tool) = display_tool {
-        plain.push(("BUILDS_SHOTS_DISPLAY", tool.to_string_lossy().into_owned()));
-    }
-    let mut all: Vec<(String, String)> = plain
-        .iter()
-        .map(|(k, v)| (k.to_string(), v.clone()))
-        .collect();
-    if backend::of(platform).test_runner_copies() {
-        all.extend(
-            plain
-                .iter()
-                .map(|(k, v)| (format!("TEST_RUNNER_{k}"), v.clone())),
-        );
-    }
-    all
 }
 
 /// Compares what a capture wrote with what it was to write, both ways: every

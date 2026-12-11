@@ -177,7 +177,6 @@ fn a_platform_s_harness_is_in_no_other_platform_s_capture_version() {
     let scripts = scripts(&scratch, "builds");
     let own = [
         (Taker::Mac, "harness/mac/ShotScene.swift"),
-        (Taker::Mac, "harness/mac/display/shot-display.py"),
         (Taker::Mac, "src/harness/mac.rs"),
         (Taker::Ios, "harness/ios/host/ShotScene.swift"),
         (Taker::Ios, "harness/ios/tests/ShotRunner.swift"),
@@ -333,6 +332,6 @@ fn a_version_reads_no_comment_of_a_harness() {
             meant(file, &lines.replace("one", "two"))
         );
     }
-    let script = "shots/harness/mac/display/shot-display.py";
+    let script = "shots/harness/ios/host/Info.plist";
     assert_eq!(meant(script, "// a\n"), "// a\n");
 }

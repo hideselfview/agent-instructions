@@ -25,7 +25,7 @@ let alert = ShotScene(id: \"mac.settings.alert\", frame: .window(title: \"Settin
 fn declaring(scratch: &Scratch) -> std::path::PathBuf {
     let top = scratch.dir.join("repo");
     repo(&top, "target 1G\n");
-    std::fs::write(top.join(".app-build"), CONFIG_TEXT).unwrap();
+    std::fs::write(top.join(".shots"), CONFIG_TEXT).unwrap();
     for (folder, file, text) in [
         ("bae-android/shots", "Shots.kt", KOTLIN),
         ("bae-macos/shots", "Shots.swift", SWIFT),
