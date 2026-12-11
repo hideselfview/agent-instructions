@@ -56,14 +56,14 @@ impl BazelDiff {
 
     /// Runs <args> of bazel-diff, which fails with what it printed.
     fn run(&self, args: &[&std::ffi::OsStr]) -> Result<()> {
-        let output = Command::new(&self.program)
+        let mut command = Command::new(&self.program);
+        command
             .args(args)
             .env("BAZELISK_HOME", &self.bazelisk_home)
-            // A commit's hook has git's variables, which name its checkout.
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_INDEX_FILE")
-            .stdin(Stdio::null())
+            .stdin(Stdio::null());
+        // A commit's hook has git's variables, which name its checkout.
+        crate::checkout::without_git_variables(&mut command)?;
+        let output = command
             .output()
             .context(|| format!("running {}", self.program.display()))?;
         if !output.status.success() {
@@ -136,10 +136,7 @@ fn download(folder: &Path, program: &Path) -> Result<()> {
     ));
     let staged = folder.join(format!(".bazel-diff.{}", crate::text::staged_suffix()));
     crate::download::file(URL, &staged, &format!("bazel-diff {VERSION}"))?;
-    crate::download::checked(&staged, URL, SHA256)?;
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))
-        .context(|| format!("making {} executable", staged.display()))?;
-    std::fs::rename(&staged, program)
-        .context(|| format!("moving {} to {}", staged.display(), program.display()))
+    let bytes = crate::download::checked(&staged, URL, SHA256)?;
+    crate::whole_file::write_executable(program, &bytes)?;
+    std::fs::remove_file(&staged).context(|| format!("removing {}", staged.display()))
 }

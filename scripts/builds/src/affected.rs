@@ -113,12 +113,7 @@ pub fn working(top: &Path) -> Result<String> {
         )
     };
     let tree = git(&["add", "-A"]).and_then(|_| git(&["write-tree"]));
-    let removed = match std::fs::remove_file(&copy) {
-        Err(error) if !crate::fail::gone(&error) => {
-            Err(error).context(|| format!("removing {}", copy.display()))
-        }
-        _ => Ok(()),
-    };
+    let removed = crate::whole_file::remove_if_present(&copy);
     let tree = tree?;
     removed?;
     Ok(tree.trim().to_string())
@@ -149,12 +144,7 @@ pub fn materialize(git: &Path, tree: &str, folder: &Path, index: &Path) -> Resul
     // A git that was killed left its lock; the caller holds the folder's lock,
     // so no other one runs.
     let lock = index.with_extension("lock");
-    match std::fs::remove_file(&lock) {
-        Err(error) if !crate::fail::gone(&error) => {
-            fail!("removing {}: {error}", lock.display())
-        }
-        _ => {}
-    }
+    crate::whole_file::remove_if_present(&lock)?;
     for args in [
         &["read-tree", "--reset", "-u", tree][..],
         &["checkout-index", "--all", "--force"],
