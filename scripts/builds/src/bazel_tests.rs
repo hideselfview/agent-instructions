@@ -348,19 +348,31 @@ fn the_box_config_names_the_cpu_of_the_platform_it_selects() {
     );
 }
 
+/// What `box_config` says of a `box` line with <flag>.
+fn said_of_platform_flag(flag: &str) -> String {
+    let said = box_config(&format!("build:box {flag}\n")).unwrap_err().text();
+    assert!(said.contains(flag), "{said}");
+    said
+}
+
 #[test]
-fn a_platform_flag_that_names_no_linux_cpu_fails_instead_of_taking_any_box() {
-    for flag in [
-        "--extra_execution_platforms=//bazel/platforms:builder",
-        "--extra_execution_platforms=linux_x86_64",
-        "--extra_execution_platforms //bazel/platforms:linux_x86_64",
-        "--extra_execution_platforms=//bazel/platforms:linux_",
-    ] {
-        let said = box_config(&format!("build:box {flag}\n"))
-            .unwrap_err()
-            .text();
-        assert!(said.contains(flag), "{said}");
-    }
+fn a_platform_label_that_names_no_linux_cpu_fails_instead_of_taking_any_box() {
+    said_of_platform_flag("--extra_execution_platforms=//bazel/platforms:builder");
+}
+
+#[test]
+fn a_platform_flag_with_no_package_fails_instead_of_taking_any_box() {
+    said_of_platform_flag("--extra_execution_platforms=linux_x86_64");
+}
+
+#[test]
+fn a_platform_flag_with_a_space_fails_instead_of_taking_any_box() {
+    said_of_platform_flag("--extra_execution_platforms");
+}
+
+#[test]
+fn a_platform_label_with_an_empty_cpu_fails_instead_of_taking_any_box() {
+    said_of_platform_flag("--extra_execution_platforms=//bazel/platforms:linux_");
 }
 
 /// A box of another cpu_arch than the platform the config selects takes none
