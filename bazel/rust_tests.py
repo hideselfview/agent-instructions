@@ -47,11 +47,9 @@ def main():
     if not tests:
         sys.exit("no test matches")
 
-    # A short folder: a test makes sockets in it, whose paths have few bytes.
-    user_temp = subprocess.run(
-        ["getconf", "DARWIN_USER_TEMP_DIR"], stdout=subprocess.PIPE, text=True, check=True
-    ).stdout.strip()
-    temp = tempfile.mkdtemp(prefix="bt-", dir=user_temp)
+    # In /private/tmp, whose path is short: a test makes sockets in the folder,
+    # and a socket's path has at most 103 bytes.
+    temp = tempfile.mkdtemp(prefix="bt-", dir="/private/tmp")
     env["TMPDIR"] = temp
     env["HOME"] = pwd.getpwuid(os.getuid()).pw_dir
     env["BUILDS_TEST_PROCESS"] = "1"
