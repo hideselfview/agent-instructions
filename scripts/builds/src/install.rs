@@ -167,6 +167,14 @@ pub fn move_host_state(places: &crate::places::Places, say: &mut dyn FnMut(Strin
 /// `Places::pause_file`, deletes the folder, and leaves in the file of the
 /// simulator device count only that count.
 fn move_to_format_19(places: &crate::places::Places) -> Result<()> {
+    // Read before anything moves, so a file that names no rule leaves the
+    // state as it was.
+    let file = places.live_rule_file();
+    let count = match std::fs::read_to_string(&file) {
+        Ok(text) => Some(format_18_device_count(&file, &text)?),
+        Err(error) if crate::fail::gone(&error) => None,
+        Err(error) => crate::fail!("reading {}: {error}", file.display()),
+    };
     let record = crate::host::hosts_file(places).with_file_name("reservations");
     let paused = record.join("paused");
     match std::fs::rename(&paused, places.pause_file()) {
@@ -179,18 +187,32 @@ fn move_to_format_19(places: &crate::places::Places) -> Result<()> {
         Err(error) if crate::fail::gone(&error) => {}
         Err(error) => crate::fail!("deleting {}: {error}", record.display()),
     }
-    let file = places.live_rule_file();
-    let text = match std::fs::read_to_string(&file) {
-        Ok(text) => text,
-        Err(error) if crate::fail::gone(&error) => return Ok(()),
-        Err(error) => crate::fail!("reading {}: {error}", file.display()),
-    };
-    let name = text.lines().next().unwrap_or("").trim();
-    let count = name
-        .split('+')
-        .find(|word| word.starts_with("devices-"))
-        .unwrap_or("devices-1");
-    crate::whole_file::write(&file, format!("{count}\n"))
+    match count {
+        Some(count) => crate::simulator_devices::set_count(places, count),
+        None => Ok(()),
+    }
+}
+
+/// The simulator device count of the format 18 rule that the first line of
+/// <text>, the file <file>, names: words joined with `+`, applied in order,
+/// where `devices-N` sets the count and `before-2026-12-08` sets it back to 1.
+fn format_18_device_count(file: &std::path::Path, text: &str) -> Result<usize> {
+    let mut count = 1;
+    for word in text.lines().next().unwrap_or("").trim().split('+') {
+        let named = word
+            .strip_prefix("devices-")
+            .and_then(|digits| digits.parse::<usize>().ok())
+            .filter(|count| *count >= 1);
+        count = match named {
+            Some(named) => named,
+            None if word == "before-2026-12-08" => 1,
+            None => crate::fail!(
+                "{}: a rule's name is words joined with +: devices-<N>, before-2026-12-08; not {word:?}",
+                file.display()
+            ),
+        };
+    }
+    Ok(count)
 }
 
 /// How `replace_program` ended.
@@ -690,6 +712,27 @@ mod tests {
         assert!(!record.exists());
         assert_eq!(crate::pause::read(&places).unwrap().unwrap().by, "me");
         assert_eq!(crate::simulator_devices::count(&places).unwrap(), 2);
+    }
+
+    /// A device count's file that names no rule fails the move to format 19,
+    /// which changes nothing.
+    #[test]
+    fn the_move_to_format_19_refuses_a_file_that_names_no_rule() {
+        let scratch = crate::testing::Scratch::new("install-format-19-bad");
+        let places = scratch.places();
+        let record = crate::host::hosts_file(&places).with_file_name("reservations");
+        std::fs::create_dir_all(&record).unwrap();
+        std::fs::create_dir_all(places.live_rule_file().parent().unwrap()).unwrap();
+        for bad in ["", "devices-0\n", "before-2026-12-08+cores-4\n"] {
+            std::fs::write(places.live_rule_file(), bad).unwrap();
+            let said = move_to_format_19(&places).unwrap_err().text();
+            assert!(said.contains("live-rule"), "{said}");
+            assert_eq!(
+                std::fs::read_to_string(places.live_rule_file()).unwrap(),
+                bad
+            );
+            assert!(record.exists());
+        }
     }
 
     /// A waiter whose version the record does not name installs nothing: a
