@@ -1,4 +1,5 @@
 use super::*;
+use crate::testing::git;
 
 /// Makes an output base in <root> for the checkout <checkout>.
 fn base(root: &Path, name: &str, checkout: &Path) -> PathBuf {
@@ -35,19 +36,58 @@ fn lists_the_folders_that_name_a_checkout() {
             }
         ]
     );
-    assert_eq!(
-        gone(bases.clone())
-            .into_iter()
-            .map(|b| b.path)
-            .collect::<Vec<_>>(),
-        [dropped]
-    );
-    assert_eq!(
-        of_checkouts(bases, &[live.as_path()])
-            .into_iter()
-            .map(|b| b.path)
-            .collect::<Vec<_>>(),
-        [kept]
-    );
     assert!(list_in(&scratch.dir.join("none")).unwrap().is_empty());
+}
+
+/// The cleanup deletes the output base of a checkout that is gone and of a
+/// free worktree, and keeps that of a main checkout, of a folder inside one,
+/// and of a worktree with a claim or work origin/main lacks.
+#[test]
+fn picks_the_output_bases_of_gone_checkouts_and_free_worktrees() {
+    let scratch = crate::testing::Scratch::new("bazel-outputs-finished");
+    let tool = scratch.tool(0);
+    let main = scratch.dir.join("demo");
+    crate::testing::repo(&main, "");
+    let origin = scratch.dir.join("origin.git");
+    git(
+        &scratch.dir,
+        &["init", "-q", "--bare", &origin.display().to_string()],
+    );
+    git(
+        &main,
+        &["remote", "add", "origin", &origin.display().to_string()],
+    );
+    git(&main, &["push", "-q", "origin", "main"]);
+    let worktree = |name: &str| {
+        let top = scratch.dir.join("demo-worktrees").join(name);
+        git(
+            &main,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                &top.display().to_string(),
+                "origin/main",
+            ],
+        );
+        top
+    };
+    let free = worktree("side-1");
+    let claimed = worktree("side-2");
+    let ahead = worktree("side-3");
+    let dirty = worktree("side-4");
+    let checkout = crate::checkout::Checkout::at(&claimed).unwrap().unwrap();
+    std::fs::write(checkout.claim_file(), "agent\t2026-01-01 10:00\n").unwrap();
+    git(&ahead, &["commit", "-q", "--allow-empty", "-m", "unlanded"]);
+    std::fs::write(dirty.join("new"), "work").unwrap();
+    std::fs::create_dir_all(main.join("target/head")).unwrap();
+
+    let retiring = Retiring::read(&tool, &[]).unwrap();
+    let picked = |top: &Path| finished(&retiring, top).unwrap();
+    assert_eq!(picked(&scratch.dir.join("gone")), Some(Finished::Gone));
+    assert!(matches!(picked(&free), Some(Finished::Free(_))));
+    for kept in [&claimed, &ahead, &dirty, &main, &main.join("target/head")] {
+        assert_eq!(picked(kept), None, "{}", kept.display());
+    }
 }

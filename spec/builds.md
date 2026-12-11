@@ -115,12 +115,13 @@ The spec uses these words:
 - A local branch with unlanded commits that no worktree checks out and no item
   names shows on the dashboard as leftover work.
 - `builds new` hands out the free side worktree that built most recently, and
-  adds one when none is free. A free worktree keeps its build folders. Besides
-  `builds retire`, only the cleanup's floor removes free worktrees (Disk): under
-  the floor, it retires them, the least recently built first. A worktree is not
-  free while an agent that builds started still runs in it, even after the agent
-  landed and builds released the worktree's claim, so two agents never work in
-  one folder at once. The worktree becomes free when that agent's process ends.
+  adds one when none is free. A free worktree keeps its build folders, and the
+  next cleanup deletes its Bazel output base (Disk). Besides `builds retire`,
+  only the cleanup's floor removes free worktrees (Disk): under the floor, it
+  retires them, the least recently built first. A worktree is not free while an
+  agent that builds started still runs in it, even after the agent landed and
+  builds released the worktree's claim, so two agents never work in one folder
+  at once. The worktree becomes free when that agent's process ends.
 - `builds item stop` and `builds item drop` end each agent that builds started
   and that works in a worktree the item runs in, before they release the
   worktree, unless another open item also runs or is kept there. A drop, which
@@ -858,8 +859,6 @@ The spec uses these words:
     inside a build folder, and each build folder that holds neither;
   - what is left of those worktrees' build folders, each folder whole, the least
     recently written first;
-  - the Bazel output bases of the free side worktrees, each whole, the least
-    recently written first;
   - each free side worktree, retired whole with what is left of its build root,
     the least recently built first, so a shortfall smaller than a worktree takes
     the worktree's oldest builds and leaves the worktree;
@@ -915,10 +914,19 @@ The spec uses these words:
   no take holds that lock.
 - Besides the floor's deletions, the cleanup deletes, whatever the volume's free
   space, only what nothing references and what no later build reads:
-  - what nothing references: the build roots and the Bazel output bases of
-    worktrees that are gone, cargo's git checkouts that no `Cargo.lock` pins,
-    the installed tool versions that no checkout names, and what a writer left
-    half made;
+  - what nothing references: the build roots of worktrees that are gone, cargo's
+    git checkouts that no `Cargo.lock` pins, the installed tool versions that no
+    checkout names, and what a writer left half made;
+  - the Bazel output bases of checkouts that are gone and of free worktrees, but
+    never a main checkout's. A worktree is free when it has no claim, no agent
+    or job runs in it, no item runs in it or keeps it, and it holds no change,
+    scratch board or commit that origin/main lacks. The cleanup stops an output
+    base's Bazel server before it deletes the output base, and keeps the output
+    base while a build or a Bazel client runs in its checkout or a shots take
+    uses the worktree. NativeLink's store keeps what those builds made, so a
+    later build in the worktree downloads it again. Bazel's repository cache and
+    NativeLink's stores stay. `builds status` shows each output base with its
+    checkout;
   - what no later build reads: build output in the temporary folders that
     nothing wrote to for 30 minutes, the temporary folders of tests and Swift
     tools older than a day, the scratch entries of ended Claude Code sessions,

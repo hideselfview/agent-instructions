@@ -388,6 +388,28 @@ fn caches_lines(tool: &Tool, out: &mut Vec<String>) -> Result<()> {
     Ok(())
 }
 
+/// A line for each of Bazel's output bases, with the checkout it is of and,
+/// when the next cleanup deletes it, why.
+fn output_base_lines(tool: &Tool, out: &mut Vec<String>) -> Result<()> {
+    let bases = crate::bazel_outputs::list(&tool.places)?;
+    let retiring = crate::free_worktrees::Retiring::read(tool, &tool.roots()?)?;
+    let paths: Vec<PathBuf> = bases.iter().map(|base| base.path.clone()).collect();
+    for (base, measured) in bases.into_iter().zip(tool.measure_all(&paths)?) {
+        let state = match crate::bazel_outputs::finished(&retiring, &base.checkout)? {
+            Some(crate::bazel_outputs::Finished::Gone) => "  [checkout gone: prune deletes it]",
+            Some(crate::bazel_outputs::Finished::Free(_)) => "  [free: prune deletes it]",
+            None => "",
+        };
+        out.push(format!(
+            "    {:<34} {:>8}  {}{state}",
+            file_name(&base.path),
+            human(measured.kib),
+            base.checkout.display()
+        ));
+    }
+    Ok(())
+}
+
 /// The lines for the folder of the shots runs (shots_cache.rs) at <dir>: each
 /// repo's folder, with its size against its cap and its last write.
 fn shots_lines(tool: &Tool, dir: &Path, out: &mut Vec<String>) -> Result<()> {
@@ -554,6 +576,7 @@ pub fn cmd_status(tool: &mut Tool, ssh: &Ssh, args: &crate::args::Args) -> Resul
                 "bazel (Bazel's output bases and caches)",
                 human(tool.measure(&entry)?.kib)
             ));
+            output_base_lines(tool, &mut out)?;
         } else if entry == tool.places.agents() && entry.is_dir() {
             let measured = tool.measure(&entry)?;
             out.push(format!(

@@ -268,7 +268,8 @@ WORKTREES AND CLAIMS
 Each repo has a main checkout, the person's, and side worktrees for agents at
 <parent>/<repo>-worktrees/side-N. side-1 is long-lived; `builds new` and
 `builds item take --repo` hand out the others. A free worktree keeps its build
-folders, and `builds new` hands out the free one that built most recently.
+folders, and `builds new` hands out the free one that built most recently. The
+next cleanup deletes its Bazel output base (DISK).
 Besides `builds retire`, only the cleanup retires free worktrees, the least
 recently built first, when the volume is under the floor (DISK).
 
@@ -1022,9 +1023,21 @@ floor (below). One cleanup service on each host runs every 6 hours and
 whenever a builds command finds the volume under the floor. A capped store's
 writer also deletes the store's least recently used units, to make room for
 what it writes (below). Whatever the free space, the cleanup also deletes
-what nothing references, such as the build roots and Bazel output bases of
-gone worktrees, and what no later build reads, such as temporary folders and
-the shots runs over their cap.
+what nothing references, such as the build roots of gone worktrees, and what
+no later build reads, such as temporary folders and the shots runs over their
+cap.
+
+Bazel keeps one output base for each checkout, in /Volumes/Builds/bazel/root.
+Whatever the free space, the cleanup deletes the output bases of gone
+checkouts and of free worktrees, never a main checkout's: a worktree is free
+when it has no claim, no agent or job runs in it, no item runs in it or keeps
+it, and it holds no change, scratch board or commit that origin/main lacks.
+The cleanup stops the output base's Bazel server first, and keeps the output
+base while a build or a Bazel client runs in the checkout or a shots take uses
+the worktree. A later build there downloads what NativeLink keeps. The
+repository cache (/Volumes/Builds/bazel/repo-cache) and NativeLink's stores
+stay. `builds status` lists each output base with its checkout, its size and
+whether the next cleanup deletes it.
 
 The shots runs and pictures have caps, which the cleanup holds them to. The
 review texts and the web pictures each stay under their cap as they grow:
@@ -1041,8 +1054,7 @@ entries; the keys of the stored steps; the shared
 caches' entries; and in the side and job worktrees, free
 ones included, cargo's build copies, the Xcode trees and SwiftPM builds
 inside a folder, and the folders that hold neither. Then the rest of those
-worktrees' folders, each whole. Then the Bazel output bases of the free side
-worktrees, each whole, the least recently written first. Then the free side
+worktrees' folders, each whole. Then the free side
 worktrees, each retired whole, the least recently built first. Only then the same as the first two
 steps in the worktrees that a claim, an agent or a job holds. A cache entry is
 a part of a cache that its tool fetches or makes again when it is missing,

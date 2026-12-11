@@ -173,6 +173,15 @@ impl Retiring {
         is_free(checkout, &self.every, &self.commits, &self.occupied)
     }
 
+    /// Is the worktree <checkout> free: unclaimed, with no agent in it and
+    /// nothing that keeps it, and, for a job worktree, with no job's claim?
+    pub fn is_free(&self, checkout: &Checkout) -> Result<bool> {
+        Ok(
+            is_free(checkout, &self.every, &self.commits, &self.occupied)?
+                && !(checkout.is_job() && checkout.job_claim_folder().exists()),
+        )
+    }
+
     /// Does a claim, an agent that builds started, or a job hold <checkout>?
     pub fn in_use(&self, checkout: &Checkout) -> Result<bool> {
         Ok(Claim::read(&checkout.claim_file())?.is_some()

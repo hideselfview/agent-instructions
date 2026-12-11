@@ -1,5 +1,5 @@
-//! The free-space floor, the one step of the cleanup that deletes build
-//! output.
+//! The free-space floor, the step of the cleanup that deletes build output to
+//! make room.
 //!
 //! builds keeps every build's output, so that each folder on each Mac starts
 //! warm and stays warm, until the volume has less than the floor free: a
@@ -27,13 +27,11 @@
 //!      neither;
 //!   3. what is left of those worktrees' build folders, each folder whole,
 //!      the least recently written first;
-//!   4. the Bazel output bases of the free side worktrees (bazel_outputs.rs),
-//!      each whole, the least recently written first;
-//!   5. each free side worktree (free_worktrees.rs), retired whole with what
+//!   4. each free side worktree (free_worktrees.rs), retired whole with what
 //!      is left of its build root, the least recently built first, so a
 //!      shortfall smaller than a worktree takes its oldest builds before the
 //!      worktree;
-//!   6. the same as steps 2 and 3, in the side and job worktrees that a
+//!   5. the same as steps 2 and 3, in the side and job worktrees that a
 //!      claim, an agent or a job holds: the copies, builds and plain folders,
 //!      then the folders whole.
 //!
@@ -557,7 +555,7 @@ fn store_units(tool: &Tool) -> Result<Vec<Candidate>> {
 }
 
 /// The <free> side worktrees as candidates to retire whole (module doc, step
-/// 5), each with what is left of its build root, last used by its last build.
+/// 4), each with what is left of its build root, last used by its last build.
 fn to_retire(tool: &Tool, free: Vec<FreeWorktree>) -> Result<Vec<Candidate>> {
     let roots: Vec<PathBuf> = free
         .iter()
@@ -639,19 +637,6 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
     }
     if free.kib < target {
         let whole = folders_whole(tool, &worktrees.unclaimed, Recreate::Yes)?;
-        delete_lru(tool, &users, &mut free, target, whole)?;
-    }
-    if free.kib < target {
-        let tops: Vec<&Path> = free_worktrees
-            .iter()
-            .map(|worktree| worktree.checkout.top.as_path())
-            .collect();
-        let bases: Vec<PathBuf> =
-            crate::bazel_outputs::of_checkouts(crate::bazel_outputs::list(&tool.places)?, &tops)
-                .into_iter()
-                .map(|base| base.path)
-                .collect();
-        let whole = folders_whole(tool, &bases, Recreate::No)?;
         delete_lru(tool, &users, &mut free, target, whole)?;
     }
     if free.kib < target {

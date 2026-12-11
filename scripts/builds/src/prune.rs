@@ -1,9 +1,10 @@
-//! The cleanup's steps: the build roots of checkouts that are gone, the shots
+//! The cleanup's steps: the build roots of checkouts that are gone, Bazel's
+//! output bases (bazel_outputs.rs), the shots
 //! runs (shots_cache.rs), build output in the temporary folders, tests'
 //! temporary folders, Claude Code scratch folders, cargo's git checkouts, the
 //! tool versions a repo's scripts install that no checkout runs, and last the
-//! floor (floor.rs), the one step that deletes the build output of a live
-//! checkout, DerivedData and the shared caches.
+//! floor (floor.rs), which deletes the build folders, DerivedData and the
+//! shared caches to make room.
 
 use std::path::{Path, PathBuf};
 
@@ -636,24 +637,8 @@ pub fn clean(tool: &Tool, run: Run) -> Result<Cleaned> {
             Evicted::Gone => {}
         }
     }
-    for base in crate::bazel_outputs::gone(crate::bazel_outputs::list(&tool.places)?) {
-        let (path, top) = (base.path.display(), base.checkout.display());
-        if run.dry() {
-            note(format!(
-                "would delete Bazel's output base {path} (checkout {top} is gone)"
-            ));
-            continue;
-        }
-        match delete(tool, &base.path, Recreate::No, Removal::Background)? {
-            Evicted::Deleted => note(format!(
-                "deleted Bazel's output base {path} (checkout {top} is gone)"
-            )),
-            Evicted::InUse => note(format!(
-                "checkout {top} is gone but its Bazel output base {path} is in use, kept"
-            )),
-            Evicted::Gone => {}
-        }
-    }
+    let retiring = crate::free_worktrees::Retiring::read(tool, &roots)?;
+    crate::bazel_outputs::clean(tool, &retiring, run)?;
     prune_shared(tool, run)?;
     prune_agents(tool, run)?;
     // Read again: the roots of the checkouts that are gone were deleted above.

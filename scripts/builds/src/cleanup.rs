@@ -1,7 +1,8 @@
 //! The cleanup: the one process on a host that deletes build output from the
 //! build volume, and only while the volume is under the floor (floor.rs),
-//! besides what nothing references, such as the build roots and Bazel output
-//! bases of gone checkouts (bazel_outputs.rs).
+//! besides what nothing references, such as the build roots of gone
+//! checkouts, and Bazel's output bases of gone checkouts and free worktrees
+//! (bazel_outputs.rs).
 //! A capped store's writer deletes too, to make room for what it writes: it
 //! deletes the store's least recently used units (store_room.rs).
 //! launchd (cleanup_service.rs) runs `builds cleanup` every CLEANUP_HOURS hours and when a command asks it to (`ask`).
