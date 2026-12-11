@@ -263,6 +263,7 @@ pub fn query(top: &Path, expression: &str, project: Option<&str>) -> Result<Vec<
         queue: crate::bazel::Queue::InTurn,
         download: Download::Reports,
         project: project.map(str::to_string),
+        app: false,
     };
     let ran = crate::bazel::output(&invocation);
     let removed = std::fs::remove_file(&file).context(|| format!("removing {}", file.display()));

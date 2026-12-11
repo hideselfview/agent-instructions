@@ -9,6 +9,7 @@ fn invocation(verb: Verb, args: &[&str], priority: Priority, download: Download)
         queue: Queue::InTurn,
         download,
         project: None,
+        app: false,
     }
 }
 
@@ -234,59 +235,82 @@ fn boxes(names: &[&str]) -> impl FnOnce() -> Result<Vec<String>> {
     move || Ok(names)
 }
 
-fn strings(words: &[&str]) -> Vec<String> {
-    words.iter().map(|word| word.to_string()).collect()
+fn routed(verb: Verb, args: &[&str], names: &[&str]) -> Route {
+    route(
+        &invocation(verb, args, Priority::Normal, Download::Reports),
+        true,
+        boxes(names),
+    )
 }
 
 #[test]
 fn a_test_runs_its_rust_on_a_connected_box() {
     assert_eq!(
-        route(Verb::Test, &strings(&["//a:b"]), true, boxes(&["cloud-1"])),
+        routed(Verb::Test, &["//a:b"], &["cloud-1"]),
         Route::Box("cloud-1".to_string())
     );
 }
 
 #[test]
 fn a_build_with_the_check_config_runs_its_rust_on_a_connected_box() {
-    let args = strings(&["--config=check", "//a:b"]);
     assert_eq!(
-        route(Verb::Build, &args, true, boxes(&["cloud-1"])),
+        routed(Verb::Build, &["--config=check", "//a:b"], &["cloud-1"]),
         Route::Box("cloud-1".to_string())
     );
 }
 
 #[test]
 fn an_app_build_runs_its_rust_on_the_macs_whatever_box_is_connected() {
-    let args = strings(&["//app:app"]);
-    for verb in [Verb::Build, Verb::Run] {
-        assert!(matches!(
-            route(verb, &args, true, boxes(&["cloud-1"])),
-            Route::Macs(_)
-        ));
-    }
+    assert!(matches!(
+        routed(Verb::Build, &["//app:app"], &["cloud-1"]),
+        Route::Macs(_)
+    ));
+}
+
+#[test]
+fn an_app_run_runs_its_rust_on_the_macs_whatever_box_is_connected() {
+    assert!(matches!(
+        routed(Verb::Run, &["//app:app"], &["cloud-1"]),
+        Route::Macs(_)
+    ));
+}
+
+#[test]
+fn an_app_test_runs_its_rust_on_the_macs_whatever_box_is_connected() {
+    let mut shots = invocation(
+        Verb::Test,
+        &["//app:shots"],
+        Priority::Normal,
+        Download::Reports,
+    );
+    shots.app = true;
+    assert!(matches!(
+        route(&shots, true, boxes(&["cloud-1"])),
+        Route::Macs(_)
+    ));
 }
 
 #[test]
 fn a_test_runs_its_rust_on_the_macs_with_no_box() {
     assert_eq!(
-        route(Verb::Test, &strings(&["//a:b"]), true, boxes(&[])).line(),
+        routed(Verb::Test, &["//a:b"], &[]).line(),
         "builds bazel: Rust runs on the Macs (no cloud box is connected)"
     );
 }
 
 #[test]
 fn a_repo_with_no_box_config_runs_its_rust_on_the_macs() {
+    let test = invocation(Verb::Test, &["//a:b"], Priority::Normal, Download::Reports);
     assert!(matches!(
-        route(Verb::Test, &strings(&["//a:b"]), false, boxes(&["cloud-1"])),
+        route(&test, false, boxes(&["cloud-1"])),
         Route::Macs(_)
     ));
 }
 
 #[test]
 fn a_scheduler_that_lists_no_workers_leaves_the_rust_on_the_macs_and_says_why() {
-    let route = route(Verb::Test, &strings(&["//a:b"]), true, || {
-        Err(Fail::Message("no answer".to_string()))
-    });
+    let test = invocation(Verb::Test, &["//a:b"], Priority::Normal, Download::Reports);
+    let route = route(&test, true, || Err(Fail::Message("no answer".to_string())));
     assert_eq!(
         route.line(),
         "builds bazel: Rust runs on the Macs (no answer)"

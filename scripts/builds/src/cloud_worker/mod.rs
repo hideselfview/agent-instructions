@@ -33,12 +33,15 @@ use aws::{AwsCli, Cloud, Volume};
 
 /// The name of the scheduler's worker of box <number>.
 pub fn worker_name(number: usize) -> String {
-    format!("cloud-{number}")
+    format!("{WORKER_PREFIX}{number}")
 }
+
+/// The start of every box worker's name.
+const WORKER_PREFIX: &str = "cloud-";
 
 /// Whether <name> is the name of a box's worker (`worker_name`).
 pub fn is_box(name: &str) -> bool {
-    name.strip_prefix("cloud-")
+    name.strip_prefix(WORKER_PREFIX)
         .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
 }
 
@@ -509,10 +512,11 @@ fn volume_of(volumes: Vec<Volume>, number: usize) -> Result<Volume> {
     }
 }
 
-/// The waiting steps for the start log's line of a command run by hand.
-fn waiting_now() -> Option<Waiting> {
+/// The waiting steps for the start log's line of a command run by hand, while
+/// a box does or does not run.
+fn waiting_now(box_runs: bool) -> Option<Waiting> {
     match queue() {
-        Ok(queued) => Some(Waiting::calling(&queued, crate::clock::now(), false)),
+        Ok(queued) => Some(Waiting::calling(&queued, crate::clock::now(), box_runs)),
         Err(error) => {
             note(format!(
                 "the start log's line has no combined wait: {}",
@@ -527,7 +531,11 @@ fn waiting_now() -> Option<Waiting> {
 /// runs and attaches the volume; returns its id. The caller holds the lock
 /// (`Files::lock`).
 fn start_box(files: &Files, cloud: &AwsCli, volume: &Volume) -> Result<String> {
-    let waiting = waiting_now();
+    let box_runs = cloud
+        .instances()?
+        .iter()
+        .any(|instance| instance.life.is_live());
+    let waiting = waiting_now(box_runs);
     let log = |number: usize, call: Call, kind: &str| {
         append_start_log(
             &files.starts_log(),
@@ -611,7 +619,8 @@ fn end_instance(
         number,
         Call::End,
         kind,
-        waiting_now(),
+        // The instance being ended runs.
+        waiting_now(true),
     )
 }
 

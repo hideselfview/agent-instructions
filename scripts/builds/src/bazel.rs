@@ -151,6 +151,8 @@ pub struct Invocation {
     /// The project the command's --project names, which the invocation's
     /// owner file names when the checkout's claim names none.
     pub project: Option<String>,
+    /// Whether it runs an app's tests or shots, whose Rust runs on the Macs.
+    pub app: bool,
 }
 
 /// The number NativeLink orders its queue by for <priority> in <queue>: a
@@ -255,17 +257,16 @@ pub fn declares_box_config(bazelrc: &str) -> bool {
         })
 }
 
-/// Where the Rust of a <verb> invocation of <args> runs, given whether its
-/// repo declares the `box` config and the worker names of the boxes connected
-/// to the scheduler. Only a test or a build with `--config=check` runs on a
-/// box: an app's Rust, which the other builds make, stays on the Macs.
+/// Where the Rust of <invocation> runs, given whether its repo declares the
+/// `box` config and the worker names of the boxes connected to the scheduler. Only a test or a build with `--config=check` runs on a
+/// box, and not one that runs an app (`Invocation::app`): an app's Rust, which
+/// the other builds make, stays on the Macs.
 pub fn route(
-    verb: Verb,
-    args: &[String],
+    invocation: &Invocation,
     declares: bool,
     boxes: impl FnOnce() -> Result<Vec<String>>,
 ) -> Route {
-    if !(verb == Verb::Test || asks_for_checks(args)) {
+    if invocation.app || !(invocation.verb == Verb::Test || asks_for_checks(&invocation.args)) {
         return Route::Macs("not a test or a check".into());
     }
     if !declares {
@@ -604,9 +605,12 @@ fn start<T>(
     }
     let routed;
     let invocation = if invocation.verb.executes() {
-        let declares = std::fs::read_to_string(invocation.checkout.join(".bazelrc"))
-            .is_ok_and(|bazelrc| declares_box_config(&bazelrc));
-        let route = route(invocation.verb, &invocation.args, declares, || {
+        let bazelrc = invocation.checkout.join(".bazelrc");
+        let declares = declares_box_config(
+            &std::fs::read_to_string(&bazelrc)
+                .context(|| format!("reading {}", bazelrc.display()))?,
+        );
+        let route = route(invocation, declares, || {
             Ok(crate::nativelink_workers::boxes(
                 &crate::nativelink_workers::read(
                     std::net::Ipv4Addr::LOCALHOST,
@@ -712,6 +716,7 @@ pub fn cmd_bazel(room: Room, args: &crate::args::Args) -> Result<()> {
             Download::Reports
         },
         project: project.map(str::to_string),
+        app: false,
     };
     match run(room, &invocation)? {
         0 => Ok(()),

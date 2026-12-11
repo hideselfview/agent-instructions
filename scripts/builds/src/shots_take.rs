@@ -515,6 +515,7 @@ impl Taking<'_> {
             queue: Queue::InTurn,
             download: Download::Reports,
             project: None,
+            app: true,
         })
     }
 

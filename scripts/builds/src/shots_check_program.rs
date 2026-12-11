@@ -164,6 +164,7 @@ fn build(places: &Places, room: Room, top: &Path) -> Result<PathBuf> {
             queue: Queue::InTurn,
             download: Download::TopLevel,
             project: None,
+            app: false,
         },
     )?;
     if code != 0 {

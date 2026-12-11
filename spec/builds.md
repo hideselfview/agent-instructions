@@ -485,8 +485,8 @@ The spec uses these words:
   worker's environment is not part of an action's cache key, so a result made
   with another Xcode would enter the shared cache. Each worker's entrypoint runs
   `builds worker-action` with the action's command.
-- A Linux worker has no Xcode. The Rust of the Apple and Android targets, and
-  every link of such a target, runs on the Macs.
+- A Linux worker has no Xcode. The Rust that app builds compile, and every link
+  of an Apple or Android target, runs on the Macs.
 - A test, or a build with `--config=check`, runs its Rust (compiles, clippy,
   lints, test binaries and the tests) on a cloud box while a box's worker is
   connected to the scheduler: `builds bazel` adds the repo's `box` config, which

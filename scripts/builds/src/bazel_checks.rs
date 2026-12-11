@@ -353,6 +353,7 @@ fn format(room: Room, top: &Path, staged: &[String], priority: Priority) -> Resu
             queue: Queue::Blocking,
             download: Download::TopLevel,
             project: None,
+            app: false,
         },
     )?;
     if code != 0 {
@@ -522,6 +523,7 @@ fn test_invocation(
         queue: Queue::Blocking,
         download: Download::Reports,
         project: project.map(str::to_string),
+        app: false,
     }
 }
 

@@ -891,10 +891,11 @@ local.builds-cloud-worker (`builds cloud-worker run`). Every command below
 runs on that Mac: run on another Mac, it runs there over ssh.
 
 The job reads the scheduler's queue and workers every 5 seconds. When the
-waiting Linux actions have waited 15 minutes between them, it starts a box.
-It starts one more once the newest box has connected and that combined wait is
-at least 15 minutes and higher than when the box connected, up to the number of
-boxes. A box's size is the largest of 96, 64, 48, 32 and 16 vCPUs that the
+actions that wait on the Macs, and the Linux actions that wait while no box
+runs, have waited 15 minutes between them, it starts a box. It starts one more
+once the newest box has connected and the combined wait of the waiting Linux
+actions is at least 15 minutes and higher than when the box connected, up to
+the number of boxes. A box's size is the largest of 96, 64, 48, 32 and 16 vCPUs that the
 account's spot vCPU quota covers. A start asks for each type that the quota's
 vCPUs, less those of the running boxes, cover, the largest size first and c8g before c7g at a size (c8g.24xlarge,
 c8g.16xlarge, c7g.16xlarge, c8g.12xlarge and so on down to c7g.4xlarge), in
