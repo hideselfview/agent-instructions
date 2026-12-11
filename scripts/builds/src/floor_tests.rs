@@ -235,3 +235,34 @@ fn main_checkouts_derived_data_stays() {
         "the floor kept a side worktree's idle DerivedData"
     );
 }
+
+/// Under the floor, the floor deletes the repo contents cache's entries that
+/// no build used lately, whatever the files inside date from, and keeps one a
+/// build used in the last FLOOR_IDLE_MINUTES.
+#[test]
+fn under_the_floor_idle_repo_contents_go_but_one_used_lately_stays() {
+    let scratch = Scratch::new("floor-repo-contents");
+    let tool = scratch.tool(0);
+    repo(&scratch.dir.join("demo"));
+    let cache = tool.places.repo_contents_cache();
+    let entry = |hash: &str, hours: u64| {
+        let path = cache.join(hash).join("uuid");
+        fill(&path.join("file"), 2048);
+        let recorded = cache.join(hash).join("uuid.recorded_inputs");
+        std::fs::write(&recorded, "inputs").unwrap();
+        age_all(&path, 90);
+        crate::testing::age(&recorded, hours);
+        path
+    };
+    let (idle, used) = (entry("aa", 50), entry("bb", 0));
+    floor(&scratch.tool(1 << 30), Run::Real);
+    assert!(!idle.exists(), "an idle entry was kept");
+    assert!(
+        !cache.join("aa/uuid.recorded_inputs").exists(),
+        "an idle entry's recorded inputs were kept"
+    );
+    assert!(
+        used.exists(),
+        "the floor deleted an entry a build used lately"
+    );
+}

@@ -1051,8 +1051,8 @@ or of a worktree builds did not make: a worktree is free when it has no claim, n
 it, and it holds no change, scratch board or commit that origin/main lacks.
 The cleanup stops the output base's Bazel server first, and keeps the output
 base while a build or a Bazel client runs in the checkout. A later build there downloads what NativeLink keeps. The
-repository cache (/Volumes/Builds/bazel/repo-cache) and NativeLink's stores
-stay. `builds status` shows each output base under its worktree, and any other
+repository cache (/Volumes/Builds/bazel/repo-cache), apart from the floor's
+deletions (below), and NativeLink's stores stay. `builds status` shows each output base under its worktree, and any other
 with its checkout, with its size and whether the next cleanup deletes it.
 
 The shots runs and pictures have caps, which the cleanup holds them to. The
@@ -1064,15 +1064,20 @@ A command that needs a deleted review text
 The volume keeps a free-space floor of 30 GiB (BUILDS_FREE_FLOOR_GIB). Under
 it, the cleanup deletes build output, the least recently used first, until the
 floor plus 20 GiB (BUILDS_FLOOR_MARGIN_GIB) is free. It
-deletes, the least recently used first: DerivedData entries and the shared
-caches' entries. Then the free side worktrees, each retired whole, the least
+deletes, the least recently used first: DerivedData entries, the shared
+caches' entries and the entries of Bazel's repo contents cache (the folder
+`contents` of the repository cache). builds passes Bazel
+--repo_contents_cache_gc_max_age=3d, so a server that idles collects the
+entries unused for 3 days, but a busy server rarely idles. An entry's last use
+is the time of its recorded-inputs file, which Bazel touches when a build uses
+the entry. Then the free side worktrees, each retired whole, the least
 recently built first. A cache entry is
 a part of a cache that its tool fetches or makes again when it is missing,
 such as a Gradle module version or a Swift packages folder: builds never
 replaces a cache with an empty folder. The floor never deletes what something wrote or used in the last 30
 minutes,
-what a process uses, a shared cache's entry while a Bazel invocation
-of builds runs on the host, or a main checkout's builds, which
+what a process uses, a shared cache's or a repo contents cache's entry while a
+Bazel invocation of builds runs on the host, or a main checkout's builds, which
 include each DerivedData entry whose info.plist names a workspace there. When it
 can't reach the floor it warns, naming the biggest folders: start no more
 agents until it can. Only under the hard floor of 10 GiB

@@ -39,6 +39,7 @@ fn a_test_gets_its_priority_and_downloads_only_the_test_reports() {
         after_startup_options(words),
         [
             "test",
+            "--repo_contents_cache_gc_max_age=3d",
             "--remote_execution_priority=1",
             "--remote_download_minimal",
             r"--remote_download_regex=.*/test\.(xml|log)$",
@@ -66,6 +67,7 @@ fn the_person_s_build_goes_first_and_a_download_keeps_bazel_s_default() {
         after_startup_options(words),
         [
             "build",
+            "--repo_contents_cache_gc_max_age=3d",
             "--remote_execution_priority=3",
             "--invocation_id=id-2",
             "--build_event_json_file=/v/.invocations/id-2/events.json",
@@ -91,9 +93,9 @@ fn blocking_checks_go_after_the_person_s_and_before_every_agent_s() {
 }
 
 /// A verb that reads Bazel's graph or its server gets none of what an
-/// executing verb gets.
+/// executing verb gets, but every verb gets the repo contents cache's age.
 #[test]
-fn a_query_info_or_shutdown_gets_only_the_caller_s_words() {
+fn a_query_info_or_shutdown_gets_only_the_caller_s_words_and_the_cache_age() {
     for verb in [
         Verb::Query,
         Verb::Cquery,
@@ -108,7 +110,11 @@ fn a_query_info_or_shutdown_gets_only_the_caller_s_words() {
         );
         assert_eq!(
             after_startup_options(words),
-            [verb.word(), "deps(//a)"],
+            [
+                verb.word(),
+                "--repo_contents_cache_gc_max_age=3d",
+                "deps(//a)"
+            ],
             "{verb:?}"
         );
         assert!(!verb.executes());

@@ -222,6 +222,12 @@ impl Places {
         self.root.join("caches")
     }
 
+    /// Bazel's repo contents cache, `contents` in the repository cache that
+    /// every repo's .bazelrc sets (repo_contents.rs).
+    pub fn repo_contents_cache(&self) -> PathBuf {
+        self.root.join("bazel/repo-cache/contents")
+    }
+
     /// The lease on <host>'s iOS simulator device <device>, which a test
     /// action or a `builds simulator run` holds while it runs in the device, across
     /// repos (simulator_lock.rs).

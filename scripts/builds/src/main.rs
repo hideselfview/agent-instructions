@@ -154,6 +154,7 @@ macos_only! {
     mod python;
     mod readings_file;
     mod remote;
+    mod repo_contents;
     mod repo_lanes;
     mod restart_rebase;
     mod retired_services;

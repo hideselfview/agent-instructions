@@ -218,6 +218,15 @@ pub const STARTUP_OPTIONS: [&str; 5] = [
     "--max_idle_secs=900",
 ];
 
+/// The options that every command takes (Bazel's common command options)
+/// and that bound Bazel's repo contents cache: a build that
+/// uses an entry touches it, and the server collects an entry unused for this
+/// long, but only once it has idled (`--repo_contents_cache_gc_idle_delay`),
+/// which a busy shared server rarely does. The cleanup deletes the entries
+/// that nothing collected when the volume is under the floor (repo_contents.rs).
+/// Bazel's own default age is 14 days.
+const REPO_CONTENTS_OPTIONS: [&str; 1] = ["--repo_contents_cache_gc_max_age=3d"];
+
 /// The repo config that runs a build's Rust on the box.
 const BOX_CONFIG: &str = "box";
 
@@ -291,6 +300,7 @@ pub fn route(
 pub fn words(invocation: &Invocation, id: &str, folder: &Path) -> Vec<String> {
     let mut words: Vec<String> = STARTUP_OPTIONS.map(String::from).into();
     words.push(invocation.verb.word().to_string());
+    words.extend(REPO_CONTENTS_OPTIONS.map(String::from));
     if invocation.verb.executes() {
         words.push(format!(
             "--remote_execution_priority={}",

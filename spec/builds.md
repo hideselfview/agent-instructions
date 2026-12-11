@@ -1020,8 +1020,8 @@ The spec uses these words:
   bullets of this section name what else the cleanup deletes.
 - The floor deletes in this order, each step only while the volume has less than
   the floor plus its margin free:
-  - the least recently used first: each DerivedData entry and each shared
-    cache's entry;
+  - the least recently used first: each DerivedData entry, each shared cache's
+    entry and each entry of Bazel's repo contents cache;
   - each free side worktree, retired whole, the least recently built first.
 - The floor never deletes what something wrote or used in the last 30 minutes,
   what a build or a process uses, or a main checkout's builds, which the person
@@ -1029,6 +1029,15 @@ The spec uses these words:
   `info.plist` names a workspace in that checkout. When everything left is one
   of these and the volume is still under the floor, the floor warns and names
   the biggest folders.
+- Bazel's repo contents cache (`bazel/repo-cache/contents` on the build volume)
+  keeps one extracted copy of each repository that a build fetched. builds
+  passes `--repo_contents_cache_gc_max_age=3d` to every Bazel command, so a
+  server that idles collects the entries that no build used for 3 days. A busy
+  shared server rarely idles, so the floor also deletes the cache's entries, the
+  longest unused first: an entry's last use is the modification time of its
+  recorded-inputs file, which Bazel touches each time a build uses the entry.
+  The floor deletes the recorded-inputs file first and then the entry's folder,
+  and deletes none while a Bazel invocation of builds runs on the host.
 - Each host's cleanup service runs a cleanup every 6 hours, at the same times of
   day (0:00, 6:00, 12:00 and 18:00), and whenever a builds command asks for one.
   An install that loads the service again moves none of those times. A Mac that
@@ -1072,8 +1081,9 @@ The spec uses these words:
     server before it deletes the output base, and keeps the output base while a
     build or a Bazel client runs in its checkout. NativeLink's store keeps what
     those builds made, so a later build in the worktree downloads it again.
-    Bazel's repository cache and NativeLink's stores stay. `builds status` shows
-    each output base under its worktree, and any other with its checkout;
+    Bazel's repository cache, apart from the floor's deletions above, and
+    NativeLink's stores stay. `builds status` shows each output base under its
+    worktree, and any other with its checkout;
   - what no later build reads: the temporary folders of tests and Swift tools
     older than a day, the scratch entries of ended Claude Code sessions, the
     lock files that no run took for a day, and the shots runs and pictures,

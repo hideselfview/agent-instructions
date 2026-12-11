@@ -1003,7 +1003,7 @@ impl MeasuredGroup {
 }
 
 /// The modification time of a regular file, or none if its path is absent.
-pub(super) fn written_at(path: &Path) -> Result<Option<i64>> {
+pub(crate) fn written_at(path: &Path) -> Result<Option<i64>> {
     use std::os::unix::fs::MetadataExt;
     match crate::whole_file::stat(path)? {
         Some(meta) if meta.is_file() => Ok(Some(meta.mtime())),
