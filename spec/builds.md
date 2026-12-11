@@ -419,28 +419,28 @@ The spec uses these words:
   time waiting on its inputs and outputs. The command also gives that Mac's
   workers their new cores at once: each worker whose cores changed finishes its
   running actions and restarts, and no server restarts. Removing a host forgets
-  its share.
+  its share. Each action takes from its worker the cores it asks for, and the
+  worker holds it to them, or to one core when it names none: rustc, cargo build
+  scripts, make and Rust's test harness use no more cores at once than the
+  action asked for. No target asks for more than 4 cores. A worker also offers
+  counted resources: the simulator devices its Mac keeps booted, and a display,
+  which each Mac's display worker offers (Shots). Each action names what it
+  needs, and the scheduler runs it only on a worker where that is free, the
+  oldest action first. The other actions wait in the scheduler's queue. An
+  action that asks for several cores starts about when that many cores of one
+  worker free up: once it has waited 10 seconds while younger actions took the
+  cores that freed, the scheduler gives one worker that fits it no other action
+  until it fits, for at most 10 minutes.
 - Each Mac's worker keeps a copy of the actions' inputs large enough that it
   rarely fetches an input again, since a full copy spends the worker's cores on
   linking and unlinking files. Its cap is 10 GiB until
   `builds host worker-cache <name> <GiB>` records another one for it, this Mac
-  (`local`) included, of at least 2 GiB. This Mac records 60 GiB and m1 25 GiB:
+  (`local`) included, from 2 GiB to 1 PiB. `builds host worker-cache local 60`
+  and `builds host worker-cache m1 25` record the caps chosen for the two Macs:
   m1 runs the server, whose store of at most 230 GiB shares its build volume,
   which keeps about 38 GiB free with both full, above the floor of 30 GiB. The
   command also gives that Mac's worker its new cap at once, and removing a host
-  forgets it. A display worker has a copy of its own, of at most 10 GiB. Each
-  action takes from its worker the cores it asks for, and the worker holds it to
-  them, or to one core when it names none: rustc, cargo build scripts, make and
-  Rust's test harness use no more cores at once than the action asked for. No
-  target asks for more than 4 cores. A worker also offers counted resources: the
-  simulator devices its Mac keeps booted, and a display, which each Mac's
-  display worker offers (Shots). Each action names what it needs, and the
-  scheduler runs it only on a worker where that is free, the oldest action
-  first. The other actions wait in the scheduler's queue. An action that asks
-  for several cores starts about when that many cores of one worker free up:
-  once it has waited 10 seconds while younger actions took the cores that freed,
-  the scheduler gives one worker that fits it no other action until it fits, for
-  at most 10 minutes.
+  forgets it. A display worker has a copy of its own, of at most 10 GiB.
 - Only this Mac's keychain holds the person's signing identity, so an action
   that signs with it asks for signing, and only this Mac's worker offers it.
 - A Mac worker takes no new action while its Mac's memory pressure is above

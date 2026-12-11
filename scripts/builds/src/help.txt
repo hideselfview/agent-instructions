@@ -1005,7 +1005,7 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
       answer fails the command before it records anything; when the command
       fails later, run it again. `worker-cache <name> <GiB>` records, in the
       same way, the cap of the copy of the actions' inputs that the NativeLink
-      worker of the Mac <name> keeps, at least 2 GiB (10 GiB until recorded).
+      worker of the Mac <name> keeps, from 2 GiB to 1 PiB (10 GiB until recorded).
       `remove` forgets a host's share and cap.
       `alerts end` ends every
       system alert on the host (UserNotificationCenter, SecurityAgent and

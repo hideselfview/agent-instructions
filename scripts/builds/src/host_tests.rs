@@ -299,8 +299,10 @@ fn each_host_has_the_worker_cache_recorded_for_it_until_it_is_removed() {
 }
 
 #[test]
-fn a_worker_cache_no_larger_than_what_it_evicts_is_refused() {
+fn a_worker_cache_no_larger_than_what_it_evicts_or_beyond_any_disk_is_refused() {
     assert!(parse_worker_cache("1").is_err());
+    assert!(parse_worker_cache("17179869184").is_err());
+    assert_eq!(parse_worker_cache("1048576").unwrap(), 1 << 20);
     assert!(parse_worker_cache("60GiB").is_err());
     assert_eq!(parse_worker_cache("2").unwrap(), 2);
 }

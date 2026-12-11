@@ -624,12 +624,18 @@ fn parse_core_share(text: &str) -> Result<usize> {
     }
 }
 
+/// The largest cap a worker cache takes, in GiB: 1 PiB, more than any disk
+/// holds, and small enough that its bytes are a number NativeLink reads.
+const MOST_WORKER_CACHE_GIB: usize = 1 << 20;
+
 /// <text> as a worker cache's cap: a whole number of GiB, at least 2, since
-/// the worker evicts 1 GiB at a time.
+/// the worker evicts 1 GiB at a time, and at most `MOST_WORKER_CACHE_GIB`.
 fn parse_worker_cache(text: &str) -> Result<usize> {
     match text.parse() {
-        Ok(gib @ 2..) => Ok(gib),
-        _ => fail!("a worker cache is a whole number of GiB of at least 2, not {text:?}"),
+        Ok(gib @ 2..=MOST_WORKER_CACHE_GIB) => Ok(gib),
+        _ => fail!(
+            "a worker cache is a whole number of GiB from 2 to {MOST_WORKER_CACHE_GIB}, not {text:?}"
+        ),
     }
 }
 
