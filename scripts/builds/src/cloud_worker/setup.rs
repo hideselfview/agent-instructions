@@ -48,16 +48,18 @@ const SCRIPTS: [(&str, &str); 3] = [
 /// What a box's ssh runs to tell that sshd serves the volume's host key. The
 /// box's boot script (builds-boot.service, stack.yaml) mounts the volume,
 /// writes the key's public half to /etc/ssh and restarts sshd; the image has
-/// no host key of its own, and the sshd that runs before the restart has none
-/// or another. It exits 0 when sshd on the box's loopback address serves that
-/// key, and 1 with the reason on stderr when it does not yet. A failure of a
-/// program ends the wait at once (`wait_for_ssh`). A connection that sshd takes
-/// in the instant between the script's write and its restart passes too.
+/// no host key of its own, and the sshd that runs before the script has none
+/// or another. The script stops sshd before it installs the key and starts it
+/// after, so an sshd that answers serves the key. It exits 0 when sshd on the
+/// box's loopback address serves that key, and 1 with the reason on stderr
+/// when it does not yet. A failure of a program ends the wait at once
+/// (`wait_for_ssh`).
 const BOOT_PROBE: &str = "\
 mountpoint -q /var/lib/builds || { echo 'the volume is not mounted' >&2; exit 1; }; \
 [ -r /etc/ssh/ssh_host_ed25519_key.pub ] || { echo 'the boot script has written no host key' >&2; exit 1; }; \
 want=$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub); \
-got=$(ssh-keyscan -t ed25519 127.0.0.1 2>/dev/null | cut -d' ' -f2,3); \
+scan=$(ssh-keyscan -t ed25519 127.0.0.1 2>&1) || { echo \"ssh-keyscan failed: $scan\" >&2; exit 2; }; \
+got=$(echo \"$scan\" | grep -v '^#' | cut -d' ' -f2,3); \
 [ \"$want\" = \"$got\" ] || { echo 'sshd serves another host key' >&2; exit 1; }";
 
 /// How long a box may take to boot and let ssh in.

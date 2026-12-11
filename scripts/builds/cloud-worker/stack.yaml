@@ -288,10 +288,12 @@ Resources:
                   mv "$KEY.new" "$KEY"
                   rm "$KEY.new.pub"
                 fi
+                # No sshd runs from here to the start below, so that one that answers serves
+                # the box's key, which `builds cloud-worker setup` waits for.
+                systemctl stop ssh.socket ssh.service
                 install -m 600 "$KEY" /etc/ssh/ssh_host_ed25519_key
                 ssh-keygen -y -f /etc/ssh/ssh_host_ed25519_key >/etc/ssh/ssh_host_ed25519_key.pub
                 echo 'HostKey /etc/ssh/ssh_host_ed25519_key' >/etc/ssh/sshd_config.d/10-builds-host-key.conf
-                systemctl stop ssh.socket ssh.service
                 systemctl reset-failed
                 systemctl start ssh.service
 
