@@ -551,9 +551,10 @@ function worktreeCard(c) {
 // takes, and the counted resources its actions hold; then the actions that
 // wait in the scheduler's queue, one row for each request with how many
 // actions make it, its priority and how long the oldest has waited; then the
-// Bazel invocations that builds runs, each with what Bazel's events say of it.
-// NativeLink names no invocation of an action, so a queued action's project
-// and agent read unknown.
+// Bazel invocations that builds runs, each with what Bazel's events say of it
+// and how many of its steps wait for the scheduler. NativeLink names no
+// invocation of a queued action, so a waiting row names the priority its
+// builds passed, and an invocation's row names its own waiting steps.
 function waitedWords(ms) {
   return ms < 1000 ? "\u2014" : span(ms);
 }
@@ -581,8 +582,8 @@ function detailsRows(key) {
   if (key.startsWith("wait:")) {
     const a = actions.waiting.find(w => "wait:" + w.properties === key);
     return a && {title: a.asks, rows: dl(
-      ["project", "unknown"], ["agent", "unknown"], ["action", a.asks], ["properties", a.properties],
-      ["count", String(a.count)], ["priority", a.priority], ["waiting", waitedWords(a.waited_ms)])};
+      ["priority", a.priority], ["action", a.asks], ["properties", a.properties],
+      ["count", String(a.count)], ["waiting", waitedWords(a.waited_ms)])};
   }
   const i = actions.invocations.find(r => "run:" + r.checkout + " " + r.command === key);
   if (!i) return null;
@@ -592,6 +593,8 @@ function detailsRows(key) {
     ["action", "bazel " + i.command],
     p && p.targets ? ["targets", p.targets_done + " of " + p.targets + (p.targets_failed ? " (" + p.targets_failed + " failed)" : "")] : null,
     p && p.actions ? ["actions", p.actions[0].toLocaleString() + " of " + p.actions[1].toLocaleString()] : null,
+    p ? ["steps waiting", String(p.waiting)] : null,
+    i.waiting_ms === null ? null : ["waiting for", span(i.waiting_ms)],
     p && p.open.length ? ["open targets", p.open.join("\n")] : null,
     p && p.failures.length ? ["failures", p.failures.join("\n"), "bad"] : null)};
 }
@@ -617,8 +620,7 @@ function actionsView() {
     box.replaceChildren();
     return;
   }
-  const group = (...kids) => h("tr", {class: "actions-group"}, h("td", {colspan: 6}, h("div", {class: "head"}, ...kids)));
-  const unknown = () => h("td", {class: "unknown", title: "NativeLink does not say which Bazel invocation an action is part of"}, "unknown");
+  const group = (...kids) => h("tr", {class: "actions-group"}, h("td", {colspan: 5}, h("div", {class: "head"}, ...kids)));
   // A row opens its details on a click, or on Enter or Space when focused.
   const row = (key, ...cells) => {
     const open = () => { detailsKey = key; showDetails(); };
@@ -637,10 +639,10 @@ function actionsView() {
       h("span", {class: "held"}, [...w.held, ...(w.draining ? ["draining"] : [])].join(" \u00b7 ")))),
     actions.waiting.length ? line(h("span", {class: "name"}, "waiting"), h("span", {class: "n"}, String(queued))) : null,
   ].filter(Boolean);
-  const waiting = actions.waiting.map(a => row("wait:" + a.properties, unknown(), unknown(),
+  const waiting = actions.waiting.map(a => row("wait:" + a.properties,
+    h("td", {class: "priority", colspan: 2, title: "NativeLink does not say which Bazel invocation an action is part of, so the row names the priority its build passed"}, a.priority),
     h("td", {class: "action", title: a.properties}, h("div", {class: "clamp"}, a.asks)),
     h("td", {class: "num", title: "How many actions wait with this request"}, String(a.count)),
-    h("td", {class: "priority"}, a.priority),
     h("td", {class: "num", title: "How long the oldest of them has waited"}, waitedWords(a.waited_ms))));
   const invocations = actions.invocations.length === 0 ? [] : [
     group(h("span", {class: "name"}, "Bazel runs"), h("span", {class: "n"}, String(actions.invocations.length))),
@@ -648,10 +650,12 @@ function actionsView() {
       i.project === null ? h("td", {class: "unknown", title: "builds could not tell the project of " + i.checkout}, "unknown") : h("td", {class: "project"}, i.project),
       h("td", {class: "agent"}, i.agent),
       h("td", {class: "action", title: i.checkout}, h("div", {class: "clamp"}, "bazel " + i.command, runFacts(i.progress))),
-      h("td", {}), h("td", {}), h("td", {})))];
+      h("td", {class: "num", title: "How many of this build's steps wait for the scheduler now, by Bazel's last progress line; ? while its event file is unread"}, i.progress === null ? "?" : i.progress.waiting ? String(i.progress.waiting) : "\u2014"),
+      h("td", {class: "num", title: "How long this build has had steps waiting for the scheduler, since the dashboard first read it waiting"},
+        i.waiting_ms === null ? "\u2014" : span(i.waiting_ms))))];
   const rows = [...waiting, ...invocations];
   const table = rows.length ? h("div", {class: "actions-card"}, h("table", {class: "actions"},
-    h("thead", {}, h("tr", {}, h("th", {}, "project"), h("th", {}, "agent"), h("th", {}, "action"), h("th", {class: "num"}, "count"), h("th", {}, "priority"), h("th", {class: "num"}, "waiting"))),
+    h("thead", {}, h("tr", {}, h("th", {}, "project"), h("th", {}, "agent"), h("th", {}, "action"), h("th", {class: "num"}, "count"), h("th", {class: "num"}, "waiting"))),
     h("tbody", {}, ...rows))) : null;
   box.replaceChildren(h("h2", {}, "Actions"), ...actions.errors.map(e => h("div", {class: "error"}, e)),
     above.length ? h("div", {class: "actions-workers"}, ...above) : null, table);

@@ -1190,13 +1190,16 @@ STATUS, FIXES AND THE DASHBOARD
       a line with the count of waiting actions; the table, whose header stays
       in view, with a row of at most two lines for each action (a click opens
       its whole action in a dialog): first the actions that wait in NativeLink's queue, one row for each
-      request, with what it asks for, how many actions make it, its priority
-      and how long the oldest has waited; then the Bazel invocations that
+      request, with the meaning of its priority (person, hook or landing,
+      placed first, normal), what it asks for, how many actions make it and
+      how long the oldest has waited; then the Bazel invocations that
       builds runs, each with its project, worktree and command, and from
       Bazel's event file its targets and actions done, the targets still
-      open and its failures. NativeLink does not say which
-      invocation an action is part of, so the table names no waiting
-      action's project or worktree. The daemon
+      open, its failures, how many of its steps wait for the scheduler (the
+      last progress line's actions less those that run) and since when the
+      dashboard first read it waiting, without a break. NativeLink does not
+      say which invocation an action is part of, so a waiting row names its priority,
+      not a project or worktree. The daemon
       reads NativeLink every 5 seconds while a page is open and every minute
       otherwise. Below the table come each repo's worktree cards, under a
       Worktrees heading, and the lists: Waiting on you (the stack, in the order

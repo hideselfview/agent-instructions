@@ -995,7 +995,18 @@ impl Model {
                     self.changes.advance();
                 }
             }
-            let actions = super::actions::read(&self.places);
+            let before = self
+                .state
+                .lock()
+                .expect("no panic holding it")
+                .page
+                .actions
+                .clone();
+            let actions = super::actions::read(
+                &self.places,
+                before.as_ref(),
+                (crate::job_claim::now_nanos() / 1_000_000) as u64,
+            );
             {
                 let mut state = self.state.lock().expect("no panic holding it");
                 if state.page.actions.as_ref() != Some(&actions) {

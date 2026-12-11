@@ -36,6 +36,7 @@ fn reading() -> Reading {
         workers: Ok(crate::nativelink_workers::parse(WORKERS).unwrap()),
         queued: Ok(crate::nativelink_queue::parse(QUEUED).unwrap()),
         invocations: Ok((Vec::new(), Vec::new())),
+        waiting_since: BTreeMap::new(),
     }
 }
 
@@ -105,7 +106,7 @@ fn the_queue_reads_as_one_row_for_each_request() {
     assert_eq!(
         rows,
         vec![
-            row("check", "1 core", 2, 1_796_930_055_855),
+            row("hook or landing", "1 core", 2, 1_796_930_055_855),
             row("normal", "1 core, 1 display", 1, 1_796_930_064_469),
             row("100", "", 1, 1_796_930_062_648),
         ]
@@ -178,5 +179,122 @@ fn the_invocations_name_their_project_worktree_and_command() {
                 .to_string(),
             "reading /v/.invocations/x: EOF".to_string(),
         ]
+    );
+}
+
+/// A run whose last progress line counts waiting steps shows how many and
+/// since when the daemon first read it waiting: the time of the reading
+/// before while it waits on, else now; a run with none waiting has none.
+#[test]
+fn a_run_shows_its_waiting_steps_and_since_when() {
+    let progress = |waiting| {
+        Ok(Some(Progress {
+            waiting,
+            ..Progress::default()
+        }))
+    };
+    let mut idle = run("/w/side-2", Some("bae"), "build //b", progress(0));
+    idle.owner.run = "2-2".into();
+    let invocations = Ok((
+        vec![run("/w/side-1", Some("bae"), "test //a", progress(3)), idle],
+        Vec::new(),
+    ));
+    let first = waiting_since(&invocations, None, 1_000);
+    assert_eq!(first, BTreeMap::from([("1-1".to_string(), 1_000)]));
+    let before = Reading {
+        waiting_since: first,
+        ..reading()
+    };
+    assert_eq!(
+        waiting_since(&invocations, Some(&before), 5_000),
+        before.waiting_since
+    );
+    let reading = Reading {
+        invocations,
+        waiting_since: before.waiting_since,
+        ..reading()
+    };
+    let rows = page(&reading, 5_000).invocations;
+    assert_eq!(
+        rows.iter()
+            .map(|row| (row.waiting, row.waiting_ms))
+            .collect::<Vec<_>>(),
+        vec![(Some(3), Some(4_000)), (Some(0), None)]
+    );
+}
+
+/// A run whose event file cannot be read, or an invocations folder that
+/// cannot be read, keeps the time the reading before had, and shows its count
+/// as unknown, not as none.
+#[test]
+fn a_failed_read_keeps_the_time_and_shows_no_count() {
+    let waiting = run(
+        "/w/side-1",
+        Some("bae"),
+        "test //a",
+        Ok(Some(Progress {
+            waiting: 3,
+            ..Progress::default()
+        })),
+    );
+    let unread = run(
+        "/w/side-1",
+        Some("bae"),
+        "test //a",
+        Err("Bazel's event 3 is not JSON".to_string()),
+    );
+    let first = waiting_since(&Ok((vec![waiting], Vec::new())), None, 1_000);
+    let before = Reading {
+        waiting_since: first,
+        ..reading()
+    };
+    let failed_run = Ok((vec![unread], Vec::new()));
+    assert_eq!(
+        waiting_since(&failed_run, Some(&before), 5_000),
+        before.waiting_since
+    );
+    assert_eq!(
+        waiting_since(&Err("listing: EIO".to_string()), Some(&before), 5_000),
+        before.waiting_since
+    );
+    let reading = Reading {
+        invocations: failed_run,
+        waiting_since: before.waiting_since,
+        ..reading()
+    };
+    let row = &page(&reading, 5_000).invocations[0];
+    assert_eq!((row.waiting, row.waiting_ms), (None, Some(4_000)));
+}
+
+/// A run that stops waiting loses its time, and its next wait starts from
+/// that reading.
+#[test]
+fn a_run_that_stops_waiting_starts_a_new_time() {
+    let at = |waiting| {
+        Ok((
+            vec![run(
+                "/w/side-1",
+                Some("bae"),
+                "test //a",
+                Ok(Some(Progress {
+                    waiting,
+                    ..Progress::default()
+                })),
+            )],
+            Vec::new(),
+        ))
+    };
+    let first = Reading {
+        waiting_since: waiting_since(&at(3), None, 1_000),
+        ..reading()
+    };
+    let stopped = Reading {
+        waiting_since: waiting_since(&at(0), Some(&first), 2_000),
+        ..reading()
+    };
+    assert!(stopped.waiting_since.is_empty());
+    assert_eq!(
+        waiting_since(&at(2), Some(&stopped), 3_000),
+        BTreeMap::from([("1-1".to_string(), 3_000)])
     );
 }

@@ -2864,8 +2864,11 @@
         612,
         1391
        ],
+       "waiting": 40,
        "failures": []
-      }
+      },
+      "waiting": 40,
+      "waiting_ms": 7100000
      },
      {
       "project": "bae",
@@ -2881,10 +2884,13 @@
         1391,
         1391
        ],
+       "waiting": 0,
        "failures": [
         "//crates/bae-import:unit_tests: test FAILED"
        ]
-      }
+      },
+      "waiting": 0,
+      "waiting_ms": null
      },
      {
       "project": "builds",
@@ -2902,8 +2908,11 @@
         1380,
         1392
        ],
+       "waiting": 12,
        "failures": []
-      }
+      },
+      "waiting": 12,
+      "waiting_ms": 300000
      }
     ],
     "errors": []

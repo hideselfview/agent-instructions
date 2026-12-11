@@ -8,6 +8,9 @@
 //! only in the text of Bazel's progress lines, `[771 / 1,391] Compiling ...`,
 //! which Bazel adds to the file with its other events: while no other event
 //! comes, as when one action runs alone, the count stays at its last value.
+//! The same line says how many actions wait for the scheduler: its `(N
+//! actions, M running)` counts the started actions and those that run, and
+//! the rest wait; the event file has no event for an action's scheduling.
 //! It says how many actions ran remotely and how many the cache answered only
 //! in its last event (`buildMetrics`), after which builds deletes the file,
 //! so the dashboard shows neither; nor does it time a target or an action
@@ -37,6 +40,11 @@ pub struct Progress {
     /// The actions done and of how many, as Bazel's last progress line
     /// counts them; None before its first.
     pub actions: Option<(u64, u64)>,
+    /// How many of the actions that Bazel's last progress line counts as
+    /// started wait for the scheduler rather than run: the line's
+    /// `(N actions, M running)` gives N - M, and a line with no such count
+    /// that starts its action with `[Sched]` gives 1. 0 before the first line.
+    pub waiting: u64,
     /// Each failed action and test: its label and what failed.
     pub failures: Vec<String>,
 }
@@ -117,7 +125,15 @@ pub fn parse(text: &str) -> Result<Progress> {
             progress_text.push_str(stderr);
         }
     }
-    progress.actions = last_counts(&progress_text);
+    let plain = without_escapes(&progress_text);
+    if let Some(line) = plain
+        .split(['\n', '\r'])
+        .rev()
+        .find(|line| counts(line).is_some())
+    {
+        progress.actions = counts(line);
+        progress.waiting = waiting(line);
+    }
     Ok(progress)
 }
 /// Where the file at <path>, a finished invocation's event file, says each
@@ -189,11 +205,18 @@ fn label(id: &Value) -> &str {
     id["label"].as_str().unwrap_or("a target")
 }
 
-/// The counts of the last of Bazel's progress lines in <text>, with the
-/// terminal's control sequences taken out.
-fn last_counts(text: &str) -> Option<(u64, u64)> {
-    let plain = without_escapes(text);
-    plain.split(['\n', '\r']).rev().find_map(counts)
+/// How many actions wait for the scheduler by the progress line <line>, as
+/// `[4 / 9] Executing genrule //:a; 11s ... (5 actions, 1 running)`: the 5
+/// actions Bazel counts as started less the 1 that runs, 4. A line that
+/// counts no actions shows one action, which waits when the line says
+/// `[Sched]`.
+fn waiting(line: &str) -> u64 {
+    let counted = line.rsplit_once('(').and_then(|(_, tail)| {
+        let (actions, tail) = tail.split_once(" actions, ")?;
+        let (running, _) = tail.split_once(" running)")?;
+        Some(number(actions)?.saturating_sub(number(running)?))
+    });
+    counted.unwrap_or_else(|| u64::from(line.contains("[Sched]")))
 }
 
 /// The counts of `[771 / 1,391] Compiling X; 33s remote ... (64 actions, 20
@@ -202,8 +225,12 @@ fn counts(line: &str) -> Option<(u64, u64)> {
     let rest = line.trim().strip_prefix('[')?;
     let (counts, _) = rest.split_once("] ")?;
     let (done, total) = counts.split_once(" / ")?;
-    let number = |text: &str| text.replace(',', "").parse::<u64>().ok();
     Some((number(done)?, number(total)?))
+}
+
+/// The number in <text>, which Bazel writes with commas between thousands.
+fn number(text: &str) -> Option<u64> {
+    text.replace(',', "").parse::<u64>().ok()
 }
 
 /// <text> without the escape sequences of Bazel's terminal output, such as

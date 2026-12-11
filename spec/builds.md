@@ -952,12 +952,13 @@ The spec uses these words:
   name order, draws the worker's slots, one cell per slot, filled for each
   action that runs there, and the cores, simulators and display its actions
   hold, and a last line says how many actions wait in the scheduler's queue. The
-  actions table has a header row (project, agent, action, count, priority,
-  waiting) that stays in view just below the top bar while the page scrolls
+  actions table has a header row (project, agent, action, count, waiting) that stays in view just below the top bar while the page scrolls
   through the table. Its first rows are the actions that wait in the scheduler's
   queue, one row for each request (the properties an action asks for and its
-  priority), highest priority first, each with what it asks for, how many
-  actions make it, its priority and how long the oldest of them has waited; then
+  priority), highest priority first, each with the meaning of its priority
+  (person, hook or landing, placed first or normal, or the number when builds
+  passes none such), what it asks for, how many actions make it and how long the
+  oldest of them has waited; then
   a group of the Bazel invocations that builds runs, each with its project,
   worktree and command, and what Bazel's event file says of it so far: its
   top-level targets done of all (a test target is done when its test's summary
@@ -972,9 +973,19 @@ The spec uses these words:
   Bazel command line, its targets and actions done, its open targets and its
   failures, and the row's other columns; Escape, a click outside the dialog and
   its Close button close it. NativeLink's admin answers do not say which
-  invocation an action is part of, so a waiting action's project and agent read
-  unknown. The dashboard reads the scheduler every 5 seconds while a page is
-  open and every minute otherwise. The action's text wraps within its column, so
+  invocation an action is part of, so a waiting row names its priority instead
+  of a project and an agent. Each Bazel run's row also shows how many of its
+  steps wait for the scheduler now and how long it has had steps waiting, and
+  its dialog shows both. The count is the last progress line's `(N actions, M
+  running)` in Bazel's event file, N less M, or 1 for a line with no such count
+  that starts its action with `[Sched]`: the event file has no event for an
+  action's scheduling, so the count stays at its last value until Bazel writes
+  another progress line. The event file has no times for it either, so the time
+  runs from when the dashboard first read the run waiting, without a break: it
+  starts again when a reading finds the run waiting no step, and when the
+  dashboard restarts. A reading that cannot read a run's event file shows the
+  run's count as unknown and keeps its time. The dashboard reads the scheduler
+  every 5 seconds while a page is open and every minute otherwise. The action's text wraps within its column, so
   the table keeps the width of its panel at any text length. The dashboard's
   buttons that change state work only from this Mac.
 

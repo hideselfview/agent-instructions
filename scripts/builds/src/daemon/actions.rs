@@ -13,6 +13,7 @@
 //! project or agent of an action; the rows of the invocations name whose
 //! Bazel runs go on, and Bazel's own events say what each has done.
 
+use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
 use std::path::Path;
 
@@ -32,19 +33,67 @@ pub struct Reading {
     /// The running invocations, and why each folder that names no owner
     /// could not be read.
     pub invocations: Result<(Vec<Running>, Vec<String>), String>,
+    /// For each run (`Owner::run`) whose steps wait for the scheduler now,
+    /// when the daemon first read it waiting in this stretch of waiting, in
+    /// milliseconds since 1970, kept from one reading to the next.
+    pub waiting_since: BTreeMap<String, u64>,
 }
 
 /// Asks the scheduler, through this Mac's relay, for its workers and its
-/// queue, and reads the invocations' files.
-pub fn read(places: &Places) -> Reading {
+/// queue, and reads the invocations' files, at <now_ms> (milliseconds since
+/// 1970). <before> is the reading before, whose time of first waiting each
+/// run that still waits keeps.
+pub fn read(places: &Places, before: Option<&Reading>, now_ms: u64) -> Reading {
     let port = crate::nativelink_service::WORKER_PORT;
+    let invocations = crate::bazel::running(places).map_err(crate::fail::Fail::text);
+    let waiting_since = waiting_since(&invocations, before, now_ms);
     Reading {
+        waiting_since,
         workers: crate::nativelink_workers::read(Ipv4Addr::LOCALHOST, port)
             .map_err(crate::fail::Fail::text),
         queued: crate::nativelink_queue::read(Ipv4Addr::LOCALHOST, port)
             .map_err(crate::fail::Fail::text),
-        invocations: crate::bazel::running(places).map_err(crate::fail::Fail::text),
+        invocations,
     }
+}
+
+/// The runs of <invocations> with steps that wait now, each with when the
+/// daemon first read it waiting in this stretch of waiting: the time <before>
+/// has while the run waited then too, else <now_ms>. A run that waits no
+/// step has none. What cannot be read leaves what <before> has: a run whose
+/// event file cannot be read keeps its time, and when the invocations cannot
+/// be read every run keeps its.
+fn waiting_since(
+    invocations: &Result<(Vec<Running>, Vec<String>), String>,
+    before: Option<&Reading>,
+    now_ms: u64,
+) -> BTreeMap<String, u64> {
+    let kept = |run: &str| before.and_then(|before| before.waiting_since.get(run).copied());
+    let Ok((runs, _)) = invocations else {
+        return before
+            .map(|before| before.waiting_since.clone())
+            .unwrap_or_default();
+    };
+    runs.iter()
+        .filter_map(|run| {
+            let since = match waiting_steps(run) {
+                Some(0) => return None,
+                Some(_) => kept(&run.owner.run).unwrap_or(now_ms),
+                None => kept(&run.owner.run)?,
+            };
+            Some((run.owner.run.clone(), since))
+        })
+        .collect()
+}
+
+/// How many steps of <run> wait for the scheduler by Bazel's last progress
+/// line; None while its event file is unread or unreadable.
+fn waiting_steps(run: &Running) -> Option<u64> {
+    run.events
+        .as_ref()
+        .ok()
+        .and_then(Option::as_ref)
+        .map(|progress| progress.waiting)
 }
 
 /// A worker's group: its slots and how many its actions take, and the
@@ -69,8 +118,8 @@ pub struct WaitingRow {
     pub asks: String,
     /// Every property it asks for, `name=value`, in name order.
     pub properties: String,
-    /// The word of the priority its invocation passed (`bazel::priority_word`),
-    /// or the number when it is none of builds'.
+    /// What the priority its invocation passed means (`priority_label`), or
+    /// its number when it is none of builds'.
     pub priority: String,
     /// How many actions wait with the request.
     pub count: usize,
@@ -90,6 +139,13 @@ pub struct InvocationRow {
     pub command: String,
     /// What Bazel's event file says so far; None before Bazel writes it.
     pub progress: Option<Progress>,
+    /// How many of its steps wait for the scheduler now (bazel_events.rs
+    /// `Progress::waiting`); None while its event file is unread or
+    /// unreadable.
+    pub waiting: Option<u64>,
+    /// How long it has had steps waiting without a break, since the daemon
+    /// first read it waiting; None while none waits.
+    pub waiting_ms: Option<u64>,
 }
 
 /// What the page's actions table draws.
@@ -144,7 +200,10 @@ pub fn page(reading: &Reading, now_ms: u64) -> ActionsPage {
                     ));
                 }
             }
-            page.invocations = runs.iter().map(invocation_row).collect();
+            page.invocations = runs
+                .iter()
+                .map(|run| invocation_row(run, reading, now_ms))
+                .collect();
             page.invocations.sort_by(|a, b| {
                 (&a.project, &a.agent, &a.command).cmp(&(&b.project, &b.agent, &b.command))
             });
@@ -198,14 +257,26 @@ fn waiting_row(action: &Queued, now_ms: u64) -> WaitingRow {
             .map(|(name, value)| format!("{name}={value}"))
             .collect::<Vec<_>>()
             .join(", "),
-        priority: crate::bazel::priority_word(action.priority)
-            .map_or_else(|| action.priority.to_string(), str::to_string),
+        priority: priority_label(action.priority),
         count: 1,
         waited_ms: now_ms.saturating_sub(action.queued_since_ms),
     }
 }
 
-fn invocation_row(run: &Running) -> InvocationRow {
+/// What the priority number <number> of a waiting action means: whose build
+/// passed it (bazel.rs `priority_word`), or the number when it is none of
+/// builds'.
+fn priority_label(number: i64) -> String {
+    match crate::bazel::priority_word(number) {
+        Some("person") => "person".to_string(),
+        Some("check") => "hook or landing".to_string(),
+        Some("first") => "placed first".to_string(),
+        Some(word) => word.to_string(),
+        None => number.to_string(),
+    }
+}
+
+fn invocation_row(run: &Running, reading: &Reading, now_ms: u64) -> InvocationRow {
     let owner = &run.owner;
     InvocationRow {
         project: owner.project.clone(),
@@ -213,6 +284,11 @@ fn invocation_row(run: &Running) -> InvocationRow {
         checkout: owner.checkout.clone(),
         command: owner.command.clone(),
         progress: run.events.clone().ok().flatten(),
+        waiting: waiting_steps(run),
+        waiting_ms: reading
+            .waiting_since
+            .get(&owner.run)
+            .map(|since| now_ms.saturating_sub(*since)),
     }
 }
 

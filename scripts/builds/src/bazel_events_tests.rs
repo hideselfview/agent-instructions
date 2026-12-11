@@ -21,6 +21,7 @@ fn a_running_builds_file_reads_as_its_progress_so_far() {
             targets_failed: 1,
             open: vec!["//:slow".to_string()],
             actions: Some((4, 9)),
+            waiting: 4,
             failures: vec![
                 "//:broken: Genrule returned a non-zero exit code when running remotely"
                     .to_string()
@@ -107,4 +108,51 @@ fn a_tests_outputs_are_in_the_testlogs_of_its_configuration() {
             PathBuf::from("darwin_arm64-dbg/testlogs/bae-macos/bae/baeShots")
         )]
     );
+}
+
+/// How many actions wait for the scheduler by a progress line.
+fn waits(stderr: &str) -> u64 {
+    let event =
+        serde_json::json!({"id": {"progress": {"opaqueCount": 1}}, "progress": {"stderr": stderr}});
+    parse(&format!("{event}\n")).unwrap().waiting
+}
+
+/// A line's `(N actions, M running)` leaves N - M actions waiting, when
+/// none runs as when all do.
+#[test]
+fn a_line_with_no_running_action_leaves_every_action_waiting() {
+    assert_eq!(
+        waits("[4 / 9] [Sched] Executing genrule //:a; 11s ... (5 actions, 0 running)\n"),
+        5
+    );
+}
+
+#[test]
+fn a_line_leaves_its_actions_less_those_that_run_waiting() {
+    assert_eq!(
+        waits("[4 / 9] Executing genrule //:a; 0s remote ... (5 actions, 1 running)\n"),
+        4
+    );
+}
+
+/// A line that counts no actions shows one, which waits when it says
+/// `[Sched]`.
+#[test]
+fn a_line_of_one_action_waits_when_it_says_sched() {
+    assert_eq!(waits("[1 / 2] [Sched] Compiling x; 3s\n"), 1);
+}
+
+#[test]
+fn a_line_of_one_running_action_leaves_none_waiting() {
+    assert_eq!(waits("[1 / 2] Compiling x; 3s remote\n"), 0);
+}
+
+/// Bazel writes `(8 actions running)` when every action runs.
+#[test]
+fn a_line_of_only_running_actions_and_one_with_no_count_leave_none_waiting() {
+    assert_eq!(
+        waits("[5 / 9] Testing //a; 2s remote ... (8 actions running)\n"),
+        0
+    );
+    assert_eq!(waits("Loading: 0 packages loaded\n"), 0);
 }
