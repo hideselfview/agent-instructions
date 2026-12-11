@@ -171,7 +171,7 @@ impl Scope<'_> {
     /// a path of <branch> that it reads. The list is empty when <since> holds
     /// no message.
     pub fn commit_text_groups(&self, since: &Diff, branch: &Changed) -> Vec<String> {
-        if CommitMessages::from_text(&since.messages).is_none() {
+        if CommitMessages::from_text(&since.messages.changed).is_none() {
             return Vec::new();
         }
         self.pick(branch)
@@ -182,16 +182,33 @@ impl Scope<'_> {
     }
 }
 
+/// The commit messages of a change to review.
+#[derive(Clone, Default)]
+pub struct Messages {
+    /// The text of the messages the change adds.
+    pub changed: String,
+    /// The text of every commit message of the branch now. A group that holds
+    /// an open finding on the commit messages reads these, not only the
+    /// `changed` ones, so that it sees a reworded message whole and closes
+    /// its finding.
+    pub current: String,
+}
+
+impl Messages {
+    /// Messages all of which the change adds.
+    fn all_changed(text: String) -> Self {
+        Self {
+            changed: text.clone(),
+            current: text,
+        }
+    }
+}
+
 /// A change to review.
 #[derive(Clone)]
 pub struct Diff {
-    /// The text of the change's commit messages, empty when not known.
-    pub messages: String,
-    /// The text of every commit message of the branch now. A group that holds
-    /// an open finding on the commit messages reads these, not only the
-    /// `messages` that changed since the last review, so that it sees a
-    /// reworded message whole and closes its finding.
-    pub current_messages: String,
+    /// The change's commit messages, empty when not known.
+    pub messages: Messages,
     /// The branch's commits with the files each changes
     /// (`commits::summary`), None when the diff did not come from a branch.
     /// A reviewer that holds open
@@ -271,8 +288,7 @@ impl Diff {
         Self {
             patch,
             left_out: None,
-            current_messages: messages.clone(),
-            messages,
+            messages: Messages::all_changed(messages),
             commits: None,
             source,
             changed,
@@ -281,14 +297,15 @@ impl Diff {
 
     /// Whether the diff changes no file and holds no commit message.
     pub fn is_empty(&self) -> bool {
-        self.patch.text().trim().is_empty() && CommitMessages::from_text(&self.messages).is_none()
+        self.patch.text().trim().is_empty()
+            && CommitMessages::from_text(&self.messages.changed).is_none()
     }
 
     /// The lines builds looks for a finding's quoted code in: each changed
     /// file's, and the commit messages' as one more file.
     pub fn quotes(&self) -> Vec<DiffFile> {
         let mut quotes: Vec<_> = self.patch.files().map(DiffFile::from_file).collect();
-        if let Some(messages) = CommitMessages::from_text(&self.messages) {
+        if let Some(messages) = CommitMessages::from_text(&self.messages.changed) {
             quotes.push(DiffFile::from_file(&messages.file()));
         }
         quotes
@@ -298,7 +315,7 @@ impl Diff {
         if !group.commit_text {
             return None;
         }
-        CommitMessages::from_text(&self.messages)
+        CommitMessages::from_text(&self.messages.changed)
     }
 
     /// The diff's text as <group> reads it in one call, with the commit
@@ -328,14 +345,9 @@ impl Diff {
         };
         Self {
             messages: if dropped.iter().any(|path| path == files::COMMIT_MESSAGE) {
-                String::new()
+                Messages::default()
             } else {
                 self.messages.clone()
-            },
-            current_messages: if dropped.iter().any(|path| path == files::COMMIT_MESSAGE) {
-                String::new()
-            } else {
-                self.current_messages.clone()
             },
             commits: self.commits.clone(),
             source: self.source.clone(),
@@ -402,8 +414,7 @@ pub fn diff_between(worktree: &Path, base: &str, head: &str, unread: &Unread) ->
     let (patch, left_out) = commits::written(worktree, &head, &files::Patch::parse(text)?)?;
     NetChange {
         diff: Diff {
-            current_messages: messages.clone(),
-            messages,
+            messages: Messages::all_changed(messages),
             commits: Some(commit_summary),
             source: Some(Source {
                 repo: worktree.to_path_buf(),
@@ -513,8 +524,10 @@ pub fn diff_since(
     let changed = patch.paths();
     NetChange {
         diff: Diff {
-            messages: messages.join("\n"),
-            current_messages: current.join("\n"),
+            messages: Messages {
+                changed: messages.join("\n"),
+                current: current.join("\n"),
+            },
             commits: Some(commit_summary),
             source: Some(Source {
                 repo: worktree.to_path_buf(),
@@ -734,7 +747,7 @@ fn prompt_for(
 fn with_current_messages(group: &Group, diff: &Diff, held: &[&Finding]) -> Diff {
     if group.commit_text && held.iter().any(|f| f.file == files::COMMIT_MESSAGE) {
         Diff {
-            messages: diff.current_messages.clone(),
+            messages: Messages::all_changed(diff.messages.current.clone()),
             ..diff.clone()
         }
     } else {

@@ -101,7 +101,7 @@ fn schema() -> Value {
 /// such file.
 fn file_of(diff: &Diff, finding: &Finding) -> Result<Option<(String, String)>, String> {
     if finding.file == files::COMMIT_MESSAGE {
-        return Ok(files::CommitMessages::from_text(&diff.messages)
+        return Ok(files::CommitMessages::from_text(&diff.messages.changed)
             .map(|messages| (messages.file().text, String::new())));
     }
     let Some(file) = diff

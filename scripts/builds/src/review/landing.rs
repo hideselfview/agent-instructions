@@ -382,7 +382,7 @@ impl Coverage {
 /// messages.
 fn changed_paths(net: &run::NetChange) -> Vec<String> {
     let mut paths = net.touched.clone();
-    if files::CommitMessages::from_text(&net.diff.messages).is_some() {
+    if files::CommitMessages::from_text(&net.diff.messages.changed).is_some() {
         paths.push(files::COMMIT_MESSAGE.to_string());
     }
     paths
