@@ -138,16 +138,8 @@ pub fn keep_kept_devices(
     let mut run = |script: &str, what: &str| {
         crate::host::output_at(ssh, host, script, what).map_err(crate::fail::Fail::Message)
     };
-    keep_devices(
-        places,
-        host,
-        if crate::host::keeps_simulators(places, &host.name)? {
-            count
-        } else {
-            0
-        },
-        &mut run,
-    )
+    let kept = crate::simulator_devices::kept(places, &host.name, || Ok(count))?;
+    keep_devices(places, host, kept, &mut run)
 }
 
 /// Keeps <host>'s simulator devices to <count>, the number that stay booted

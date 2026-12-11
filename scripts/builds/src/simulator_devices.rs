@@ -47,11 +47,17 @@ pub fn set_count(places: &Places, count: usize) -> Result<()> {
 /// The count of devices to keep booted on host <host>: the person's, or 0 for
 /// a host that keeps no simulator devices.
 pub fn kept_on(places: &Places, host: &str) -> Result<usize> {
-    Ok(if crate::host::keeps_simulators(places, host)? {
-        count(places)?
+    kept(places, host, || count(places))
+}
+
+/// `kept_on` with the person's count from <count>, which only a host that
+/// keeps devices reads.
+pub fn kept(places: &Places, host: &str, count: impl FnOnce() -> Result<usize>) -> Result<usize> {
+    if crate::host::keeps_simulators(places, host)? {
+        count()
     } else {
-        0
-    })
+        Ok(0)
+    }
 }
 
 /// The numbers of the devices to boot so the first <count> are booted, when
