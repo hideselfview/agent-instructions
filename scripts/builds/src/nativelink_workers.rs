@@ -102,6 +102,20 @@ impl Worker {
     }
 }
 
+/// The names of the cloud boxes' workers among <workers>, each connected and
+/// taking new actions.
+pub fn boxes(workers: &[Worker]) -> Vec<String> {
+    let mut names: Vec<String> = workers
+        .iter()
+        .filter(|worker| !worker.is_draining)
+        .filter_map(|worker| worker.name())
+        .filter(|name| crate::cloud_worker::is_box(name))
+        .map(str::to_string)
+        .collect();
+    names.sort();
+    names
+}
+
 /// Reads the endpoint's answer.
 pub fn parse(json: &str) -> Result<Vec<Worker>> {
     serde_json::from_str(json)

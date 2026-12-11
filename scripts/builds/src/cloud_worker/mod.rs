@@ -36,6 +36,12 @@ pub fn worker_name(number: usize) -> String {
     format!("cloud-{number}")
 }
 
+/// Whether <name> is the name of a box's worker (`worker_name`).
+pub fn is_box(name: &str) -> bool {
+    name.strip_prefix("cloud-")
+        .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// The files on the server's Mac that the cloud boxes are run with.
 struct Files {
     /// builds' folder of the boxes' keys, in the person's Application Support.

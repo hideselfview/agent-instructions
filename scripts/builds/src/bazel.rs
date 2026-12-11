@@ -19,6 +19,12 @@
 //! each test's log and report, unless the caller asks for more (`Download`).
 //! Bazel prints the rest: each failed test's log and the test times.
 //!
+//! A test, or a build with `--config=check`, runs its Rust on a cloud box while
+//! one is connected to the scheduler (`route`): builds adds the repo's `box`
+//! config, which sets the platform Rust executes on, and says on its first line
+//! where the Rust runs. Every other invocation, and every one with no box
+//! connected, runs its Rust on the Macs.
+//!
 //! While Bazel runs, a folder in `Places::invocations` named for the
 //! invocation id holds a file that names who runs it (`Owner`) and Bazel's
 //! event file (`--build_event_json_file`), so the dashboard can show whose
@@ -207,6 +213,72 @@ pub const STARTUP_OPTIONS: [&str; 4] = [
     "--host_jvm_args=-XX:MaxHeapFreeRatio=30",
     "--max_idle_secs=900",
 ];
+
+/// The repo config that runs a build's Rust on the box.
+const BOX_CONFIG: &str = "box";
+
+/// Where an invocation's Rust runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Route {
+    /// On the cloud box whose worker has this name.
+    Box(String),
+    /// On the Macs, for the reason given.
+    Macs(String),
+}
+
+impl Route {
+    /// The line that says where the Rust runs.
+    pub fn line(&self) -> String {
+        match self {
+            Route::Box(name) => format!("builds bazel: Rust runs on {name}"),
+            Route::Macs(why) => format!("builds bazel: Rust runs on the Macs ({why})"),
+        }
+    }
+}
+
+/// Whether <args> ask for the checks' configuration.
+fn asks_for_checks(args: &[String]) -> bool {
+    args.iter()
+        .take_while(|word| *word != "--")
+        .any(|word| word == "--config=check")
+}
+
+/// Whether the text of a .bazelrc declares the config `box`: a line whose
+/// first word is `<command>:box`.
+pub fn declares_box_config(bazelrc: &str) -> bool {
+    bazelrc
+        .lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .any(|word| {
+            word.split_once(':')
+                .is_some_and(|(_, config)| config == BOX_CONFIG)
+        })
+}
+
+/// Where the Rust of a <verb> invocation of <args> runs, given whether its
+/// repo declares the `box` config and the worker names of the boxes connected
+/// to the scheduler. Only a test or a build with `--config=check` runs on a
+/// box: an app's Rust, which the other builds make, stays on the Macs.
+pub fn route(
+    verb: Verb,
+    args: &[String],
+    declares: bool,
+    boxes: impl FnOnce() -> Result<Vec<String>>,
+) -> Route {
+    if !(verb == Verb::Test || asks_for_checks(args)) {
+        return Route::Macs("not a test or a check".into());
+    }
+    if !declares {
+        return Route::Macs("the repo declares no box config".into());
+    }
+    match boxes() {
+        Ok(boxes) => match boxes.into_iter().next() {
+            Some(name) => Route::Box(name),
+            None => Route::Macs("no cloud box is connected".into()),
+        },
+        Err(error) => Route::Macs(error.text()),
+    }
+}
 
 /// The words after bazelisk for <invocation>, with <id> its invocation id and
 /// <folder> its folder in `Places::invocations`.
@@ -530,6 +602,33 @@ fn start<T>(
         let room = room.expect("a verb that executes runs through `run`, `test` or `run_output`");
         crate::cleanup::require_room(&places, room)?;
     }
+    let routed;
+    let invocation = if invocation.verb.executes() {
+        let declares = std::fs::read_to_string(invocation.checkout.join(".bazelrc"))
+            .is_ok_and(|bazelrc| declares_box_config(&bazelrc));
+        let route = route(invocation.verb, &invocation.args, declares, || {
+            Ok(crate::nativelink_workers::boxes(
+                &crate::nativelink_workers::read(
+                    std::net::Ipv4Addr::LOCALHOST,
+                    crate::nativelink_service::WORKER_PORT,
+                )?,
+            ))
+        });
+        crate::output::note(route.line());
+        if let Route::Box(_) = route {
+            let mut args = vec![format!("--config={BOX_CONFIG}")];
+            args.extend(invocation.args.iter().cloned());
+            routed = Invocation {
+                args,
+                ..invocation.clone()
+            };
+            &routed
+        } else {
+            invocation
+        }
+    } else {
+        invocation
+    };
     let id = invocation_id()?;
     let owner = Owner::of(&places, invocation, crate::ack::agent::from_env()?)?;
     let owned = own(&places, &id, &owner)?;

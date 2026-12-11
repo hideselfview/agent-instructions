@@ -56,6 +56,10 @@ common:remote --spawn_strategy=remote
 common:bootstrap --remote_executor=
 common:bootstrap --spawn_strategy=sandboxed,local
 
+# A test or a check, while a cloud box is connected, runs its Rust there
+# (builds bazel adds this config); an app's Rust stays on the Macs.
+build:box --//bazel/config:rust_exec=linux
+
 # A build script runs where its C toolchain does, which may be a platform that
 # no registered Rust toolchain accepts (the Mac, under rust_exec=linux), so this
 # names the rustc and cargo it runs: those of the platform it runs on.

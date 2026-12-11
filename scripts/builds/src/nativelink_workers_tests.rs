@@ -98,3 +98,26 @@ fn the_display_worker_has_a_line_of_its_own() {
         "display worker local: not connected to the scheduler"
     );
 }
+
+fn worker(id: &str, is_draining: bool) -> Worker {
+    Worker {
+        id: format!("{id}-00000000-0000-0000-0000-000000000000"),
+        running_actions: 0,
+        max_inflight_tasks: 1,
+        is_draining,
+        platform_properties: BTreeMap::new(),
+        available_platform_properties: BTreeMap::new(),
+    }
+}
+
+#[test]
+fn the_boxes_are_the_cloud_workers_that_take_actions() {
+    let workers = [
+        worker("m1", false),
+        worker("cloud-2", false),
+        worker("cloud-1", true),
+        worker("cloud-10", false),
+        worker("cloud-x", false),
+    ];
+    assert_eq!(boxes(&workers), ["cloud-10", "cloud-2"]);
+}
