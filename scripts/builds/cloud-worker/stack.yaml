@@ -294,9 +294,6 @@ Resources:
                 systemctl stop ssh.socket ssh.service
                 systemctl reset-failed
                 systemctl start ssh.service
-                # What `builds cloud-worker setup` waits for: the volume is mounted and sshd
-                # runs with the box's host key. /run is empty at each boot.
-                touch /run/builds-ssh-ready
 
                 # The worker's slots: the instance's cores less 4.
                 echo "NL_SLOTS=$(($(nproc) - 4))" >/etc/builds-worker.env

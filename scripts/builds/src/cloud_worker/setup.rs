@@ -45,12 +45,19 @@ const SCRIPTS: [(&str, &str); 3] = [
     ),
 ];
 
-/// What a box's ssh runs to tell that the box's boot script has finished with
-/// sshd: the volume is mounted and sshd serves the volume's host key (the
-/// boot script, stack.yaml, makes the file once it has restarted sshd). An
-/// earlier connection reaches the sshd that the boot script is about to stop,
-/// which has another host key or none.
-const BOOT_PROBE: &str = "mountpoint -q /var/lib/builds && [ -e /run/builds-ssh-ready ]";
+/// What a box's ssh runs to tell that the box's boot script (builds-boot.service,
+/// stack.yaml) has finished: it mounts the volume and restarts sshd with the
+/// volume's host key. An earlier connection reaches the sshd that the script is
+/// about to stop, which has another host key or none. The script exits 0 once
+/// the unit has run and succeeded, `PROBE_FAILED` when it failed, and 1 while
+/// the unit is not loaded, has not started or runs.
+const BOOT_PROBE: &str = "v() { systemctl show -p \"$1\" --value builds-boot.service; }; \
+    [ \"$(v ActiveState)\" != failed ] || { echo \"builds-boot.service failed: $(v Result)\" >&2; exit 3; }; \
+    [ \"$(v LoadState)\" = loaded ] && [ \"$(v ActiveState)\" = inactive ] && \
+    [ \"$(v Result)\" = success ] && [ \"$(v ExecMainStartTimestampMonotonic)\" != 0 ]";
+
+/// The exit status of `BOOT_PROBE` for a boot script that failed.
+const PROBE_FAILED: i32 = 3;
 
 /// How long a box may take to boot and let ssh in.
 const BOOT_LIMIT: Duration = Duration::from_secs(10 * 60);
@@ -318,8 +325,10 @@ fn install(tool: &Tool, files: &Files, volume: &Volume, ip: &str, staged: &Path)
     crate::whole_file::write(&files.set_up_volume(number), format!("{}\n", volume.id))
 }
 
-/// Waits until <attempt>'s ssh gets in and its probe passes: a box that boots
-/// answers nothing that could be waited on.
+/// Waits until <attempt>'s probe passes over ssh: a box that boots answers
+/// nothing that could be waited on. A probe that gets in and finds the boot
+/// script failed ends the wait at once; ssh's own failure (status 255) and a
+/// boot script still running are tried again until `BOOT_LIMIT`.
 fn wait_for_ssh(name: &str, attempt: impl Fn() -> Result<Command>) -> Result<()> {
     let start = crate::clock::Moment::now();
     loop {
@@ -329,12 +338,16 @@ fn wait_for_ssh(name: &str, attempt: impl Fn() -> Result<Command>) -> Result<()>
         if output.status.success() {
             return Ok(());
         }
+        let said = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        if output.status.code() == Some(PROBE_FAILED) {
+            fail!("{name}'s boot script failed: {said}");
+        }
         if start.elapsed() >= BOOT_LIMIT {
-            fail!(
-                "{name} let no ssh in within {} minutes: {}",
-                BOOT_LIMIT.as_secs() / 60,
-                String::from_utf8_lossy(&output.stderr).trim()
-            );
+            let minutes = BOOT_LIMIT.as_secs() / 60;
+            if output.status.code() == Some(255) {
+                fail!("{name} let no ssh in within {minutes} minutes: {said}");
+            }
+            fail!("{name}'s boot script had not finished within {minutes} minutes");
         }
         std::thread::sleep(Duration::from_secs(2));
     }
