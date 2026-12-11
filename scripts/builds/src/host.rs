@@ -583,6 +583,42 @@ fn set_keeps_simulators(places: &Places, name: &str, keeps: bool) -> Result<()> 
     std::fs::write(&file, "").context(|| format!("writing {}", file.display()))
 }
 
+/// The folder of the Macs' recorded core shares, one file per Mac, this Mac
+/// included, beside the hosts file (`core_share`).
+fn core_share_dir(places: &Places) -> PathBuf {
+    hosts_file(places).with_file_name("host-core-share")
+}
+
+/// The share of its cores, in percent, that the NativeLink worker of host
+/// <name> offers (nativelink_service.rs `slots`): what `builds host
+/// core-share` recorded, else `DEFAULT_CORE_SHARE`.
+pub fn core_share(places: &Places, name: &str) -> Result<usize> {
+    let file = core_share_dir(places).join(name);
+    match std::fs::read_to_string(&file) {
+        Ok(text) => parse_core_share(text.trim())
+            .context(|| format!("reading the core share in {}", file.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Ok(crate::nativelink_service::DEFAULT_CORE_SHARE)
+        }
+        Err(error) => fail!("reading {}: {error}", file.display()),
+    }
+}
+
+/// <text> as a core share: a whole percent from 1 to 100.
+fn parse_core_share(text: &str) -> Result<usize> {
+    match text.parse() {
+        Ok(share @ 1..=100) => Ok(share),
+        _ => fail!("a core share is a whole percent from 1 to 100, not {text:?}"),
+    }
+}
+
+/// Records <share> as the core share of host <name>.
+fn set_core_share(places: &Places, name: &str, share: usize) -> Result<()> {
+    let dir = core_share_dir(places);
+    std::fs::create_dir_all(&dir).context(|| format!("creating {}", dir.display()))?;
+    crate::whole_file::write(&dir.join(name), format!("{share}\n"))
+}
+
 /// The file the hosts are kept in, beside the lists folder.
 pub fn hosts_file(places: &Places) -> PathBuf {
     places.lists.parent().unwrap_or(&places.lists).join("hosts")
@@ -723,7 +759,8 @@ pub fn remove(places: &Places, name: &str) -> Result<()> {
         file.remove(at);
         Ok(())
     })?;
-    set_keeps_simulators(places, name, true)
+    set_keeps_simulators(places, name, true)?;
+    crate::whole_file::remove_if_present(&core_share_dir(places).join(name)).map(drop)
 }
 
 /// One line of `builds host list`.
@@ -818,20 +855,26 @@ pub fn cmd_setup_here(tool: &Tool, args: &crate::args::Args) -> Result<()> {
 }
 
 /// The NativeLink jobs that `builds host setup-here --worker <name>
-/// --simulators <count> --nativelink-server <address> [--nativelink-serves]`
-/// give this host; None without `--worker`. The words come from this Mac
-/// (host_setup.rs `setup_here_words`), which reads which Mac runs the server.
+/// --simulators <count> --core-share <percent> --nativelink-server <address>
+/// [--nativelink-serves]` give this host; None without `--worker`. The words
+/// come from this Mac (host_setup.rs `setup_here_words`), which reads which
+/// Mac runs the server.
 fn nativelink_of_args(args: &crate::args::Args) -> Result<Option<crate::nativelink_service::Here>> {
-    let given = [args.value("worker")?, args.value("simulators")?];
-    let [Some(name), Some(simulators)] = given else {
+    let given = [
+        args.value("worker")?,
+        args.value("simulators")?,
+        args.value("core-share")?,
+    ];
+    let [Some(name), Some(simulators), Some(core_share)] = given else {
         if given.iter().any(Option::is_some) {
-            fail!("--worker and --simulators go together");
+            fail!("--worker, --simulators and --core-share go together");
         }
         return Ok(None);
     };
     Ok(Some(crate::nativelink_service::Here {
         host: name.to_string(),
         cores: crate::nativelink_service::cores(),
+        core_share: parse_core_share(core_share)?,
         simulators: simulators
             .parse()
             .context(|| format!("--simulators needs a count, not {simulators}"))?,
@@ -871,6 +914,37 @@ pub fn cmd_simulators(tool: &Tool, args: &crate::args::Args) -> Result<()> {
             "host {name} keeps no simulator devices: the steps of its app builds in the simulator run on this Mac"
         )
     });
+    Ok(())
+}
+
+/// `builds host core-share <name> <percent>`: records the share and gives the
+/// Mac's NativeLink workers their new cores at once.
+pub fn cmd_core_share(tool: &Tool, ssh: &Ssh, args: &crate::args::Args) -> Result<()> {
+    let [name, share] = args.positional() else {
+        fail!(
+            "{}",
+            crate::command::Command::Host(crate::command::host::CoreShare).usage_text()
+        );
+    };
+    let share = parse_core_share(share)?;
+    let host = named(&tool.places, name)?;
+    // A host that does not answer fails the command before it records
+    // anything.
+    if let Some(target) = &host.target {
+        read_probe(ssh, Some(target)).map_err(Fail::Message)?;
+    }
+    set_core_share(&tool.places, &host.name, share)?;
+    crate::host_setup::set_up_workers(
+        &tool.places,
+        &tool.system,
+        ssh,
+        &host,
+        "setting the NativeLink worker's core share",
+    )?;
+    crate::output::say(format!(
+        "the NativeLink worker of {} offers {share}% of its cores",
+        place(&host.name)
+    ));
     Ok(())
 }
 

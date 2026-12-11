@@ -4,6 +4,7 @@ fn here(place: Place) -> Here {
     Here {
         host: "m1".to_string(),
         cores: 10,
+        core_share: DEFAULT_CORE_SHARE,
         simulators: 0,
         signing: false,
         place,
@@ -88,8 +89,8 @@ fn the_display_worker_takes_one_action_while_the_mac_can_show_windows() {
         "experimental_precondition_script: \"/h/.local/bin/builds worker-precondition --windows\","
     ));
     assert!(text.contains("drain_on_shutdown: true,"));
-    assert_eq!(display_cores(10), 3);
-    assert_eq!(display_cores(1), 1);
+    assert_eq!(display_cores(10, 70), 3);
+    assert_eq!(display_cores(1, 70), 1);
 }
 
 /// The display worker's job runs run.sh's worker in the display worker's
@@ -117,12 +118,14 @@ fn the_display_worker_runs_as_a_worker_in_its_own_folder() {
     assert!(REVIVE_SCRIPT.contains("for role in server worker display-worker; do"));
 }
 
-/// A worker offers 70% of its Mac's cores, rounded, and at least one.
+/// A worker offers its Mac's share of the cores, rounded, and at least one.
 #[test]
-fn a_worker_offers_most_of_its_cores() {
-    assert_eq!(slots(14), 10);
-    assert_eq!(slots(10), 7);
-    assert_eq!(slots(1), 1);
+fn a_worker_offers_its_macs_share_of_the_cores() {
+    assert_eq!(slots(14, DEFAULT_CORE_SHARE), 10);
+    assert_eq!(slots(14, 85), 12);
+    assert_eq!(slots(10, 80), 8);
+    assert_eq!(slots(1, DEFAULT_CORE_SHARE), 1);
+    assert_eq!(display_cores(14, 85), 2);
 }
 
 /// The summary of an action log gives one row for each kind of action, with

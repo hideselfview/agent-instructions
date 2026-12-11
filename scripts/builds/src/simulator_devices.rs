@@ -138,36 +138,6 @@ fn booted_now(
         .count())
 }
 
-/// Gives the NativeLink worker of <host> the count of devices builds keeps
-/// booted there, as its `simulator` count: installs the service here again
-/// for this Mac, and runs `builds host setup-here` on a host, each of which
-/// rewrites the worker's config and reloads the worker once its running
-/// actions end (nativelink_service.rs).
-fn set_worker_count(
-    places: &Places,
-    system: &crate::system::System,
-    ssh: &crate::host::Ssh,
-    host: &crate::host::Host,
-) -> Result<()> {
-    let Some(target) = &host.target else {
-        return crate::nativelink_service::install(
-            places,
-            system,
-            &crate::nativelink_service::Here::this_mac(places, system)?,
-        );
-    };
-    crate::host::read_probe(ssh, Some(target)).map_err(crate::fail::Fail::Message)?;
-    let words = crate::host_setup::setup_here_words(places, system, host)?;
-    crate::host_setup::run_builds_there(
-        places,
-        ssh,
-        host,
-        &words,
-        "setting the NativeLink worker's simulator count",
-    )
-    .map(drop)
-}
-
 /// `builds simulator devices [<count>]`: sets the number of devices builds
 /// keeps booted, keeps each host that keeps devices to it at once, and gives
 /// each Mac's NativeLink worker that count as its `simulator` count; with no
@@ -204,7 +174,10 @@ pub fn cmd_devices(
             if let Err(error) = crate::simulator_lock::keep_devices(places, &host, kept, &mut run) {
                 failures.push(format!("{}: {}", host.name, error.text()));
             }
-            if let Err(error) = set_worker_count(places, system, &ssh, &host) {
+            let doing = "setting the NativeLink worker's simulator count";
+            if let Err(error) =
+                crate::host_setup::set_up_workers(places, system, &ssh, &host, doing)
+            {
                 failures.push(format!(
                     "{}'s NativeLink worker: {}",
                     host.name,

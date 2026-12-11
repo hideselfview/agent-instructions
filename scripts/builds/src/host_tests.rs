@@ -265,6 +265,31 @@ fn a_removed_host_forgets_that_it_keeps_no_simulator_devices() {
 }
 
 #[test]
+fn each_host_has_the_core_share_recorded_for_it_until_it_is_removed() {
+    let scratch = Scratch::new("host-core-share");
+    let places = scratch.places();
+    let file = hosts_file(&places);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "m1 u@m1 10\n").unwrap();
+    assert_eq!(core_share(&places, LOCAL).unwrap(), 70);
+    set_core_share(&places, LOCAL, 85).unwrap();
+    set_core_share(&places, "m1", 80).unwrap();
+    assert_eq!(core_share(&places, LOCAL).unwrap(), 85);
+    assert_eq!(core_share(&places, "m1").unwrap(), 80);
+    remove(&places, "m1").unwrap();
+    assert_eq!(core_share(&places, "m1").unwrap(), 70);
+    assert_eq!(core_share(&places, LOCAL).unwrap(), 85);
+}
+
+#[test]
+fn a_core_share_is_a_percent_from_1_to_100() {
+    assert_eq!(parse_core_share("100").unwrap(), 100);
+    for wrong in ["0", "101", "85%", "half"] {
+        assert!(parse_core_share(wrong).is_err(), "{wrong}");
+    }
+}
+
+#[test]
 fn a_host_that_could_not_measure_its_cpu_has_none_and_a_wrong_figure_is_refused() {
     let text = |cpu: &str| {
         format!(

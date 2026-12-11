@@ -687,6 +687,10 @@ fn run(
         Host(host::List) => with_ssh(session, &|tool, ssh| crate::host::cmd_list(tool, ssh)),
         Host(host::Remove) => crate::host::cmd_remove(&tool(session)?, args),
         Host(host::Simulators) => crate::host::cmd_simulators(&tool(session)?, args),
+        Host(host::CoreShare) => {
+            let tool = tool(session)?;
+            crate::host::cmd_core_share(&tool, &tool.ssh(), args)
+        }
         Host(host::NativelinkServer) => crate::nativelink_server::cmd(&tool(session)?, args),
         Host(host::AlertsEnd) => {
             with_ssh(session, &|tool, ssh| host_alerts::cmd_end(tool, ssh, args))

@@ -287,6 +287,7 @@ impl crate::command::Command {
                 | host::Remove
                 | host::NativelinkServer
                 | host::Simulators
+                | host::CoreShare
                 | host::AlertsEnd,
             ) => true,
             Help

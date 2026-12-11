@@ -266,6 +266,8 @@ pub struct Here {
     pub host: String,
     /// The Mac's cores, which its workers offer ([`slots`]).
     pub cores: usize,
+    /// The share of them, in percent, that the Mac's worker offers.
+    pub core_share: usize,
     /// The simulator devices the worker's actions may use at once.
     pub simulators: usize,
     /// Whether the Mac's keychain holds the person's signing identity, so
@@ -352,6 +354,7 @@ impl Here {
         Ok(Here {
             host: crate::host::LOCAL.to_string(),
             cores: cores(),
+            core_share: crate::host::core_share(places, crate::host::LOCAL)?,
             simulators: crate::simulator_devices::kept_on(places, crate::host::LOCAL, &rule)?,
             signing: true,
             place: Place::of(places, system, crate::host::LOCAL)?,
@@ -388,21 +391,22 @@ pub fn cores() -> usize {
     std::thread::available_parallelism().map_or(1, |n| n.get())
 }
 
-/// The share of a Mac's cores, in percent, that its worker offers; the rest
-/// run the agents' sessions, Bazel's servers and the person's apps. It starts
-/// low, and the action log shows when to raise it.
-const SHARE_PERCENT: usize = 70;
+/// The share of a Mac's cores, in percent, that its worker offers until
+/// `builds host core-share` records another (host.rs `core_share`); the rest
+/// run the agents' sessions, Bazel's servers and the person's apps.
+pub const DEFAULT_CORE_SHARE: usize = 70;
 
-/// The cores the worker of a Mac with <cores> cores offers, rounded to the
-/// nearest: 10 of 14, 7 of 10.
-pub fn slots(cores: usize) -> usize {
-    ((cores * SHARE_PERCENT + 50) / 100).max(1)
+/// The cores the worker of a Mac with <cores> cores offers at <share>
+/// percent, rounded to the nearest: 10 of 14 and 7 of 10 at 70.
+pub fn slots(cores: usize, share: usize) -> usize {
+    ((cores * share + 50) / 100).max(1)
 }
 
 /// The cores the display worker of a Mac with <cores> cores offers to its
-/// one action: those the Mac's worker leaves, 4 of 14, 3 of 10.
-pub fn display_cores(cores: usize) -> usize {
-    cores.saturating_sub(slots(cores)).max(1)
+/// one action: those the Mac's worker leaves at <share> percent, 4 of 14 and
+/// 3 of 10 at 70, and at least one.
+pub fn display_cores(cores: usize, share: usize) -> usize {
+    cores.saturating_sub(slots(cores, share)).max(1)
 }
 
 /// Where the program folder's `nativelink` links to, relative to the
@@ -494,15 +498,15 @@ pub fn worker_config(
     let (slots, cpu_count, simulators, display, pool, precondition_args) = match role {
         Role::DisplayWorker => (
             1,
-            display_cores(here.cores),
+            display_cores(here.cores, here.core_share),
             0,
             1,
             DISPLAY_POOL,
             format!(" {}", crate::worker_precondition::WINDOWS),
         ),
         _ => (
-            slots(here.cores),
-            slots(here.cores),
+            slots(here.cores, here.core_share),
+            slots(here.cores, here.core_share),
             here.simulators,
             0,
             MAIN_POOL,

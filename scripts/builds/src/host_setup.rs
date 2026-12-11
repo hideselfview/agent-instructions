@@ -77,7 +77,8 @@ pub fn install_on_host(
 
 /// The words of `builds host setup-here` for <host>: what its NativeLink
 /// worker needs (nativelink_service.rs): its name, the simulator devices builds
-/// keeps booted there and its place in the service (`Place::of`); and the versions of the programs this Mac keeps. The host keeps the folder of each version of the programs that
+/// keeps booted there, its core share and its place in the service
+/// (`Place::of`); and the versions of the programs this Mac keeps. The host keeps the folder of each version of the programs that
 /// this Mac keeps, which a build here holds or install just installed
 /// (programs.rs), since a lane of that build may run a step there next.
 pub fn setup_here_words(
@@ -87,8 +88,9 @@ pub fn setup_here_words(
 ) -> Result<String> {
     let rule = crate::reservations::Rule::live(places)?;
     let simulators = crate::simulator_devices::kept_on(places, &host.name, &rule)?;
+    let share = host::core_share(places, &host.name)?;
     let mut setup = format!(
-        "host setup-here --worker {} --simulators {simulators}",
+        "host setup-here --worker {} --simulators {simulators} --core-share {share}",
         host::sh_quote(&host.name)
     );
     setup.push_str(&crate::nativelink_service::Place::of(places, system, &host.name)?.words());
@@ -97,6 +99,30 @@ pub fn setup_here_words(
         setup.push_str(&version);
     }
     Ok(setup)
+}
+
+/// Gives the NativeLink workers of <host> what this Mac records for them
+/// (`setup_here_words`): installs the service here again for this Mac, and
+/// runs `builds host setup-here` on a host, each of which rewrites the config
+/// of a worker whose settings changed and reloads that worker once its running
+/// actions end (nativelink_service.rs). <doing> names the step in errors.
+pub fn set_up_workers(
+    places: &Places,
+    system: &crate::system::System,
+    ssh: &Ssh,
+    host: &Host,
+    doing: &str,
+) -> Result<()> {
+    let Some(target) = &host.target else {
+        return crate::nativelink_service::install(
+            places,
+            system,
+            &crate::nativelink_service::Here::this_mac(places, system)?,
+        );
+    };
+    host::read_probe(ssh, Some(target)).map_err(crate::fail::Fail::Message)?;
+    let words = setup_here_words(places, system, host)?;
+    run_builds_there(places, ssh, host, &words, doing).map(drop)
 }
 
 /// Copies <builds>, this Mac's, to `~/.local/bin` on <host>, and creates the

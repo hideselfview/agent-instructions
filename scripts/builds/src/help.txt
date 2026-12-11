@@ -850,8 +850,9 @@ only on workers that state it, and every worker states it. Three properties
 are counted: an action that asks for N takes N of the worker's count while it
 runs, and waits in the scheduler's queue while no worker has N left.
 
-  - cpu_count: 70% of the cores of the worker's Mac, rounded (10 of 14, 7
-    of 10), so the agents' sessions and the person's apps keep the rest.
+  - cpu_count: the share of the cores of the worker's Mac, rounded, that
+    `builds host core-share` records for that Mac, else 70% (10 of 14, 7 of
+    10), so the agents' sessions and the person's apps keep the rest.
     The worker runs at most that many actions at once. An action that names
     no cpu_count is held to one core.
   - simulator: the simulator devices builds keeps booted on the Mac (`builds
@@ -863,7 +864,7 @@ runs, and waits in the scheduler's queue while no worker has N left.
     target that shows windows asks for the display and the display pool,
     `exec_properties = {"display": "1", "pool": "display"}`. The display
     worker offers the cores the Mac's worker leaves as its cpu_count (4 of
-    14, 3 of 10) and no simulator.
+    14 and 3 of 10 at 70%), at least one, and no simulator.
 
 An action that asks for several cores would wait while younger 1-core
 actions take each core that frees. Once it has waited 10 seconds and a
@@ -995,6 +996,7 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
   {host list}
   {host remove}
   {host simulators}
+  {host core-share}
   {host nativelink-server}
   {host alerts end}
       Manage the hosts. `add` records a host, asking it over ssh for its
@@ -1011,7 +1013,14 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
       (NATIVELINK). `remove` forgets the host. `simulators <name> none` records that the host keeps
       no simulator devices: the builds daemon shuts down each device on the
       host that no job holds; `keep` undoes it, and this Mac
-      always keeps them. `alerts end` ends every
+      always keeps them. `core-share <name> <percent>` records the share of its
+      cores, a whole percent from 1 to 100, that the NativeLink worker of
+      the Mac <name> (`local` or a recorded host) offers, then gives that
+      Mac's workers their new cores: each worker whose cores changed
+      finishes its running actions and restarts. A host that does not
+      answer fails the command before it records anything; when the command
+      fails later, run it again. `remove` forgets a host's share.
+      `alerts end` ends every
       system alert on the host (UserNotificationCenter, SecurityAgent and
       CoreServicesUIAgent), first saying what each one is, and repeats until
       none runs; it ends an alert that asks the person for an answer, a
