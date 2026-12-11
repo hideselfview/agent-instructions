@@ -93,15 +93,16 @@ pub const WORKER_PORT: u16 = 50061;
 const GIB: u64 = 1 << 30;
 /// The stores' caps, each evicting the least recently used first: the
 /// server's CAS and action cache, and each worker's copy of the inputs. The
-/// CAS is sized for m1, which runs the server: of its build volume's
-/// 460 GiB, 255 GiB were free with a CAS of 30 GiB, so at 180 GiB the volume
-/// keeps about 100 GiB free, above the floor's 30 GiB and its 50 GiB target,
-/// with room for m1's workers' copies of the inputs. The server keeps an
+/// CAS is sized for m1, which runs the server: with the old build machinery's
+/// folders gone, its 460 GiB build volume had 111 GiB free with a CAS of
+/// 177 GiB, so at 230 GiB the volume keeps about 58 GiB free, above the
+/// floor's 30 GiB and its 50 GiB target, with m1's workers' copies of the
+/// inputs already at their cap. The server keeps an
 /// entry for each stored file in memory: on m1 it used 83 MB with the CAS's
-/// 153,000 files (about 200 KiB each), so a full CAS of about 900,000 files
-/// needs about 0.5 GB of m1's 16 GB, and NativeLink has no other memory cap.
+/// 153,000 files (about 200 KiB each), so a full CAS of about 1,200,000 files
+/// needs about 0.65 GB of m1's 16 GB, and NativeLink has no other memory cap.
 /// Action results are about 4 KiB each.
-const CAS_MAX_BYTES: u64 = 180 * GIB;
+const CAS_MAX_BYTES: u64 = 230 * GIB;
 const CAS_EVICT_BYTES: u64 = 10 * GIB;
 const AC_MAX_BYTES: u64 = 2 * GIB;
 const WORKER_CAS_MAX_BYTES: u64 = 10 * GIB;

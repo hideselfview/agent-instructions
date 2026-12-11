@@ -226,7 +226,7 @@ fn the_server_config_caps_its_stores_and_listens_on_loopback() {
     assert!(!text.contains('@'), "{text}");
     assert!(text.contains(&format!(
         "eviction_policy: {{ max_bytes: {}, evict_bytes: {} }}",
-        180 * GIB,
+        230 * GIB,
         10 * GIB
     )));
     assert!(text.contains(&format!("eviction_policy: {{ max_bytes: {} }}", 2 * GIB)));
