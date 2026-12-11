@@ -172,6 +172,9 @@ Every build follows these rules (`builds help`, BAZEL and SHOTS):
     action logs and from the builds the work runs anyway; a number these
     records lack waits for a build the work needs. `builds bazel` refuses what
     reruns cached work or skips the cache (`builds help`, BAZEL).
+  - Never build or test the whole repo. `builds bazel` refuses an agent's
+    `//...` and each other pattern that covers every package (`builds help`,
+    BAZEL).
   - An agent that changes the shots program checks a change to the
     comparison with `builds shots check-program` against a cached run.
 

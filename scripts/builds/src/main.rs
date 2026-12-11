@@ -219,6 +219,7 @@ mod usage;
 mod waits;
 mod web_picture;
 mod whole_file;
+mod whole_repo;
 mod window_lock;
 mod worker_action;
 mod worktree;
@@ -358,6 +359,9 @@ fn run_command(args: &[String], session: ack::agent::Session, system: &system::S
         return exit_code_after(first, fail);
     }
     if let Err(fail) = measuring::gate(command, nested, words.positional(), &session) {
+        return exit_code_after(first, fail);
+    }
+    if let Err(fail) = whole_repo::gate(command, words.positional(), &session) {
         return exit_code_after(first, fail);
     }
     if let Err(fail) = claimed_branch::gate(command, nested, &session) {

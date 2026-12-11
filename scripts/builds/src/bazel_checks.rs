@@ -176,7 +176,7 @@ fn priority(top: &Path) -> Result<Priority> {
 }
 
 /// The names in <text>, a git listing that `-z` ends with a NUL each.
-fn nul_list(text: &str) -> Vec<String> {
+pub(crate) fn nul_list(text: &str) -> Vec<String> {
     text.split('\0')
         .filter(|name| !name.is_empty())
         .map(str::to_string)

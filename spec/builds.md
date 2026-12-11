@@ -284,6 +284,11 @@ The spec uses these words:
   `--cache_test_results` set to a false value; and an agent's build, test or run
   of a detached HEAD, which is a commit other than the checkout's own, except
   during a rebase, cherry-pick or revert.
+- No agent builds or tests the whole repo. `builds bazel` refuses an agent's
+  build, test or run of a target pattern that covers every package of the repo,
+  such as `//...`, `//...:all`, `...` at the repo's top, or a package prefix
+  with no package outside it, and tells the agent to name targets or use
+  `--affected`. The person's commands pass.
 - `builds bazel build|test --affected` builds or tests every target of `//...`
   that the branch's changes reach: the files it changed since its merge base
   with origin/main, committed or not, and its untracked files. A file's label is

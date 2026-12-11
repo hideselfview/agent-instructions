@@ -401,6 +401,11 @@ expunge; --noremote_accept_cached, --noremote_upload_local_results,
 of a detached HEAD, a commit other than the checkout's own, except during a
 rebase, cherry-pick or revert.
 
+No agent builds or tests the whole repo. builds bazel refuses an agent's
+build, test or run of a pattern that covers every package, such as //...,
+//...:all, or ... at the top of the repo. Build and test only what you
+change, with named targets or --affected. The person's commands pass.
+
 The repo's .bazelrc sends every action of a build, test or run to
 NativeLink, with no local fallback. When /Volumes/Builds/nativelink/READY is
 missing or the scheduler gives no answer on 127.0.0.1:50051 within 2

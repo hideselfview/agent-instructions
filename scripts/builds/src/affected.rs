@@ -19,7 +19,7 @@ use crate::reservations::Priority;
 
 /// The files Bazel ignores under <top>: the folders its `.bazelignore`
 /// names, relative to <top>.
-fn ignored(top: &Path) -> Result<Vec<String>> {
+pub(crate) fn ignored(top: &Path) -> Result<Vec<String>> {
     let file = top.join(".bazelignore");
     let text = match std::fs::read_to_string(&file) {
         Ok(text) => text,
