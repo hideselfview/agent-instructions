@@ -1,6 +1,7 @@
 //! Every Bazel invocation of builds: `builds bazel` and each command that
-//! builds or tests through Bazel run it through `run`, and no other code of
-//! builds starts bazel or bazelisk.
+//! builds or tests through Bazel run it through `run`. The one other code of
+//! builds that starts Bazel is bazel_diff.rs, whose bazel-diff reads a graph
+//! with `bazel query` and executes nothing.
 //!
 //! An invocation that builds, tests or runs (`Verb::executes`) sends every
 //! action to the NativeLink scheduler on this Mac through the repo's .bazelrc,
@@ -181,7 +182,7 @@ pub fn priority_word(number: i64) -> Option<&'static str> {
 
 /// The program that runs Bazel, at the version the checkout's .bazelversion
 /// names, and its home (bazel-common.md of the migration's plan).
-fn bazelisk(places: &Places) -> (PathBuf, PathBuf) {
+pub(crate) fn bazelisk(places: &Places) -> (PathBuf, PathBuf) {
     let spike = places.root.join("spike-bazel");
     (spike.join("bin/bazelisk"), spike.join("bazelisk"))
 }
@@ -596,8 +597,8 @@ fn start<T>(
 /// runs the verb in the working folder, at the person's priority with
 /// `--person`, else at the priority of the checkout (reservations.rs
 /// `priority_of`), and exits with Bazel's code. `--affected`, among the words
-/// before a `--`, stands for the targets the branch's changes reach
-/// (affected.rs `of_branch`); when they reach none, builds says so and runs
+/// before a `--`, stands for the targets the branch's changes alter
+/// (affected.rs `of_branch`); when they alter none, builds says so and runs
 /// no Bazel.
 pub fn cmd_bazel(args: &crate::args::Args) -> Result<()> {
     let Some((verb, rest)) = args.positional().split_first() else {
@@ -614,14 +615,11 @@ pub fn cmd_bazel(args: &crate::args::Args) -> Result<()> {
         .position(|word| word == AFFECTED)
     {
         let found = crate::affected::of_branch(&dir, project)?;
-        for label in &found.read_by_none {
-            crate::output::note(format!("read by no target: {label}"));
-        }
-        if found.targets.is_empty() {
-            crate::output::note("the branch's changes reach no target; builds runs no Bazel");
+        if found.is_empty() {
+            crate::output::note("the branch's changes alter no target; builds runs no Bazel");
             return Ok(());
         }
-        rest.splice(at..=at, affected_words(verb, found.targets)?);
+        rest.splice(at..=at, affected_words(verb, found)?);
     }
     let priority = if args.switch("person") {
         Priority::Person
@@ -648,7 +646,7 @@ pub fn cmd_bazel(args: &crate::args::Args) -> Result<()> {
     }
 }
 
-/// The word that stands for the targets the branch's changes reach.
+/// The word that stands for the targets the branch's changes alter.
 pub const AFFECTED: &str = "--affected";
 
 /// The words that stand in for `--affected` in a <verb> of <targets>: the

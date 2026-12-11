@@ -1,130 +1,116 @@
 use super::*;
-use crate::testing::Scratch;
+use crate::testing::{Scratch, git, git_out};
 
-fn write(top: &Path, path: &str) {
+fn write(top: &Path, path: &str, text: &str) {
     let file = top.join(path);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(file, "x").unwrap();
+    std::fs::write(file, text).unwrap();
 }
 
-fn paths(paths: &[&str]) -> Vec<String> {
-    paths.iter().map(|path| path.to_string()).collect()
+fn strings(words: &[&str]) -> Vec<String> {
+    words.iter().map(|word| word.to_string()).collect()
 }
 
-/// A file's label is its nearest package's, a deleted file's is its
-/// package's `:all`, a root file's is the root package's, and a file under an
-/// ignored folder or in no package has none.
+/// A repo at <top> with one commit of `a/kept` and `a/gone`.
+fn repo(top: &Path) {
+    write(top, "a/kept", "kept");
+    write(top, "a/gone", "gone");
+    git(top, &["init", "-q", "-b", "main"]);
+    git(top, &["add", "-A"]);
+    git(top, &["commit", "-q", "-m", "base"]);
+}
+
+fn files(top: &Path, tree: &str) -> String {
+    git_out(top, &["ls-tree", "-r", "--name-only", tree])
+}
+
+/// `--affected` compares the checkout's files as they are, so its tree holds
+/// the edits and the new files and lacks the deleted ones, and the checkout's
+/// index stays as it was. The hook compares what is staged.
 #[test]
-fn a_changed_file_gets_its_nearest_package_s_label() {
-    let scratch = Scratch::new("affected-labels");
+fn the_working_tree_holds_every_change_and_the_staged_one_only_the_index_s() {
+    let scratch = Scratch::new("affected-trees");
     let top = scratch.dir.join("ws");
-    for path in [
-        "BUILD.bazel",
-        "MODULE.bazel",
-        "bae-store/BUILD.bazel",
-        "bae-store/src/lib.rs",
-        "bae-store/src/sql/store.sql",
-        "bae-store/tests/BUILD",
-        "bae-store/tests/open.rs",
-        "website/index.html",
-    ] {
-        write(&top, path);
-    }
-    std::fs::write(top.join(".bazelignore"), "# generated\nwebsite/\n\n").unwrap();
-    let labels = labels_of(
-        &top,
-        &paths(&[
-            "bae-store/src/lib.rs",
-            "./bae-store/src/sql/store.sql",
-            "bae-store/tests/open.rs",
-            "bae-store/src/gone.rs",
-            "bae-store/src/also_gone.rs",
-            "MODULE.bazel",
-            "website/index.html",
-        ]),
+    repo(&top);
+    write(&top, "a/staged", "staged");
+    git(&top, &["add", "a/staged"]);
+    write(&top, "a/untracked", "untracked");
+    std::fs::remove_file(top.join("a/gone")).unwrap();
+    let before = git_out(&top, &["status", "--porcelain"]);
+    assert_eq!(
+        files(&top, &working(&top).unwrap()),
+        "a/kept\na/staged\na/untracked"
+    );
+    assert_eq!(
+        files(&top, &staged(&top).unwrap()),
+        "a/gone\na/kept\na/staged"
+    );
+    assert_eq!(git_out(&top, &["status", "--porcelain"]), before);
+}
+
+/// The folder of a compared tree holds that tree's files and no other, after
+/// another tree, after an edit in it, and after a git that left its lock.
+#[test]
+fn the_folder_holds_the_tree_s_files_and_no_other() {
+    let scratch = Scratch::new("affected-materialize");
+    let top = scratch.dir.join("ws");
+    repo(&top);
+    let first = committed(&top, "HEAD").unwrap();
+    write(&top, "a/kept", "changed");
+    write(&top, "b/new", "new");
+    let second = working(&top).unwrap();
+    let folder = scratch.dir.join("tree");
+    let index = scratch.dir.join("index");
+    let git_dir = top.join(".git");
+    materialize(&git_dir, &second, &folder, &index).unwrap();
+    write(&folder, "a/kept", "edited in the folder");
+    write(&folder, "stray", "stray");
+    std::fs::write(scratch.dir.join("index.lock"), "").unwrap();
+    materialize(&git_dir, &first, &folder, &index).unwrap();
+    let read = |path: &str| std::fs::read_to_string(folder.join(path)).ok();
+    assert_eq!(read("a/kept").as_deref(), Some("kept"));
+    assert_eq!(read("a/gone").as_deref(), Some("gone"));
+    assert_eq!(read("b/new"), None);
+    assert_eq!(read("stray"), None);
+}
+
+/// A change from a tree with no MODULE.bazel, such as the commit that adds it,
+/// alters every target, and one that changes nothing alters none; neither
+/// asks Bazel.
+#[test]
+fn a_tree_with_no_module_alters_everything_and_the_same_tree_nothing() {
+    let scratch = Scratch::new("affected-no-module");
+    let top = scratch.dir.join("ws");
+    repo(&top);
+    let first = committed(&top, "HEAD").unwrap();
+    write(&top, "MODULE.bazel", "");
+    let second = working(&top).unwrap();
+    assert_eq!(between(&top, &first, &second).unwrap(), Altered::Everything);
+    assert_eq!(between(&top, &second, &second).unwrap().reach(), None);
+}
+
+/// bazel-diff's list names every altered target, and those at distance 0
+/// changed themselves.
+#[test]
+fn the_impacted_list_tells_the_targets_that_changed_themselves() {
+    let altered = read(
+        r#"[{"label":"//a:a","targetDistance":0,"packageDistance":0},
+            {"label":"//b:b_test","targetDistance":1,"packageDistance":1}]"#,
     )
     .unwrap();
     assert_eq!(
-        labels,
-        [
-            "//bae-store:src/lib.rs",
-            "//bae-store:src/sql/store.sql",
-            "//bae-store/tests:open.rs",
-            "//bae-store:all",
-            "//:MODULE.bazel",
-        ]
-    );
-}
-
-#[test]
-fn a_file_in_no_package_has_no_label() {
-    let scratch = Scratch::new("affected-no-package");
-    let top = scratch.dir.join("ws");
-    write(&top, "notes/a.md");
-    write(&top, "lib/BUILD.bazel");
-    assert!(
-        labels_of(&top, &paths(&["notes/a.md", "notes/gone.md"]))
-            .unwrap()
-            .is_empty()
-    );
-}
-
-#[test]
-fn the_queries_name_every_label_quoted() {
-    let labels = paths(&["//a:x.rs", "//b:all"]);
-    assert_eq!(
-        rdeps(&labels, None),
-        r#"rdeps(//..., set("//a:x.rs" "//b:all"))"#
+        altered,
+        Altered::Targets {
+            all: strings(&["//a:a", "//b:b_test"]),
+            direct: strings(&["//a:a"]),
+        }
     );
     assert_eq!(
-        rdeps(&labels, Some(2)),
-        r#"rdeps(//..., set("//a:x.rs" "//b:all"), 2)"#
+        altered.reach().unwrap(),
+        r#"(set("//a:a" "//b:b_test") except attr(tags, "[\[ ]manual[,\]]", //...))"#
     );
     assert_eq!(
-        pattern_rdeps(&labels, Some(1)),
-        r#"rdeps(//..., set("//a:x.rs" "//b:all"), 1) except attr(tags, "[\[ ]manual[,\]]", //...)"#
+        altered.directly().unwrap(),
+        r#"(set("//a:a") except attr(tags, "[\[ ]manual[,\]]", //...))"#
     );
-}
-
-/// The branch's changes are what it committed since its merge base with
-/// origin/main, its uncommitted and deleted files, and its untracked ones,
-/// each once; main's own later commits are none of them.
-#[test]
-fn the_branch_s_changes_are_its_commits_its_edits_and_its_new_files() {
-    use crate::testing::git;
-    let scratch = Scratch::new("affected-changed");
-    let top = scratch.dir.join("ws");
-    for path in ["a/kept.rs", "a/gone.rs", "b/main.rs"] {
-        write(&top, path);
-    }
-    git(&top, &["init", "-q", "-b", "main"]);
-    git(&top, &["add", "-A"]);
-    git(&top, &["commit", "-q", "-m", "base"]);
-    git(&top, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
-    git(&top, &["checkout", "-q", "-b", "work"]);
-    write(&top, "a/committed.rs");
-    git(&top, &["add", "-A"]);
-    git(&top, &["commit", "-q", "-m", "work"]);
-    std::fs::write(top.join("a/kept.rs"), "edited").unwrap();
-    std::fs::remove_file(top.join("a/gone.rs")).unwrap();
-    write(&top, "c/new.rs");
-    assert_eq!(
-        changed_paths(&top).unwrap(),
-        ["a/committed.rs", "a/gone.rs", "a/kept.rs", "c/new.rs"]
-    );
-}
-
-/// A query's answer leaves out the changed files' own labels, and a label
-/// that query found no target for is a file that no target reads.
-#[test]
-fn an_answer_keeps_the_targets_and_names_the_files_no_target_reads() {
-    let labels = paths(&["//a:x.rs", "//a:notes.md"]);
-    let found = found(
-        &labels,
-        "//a:x.rs\n//a:a\n//b:b_test\n",
-        "ERROR: no such target '//a:notes.md': target 'notes.md' not declared in package 'a'\n\
-         INFO: Empty results\n",
-    );
-    assert_eq!(found.targets, ["//a:a", "//b:b_test"]);
-    assert_eq!(found.read_by_none, ["//a:notes.md"]);
 }

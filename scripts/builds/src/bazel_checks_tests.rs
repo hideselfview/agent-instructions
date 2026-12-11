@@ -67,14 +67,26 @@ fn the_format_runs_with_the_check_config() {
     );
 }
 
-/// The hook takes the tests tagged `check` that depend on a staged file, at
-/// any depth, and the rules that read it directly other than filegroups,
-/// neither tagged `manual`.
+/// The altered targets of the tests: `//a:lib` changed itself, and `//a:t`
+/// depends on it.
+fn altered() -> Altered {
+    Altered::Targets {
+        all: strings(&["//a:lib", "//a:t"]),
+        direct: strings(&["//a:lib"]),
+    }
+}
+
+/// The hook takes the altered tests tagged `check`, and the rules that changed
+/// themselves other than filegroups, neither tagged `manual`.
 #[test]
-fn the_hook_picks_the_check_tests_that_reach_a_file_and_the_rules_that_read_it() {
+fn the_hook_picks_the_altered_check_tests_and_the_rules_that_changed() {
+    let all = r#"(set("//a:lib" "//a:t") except attr(tags, "[\[ ]manual[,\]]", //...))"#;
+    let direct = r#"(set("//a:lib") except attr(tags, "[\[ ]manual[,\]]", //...))"#;
     assert_eq!(
-        picks(&strings(&["//bae-store:src/lib.rs"])),
-        r#"attr(tags, "[\[ ]check[,\]]", tests(rdeps(//..., set("//bae-store:src/lib.rs")) except attr(tags, "[\[ ]manual[,\]]", //...))) + (kind(rule, rdeps(//..., set("//bae-store:src/lib.rs"), 1) except attr(tags, "[\[ ]manual[,\]]", //...)) except kind(filegroup, rdeps(//..., set("//bae-store:src/lib.rs"), 1) except attr(tags, "[\[ ]manual[,\]]", //...)))"#
+        picks(&altered()).unwrap(),
+        format!(
+            r#"attr(tags, "[\[ ]check[,\]]", tests({all})) + (kind(rule, {direct}) except kind(filegroup, {direct}))"#
+        )
     );
     assert_eq!(
         sources_of(&strings(&["//:format_rust", "//bae-store:bae-store"])),
@@ -82,15 +94,22 @@ fn the_hook_picks_the_check_tests_that_reach_a_file_and_the_rules_that_read_it()
     );
 }
 
-/// A landing takes the tests tagged `check` and the Rust rules that depend on
-/// a changed file, at any depth and none tagged `manual`, and no rule of any
-/// other kind, so it builds no app.
+/// A landing takes the altered tests tagged `check` and Rust rules, none
+/// tagged `manual`, and no rule of any other kind, so it builds no app; a
+/// change that alters nothing has no query.
 #[test]
-fn a_landing_picks_the_check_tests_and_rust_rules_that_reach_a_file() {
+fn a_landing_picks_the_altered_check_tests_and_rust_rules() {
+    let all = r#"(set("//a:lib" "//a:t") except attr(tags, "[\[ ]manual[,\]]", //...))"#;
     assert_eq!(
-        landing_picks(&strings(&["//bae-bridge:src/lib.rs"])),
-        r#"attr(tags, "[\[ ]check[,\]]", tests(rdeps(//..., set("//bae-bridge:src/lib.rs")) except attr(tags, "[\[ ]manual[,\]]", //...))) + kind("^rust_", rdeps(//..., set("//bae-bridge:src/lib.rs")) except attr(tags, "[\[ ]manual[,\]]", //...))"#
+        landing_picks(&altered()).unwrap(),
+        format!(r#"attr(tags, "[\[ ]check[,\]]", tests({all})) + kind("^rust_", {all})"#)
     );
+    let nothing = Altered::Targets {
+        all: Vec::new(),
+        direct: Vec::new(),
+    };
+    assert_eq!(landing_picks(&nothing), None);
+    assert_eq!(picks(&nothing), None);
 }
 
 /// A main repo label is its path from the top; another repo's has none.

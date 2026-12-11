@@ -1,16 +1,18 @@
 //! No agent builds or tests the whole repo: `builds bazel` refuses an agent's
 //! build, test or run of a target pattern that covers every package, such as
 //! `//...`. The person's commands pass. `--affected` picks what the branch's
-//! changes reach (affected.rs), and its targets are labels, never a pattern.
+//! changes alter (affected.rs), and its targets are labels, never a pattern.
 
 use std::path::{Path, PathBuf};
 
 use crate::ack::agent::{Caller, Session};
-use crate::affected::PACKAGE_FILES;
 use crate::bazel::Verb;
 use crate::command::Command;
 use crate::fail;
 use crate::fail::Result;
+
+/// The names of the file that makes its folder a package.
+const PACKAGE_FILES: [&str; 2] = ["BUILD.bazel", "BUILD"];
 
 /// Fails when an agent's `builds bazel` of <words> names a pattern that
 /// covers every package of the workspace.
@@ -125,6 +127,23 @@ impl Pattern {
     }
 }
 
+/// The files Bazel ignores under <top>: the folders its `.bazelignore`
+/// names, relative to <top>.
+fn ignored(top: &Path) -> Result<Vec<String>> {
+    let file = top.join(".bazelignore");
+    let text = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(error) if crate::fail::gone(&error) => return Ok(Vec::new()),
+        Err(error) => fail!("reading {}: {error}", file.display()),
+    };
+    Ok(text
+        .lines()
+        .map(|line| line.trim().trim_end_matches('/'))
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(str::to_string)
+        .collect())
+}
+
 /// The packages of the workspace at <top>: the folder of each BUILD file that
 /// git tracks or leaves untracked, outside what `.bazelignore` names.
 fn packages(top: &Path) -> Result<Vec<String>> {
@@ -138,10 +157,7 @@ fn packages(top: &Path) -> Result<Vec<String>> {
             "--exclude-standard",
         ],
     )?;
-    let ignored: Vec<PathBuf> = crate::affected::ignored(top)?
-        .into_iter()
-        .map(PathBuf::from)
-        .collect();
+    let ignored: Vec<PathBuf> = ignored(top)?.into_iter().map(PathBuf::from).collect();
     Ok(crate::bazel_checks::nul_list(&listing)
         .iter()
         .map(Path::new)

@@ -290,12 +290,15 @@ The spec uses these words:
   such as `//...`, `//...:all`, `...` at the repo's top, or a package prefix
   with no package outside it, and tells the agent to name targets or use
   `--affected`. The person's commands pass.
-- `builds bazel build|test --affected` builds or tests every target of `//...`
-  that the branch's changes reach: the files it changed since its merge base
-  with origin/main, committed or not, and its untracked files. A file's label is
-  its nearest package's, and a deleted file's is its package's `:all`. builds
-  skips each target this Mac's platform cannot build, as `//...` does, names
-  each file no target reads, and runs no Bazel when the changes reach no target.
+- `builds bazel build|test --affected` builds or tests every rule of `//...`,
+  not tagged `manual`, whose definition or inputs the branch changes, from its
+  merge base with origin/main to the files as they are, committed or not, with
+  its untracked files. builds compares the two target graphs with the pinned
+  bazel-diff, which it downloads on first use, so a change to a BUILD or .bzl
+  file, MODULE.bazel or Cargo.lock reaches the targets it alters and no others,
+  and a change to .bazelrc reaches none. builds skips each target this Mac's
+  platform cannot build, as `//...` does, and runs no Bazel when the changes
+  alter no target.
 - An agent builds, tests and installs with `builds bazel`, which adds the run's
   priority and the pause to Bazel and passes the rest to it. builds runs no
   cargo, app build step or other heavy command for an agent: cargo's update of
@@ -632,10 +635,12 @@ The spec uses these words:
   `check`. builds reads no list of checks there.
 - The pre-commit hook refuses a staged file that also has unstaged changes,
   formats the staged files with `bazel run //:format` and stages them again, and
-  runs through Bazel the check tests and lints of the targets the staged files
-  reach. It refuses while a file those checks read differs from what is staged,
-  since Bazel builds the working tree. Then it runs the checkout's own
-  `scripts/hooks/pre-commit`, for a check that no Bazel target can be.
+  compares the target graph of HEAD with the staged one. It runs through Bazel
+  the check tests the staged files alter, and the lints of the rules whose own
+  definition or source files they change. It refuses while a file those checks
+  read differs from what is staged, since Bazel builds the working tree. Then it
+  runs the checkout's own `scripts/hooks/pre-commit`, for a check that no Bazel
+  target can be.
 - `builds bazel test --config=check --affected` checks a whole branch without
   moving HEAD.
 - A repo with no MODULE.bazel declares no checks.
@@ -711,10 +716,10 @@ The spec uses these words:
   commit the landing undoes, with its files. When git keeps no record of where
   the branch began, land says that it cannot check this and lands.
 - In a Bazel repo, land checks the result with `--config=check`: it builds and
-  lints the Rust targets that depend on a file the result changes against
-  origin/main, runs the tests tagged `check` that depend on one, and builds no
-  app; in a repo with no MODULE.bazel, it runs no check. It pushes nothing when
-  a check fails. When origin/main moves meanwhile, land fetches and tries again.
+  lints the Rust targets whose definition or inputs the result changes against
+  origin/main, runs the altered tests tagged `check`, and builds no app; in a
+  repo with no MODULE.bazel, it runs no check. It pushes nothing when a check
+  fails. When origin/main moves meanwhile, land fetches and tries again.
 - After the push, land closes the items it names, releases the worktree when
   nothing is left to land, and fast-forwards the main checkout.
 

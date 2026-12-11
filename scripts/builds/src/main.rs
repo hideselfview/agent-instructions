@@ -39,6 +39,7 @@ mod args;
 mod awake;
 mod bazel;
 mod bazel_checks;
+mod bazel_diff;
 mod bazel_events;
 mod bazel_outputs;
 mod branch_end;

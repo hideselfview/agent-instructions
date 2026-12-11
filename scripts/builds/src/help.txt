@@ -434,13 +434,16 @@ target's time; `--test_summary=detailed` adds each test case that a
 target's test.xml lists. Read them after every test run and fix a test that
 runs badly.
 
-`--affected`, in place of the targets, stands for every target of //...
-that the branch's changes reach: the files it changed since its merge base
-with origin/main, committed or not, and its untracked files. A file's label
-is its nearest package's, and a deleted file's is its package's :all.
-builds skips each target this Mac's platform cannot build, as //... does,
-and names on stderr each file that no target reads, which is no failure.
-When the changes reach no target, builds says so and runs no Bazel.
+`--affected`, in place of the targets, stands for every rule of //..., not
+tagged `manual`, whose definition or inputs the branch changes, through
+however many dependencies: the change from its merge base with origin/main to
+the files as they are, committed or not, with your untracked files. builds
+compares the two target graphs with bazel-diff, so a change to a BUILD or
+.bzl file, MODULE.bazel or Cargo.lock reaches the targets it alters and no
+others, and a change to .bazelrc reaches none. builds skips each target this
+Mac's platform cannot build, as //... does. When the changes alter no target,
+builds says so and runs no Bazel. The first use downloads the pinned
+bazel-diff to the build volume.
 
 While Bazel runs, builds keeps a folder for the invocation in
 /Volumes/Builds/.invocations with a file that names its checkout, repo,
@@ -1226,10 +1229,11 @@ declares none, and `builds checks run` fails there. The hook:
      -- <files>` and stages again each one the format changed. The format
      runs with the check's configuration so that Bazel keeps its analysis
      cache for step 5;
-  3. picks the tests tagged `check` that depend on a staged file, and the rules
-     that read a staged file directly, other than filegroups, whose lints the
-     aspects run. With neither, it says "no check reads these files" and
-     passes;
+  3. compares the target graph of HEAD with that of the staged files, as
+     --affected does (BAZEL), and picks the altered tests tagged `check`, and
+     the rules whose own definition or source files changed, other than
+     filegroups, whose lints the aspects run. With neither, it says "no check
+     reads these files" and passes;
   4. refuses while a source file that those targets read is unstaged or
      untracked: "these files that the checks read differ from what you
      staged: stage them or move them out of the way", naming each. Bazel
@@ -1244,7 +1248,7 @@ the index with HEAD. Its output passes through, and the hook fails when it
 fails.
 
 To check a whole branch, run `builds bazel test --config=check --affected`:
-it checks every target the branch's changes reach and leaves HEAD, the index
+it checks every target the branch's changes alter and leaves HEAD, the index
 and the files as they are (BAZEL).
 
   {checks run}
@@ -1450,9 +1454,10 @@ can be reviewed again at once.
       of its commit messages names each of them by its subject or by 7 or
       more characters of its id. Then it checks the result: in a Bazel repo,
       `builds bazel test --config=check --keep_going` over the Rust targets
-      that depend on a file the result changes against origin/main, which it
-      builds with their lints, and the tests tagged `check` that depend on one,
-      which it runs; in a repo with no MODULE.bazel, no check.
+      whose definition or inputs the result changes against origin/main
+      (BAZEL, --affected), which it builds with their lints, and the altered
+      tests tagged `check`, which it runs; in a repo with no MODULE.bazel, no
+      check.
       On a failure it prints "CHECK FAILED on the result, nothing pushed:"
       with what failed, and pushes nothing. Land builds no app: CI checks
       main as a whole. When origin/main moved, land fetches

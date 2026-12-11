@@ -2,8 +2,8 @@
 
 Every package calls check_srcs(), and the top package gathers each kind from
 every package as //:srcs_<kind>: a glob stops at a package's edge, so a check
-that reads every file of a kind depends on the aggregate, and `rdeps` of a
-file reaches every check that reads it.
+that reads every file of a kind depends on the aggregate, and a change to a
+file alters every check that reads it.
 """
 
 load("//bazel:packages.bzl", "PACKAGES")

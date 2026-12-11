@@ -11,8 +11,10 @@
 //! 2. formats the staged files that exist with `//:format`, under the check's
 //!    configuration (`format_words`), and stages again each file whose bytes
 //!    changed;
-//! 3. picks the tests tagged `check` that depend on a staged file, and the
-//!    rules that read one directly, whose lints the aspects run (`picks`);
+//! 3. compares the target graph of HEAD with the staged one (affected.rs),
+//!    and picks the altered tests tagged `check`, and the rules whose own
+//!    definition or source files changed, whose lints the aspects run
+//!    (`picks`);
 //! 4. refuses while a source file of the main repo that those targets read is
 //!    unstaged or untracked (`differing`): Bazel builds the working tree, not
 //!    the index, so this makes what it checks what the commit holds;
@@ -27,9 +29,9 @@
 //! compares the index with HEAD.
 //!
 //! The landing check (`landing`) runs `bazel test --config=check
-//! --keep_going` on the landing's result over the Rust targets that depend on
-//! a file the result changes against origin/main, whose lints the aspect
-//! runs, and the tests tagged `check` that depend on one (`landing_picks`).
+//! --keep_going` on the landing's result over the Rust targets that the
+//! result alters against origin/main (affected.rs), whose lints the aspect
+//! runs, and the altered tests tagged `check` (`landing_picks`).
 //! It names no other target, so it builds no app: an app's targets are not
 //! Rust rules. Its actions have the hook's place in the queue, since the
 //! branch cannot land until they finish.
@@ -37,6 +39,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
+use crate::affected::Altered;
 use crate::args::Args;
 use crate::bazel::{Download, Invocation, Queue, Verb};
 use crate::checkout::Checkout;
@@ -89,18 +92,20 @@ pub fn format_words(files: &[String]) -> Vec<String> {
     words
 }
 
-/// The query of the targets the hook checks for <labels>, the staged files'
-/// labels: the tests tagged `check` among the targets that depend on them,
-/// and the rules that read one directly, other than filegroups, which
-/// compile and lint nothing (a check that reads a filegroup is among the
-/// tests). Neither takes a target tagged `manual`.
-pub fn picks(labels: &[String]) -> String {
-    let reach = crate::affected::pattern_rdeps(labels, None);
-    let owners = crate::affected::pattern_rdeps(labels, Some(1));
-    format!(
-        "{} + (kind(rule, {owners}) except kind(filegroup, {owners}))",
-        check_tests(&reach)
-    )
+/// The query of the targets the hook checks for <altered>, what the staged
+/// files alter: its tests tagged `check`, and the rules whose own definition
+/// or source files changed, other than filegroups, which compile and lint
+/// nothing (a check that reads a filegroup is among the tests). None when
+/// nothing is altered. Neither takes a target tagged `manual`.
+pub fn picks(altered: &Altered) -> Option<String> {
+    let reach = altered.reach()?;
+    let tests = check_tests(&reach);
+    Some(match altered.directly() {
+        Some(owners) => {
+            format!("{tests} + (kind(rule, {owners}) except kind(filegroup, {owners}))")
+        }
+        None => tests,
+    })
 }
 
 /// The query of the tests tagged `check` among the targets of <reach>.
@@ -108,12 +113,15 @@ fn check_tests(reach: &str) -> String {
     format!(r#"attr(tags, "[\[ ]check[,\]]", tests({reach}))"#)
 }
 
-/// The query of the targets a landing checks for <labels>, the labels of the
-/// files it changes: of the targets that depend on them, the tests tagged
-/// `check` and the Rust rules, none tagged `manual`.
-pub fn landing_picks(labels: &[String]) -> String {
-    let reach = crate::affected::pattern_rdeps(labels, None);
-    format!(r#"{} + kind("^rust_", {reach})"#, check_tests(&reach))
+/// The query of the targets a landing checks for <altered>, what its changes
+/// alter: of those, the tests tagged `check` and the Rust rules, none tagged
+/// `manual`. None when nothing is altered.
+pub fn landing_picks(altered: &Altered) -> Option<String> {
+    let reach = altered.reach()?;
+    Some(format!(
+        r#"{} + kind("^rust_", {reach})"#,
+        check_tests(&reach)
+    ))
 }
 
 /// The query of the source files that <targets> read.
@@ -259,7 +267,7 @@ fn hook(top: &Path) -> Result<()> {
     }
     let priority = priority(top)?;
     format(top, &staged, priority)?;
-    let bazel = check_staged(top, &staged, priority);
+    let bazel = check_staged(top, priority);
     let own = own_hook(top);
     bazel?;
     own
@@ -310,16 +318,27 @@ fn format(top: &Path, staged: &[String], priority: Priority) -> Result<()> {
     Ok(())
 }
 
-/// Steps 3 to 5 of the hook over <staged>.
-fn check_staged(top: &Path, staged: &[String], priority: Priority) -> Result<()> {
-    let labels = crate::affected::labels_of(top, staged)?;
-    let picked = crate::affected::query(top, &labels, &picks(&labels), None)?.targets;
+/// The tree that the commit of the checkout at <top> follows: HEAD's, or the
+/// empty tree before the first commit.
+fn head_tree(top: &Path) -> Result<String> {
+    match crate::git::resolve_revision(top, "HEAD")? {
+        Some(head) => crate::affected::committed(top, &head),
+        None => Ok(crate::git::text(top, &["mktree"])?.trim().to_string()),
+    }
+}
+
+/// Steps 3 to 5 of the hook.
+fn check_staged(top: &Path, priority: Priority) -> Result<()> {
+    let altered = crate::affected::between(top, &head_tree(top)?, &crate::affected::staged(top)?)?;
+    let picked = match picks(&altered) {
+        Some(picks) => crate::affected::query(top, &picks, None)?,
+        None => Vec::new(),
+    };
     if picked.is_empty() {
         note("no check reads these files");
         return Ok(());
     }
-    let sources: Vec<String> = crate::affected::query(top, &picked, &sources_of(&picked), None)?
-        .targets
+    let sources: Vec<String> = crate::affected::query(top, &sources_of(&picked), None)?
         .iter()
         .filter_map(|label| path_of(label))
         .collect();
@@ -380,30 +399,28 @@ pub fn check_result(
 
 /// The check of a landing's result checked out at <top>: Ok(Err) with what
 /// land prints when Bazel's checks of what the result's changes against
-/// origin/main reach (`landing_picks`) fail. <project> is the landing's, which the
+/// origin/main alter (`landing_picks`) fail. <project> is the landing's, which the
 /// invocation's owner file names. <out> gets what the check found.
 fn landing(
     top: &Path,
     project: Option<&str>,
     out: &mut crate::output::Report,
 ) -> Result<std::result::Result<(), String>> {
-    let changed = crate::git::text(
+    let altered = crate::affected::between(
         top,
-        &["diff", "--name-only", "--no-renames", "origin/main", "HEAD"],
+        &crate::affected::committed(top, "origin/main")?,
+        &crate::affected::committed(top, "HEAD")?,
     )?;
-    let paths: Vec<String> = changed
-        .lines()
-        .filter(|line| !line.is_empty())
-        .map(str::to_string)
-        .collect();
-    let labels = crate::affected::labels_of(top, &paths)?;
-    let picked = crate::affected::query(top, &labels, &landing_picks(&labels), None)?.targets;
+    let picked = match landing_picks(&altered) {
+        Some(picks) => crate::affected::query(top, &picks, project)?,
+        None => Vec::new(),
+    };
     if picked.is_empty() {
-        out.say("the landing's changes reach no Rust target and no check test, so no check runs");
+        out.say("the landing's changes alter no Rust target and no check test, so no check runs");
         return Ok(Ok(()));
     }
     out.say(format!(
-        "checking the {} Rust targets and check tests that the landing's changes reach",
+        "checking the {} Rust targets and check tests that the landing's changes alter",
         picked.len()
     ));
     let (code, kept) =

@@ -856,14 +856,7 @@ fn fill_release(dir: &Path) -> Result<()> {
     ));
     crate::download::unpack_member(URL, "nativelink", dir, &format!("NativeLink {VERSION}"))?;
     let binary = dir.join("nativelink");
-    let bytes = std::fs::read(&binary).context(|| format!("reading {}", binary.display()))?;
-    let sha = {
-        use sha2::Digest;
-        format!("{:x}", sha2::Sha256::digest(&bytes))
-    };
-    if sha != BINARY_SHA256 {
-        fail!("the nativelink in {URL} has the sha256 {sha}, not {BINARY_SHA256}");
-    }
+    let bytes = crate::download::checked(&binary, URL, BINARY_SHA256)?;
     crate::whole_file::write_executable(&binary, &bytes)
 }
 

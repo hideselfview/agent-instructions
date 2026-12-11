@@ -1,222 +1,285 @@
-//! The Bazel targets that changed files reach: `builds bazel --affected`
-//! builds or tests those of the branch's changes (`of_branch`), and the hook
-//! and landing pick what to check with them.
+//! The Bazel targets that a change alters: `builds bazel --affected` builds or
+//! tests those of the branch's changes (`of_branch`), and the hook and landing
+//! pick what to check with them (bazel_checks.rs).
 //!
-//! A changed file's label is its package's `//<package>:<path from the
-//! package>` (`labels_of`), and a deleted file's is its package's `:all`.
-//! `affected` asks `bazel query` for the targets that depend on those labels
-//! (`rdeps`), through bazel.rs. A file that no target reads is no target
-//! itself, so query reports "no such target" for its label; with
-//! `--keep_going` builds keeps the other answers and lists such files as read
-//! by no target, which is no failure.
+//! A change is a pair of git trees: the one before it and the one after it.
+//! `between` has bazel-diff (bazel_diff.rs) hash each target of both trees'
+//! graphs, its definition and its inputs, and keeps the targets of the tree
+//! after it whose hash differs. So a change to a BUILD or .bzl file,
+//! MODULE.bazel or Cargo.lock alters the targets whose definition or inputs it
+//! changes, and no others. The graphs come from `bazel query`, which applies
+//! no .bazelrc flag, so a change to .bazelrc alters no target.
+//!
+//! bazel-diff reads a checkout, so builds writes each tree into one folder for
+//! each repo on the build volume, `<volume>/.affected/<repo>/tree`, which all
+//! the repo's worktrees share under a lock: one Bazel output base and server
+//! beside the checkouts', and no step moves a checkout's HEAD, index or files.
 
 use std::path::{Path, PathBuf};
 
 use crate::bazel::{Download, Invocation, Verb};
 use crate::fail;
-use crate::fail::Result;
+use crate::fail::{Context, Result};
+use crate::places::Places;
 use crate::reservations::Priority;
 
-/// The files Bazel ignores under <top>: the folders its `.bazelignore`
-/// names, relative to <top>.
-pub(crate) fn ignored(top: &Path) -> Result<Vec<String>> {
-    let file = top.join(".bazelignore");
-    let text = match std::fs::read_to_string(&file) {
-        Ok(text) => text,
-        Err(error) if crate::fail::gone(&error) => return Ok(Vec::new()),
-        Err(error) => fail!("reading {}: {error}", file.display()),
-    };
-    Ok(text
-        .lines()
-        .map(|line| line.trim().trim_end_matches('/'))
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .map(str::to_string)
-        .collect())
+/// The volume's folder of the trees that builds compares and of bazel-diff.
+pub const FOLDER: &str = ".affected";
+
+/// The targets that a change alters, as the tree after it has them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Altered {
+    /// The tree before the change declares no Bazel workspace, so each target
+    /// is new.
+    Everything,
+    Targets {
+        /// Each target whose definition or inputs differ, through however many
+        /// dependencies.
+        all: Vec<String>,
+        /// Those of `all` whose own definition or source files differ.
+        direct: Vec<String>,
+    },
 }
 
-/// The names of the file that makes its folder a package.
-pub(crate) const PACKAGE_FILES: [&str; 2] = ["BUILD.bazel", "BUILD"];
-
-/// Whether <folder>, relative to the workspace's top, is a package: it holds
-/// a BUILD.bazel or BUILD file.
-fn is_package(top: &Path, folder: &str) -> bool {
-    PACKAGE_FILES
+/// The query expression of <targets>, each quoted, or None for none.
+fn set_of(targets: &[String]) -> Option<String> {
+    if targets.is_empty() {
+        return None;
+    }
+    let quoted: Vec<String> = targets
         .iter()
-        .any(|name| top.join(folder).join(name).is_file())
+        .map(|target| format!("\"{target}\""))
+        .collect();
+    Some(format!("set({})", quoted.join(" ")))
 }
 
-/// The label of each of <paths>, relative to <top>, the top of a Bazel
-/// workspace, in order and each once: `//<package>:<path from the package>`
-/// for a file that exists, with the package the nearest folder at or above
-/// it that holds a BUILD.bazel or BUILD file, and `//<package>:all` for a
-/// file that does not. A path under a folder that `.bazelignore` names, or in
-/// no package, has no label.
-pub fn labels_of(top: &Path, paths: &[String]) -> Result<Vec<String>> {
-    let ignored = ignored(top)?;
-    let mut labels: Vec<String> = Vec::new();
-    for path in paths {
-        let path = path.trim_start_matches("./");
-        let under = |folder: &String| path == folder || path.starts_with(&format!("{folder}/"));
-        if ignored.iter().any(under) {
-            continue;
-        }
-        let mut folder = Path::new(path).parent();
-        let package = loop {
-            let Some(at) = folder else { break None };
-            let text = at.to_string_lossy();
-            if is_package(top, &text) {
-                break Some(text.into_owned());
-            }
-            folder = at.parent();
-        };
-        let Some(package) = package else { continue };
-        let label = if top.join(path).exists() {
-            let inside = match package.as_str() {
-                "" => path,
-                package => &path[package.len() + 1..],
-            };
-            format!("//{package}:{inside}")
-        } else {
-            format!("//{package}:all")
-        };
-        if !labels.contains(&label) {
-            labels.push(label);
+/// <set> without the targets tagged `manual`, which `//...` does not name.
+fn without_manual(set: &str) -> String {
+    format!(r#"({set} except attr(tags, "[\[ ]manual[,\]]", //...))"#)
+}
+
+impl Altered {
+    /// The query expression of every altered target not tagged `manual`, or
+    /// None when the change alters none.
+    pub fn reach(&self) -> Option<String> {
+        match self {
+            Altered::Everything => Some(without_manual("//...")),
+            Altered::Targets { all, .. } => set_of(all).map(|set| without_manual(&set)),
         }
     }
-    Ok(labels)
-}
 
-/// What a query of changed files' targets found.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Found {
-    /// The targets, in query's order.
-    pub targets: Vec<String>,
-    /// The labels of the files that no target reads.
-    pub read_by_none: Vec<String>,
-}
-
-/// `set(...)` of <labels>, each quoted for the query language.
-fn set_of(labels: &[String]) -> String {
-    let quoted: Vec<String> = labels.iter().map(|label| format!("\"{label}\"")).collect();
-    format!("set({})", quoted.join(" "))
-}
-
-/// The query of the targets that depend on <labels>, within <depth> steps of
-/// them when it is given.
-pub fn rdeps(labels: &[String], depth: Option<u32>) -> String {
-    match depth {
-        Some(depth) => format!("rdeps(//..., {}, {depth})", set_of(labels)),
-        None => format!("rdeps(//..., {})", set_of(labels)),
+    /// `reach` of the targets whose own definition or source files differ.
+    pub fn directly(&self) -> Option<String> {
+        match self {
+            Altered::Everything => self.reach(),
+            Altered::Targets { direct, .. } => set_of(direct).map(|set| without_manual(&set)),
+        }
     }
 }
 
-/// The query of the targets that `//...` names among those that depend on
-/// <labels>, within <depth> steps when it is given: those not tagged
-/// `manual`.
-pub fn pattern_rdeps(labels: &[String], depth: Option<u32>) -> String {
-    format!(
-        r#"{} except attr(tags, "[\[ ]manual[,\]]", //...)"#,
-        rdeps(labels, depth)
-    )
+/// The tree of <commit> in the repo at <top>.
+pub fn committed(top: &Path, commit: &str) -> Result<String> {
+    let tree = crate::git::text(
+        top,
+        &["rev-parse", "--verify", &format!("{commit}^{{tree}}")],
+    )?;
+    Ok(tree.trim().to_string())
 }
 
-/// The targets of `//...` that depend on <labels>, within <depth> steps when
-/// it is given, without <labels> themselves (`pattern_rdeps`), for a command
-/// that named the project <project>.
-pub fn affected(
-    top: &Path,
-    labels: &[String],
-    depth: Option<u32>,
-    project: Option<&str>,
-) -> Result<Found> {
-    query(top, labels, &pattern_rdeps(labels, depth), project)
+/// The tree of the index of the checkout at <top>: what a commit would hold.
+pub fn staged(top: &Path) -> Result<String> {
+    Ok(crate::git::text(top, &["write-tree"])?.trim().to_string())
 }
 
-/// The paths, relative to <top>, that the branch checked out there changed
-/// since its merge base with origin/main, committed or not, deleted ones
-/// included, then its untracked files.
-pub fn changed_paths(top: &Path) -> Result<Vec<String>> {
-    let base = crate::git::text(top, &["merge-base", "HEAD", "origin/main"])?;
-    let mut paths: Vec<String> = Vec::new();
-    for listed in [
-        crate::git::text(top, &["diff", "--name-only", "--no-renames", base.trim()])?,
-        crate::git::text(top, &["ls-files", "--others", "--exclude-standard"])?,
+/// The tree of the files of the checkout at <top> as they are: committed or
+/// not, and untracked ones that git does not ignore. It stages them in a copy
+/// of the index, so the checkout's own index stays as it is.
+pub fn working(top: &Path) -> Result<String> {
+    let index = crate::git::text(
+        top,
+        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+    )?;
+    let index = PathBuf::from(index.trim_end());
+    let copy = std::env::temp_dir().join(format!("builds-index-{}", crate::text::staged_suffix()));
+    match std::fs::copy(&index, &copy) {
+        Ok(_) => {}
+        Err(error) if crate::fail::gone(&error) => {}
+        Err(error) => fail!("copying {}: {error}", index.display()),
+    }
+    let git = |args: &[&str]| {
+        boards::git_text(
+            boards::git(top).args(args).env("GIT_INDEX_FILE", &copy),
+            &format!("run git {} in {}", args.join(" "), top.display()),
+        )
+    };
+    let tree = git(&["add", "-A"]).and_then(|_| git(&["write-tree"]));
+    let removed = match std::fs::remove_file(&copy) {
+        Err(error) if !crate::fail::gone(&error) => {
+            Err(error).context(|| format!("removing {}", copy.display()))
+        }
+        _ => Ok(()),
+    };
+    let tree = tree?;
+    removed?;
+    Ok(tree.trim().to_string())
+}
+
+/// The folder in <places> of the trees of the repo whose git folder, which its
+/// worktrees share, is <git>: named for the folder that holds <git>, with a
+/// hash of its path that tells repos of one name apart.
+fn repo_folder(places: &Places, git: &Path) -> PathBuf {
+    use sha2::Digest;
+    let hash = format!(
+        "{:x}",
+        sha2::Sha256::digest(git.as_os_str().as_encoded_bytes())
+    );
+    let holder = git.parent().expect("a git folder is in a folder");
+    let name = crate::checkout::file_name(holder);
+    places
+        .root
+        .join(FOLDER)
+        .join(format!("{name}-{}", &hash[..12]))
+}
+
+/// Makes <folder> hold the files of <tree>, a tree of the repo whose git
+/// folder is <git>, and no other file. <index> records what <folder> holds, so
+/// only the files that differ are written, and Bazel reads only those again.
+pub fn materialize(git: &Path, tree: &str, folder: &Path, index: &Path) -> Result<()> {
+    std::fs::create_dir_all(folder).context(|| format!("creating {}", folder.display()))?;
+    // A git that was killed left its lock; the caller holds the folder's lock,
+    // so no other one runs.
+    let lock = index.with_extension("lock");
+    match std::fs::remove_file(&lock) {
+        Err(error) if !crate::fail::gone(&error) => {
+            fail!("removing {}: {error}", lock.display())
+        }
+        _ => {}
+    }
+    for args in [
+        &["read-tree", "--reset", "-u", tree][..],
+        &["checkout-index", "--all", "--force"],
+        &["clean", "-q", "-ffdx"],
     ] {
-        for path in listed.lines().filter(|line| !line.is_empty()) {
-            if !paths.iter().any(|known| known == path) {
-                paths.push(path.to_string());
-            }
-        }
+        let mut command = boards::git(folder);
+        command
+            .env("GIT_DIR", git)
+            .env("GIT_WORK_TREE", folder)
+            .env("GIT_INDEX_FILE", index)
+            .args(args);
+        boards::git_text(
+            &mut command,
+            &format!("run git {} in {}", args.join(" "), folder.display()),
+        )?;
     }
-    Ok(paths)
+    Ok(())
+}
+
+/// The targets that the change from the tree <before> to the tree <after> of
+/// the repo of the checkout at <top> alters.
+pub fn between(top: &Path, before: &str, after: &str) -> Result<Altered> {
+    if before == after {
+        return Ok(Altered::Targets {
+            all: Vec::new(),
+            direct: Vec::new(),
+        });
+    }
+    if crate::git::file_text(top, before, crate::bazel_checks::MODULE)?.is_none() {
+        return Ok(Altered::Everything);
+    }
+    let places = Places::from_env()?;
+    places.require_volume()?;
+    let git = crate::git::text(
+        top,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )?;
+    let git = PathBuf::from(git.trim_end());
+    let folder = repo_folder(&places, &git);
+    std::fs::create_dir_all(&folder).context(|| format!("creating {}", folder.display()))?;
+    let _alone = crate::flock::lock_creating(&folder.join(".lock"), libc::LOCK_EX)?;
+    let tree = folder.join("tree");
+    let index = folder.join("index");
+    let diff = crate::bazel_diff::BazelDiff::pinned(&places)?;
+    materialize(&git, before, &tree, &index)?;
+    // A package that fails to load before the change counts as new, so that a
+    // change that repairs it is checked.
+    let start = diff.hashes(&tree, &folder.join("before"), true)?;
+    materialize(&git, after, &tree, &index)?;
+    let end = diff.hashes(&tree, &folder.join("after"), false)?;
+    read(&diff.impacted(&tree, &start, &end)?)
+}
+
+/// What bazel-diff's list of impacted targets, <json>, alters: each entry's
+/// `label`, and whether it is direct, a `targetDistance` of 0 from a target
+/// whose own definition or source files differ.
+pub fn read(json: &str) -> Result<Altered> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Entry {
+        label: String,
+        target_distance: u32,
+    }
+    let entries: Vec<Entry> =
+        serde_json::from_str(json).context(|| "reading bazel-diff's impacted targets".into())?;
+    let direct = entries
+        .iter()
+        .filter(|entry| entry.target_distance == 0)
+        .map(|entry| entry.label.clone())
+        .collect();
+    Ok(Altered::Targets {
+        all: entries.into_iter().map(|entry| entry.label).collect(),
+        direct,
+    })
 }
 
 /// The targets that `--affected` stands for in the checkout that holds
-/// <dir>: those of `//...` that the branch's changes reach (`changed_paths`,
-/// `affected`), for a command that named the project <project>.
-pub fn of_branch(dir: &Path, project: Option<&str>) -> Result<Found> {
+/// <dir>: the rules that the branch's changes alter, committed or not, since
+/// its merge base with origin/main, none tagged `manual`, for a command that
+/// named the project <project>.
+pub fn of_branch(dir: &Path, project: Option<&str>) -> Result<Vec<String>> {
     let top = PathBuf::from(crate::git::text(dir, &["rev-parse", "--show-toplevel"])?.trim());
-    let labels = labels_of(&top, &changed_paths(&top)?)?;
-    affected(&top, &labels, None, project)
+    let base = crate::git::merge_base(&top, "HEAD")?;
+    let altered = between(&top, &committed(&top, &base)?, &working(&top)?)?;
+    match altered.reach() {
+        Some(reach) => query(&top, &format!("kind(rule, {reach})"), project),
+        None => Ok(Vec::new()),
+    }
 }
 
-/// Runs <expression>, a query over <labels>, in <top> with `--keep_going`,
-/// and reads its answer (`found`).
-pub fn query(
-    top: &Path,
-    labels: &[String],
-    expression: &str,
-    project: Option<&str>,
-) -> Result<Found> {
-    if labels.is_empty() {
-        return Ok(Found::default());
-    }
+/// The labels that <expression> names in the workspace at <top>. The
+/// expression goes to Bazel in a file, since one of many targets is longer
+/// than a command line may be.
+pub fn query(top: &Path, expression: &str, project: Option<&str>) -> Result<Vec<String>> {
+    let file = std::env::temp_dir().join(format!("builds-query-{}", crate::text::staged_suffix()));
+    std::fs::write(&file, expression).context(|| format!("writing {}", file.display()))?;
     let invocation = Invocation {
         checkout: top.to_path_buf(),
         verb: Verb::Query,
         args: vec![
-            "--keep_going".to_string(),
             "--output=label".to_string(),
-            expression.to_string(),
+            format!("--query_file={}", file.display()),
         ],
         priority: Priority::Normal,
         queue: crate::bazel::Queue::InTurn,
         download: Download::Reports,
         project: project.map(str::to_string),
     };
-    let (code, kept) = crate::bazel::output(&invocation)?;
-    // 3: the query ran with --keep_going, and some labels named no target.
-    if !matches!(code, 0 | 3) {
+    let ran = crate::bazel::output(&invocation);
+    let removed = std::fs::remove_file(&file).context(|| format!("removing {}", file.display()));
+    let (code, kept) = ran?;
+    removed?;
+    if code != 0 {
         fail!(
             "bazel query {expression} failed (exit {code}):\n{}",
             kept.stderr.trim_end()
         );
     }
-    Ok(found(labels, &kept.stdout, &kept.stderr))
-}
-
-/// What a query over <labels> printed on <stdout> and <stderr>, read: the
-/// targets but <labels>, and the file labels that query named no target for.
-pub fn found(labels: &[String], stdout: &str, stderr: &str) -> Found {
-    let targets = stdout
+    Ok(kept
+        .stdout
         .lines()
         .map(str::trim)
-        .filter(|line| !line.is_empty() && !labels.iter().any(|label| label == line))
+        .filter(|line| !line.is_empty())
         .map(str::to_string)
-        .collect();
-    let read_by_none = labels
-        .iter()
-        .filter(|label| {
-            stderr
-                .lines()
-                .any(|line| line.contains("no such target") && line.contains(&format!("'{label}'")))
-        })
-        .cloned()
-        .collect();
-    Found {
-        targets,
-        read_by_none,
-    }
+        .collect())
 }
 
 #[cfg(test)]
