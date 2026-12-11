@@ -366,6 +366,9 @@ fn ready_holds_the_remote_config() {
     assert!(text.contains("build:remote --remote_executor=grpc://127.0.0.1:50051\n"));
     assert!(text.contains("build:remote --remote_default_exec_properties=xcode_build=27B52\n"));
     assert!(text.contains("build:remote --remote_local_fallback=false\n"));
+    // A running build waits out a restart of the server.
+    assert!(text.contains("build:remote --remote_retries=30\n"));
+    assert!(text.contains("build:remote --remote_retry_max_delay=10s\n"));
     // Every action asks for one core unless its target asks for more.
     assert!(text.contains("build:remote --remote_default_exec_properties=cpu_count=1\n"));
     // Every action asks for the Mac's worker unless its target asks for the

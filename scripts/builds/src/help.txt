@@ -932,6 +932,10 @@ to the worker's scripts restarts no server or relay. An install never stops a
 worker that runs an action: it tells the worker to take no new action, says
 that it waits for the worker's running actions, and loads the new worker once
 they end.
+A restart of the server ends the actions it runs. A build that runs then
+waits for the server and runs those actions again: the `remote` config of
+each repo's .bazelrc has Bazel call again for about four minutes
+(--remote_retries=30, --remote_retry_max_delay=10s).
 Then it writes /Volumes/Builds/nativelink/READY on its Mac, which holds the .bazelrc
 lines of the `remote` config. `builds simulator devices <count>` gives each
 worker its new simulator count the same way. `builds host list` prints a line

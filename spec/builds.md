@@ -275,6 +275,10 @@ The spec uses these words:
   file that builds asks Bazel to write (`--build_event_json_file`); the
   invocation deletes the folder when Bazel ends, and `builds fix` deletes one
   whose builds process is gone.
+- A restart of the server fails no running build: the build waits for the server
+  and runs again the actions the server was running. The `remote` config of each
+  repo's .bazelrc has Bazel call a server that does not answer again for about
+  four minutes (`--remote_retries=30`, `--remote_retry_max_delay=10s`).
 - No agent runs a build or test only to measure it: agents measure from
   NativeLink's action logs and from the builds the work runs anyway.
   `builds bazel` refuses what reruns cached work or skips the cache, with a

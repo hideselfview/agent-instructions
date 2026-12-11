@@ -552,6 +552,8 @@ pub fn ready_text(xcode_build: &str) -> String {
          build:remote --remote_default_exec_properties=cpu_count=1\n\
          build:remote --remote_default_exec_properties=pool={MAIN_POOL}\n\
          build:remote --remote_timeout=3600\n\
+         build:remote --remote_retries=30\n\
+         build:remote --remote_retry_max_delay=10s\n\
          build:remote --jobs=64\n\
          build:remote --remote_local_fallback=false\n\
          build:remote --spawn_strategy=remote\n"
