@@ -379,24 +379,6 @@ pub struct Probe {
     pub processes: crate::proc_limit::ProcessUse,
 }
 
-/// A host's cores and its one-minute load average at one moment.
-#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct Load {
-    pub cores: u32,
-    pub one_minute: f64,
-}
-
-impl Load {
-    /// The load that a store row's `cores` and `load` columns hold, when the
-    /// row has both.
-    pub fn from_columns(cores: Option<i64>, one_minute: Option<f64>) -> Option<Load> {
-        cores.zip(one_minute).map(|(cores, one_minute)| Load {
-            cores: cores as u32,
-            one_minute,
-        })
-    }
-}
-
 impl Probe {
     pub fn load_per_core(&self) -> f64 {
         self.load[0] / f64::from(self.cores.max(1))

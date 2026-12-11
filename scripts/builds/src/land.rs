@@ -601,7 +601,7 @@ impl Landing<'_> {
         Timing {
             steps: &self.steps,
             kind,
-            started_at: crate::app_timing::now(),
+            started_at: crate::clock::now(),
             began: Moment::now(),
         }
     }
@@ -1049,13 +1049,13 @@ fn land_profiled(
     args: &crate::args::Args,
     out: &mut Report,
 ) -> Ended {
-    let started_at = crate::app_timing::now();
+    let started_at = crate::clock::now();
     let began = Moment::now();
     let Some(worktree) = args.positional().first() else {
         return Ended::before_landing(Err(refuse(out, usage())));
     };
     let rest = args.words();
-    let waiting = (crate::app_timing::now(), Moment::now());
+    let waiting = (crate::clock::now(), Moment::now());
     let (workdir, (mut lock, turn_file)) = match std::path::absolute(worktree)
         .context(|| format!("resolving {worktree}"))
         .and_then(|workdir| Ok((workdir.clone(), lock_worktree(&workdir, rest, out)?)))

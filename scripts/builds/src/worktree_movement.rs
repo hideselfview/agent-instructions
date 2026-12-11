@@ -318,8 +318,7 @@ impl ProjectProgress {
         let db = store.open_existing()?;
         db.execute_batch("BEGIN").sql()?;
         let reviews = crate::review::record::open_progress(&db)?;
-        let mut ends = crate::app_timing::branch_ends(&db)?;
-        ends.extend(crate::land_run::branch_ends(&db)?);
+        let ends = crate::land_run::branch_ends(&db)?;
         db.execute_batch("END").sql()?;
         Ok(Self { reviews, ends })
     }

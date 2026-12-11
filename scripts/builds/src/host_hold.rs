@@ -46,7 +46,7 @@ pub fn hold_until_ready<T: PartialEq, R>(
             ControlFlow::Continue(holds) => {
                 let since = said
                     .as_ref()
-                    .map_or_else(crate::app_timing::now, |(_, since)| *since);
+                    .map_or_else(crate::clock::now, |(_, since)| *since);
                 if said.as_ref().map(|(before, _)| before) != Some(&holds) {
                     announce(&words(&holds));
                     record(Some(Hold {

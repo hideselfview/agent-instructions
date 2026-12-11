@@ -23,7 +23,7 @@ fn boot_epoch() -> i64 {
 fn the_clock_counts_every_second_since_boot_sleep_included() {
     // A clock that stops in sleep falls behind the wall clock's time since
     // boot by every second the machine has slept since then.
-    let wall = crate::app_timing::now() - boot_epoch();
+    let wall = crate::clock::now() - boot_epoch();
     let reading = since_boot().as_secs() as i64;
     assert!(
         (reading - wall).abs() <= 5,

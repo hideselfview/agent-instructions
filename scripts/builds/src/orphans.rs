@@ -245,7 +245,6 @@ impl crate::command::Command {
             | Status
             | Fix
             | InstallHook
-            | Waits
             | Land
             | Brief
             | Dashboard(dashboard::Serve | dashboard::Stage)

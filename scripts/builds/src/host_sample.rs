@@ -117,7 +117,7 @@ pub fn start(places: Places, ssh: Ssh, taken: impl Fn(&[Sample]) + Send + 'stati
         .name("builds-host-samples".into())
         .spawn(move || {
             loop {
-                match sample_once(&places, &ssh, crate::app_timing::now()) {
+                match sample_once(&places, &ssh, crate::clock::now()) {
                     Ok(samples) => taken(&samples),
                     Err(error) => {
                         crate::output::note(format!("sampling the hosts: {}", error.text()))

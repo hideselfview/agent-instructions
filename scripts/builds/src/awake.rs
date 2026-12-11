@@ -294,7 +294,6 @@ impl crate::command::Command {
             | Du
             | Status
             | InstallHook
-            | Waits
             | Brief
             | Version
             | WorkerAction

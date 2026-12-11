@@ -510,7 +510,7 @@ fn drive(
     let status = started.finish()?;
     let ending = Ending {
         number,
-        at: crate::app_timing::now(),
+        at: crate::clock::now(),
         status,
         turn: context.map(|context| Turn {
             context,

@@ -174,36 +174,6 @@ fn landed_card(scratch: &Scratch) -> (crate::lists::store::Store, Id) {
         }
         crate::card_state::follow(&mut db, T0 + 640, &[], &none).unwrap();
     }
-    // An app build that waited 20s in the lane and built for 50s.
-    crate::app_timing::record(
-        &path,
-        &crate::app_timing::RunRecord {
-            purpose: crate::app_build_purpose::Purpose::Check,
-            started_at: T0 + 480,
-            repo: "bae".into(),
-            lane: crate::lane::Lane::MAC,
-            checkout: "side-1".into(),
-            built_ref: "work".into(),
-            requested_commit: None,
-            built_commit: None,
-            who: None,
-            wait_ms: 20_000,
-            outcome: crate::run_end::RunEnd::Passed,
-            load: None,
-            steps: vec![crate::app_timing::StepRecord {
-                at_merge_base: None,
-                name: "build".into(),
-                kind: crate::app_timing::StepKind::Step,
-                started_at: T0 + 500,
-                wall_ms: 50_000,
-                result: crate::app_timing::StepResult::Passed,
-                shots: None,
-                usage: None,
-                swift: Vec::new(),
-            }],
-        },
-    )
-    .unwrap();
     // The landing: 40s, of which the push took 5s.
     crate::land_run::record(
         &path,
@@ -270,14 +240,8 @@ fn a_landed_card_gives_every_second_to_one_kind() {
     );
     assert_eq!(seconds_of(&kinds, Kind::WaitingForSettle), 10, "{kinds:?}");
     assert_eq!(seconds_of(&kinds, Kind::Fixing), 40, "{kinds:?}");
-    assert_eq!(seconds_of(&kinds, Kind::AppBuildWait), 20, "{kinds:?}");
-    assert_eq!(seconds_of(&kinds, Kind::AppBuildStep), 50, "{kinds:?}");
-    // Ready to land from +471s to the landing at +600s, less the app build.
-    assert_eq!(
-        seconds_of(&kinds, Kind::WaitingToLand),
-        129 - 70,
-        "{kinds:?}"
-    );
+    // Ready to land from +471s to the landing at +600s.
+    assert_eq!(seconds_of(&kinds, Kind::WaitingToLand), 129, "{kinds:?}");
     assert_eq!(seconds_of(&kinds, Kind::Landing), 40, "{kinds:?}");
     assert_eq!(
         dashboard_seconds(&card),
@@ -359,58 +323,4 @@ fn an_item_that_never_ran_is_queued_from_its_first_event_and_a_closed_record_tha
     let card = gather(&db, &lists, id, T0 + 120).unwrap();
     assert_eq!(attribute(&card), BTreeMap::from([(Kind::Queued, 120)]));
     assert!(gather(&db, &lists, Id(999), T0).is_err());
-}
-
-#[test]
-fn a_failed_shots_step_names_its_shots_in_the_cards_failures_and_totals() {
-    let scratch = Scratch::new("card-profile-shots-failure");
-    let (store, id) = landed_card(&scratch);
-    crate::app_timing::record(
-        &store.database(),
-        &crate::app_timing::RunRecord {
-            purpose: crate::app_build_purpose::Purpose::Check,
-            started_at: T0 + 300,
-            repo: "bae".into(),
-            lane: crate::lane::Lane::MAC,
-            checkout: "side-1".into(),
-            built_ref: "work".into(),
-            requested_commit: None,
-            built_commit: Some(sha('c')),
-            who: None,
-            wait_ms: 0,
-            outcome: crate::run_end::RunEnd::Failed,
-            load: None,
-            steps: vec![crate::app_timing::StepRecord {
-                at_merge_base: None,
-                name: "shots mac.a.".into(),
-                kind: crate::app_timing::StepKind::Shots,
-                started_at: T0 + 300,
-                wall_ms: 10_000,
-                result: crate::app_timing::StepResult::Failed(crate::step_failure::StepFailure {
-                    excerpt: Some("builds shots: 1 pair(s) fail the run: mac.a.one".into()),
-                    failed: vec!["mac.a.one".into()],
-                }),
-                shots: None,
-                usage: None,
-                swift: Vec::new(),
-            }],
-        },
-    )
-    .unwrap();
-    let lists = store.load().unwrap();
-    let db = store.open_existing().unwrap();
-    let text = text(&db, &lists, &[id], T0 + 9_999).unwrap();
-    assert!(
-        text.contains(
-            "app build steps mac shots mac.a. (mac.a.one): no later run passed\n      builds shots: 1 pair(s) fail the run: mac.a.one"
-        ),
-        "{text}"
-    );
-    let totals = super::text(&db, &lists, &[], T0 + 3_600).unwrap();
-    assert!(
-        totals.contains(
-            "shots that app build steps failed most often (failed runs)\n      1  mac.a.one"
-        ),
-        "{totals}"
-    );
 }

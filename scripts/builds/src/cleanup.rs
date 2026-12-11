@@ -257,7 +257,7 @@ pub fn cmd_cleanup(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     record(
         &tool.places,
         &Last {
-            at: crate::app_timing::now(),
+            at: crate::clock::now(),
             seconds: started.elapsed().as_secs(),
             folders: cleaned.folders,
             free_before_kib,

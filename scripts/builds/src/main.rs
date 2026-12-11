@@ -20,21 +20,6 @@ mod agent_prompt;
 mod agent_prune;
 mod agent_record;
 mod agent_stream;
-#[cfg(test)]
-mod app_build_base_misses;
-#[cfg(test)]
-mod app_build_commit;
-#[cfg(test)]
-mod app_build_purpose;
-#[cfg(test)]
-mod app_build_requested_commit;
-mod app_build_step_cpu;
-mod app_build_step_failure;
-mod app_build_step_shots;
-mod app_build_step_swift;
-mod app_build_step_tokens;
-mod app_build_step_usage;
-mod app_timing;
 mod args;
 mod awake;
 mod bazel;
@@ -81,6 +66,7 @@ mod discard;
 mod download;
 mod evict;
 mod fail;
+mod finding_totals;
 mod fix;
 mod fix_log;
 mod fix_ran;
@@ -197,10 +183,6 @@ mod spotlight;
 mod sql_shape;
 mod ssh_sessions;
 mod status;
-mod step_failure;
-mod step_meter;
-mod step_outcomes;
-mod step_store;
 mod store_room;
 mod system;
 mod temp_builds;
@@ -213,7 +195,6 @@ mod ui_test_settings;
 mod units;
 mod unlanded;
 mod usage;
-mod waits;
 mod web_picture;
 mod whole_file;
 mod whole_repo;
@@ -583,7 +564,6 @@ fn run(args: &args::Args, session: ack::agent::Session, system: &system::System)
         }
         Checks(checks::Run) => bazel_checks::cmd_run(args),
         Checks(checks::Changelog) => changelog_check::cmd(),
-        Waits => waits::cmd_waits(args),
         InstallHook => install_hook::cmd_install_hook(args),
         Simulator => simulator_run::cmd_simulator(&Places::from_env()?, system, args),
         Shots(shots::Take) => shots_take::cmd(&as_called(session)?, args),

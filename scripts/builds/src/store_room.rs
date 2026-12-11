@@ -43,8 +43,7 @@ pub struct Room<'a> {
     pub cap_kib: u64,
 }
 
-/// A unit of a store that an add, or the floor in an uncapped store, may
-/// delete: its folder and its last use.
+/// A unit of a store that an add may delete: its folder and its last use.
 pub struct Unit {
     pub folder: Folder,
     pub last_use: Use,

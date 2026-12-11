@@ -162,7 +162,7 @@ fn record_announced(mut stream: UnixStream, folder: &Path, purpose: &str) -> Res
     };
     let record = Detached {
         pid,
-        started: crate::app_timing::now(),
+        started: crate::clock::now(),
         purpose: purpose.to_string(),
         caller: Caller {
             pid: std::process::id() as i32,

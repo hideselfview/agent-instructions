@@ -49,7 +49,7 @@
 
 use std::path::Path;
 
-use crate::app_timing::now;
+use crate::clock::now;
 use crate::fail;
 use crate::fail::{Fail, Result};
 use crate::git::short;

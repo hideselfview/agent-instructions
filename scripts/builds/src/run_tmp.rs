@@ -203,7 +203,6 @@ impl crate::command::Command {
             | Status
             | Fix
             | InstallHook
-            | Waits
             | Land
             | Brief
             | Install

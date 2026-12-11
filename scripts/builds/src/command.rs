@@ -139,7 +139,6 @@ declare! {
         ];
         Fix => [["fix"]], ["builds fix [--stop-junk]"];
         InstallHook => [["install-hook"]], ["builds install-hook <repo>"];
-        Waits => [["waits"]], ["builds waits [--project <project>] [--since <YYYY-MM-DD>]"];
         Land => [["land"]], [
             "builds land <worktree> [--project P] [--done N]... [--part N]... [<sha>...]",
         ];

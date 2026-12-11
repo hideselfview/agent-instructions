@@ -4,8 +4,8 @@
 //!
 //! Nothing here is stored. A card's moments come from its item events, runs
 //! and spans (lists/), and its steps from the rows the other recorders keep
-//! for the worktrees and branch its runs used: the app builds, review runs
-//! and landings, each with the host's samples over its span
+//! for the worktrees and branch its runs used: the review runs and
+//! landings, each with the host's samples over its span
 //! (host_sample.rs). `attribute` gives every second of the card's time to
 //! one kind, the highest of the kinds that cover it, so the kinds add up to
 //! the card's time.
@@ -18,13 +18,12 @@ use rusqlite::{Connection, params};
 use crate::db::Sql;
 use crate::fail;
 use crate::fail::Result;
+use crate::finding_totals::Finding;
 use crate::host::LOCAL;
 use crate::lists::item_event::{self, Kind as EventKind};
 use crate::lists::{Closed, Id, Item, Lists, Record, SpanKind};
 use crate::percentile::percentile;
 use crate::review::short;
-use crate::step_failure::RunResult;
-use crate::step_outcomes::{Attempt, Finding, StepKind};
 use crate::text::seconds;
 use crate::text::{counted, duration, local_second};
 
@@ -50,11 +49,6 @@ pub enum Kind {
     /// The dashboard's Open findings: confirmed findings wait for the fix
     /// and the review that closes them.
     Fixing,
-    /// The time an app build took before its first step: its placement, its
-    /// tree and the commit gates.
-    AppBuildWait,
-    /// A step of an app build.
-    AppBuildStep,
     /// The dashboard's Needs review and Unreviewed changes: commits wait for
     /// the coordinator to run the review.
     WaitingForReview,
@@ -82,8 +76,6 @@ impl Kind {
             Kind::Review => "reviewers running",
             Kind::WaitingForSettle => "waiting for findings to be settled",
             Kind::Fixing => "fixing review findings",
-            Kind::AppBuildWait => "app build wait",
-            Kind::AppBuildStep => "app build steps",
             Kind::WaitingForReview => "waiting for a review",
             Kind::WaitingToLand => "ready, waiting for builds land",
             Kind::Working => "agent working",
@@ -136,9 +128,6 @@ pub struct Card {
     pub runs: Vec<(i64, i64)>,
     /// The item's state events that say whether it was ready or blocked.
     pub states: Vec<(i64, Kind)>,
-    /// Each run of an app build step that passed
-    /// or failed, in time order.
-    pub attempts: Vec<Attempt>,
     /// Each finding of the card's review runs.
     pub findings: Vec<Finding>,
     /// Each stretch of dashboard state of the cards that listed the item
@@ -203,13 +192,6 @@ fn runs_of(item: &Item) -> Result<Vec<RunPlaces>> {
     Ok(runs)
 }
 
-/// The host of the worktree <tree> an app build ran in: the host a tree
-/// `host:name` names, else this Mac.
-fn host_of_tree(tree: &str) -> String {
-    tree.split_once(':')
-        .map_or_else(|| LOCAL.to_string(), |(host, _)| host.to_string())
-}
-
 /// Reads what the store recorded of item <id> at <now>.
 pub fn gather(db: &Connection, lists: &Lists, id: Id, now: i64) -> Result<Card> {
     let (item, closed) = find(lists, id)?;
@@ -225,7 +207,6 @@ pub fn gather(db: &Connection, lists: &Lists, id: Id, now: i64) -> Result<Card> 
         steps: Vec::new(),
         runs: Vec::new(),
         states: Vec::new(),
-        attempts: Vec::new(),
         findings: Vec::new(),
         dashboard: Vec::new(),
     };
@@ -286,7 +267,6 @@ pub fn gather(db: &Connection, lists: &Lists, id: Id, now: i64) -> Result<Card> 
             });
         }
         for (repo, branch) in places {
-            read_app_builds(db, &repo, &branch, since, end, &mut card)?;
             read_reviews(db, &repo, &branch, since, end, &mut card)?;
         }
     }
@@ -328,118 +308,7 @@ pub fn gather(db: &Connection, lists: &Lists, id: Id, now: i64) -> Result<Card> 
     card.moments.sort_by_key(|moment| moment.at);
     card.steps.sort_by_key(|step| (step.start, step.end));
     card.states.sort_by_key(|(at, _)| *at);
-    card.attempts.sort_by_key(|attempt| attempt.at);
     Ok(card)
-}
-
-/// The first line of <excerpt> that holds more than blanks, trimmed.
-fn first_line(excerpt: Option<&str>) -> Option<String> {
-    excerpt?
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .map(str::to_string)
-}
-
-/// The app builds of <repo> that built <branch> and started in [<from>,
-/// <to>].
-fn read_app_builds(
-    db: &Connection,
-    repo: &str,
-    branch: &str,
-    from: i64,
-    to: i64,
-    card: &mut Card,
-) -> Result<()> {
-    let mut runs = db
-        .prepare(
-            "SELECT r.id, r.started_at, r.lane, r.checkout, r.wait_ms, r.outcome, c.built_commit \
-             FROM app_build_runs r LEFT JOIN app_build_run_commit c ON c.run_id = r.id \
-             WHERE r.repo = ?1 AND r.built_ref = ?2 AND r.started_at >= ?3 AND r.started_at <= ?4",
-        )
-        .sql()?;
-    let rows = runs
-        .query_map(params![repo, branch, from, to], |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, i64>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, i64>(4)?,
-                row.get::<_, String>(5)?,
-                row.get::<_, Option<String>>(6)?,
-            ))
-        })
-        .sql()?;
-    for row in rows {
-        let (id, at, lane, checkout, wait_ms, outcome, built) = row.sql()?;
-        let host = host_of_tree(&checkout);
-        let built_words = built
-            .as_deref()
-            .map_or(String::new(), |sha| format!(" {}", short(sha)));
-        card.steps.push(Step {
-            kind: Kind::AppBuildWait,
-            name: format!("app build {lane} wait"),
-            start: at,
-            end: at + (wait_ms + 999) / 1000,
-            host: Some(host.clone()),
-            detail: format!("then built{built_words} in {checkout}; {outcome}"),
-            attributed: true,
-            leaf: true,
-        });
-        let mut said = crate::app_build_step_failure::read(db, id)?;
-        let mut used = crate::app_build_step_usage::read(db, id)?;
-        let mut steps = db
-            .prepare(
-                "SELECT position, name, started_at, wall_ms, result FROM app_build_steps \
-                 WHERE run_id = ?1 ORDER BY position",
-            )
-            .sql()?;
-        let rows = steps
-            .query_map([id], |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, i64>(2)?,
-                    row.get::<_, i64>(3)?,
-                    row.get::<_, String>(4)?,
-                ))
-            })
-            .sql()?;
-        for step in rows {
-            let (position, name, start, wall_ms, result) = step.sql()?;
-            // A step a stop signal ended says nothing of the change.
-            if result != "stopped" {
-                card.attempts.push(Attempt {
-                    kind: StepKind::AppBuild,
-                    name: format!("{lane} {name}"),
-                    at: start,
-                    result: if result == "passed" {
-                        RunResult::Passed
-                    } else {
-                        RunResult::Failed(said.remove(&(position as u32)))
-                    },
-                    state: built.clone(),
-                });
-            }
-            // A measured step names the host it ran on and what it used.
-            let (host, detail) = match used.remove(&(position as u32)) {
-                Some(usage) => (usage.host.clone(), format!("{result}; {}", usage.words())),
-                None => (host.clone(), result),
-            };
-            card.steps.push(Step {
-                kind: Kind::AppBuildStep,
-                name: format!("app build {lane} {name}"),
-                start,
-                end: start + (wall_ms + 999) / 1000,
-                host: Some(host),
-                detail,
-                attributed: true,
-                leaf: true,
-            });
-        }
-    }
-    Ok(())
 }
 
 /// The review runs of <repo>'s branch <branch> that started in [<from>,
@@ -855,39 +724,6 @@ pub fn card_text(db: &Connection, card: &Card) -> Result<String> {
         );
     }
     out.push_str(&states_text(card, total));
-    let failures = crate::step_outcomes::failure_outcomes(&card.attempts);
-    if !failures.is_empty() {
-        let _ = writeln!(out, "runs that failed, and what followed on the card");
-        for (run, outcome) in failures {
-            let mut what = format!("{} {}", run.kind.words(), run.name);
-            let failed = run
-                .result
-                .failure()
-                .map_or(&[][..], |said| &said.failed[..]);
-            if !failed.is_empty() {
-                let _ = write!(what, " ({})", failed.join(", "));
-            }
-            let followed = match outcome {
-                crate::step_outcomes::Outcome::Fixed => "a later run passed after a fix",
-                crate::step_outcomes::Outcome::Flaky => {
-                    "a later run passed on the same commit and changes"
-                }
-                crate::step_outcomes::Outcome::Stood => "no later run passed",
-            };
-            let _ = writeln!(out, "  {}  {what}: {followed}", local_second(run.at));
-            match &run.result {
-                RunResult::Failed(None) => {
-                    let _ = writeln!(out, "      no output kept");
-                }
-                RunResult::Failed(Some(said)) => {
-                    if let Some(cause) = first_line(said.excerpt.as_deref()) {
-                        let _ = writeln!(out, "      {cause}");
-                    }
-                }
-                RunResult::Passed => {}
-            }
-        }
-    }
     Ok(out)
 }
 
@@ -1018,11 +854,8 @@ pub fn totals_text(cards: &[Card]) -> String {
             times.len(),
         );
     }
-    let caught: Vec<(&[Attempt], &[Finding])> = cards
-        .iter()
-        .map(|card| (card.attempts.as_slice(), card.findings.as_slice()))
-        .collect();
-    out.push_str(&crate::step_outcomes::text(&caught));
+    let findings: Vec<&Finding> = cards.iter().flat_map(|card| &card.findings).collect();
+    out.push_str(&crate::finding_totals::text(&findings));
     out
 }
 

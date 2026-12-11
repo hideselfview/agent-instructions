@@ -28,7 +28,7 @@ fn in_environment(environment: &str, capture: &str, comparison: &str) -> Key {
 /// Caches a run of <key> whose report holds a page, a board picture, a shot
 /// picture and a findings.json that names the key's versions and one finding.
 fn cache_run(places: &Places, key: &Key) -> Cached {
-    cache_run_at(places, key, crate::app_timing::now(), 1)
+    cache_run_at(places, key, crate::clock::now(), 1)
 }
 
 fn cache_run_at(places: &Places, key: &Key, recorded_at: i64, exit_code: i64) -> Cached {

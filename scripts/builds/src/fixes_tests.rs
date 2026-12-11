@@ -378,36 +378,6 @@ mod stalled_claims {
         assert_eq!(demo.store.load().unwrap().items[0].running.len(), 1);
     }
 
-    #[test]
-    fn a_recent_build_keeps_the_claim_of_an_unchanged_worktree() {
-        use crate::app_timing::{RunRecord, record};
-        let mut demo = demo("stalled-built");
-        let (side, checkout) = side(&demo);
-        take_in(&demo, &side);
-        hours_later(&mut demo, 3);
-        record(
-            &demo.store.database(),
-            &RunRecord {
-                purpose: crate::app_build_purpose::Purpose::Check,
-                started_at: demo.tool.now - 120,
-                repo: "demo".into(),
-                lane: crate::lane::Lane::MAC,
-                checkout: "mac-1".into(),
-                built_ref: "work".into(),
-                requested_commit: None,
-                built_commit: None,
-                who: Some("agent A".into()),
-                wait_ms: 0,
-                outcome: crate::run_end::RunEnd::Passed,
-                load: None,
-                steps: Vec::new(),
-            },
-        )
-        .unwrap();
-        assert!(fix(&demo).is_empty());
-        assert!(has_claim(&checkout));
-    }
-
     /// A claim younger than the setting's hours stays, whatever its worktree
     /// holds.
     #[test]

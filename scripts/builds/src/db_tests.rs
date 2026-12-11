@@ -64,7 +64,7 @@ fn a_stamp_of_another_schema_and_tables_without_a_stamp_are_refused() {
     let scratch = Scratch::new("db-stamp");
     let path = scratch.dir.join(DATABASE);
     let made = open(&path, Make::Allowed).unwrap();
-    made.execute_batch("DROP INDEX idx_hook_runs_started")
+    made.execute_batch("DROP INDEX review_kept_open_finding")
         .unwrap();
     made.pragma_update(None, "user_version", 12345).unwrap();
     drop(made);
@@ -257,20 +257,9 @@ fn every_table_is_written_only_by_the_file_that_owns_it() {
         Path::new(&std::env::var("CARGO_MANIFEST_DIR").expect("the test run sets it")).join("src");
     let owners = table_owners(&src);
     assert!(owners.len() > 30, "{owners:?}");
-    // The tables of the cargo runs and of the hook runs stay in the schema
-    // with no owner left, which no file writes (`foreign_writes` below finds
-    // any that does).
-    let retired = [
-        "hook_stats.rs",
-        "hook_check_starts.rs",
-        "hook_check_failure.rs",
-    ];
     for (table, files) in &owners {
         for file in files {
-            if !file.ends_with("_tests.rs")
-                && !table.starts_with("builds_cargo_run")
-                && !retired.contains(&file.as_str())
-            {
+            if !file.ends_with("_tests.rs") {
                 assert!(src.join(file).exists(), "{table}'s owner {file} is missing");
             }
         }
@@ -340,7 +329,7 @@ fn a_store_that_a_later_schema_moved_by_adding_a_table_opens() {
 fn a_store_of_another_schema_that_lacks_an_index_is_refused() {
     let scratch = Scratch::new("db-other-schema");
     let path = scratch.dir.join(DATABASE);
-    store_of_another_schema(&path, "DROP INDEX idx_hook_runs_started");
+    store_of_another_schema(&path, "DROP INDEX review_kept_open_finding");
     let refused = open(&path, Make::Never).unwrap_err().text();
     assert!(
         refused.contains("made by another builds schema"),
@@ -348,20 +337,18 @@ fn a_store_of_another_schema_that_lacks_an_index_is_refused() {
     );
 }
 
-/// A store of a stamp the move knows that lacks only what this program's
-/// schema adds, which the installed program moves when it opens it. No store
-/// that a program made lacks only that, because each earlier store also has the
-/// table of reused shots that this schema dropped, so this one is built by
-/// hand: today's schema without the table of the takes.
-fn store_that_lacks_a_table(scratch: &Scratch) -> std::path::PathBuf {
+/// A store of a stamp the move knows whose schema only lacks what this
+/// program's adds, which the installed program moves when it opens it. The
+/// schema before this one also had the tables that this one dropped, so this
+/// store is built by hand: today's schema under the earlier stamp.
+fn store_that_only_adds(scratch: &Scratch) -> std::path::PathBuf {
     let path = scratch.dir.join(DATABASE);
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(&without_parts(schema(), &[SHOTS_TAKE_PART]))
-        .unwrap();
+    conn.execute_batch(SCHEMA).unwrap();
     conn.pragma_update(
         None,
         "user_version",
-        crate::migrate::BEFORE_SHOTS_TAKE_STAMP,
+        crate::migrate::BEFORE_NO_BUILD_RECORDS_STAMP,
     )
     .unwrap();
     path
@@ -370,7 +357,7 @@ fn store_that_lacks_a_table(scratch: &Scratch) -> std::path::PathBuf {
 #[test]
 fn the_installed_program_moves_a_store_that_lacks_only_additions() {
     let scratch = Scratch::new("db-moves");
-    let path = store_that_lacks_a_table(&scratch);
+    let path = store_that_only_adds(&scratch);
     let conn = connect_read_only(&path).unwrap();
     let found = stamp_of(&conn, &path).unwrap();
     drop(conn);
@@ -382,7 +369,7 @@ fn the_installed_program_moves_a_store_that_lacks_only_additions() {
 #[test]
 fn another_build_leaves_a_store_that_lacks_only_additions_as_it_is() {
     let scratch = Scratch::new("db-moves-not");
-    let path = store_that_lacks_a_table(&scratch);
+    let path = store_that_only_adds(&scratch);
     let writer = Connection::open(&path).unwrap();
     let found = stamp_of(&writer, &path).unwrap();
     assert_eq!(moved_stamp(&writer, found, &path, false).unwrap(), found);

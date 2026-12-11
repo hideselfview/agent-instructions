@@ -1,9 +1,6 @@
 //! `builds.sqlite`, the one database in each project's store folder: the
-//! lists (every table of `lists/*.sql`), the hook-run stats that nothing
-//! writes any longer (`hook_stats.sql`, `hook_check_starts.sql` and
-//! `hook_check_failure.sql`), the app-build timings (`app_timing.sql`), the
-//! review's tables, the `builds cargo` runs
-//! (`cargo_run.sql`), the spec checks (`lists/spec_check.sql`), the agents'
+//! lists (every table of `lists/*.sql`), the review's tables, the spec checks
+//! (`lists/spec_check.sql`), the agents'
 //! acknowledgements (`ack/record.sql`), the judge (`review/judge.sql`), the
 //! coordinator (`coordinator.sql`). This module does all opening:
 //! the pragmas, the schema made whole in the first transaction of a new file,
@@ -28,26 +25,14 @@ use crate::fail::{Context, Result};
 /// The database's file name in a project's store folder.
 pub const DATABASE: &str = "builds.sqlite";
 
-const HOOK_PART: &str = include_str!("hook_stats.sql");
-
 /// The tags of questions and items (lists/tag.sql), read after the records.
 pub const TAG_PART: &str = include_str!("lists/tag.sql");
-/// The app-build timing tables (app_timing.sql), the last part of the schema.
-pub const APP_TIMING_PART: &str = include_str!("app_timing.sql");
-
 /// A busy store waits as `flock` did: until the other write ends. SQLite
 /// takes the wait as milliseconds in an `i32`.
 const BUSY: Duration = Duration::from_millis(i32::MAX as u64);
 
 /// The review's tables (review/record.sql).
 pub const REVIEW_PART: &str = include_str!("review/record.sql");
-
-/// This Mac's load when each hook check started (hook_check_starts.sql).
-pub const HOOK_CHECK_STARTS_PART: &str = include_str!("hook_check_starts.sql");
-
-/// The record of the `builds cargo` runs hook checks started (cargo_run.sql),
-/// the last part of the schema.
-pub const CARGO_RUNS_PART: &str = include_str!("cargo_run.sql");
 
 /// Where open items keep a worktree with no agent (lists/kept_work.sql); the
 /// schema holds it after the cargo runs' part.
@@ -90,10 +75,6 @@ pub const EXCHANGE_TIME_PART: &str = include_str!("review/exchange_time.sql");
 /// (host_sample.sql); the schema holds it after the reviewer processes' times.
 pub const HOST_SAMPLE_PART: &str = include_str!("host_sample.sql");
 
-/// The crates each `builds cargo` run named (cargo_run_crate.sql); the schema
-/// holds it after the hosts' samples.
-pub const CARGO_RUN_CRATE_PART: &str = include_str!("cargo_run_crate.sql");
-
 /// The judge of the project's reviews (review/judge.sql); the schema holds
 /// it after the crates of the cargo runs.
 pub const JUDGE_PART: &str = include_str!("review/judge.sql");
@@ -101,26 +82,6 @@ pub const JUDGE_PART: &str = include_str!("review/judge.sql");
 /// Each change of a worktree card's dashboard state (card_state.sql); the
 /// schema holds it after the judge's tables.
 pub const CARD_STATE_PART: &str = include_str!("card_state.sql");
-
-/// How each `builds cargo` run ended (cargo_run_outcome.sql); the schema holds
-/// it after the cards' states.
-pub const CARGO_RUN_OUTCOME_PART: &str = include_str!("cargo_run_outcome.sql");
-
-/// The commit each `builds cargo` run ran on (cargo_run_commit.sql); the
-/// schema holds it after the cargo runs' outcomes.
-pub const CARGO_RUN_COMMIT_PART: &str = include_str!("cargo_run_commit.sql");
-
-/// The commit each app build run built (app_build_commit.sql); the schema
-/// holds it after the cargo runs' commits.
-pub const APP_BUILD_COMMIT_PART: &str = include_str!("app_build_commit.sql");
-
-/// What each failed hook check said (hook_check_failure.sql); the schema
-/// holds it after the commits of the cargo runs and the app builds.
-pub const HOOK_CHECK_FAILURE_PART: &str = include_str!("hook_check_failure.sql");
-
-/// What each failed app build step said (app_build_step_failure.sql); the
-/// schema holds it after what the failed hook checks said.
-pub const APP_BUILD_STEP_FAILURE_PART: &str = include_str!("app_build_step_failure.sql");
 
 /// What builds told the judge of the findings that waited for it
 /// (review/judge_told.sql); the schema holds it after what the failed app
@@ -137,10 +98,6 @@ pub const MARKED_MECHANICAL_PART: &str = include_str!("review/marked_mechanical.
 /// mechanical work.
 pub const APP_SHOTS_DROP_PART: &str = include_str!("shots_drop.sql");
 
-/// What each shots step of an app build used (app_build_step_shots.sql); the
-/// schema holds it after the shots prefixes dropped from a landing.
-pub const APP_BUILD_STEP_SHOTS_PART: &str = include_str!("app_build_step_shots.sql");
-
 /// The review calls that found an earlier finding still open.
 pub const REVIEW_KEPT_OPEN_PART: &str = include_str!("review/kept_open.sql");
 
@@ -152,9 +109,6 @@ pub const REVIEW_KEPT_CORRECTION_PART: &str = include_str!("review/kept_correcti
 
 /// The side where builds verified the finding's quote.
 pub const REVIEW_FINDING_SITE_PART: &str = include_str!("review/finding_site.sql");
-
-/// The resolved target each app build run was asked to build.
-pub const APP_BUILD_REQUESTED_COMMIT_PART: &str = include_str!("app_build_requested_commit.sql");
 
 /// The prefixes `builds shots take` ran of each branch (shots_records.rs).
 pub const SHOTS_TAKE_PART: &str = include_str!("shots_records.sql");
@@ -168,21 +122,12 @@ pub const AGENT_RECORD_PART: &str = include_str!("agent_record.sql");
 /// tables.
 pub const ITEM_CHANGE_PART: &str = include_str!("lists/item_change.sql");
 
-/// Why the merge base's saved run was missing for each shots step that built
-/// it (app_build_base_misses.sql); the schema holds it after the item
-/// changes.
-pub const APP_BUILD_BASE_MISSES_PART: &str = include_str!("app_build_base_misses.sql");
-
 /// An item's waits on items of other projects (lists/item_wait_foreign.sql);
 /// the schema holds it after the shots cache's misses.
 pub const ITEM_WAIT_FOREIGN_PART: &str = include_str!("lists/item_wait_foreign.sql");
 
-/// What each app build step used (app_build_step_usage.sql); the schema
-/// holds it after the index of the calls that kept a finding open.
-pub const APP_BUILD_STEP_USAGE_PART: &str = include_str!("app_build_step_usage.sql");
-
 /// The coordinator of the project (coordinator.sql); the schema holds it
-/// after what each app build step used.
+/// after the index of the calls that kept a finding open.
 pub const COORDINATOR_PART: &str = include_str!("coordinator.sql");
 
 /// The branches whose review would give a reviewer more diff than the
@@ -198,55 +143,12 @@ pub const JUDGE_VERDICT_PART: &str = include_str!("review/judge_stall.sql");
 /// (shot_warning_calls.sql); the schema holds it after the judges' verdicts.
 pub const SHOT_WARNING_CALL_PART: &str = include_str!("shot_warning_calls.sql");
 
-/// The app build runs `builds shots picture` started
-/// (app_build_purpose.sql); the schema holds it after the calls on shot
-/// warnings.
-pub const APP_BUILD_PICTURE_RUN_PART: &str = include_str!("app_build_purpose.sql");
-
-/// The CPU time of each interval of each measured step of an app build
-/// (app_build_step_cpu.sql); the schema holds it after the app builds that
-/// make pictures.
-pub const APP_BUILD_STEP_CPU_PART: &str = include_str!("app_build_step_cpu.sql");
-
-/// The units each `builds cargo` run compiled and why (cargo_run_unit.sql);
-/// the schema holds it after the CPU time of the app build steps' intervals.
-pub const CARGO_RUN_UNIT_PART: &str = include_str!("cargo_run_unit.sql");
-
-/// The Swift files each app build step compiled, for each target
-/// (app_build_step_swift.sql); the schema holds it after the cargo runs'
-/// units.
-pub const APP_BUILD_STEP_SWIFT_PART: &str = include_str!("app_build_step_swift.sql");
-
-/// The token time of each measured app build step's job
-/// (app_build_step_tokens.sql); the schema holds it after the Swift files
-/// each step compiled.
-pub const APP_BUILD_STEP_TOKENS_PART: &str = include_str!("app_build_step_tokens.sql");
-
-/// What each `builds cargo` run that reserved its own place used, beside
-/// the tokens it held (cargo_run_cores.sql); the schema holds it after the
-/// token time of each app build step's job.
-pub const CARGO_RUN_CORES_PART: &str = include_str!("cargo_run_cores.sql");
-
-/// The parts that record why each build compiled, in the order the schema
-/// holds them.
-pub const COMPILE_REASON_PARTS: [&str; 2] = [CARGO_RUN_UNIT_PART, APP_BUILD_STEP_SWIFT_PART];
-
 /// Each part of the schema, in the order the schema holds them: the lists'
-/// tables, then the hook stats', then the app-build timings', then the review's, then the hook checks'
-/// starting loads, then the cargo runs', then
-/// the kept work's, then the dropped items' work, then the spec checks', then
-/// the acknowledgements', then the publish requests', then the Rust release
-/// items', then the Rust checks', then the items' events, then the landings',
-/// then the reviewer processes' times, then the hosts' samples, then the
-/// crates of the cargo runs, then the judge's, then the cards' states, then
-/// the cargo runs' outcomes, then the commits of the cargo runs and the app
-/// builds, then what the failed hook checks said, then what the failed app
-/// build steps said, then what builds told the judge, then the branches over the
-/// review's cap, then when each judge last gave a verdict, then the calls on shot warnings, then the app builds that make pictures, then each app build step's CPU time over its run, then the units each cargo run compiled and the Swift files each app build step compiled, then the token time of each app build step's job, then what each cargo run used beside the tokens it held, then the shots
-/// takes. A table points at ones earlier or
-/// later (SQLite resolves foreign keys when rows are written), but the order is
-/// the one to read the schema in. A part that joins the schema goes at the end.
-const SCHEMA_PARTS: [&str; 58] = [
+/// tables first, then each other part in the order it joined. A table points
+/// at ones earlier or later (SQLite resolves foreign keys when rows are
+/// written), but the order is the one to read the schema in. A part that joins
+/// the schema goes at the end.
+const SCHEMA_PARTS: [&str; 38] = [
     include_str!("lists/project.sql"),
     include_str!("lists/area.sql"),
     include_str!("lists/record.sql"),
@@ -257,11 +159,7 @@ const SCHEMA_PARTS: [&str; 58] = [
     include_str!("lists/running.sql"),
     include_str!("lists/landing.sql"),
     include_str!("lists/store.sql"),
-    HOOK_PART,
-    APP_TIMING_PART,
     REVIEW_PART,
-    HOOK_CHECK_STARTS_PART,
-    CARGO_RUNS_PART,
     KEPT_WORK_PART,
     DROPPED_PART,
     SPEC_CHECK_PART,
@@ -272,38 +170,22 @@ const SCHEMA_PARTS: [&str; 58] = [
     LAND_RUN_PART,
     EXCHANGE_TIME_PART,
     HOST_SAMPLE_PART,
-    CARGO_RUN_CRATE_PART,
     JUDGE_PART,
     CARD_STATE_PART,
-    CARGO_RUN_OUTCOME_PART,
-    CARGO_RUN_COMMIT_PART,
-    APP_BUILD_COMMIT_PART,
-    HOOK_CHECK_FAILURE_PART,
-    APP_BUILD_STEP_FAILURE_PART,
     JUDGE_TOLD_PART,
     MARKED_MECHANICAL_PART,
     APP_SHOTS_DROP_PART,
-    APP_BUILD_STEP_SHOTS_PART,
     REVIEW_KEPT_OPEN_PART,
     REVIEW_FINDING_SITE_PART,
-    APP_BUILD_REQUESTED_COMMIT_PART,
     REVIEW_KEPT_CORRECTION_PART,
     AGENT_RECORD_PART,
     ITEM_CHANGE_PART,
-    APP_BUILD_BASE_MISSES_PART,
     ITEM_WAIT_FOREIGN_PART,
     REVIEW_KEPT_OPEN_FINDING_PART,
-    APP_BUILD_STEP_USAGE_PART,
     COORDINATOR_PART,
     OVER_CAP_PART,
     JUDGE_VERDICT_PART,
     SHOT_WARNING_CALL_PART,
-    APP_BUILD_PICTURE_RUN_PART,
-    APP_BUILD_STEP_CPU_PART,
-    CARGO_RUN_UNIT_PART,
-    APP_BUILD_STEP_SWIFT_PART,
-    APP_BUILD_STEP_TOKENS_PART,
-    CARGO_RUN_CORES_PART,
     SHOTS_TAKE_PART,
 ];
 
@@ -357,255 +239,6 @@ pub const STAMP: i64 = stamp_of_bytes(SCHEMA.as_bytes());
 /// The whole schema (`SCHEMA`).
 pub fn schema() -> String {
     SCHEMA.to_string()
-}
-
-/// The schema as it was before builds recorded what each job waited for:
-/// without the waits' tables.
-#[cfg(test)]
-pub fn schema_before_job_wait() -> String {
-    schema_without_wait_parts()
-}
-
-/// The schema as it was before builds recorded which app builds make
-/// pictures.
-#[cfg(test)]
-pub fn schema_before_picture_run() -> String {
-    without_parts(schema_before_job_record(), &[APP_BUILD_PICTURE_RUN_PART])
-}
-
-/// <schema> without each of <parts> and the newline before it.
-#[cfg(test)]
-fn without_parts(schema: String, parts: &[&str]) -> String {
-    parts.iter().fold(schema, |schema, part| {
-        schema.replacen(&format!("\n{part}"), "", 1)
-    })
-}
-
-/// The tables of what jobs used that builds no longer records, as the
-/// schemas before it held them: a store's move drops each, whatever its
-/// columns, so each stands in with one.
-#[cfg(test)]
-const STEP_WORK_TABLE: &str = "CREATE TABLE app_build_step_work (run_id INTEGER);";
-#[cfg(test)]
-const CARGO_RUN_USAGE_TABLE: &str = "CREATE TABLE builds_cargo_run_usage (run_id INTEGER);";
-#[cfg(test)]
-const CARGO_RUN_CPU_TABLE: &str = "CREATE TABLE builds_cargo_run_cpu (run_id INTEGER);";
-#[cfg(test)]
-const REUSED_SHOTS_TABLE: &str = "CREATE TABLE app_build_reused_shots (run_id INTEGER);";
-#[cfg(test)]
-const CARGO_RUN_MEMORY_TABLE: &str = "CREATE TABLE builds_cargo_run_memory (run_id INTEGER);";
-#[cfg(test)]
-const RUN_USAGE_TABLE: &str = "CREATE TABLE builds_run_usage (run_id INTEGER);";
-
-/// The tables of each host's CPU use, the simulator boots a step waited for,
-/// the outcome of the Rust release check and the merge base each app build
-/// built that builds no longer records, as
-/// the schemas before it held them, each standing in with one column as above.
-#[cfg(test)]
-const HOST_CPU_SAMPLE_TABLE: &str = "CREATE TABLE host_cpu_sample (host TEXT);";
-#[cfg(test)]
-const SIMULATOR_BOOT_WAIT_TABLE: &str = "CREATE TABLE simulator_boot_wait (host TEXT);";
-#[cfg(test)]
-const RUST_CHECK_TABLE: &str = "CREATE TABLE rust_check (at INTEGER);";
-#[cfg(test)]
-const APP_BUILD_BASES_TABLE: &str = "CREATE TABLE app_build_bases (run_id INTEGER);";
-
-/// The schema as it was before builds stopped recording each host's CPU use,
-/// the simulator boots a step waited for, the outcome of the Rust release
-/// check and the merge base each app build built, which nothing read.
-#[cfg(test)]
-pub fn schema_before_no_report_records() -> String {
-    [
-        schema_before_job_tokens().as_str(),
-        HOST_CPU_SAMPLE_TABLE,
-        SIMULATOR_BOOT_WAIT_TABLE,
-        RUST_CHECK_TABLE,
-        APP_BUILD_BASES_TABLE,
-    ]
-    .join("\n")
-}
-
-/// The tables of what each job was granted and waited for that builds no
-/// longer records, as the schemas before it held them, each standing in with
-/// one column as above.
-#[cfg(test)]
-const CARGO_RUN_RESERVATION_TABLE: &str =
-    "CREATE TABLE builds_cargo_run_reservation (run_id INTEGER);";
-#[cfg(test)]
-const CARGO_RUN_WAIT_TABLE: &str = "CREATE TABLE builds_cargo_run_wait (run_id INTEGER);";
-#[cfg(test)]
-const STEP_RESERVATION_TABLE: &str = "CREATE TABLE app_build_step_reservation (run_id INTEGER);";
-#[cfg(test)]
-const STEP_WAIT_TABLE: &str = "CREATE TABLE app_build_step_wait (run_id INTEGER);";
-
-/// The schema as it was before builds stopped recording what each job was
-/// granted and waited for, which nothing read.
-#[cfg(test)]
-pub fn schema_before_no_job_grants() -> String {
-    [
-        schema_before_no_report_records().as_str(),
-        CARGO_RUN_RESERVATION_TABLE,
-        CARGO_RUN_WAIT_TABLE,
-        STEP_RESERVATION_TABLE,
-        STEP_WAIT_TABLE,
-    ]
-    .join("\n")
-}
-
-/// The schema as it was before builds stopped recording what each `builds
-/// cargo` run and `builds run` job used and what work each app build step
-/// did.
-#[cfg(test)]
-pub fn schema_before_no_job_usage() -> String {
-    [
-        schema_before_no_job_grants().as_str(),
-        STEP_WORK_TABLE,
-        CARGO_RUN_USAGE_TABLE,
-        CARGO_RUN_CPU_TABLE,
-        CARGO_RUN_MEMORY_TABLE,
-        RUN_USAGE_TABLE,
-    ]
-    .join("\n")
-}
-
-/// The schema as it was before builds recorded what each `builds run` job
-/// used.
-#[cfg(test)]
-pub fn schema_before_run_usage() -> String {
-    without_parts(schema_before_no_job_usage(), &[RUN_USAGE_TABLE])
-}
-
-/// The schema as it was before builds recorded why each build compiled.
-#[cfg(test)]
-pub fn schema_before_compile_reasons() -> String {
-    without_parts(schema_before_run_usage(), &COMPILE_REASON_PARTS)
-}
-
-/// The schema as it was before builds recorded the shots takes, which is
-/// `migrate::BEFORE_SHOTS_TAKE_STAMP`.
-#[cfg(test)]
-pub fn schema_before_shots_take() -> String {
-    [
-        without_parts(schema(), &[SHOTS_TAKE_PART]).as_str(),
-        REUSED_SHOTS_TABLE,
-    ]
-    .join("\n")
-}
-
-/// The schema as it was before builds recorded the token time of each app
-/// build step's job and what each cargo run used beside the tokens it held:
-/// a store that lacks only what today's schema adds, under
-/// `migrate::BEFORE_JOB_TOKENS_STAMP`, whose move adds those tables.
-#[cfg(test)]
-pub fn schema_before_job_tokens() -> String {
-    without_parts(
-        schema_before_shots_take(),
-        &[APP_BUILD_STEP_TOKENS_PART, CARGO_RUN_CORES_PART],
-    )
-}
-
-/// The schema as it was before builds recorded the most memory each cargo
-/// run used.
-#[cfg(test)]
-pub fn schema_before_cargo_run_memory() -> String {
-    without_parts(schema_before_compile_reasons(), &[CARGO_RUN_MEMORY_TABLE])
-}
-
-/// The schema without the tables of what each job waited for, nor the
-/// tables after them.
-#[cfg(test)]
-fn schema_without_wait_parts() -> String {
-    without_parts(
-        schema_before_cargo_run_memory(),
-        &[CARGO_RUN_WAIT_TABLE, STEP_WAIT_TABLE],
-    )
-}
-
-/// The schema as it was before builds recorded what each job was granted
-/// and its CPU time over its run.
-#[cfg(test)]
-pub fn schema_before_job_record() -> String {
-    without_parts(
-        without_parts(
-            schema_without_wait_parts(),
-            &[
-                CARGO_RUN_RESERVATION_TABLE,
-                STEP_RESERVATION_TABLE,
-                APP_BUILD_STEP_CPU_PART,
-            ],
-        ),
-        &[CARGO_RUN_CPU_TABLE],
-    )
-}
-
-/// The schema as it was before builds recorded the calls on shot warnings.
-#[cfg(test)]
-pub fn schema_before_shot_warning_call() -> String {
-    without_parts(schema_before_picture_run(), &[SHOT_WARNING_CALL_PART])
-}
-
-/// The schema as it was before builds recorded when each judge last gave a
-/// verdict.
-#[cfg(test)]
-pub fn schema_before_judge_verdict() -> String {
-    without_parts(schema_before_shot_warning_call(), &[JUDGE_VERDICT_PART])
-}
-
-/// The schema as it was before builds recorded what each cargo run used.
-#[cfg(test)]
-pub fn schema_before_cargo_run_usage() -> String {
-    without_parts(schema_before_judge_verdict(), &[CARGO_RUN_USAGE_TABLE])
-}
-
-/// The schema as it was before builds recorded what work each app build step
-/// did.
-#[cfg(test)]
-pub fn schema_before_step_work() -> String {
-    without_parts(schema_before_cargo_run_usage(), &[STEP_WORK_TABLE])
-}
-
-/// The schema as it was before builds recorded the hosts' CPU use and the
-/// simulator boots a step waited for: the one of before the work of each app
-/// build step, which holds neither.
-#[cfg(test)]
-pub fn schema_before_host_usage() -> String {
-    schema_before_step_work()
-}
-
-/// The schema as it was before builds recorded the branches over the
-/// review's limit.
-#[cfg(test)]
-pub fn schema_before_over_cap() -> String {
-    without_parts(schema_before_host_usage(), &[OVER_CAP_PART])
-}
-
-/// The schema as it was before builds recorded the project's coordinator.
-#[cfg(test)]
-pub fn schema_before_coordinator() -> String {
-    without_parts(schema_before_over_cap(), &[COORDINATOR_PART])
-}
-
-/// The schema as it was before builds recorded what each app build step
-/// used.
-#[cfg(test)]
-pub fn schema_before_step_usage() -> String {
-    without_parts(schema_before_coordinator(), &[APP_BUILD_STEP_USAGE_PART])
-}
-
-/// The schema as it was before builds indexed the calls that kept a finding
-/// open.
-#[cfg(test)]
-pub fn schema_before_kept_open_finding() -> String {
-    without_parts(schema_before_step_usage(), &[REVIEW_KEPT_OPEN_FINDING_PART])
-}
-
-/// <value> as SQLite stores it; fails for one that is too large.
-#[cfg(test)]
-pub fn stored(value: u64) -> Result<i64> {
-    match i64::try_from(value) {
-        Ok(stored) => Ok(stored),
-        Err(_) => fail!("{value} is too large to store"),
-    }
 }
 
 /// The stamp of today's schema (`STAMP`).

@@ -640,8 +640,7 @@ mod tests {
     fn an_install_that_changes_a_schema_waits_for_the_commands_that_use_the_stores() {
         let scratch = crate::testing::Scratch::new("install-older-schema");
         let places = scratch.places();
-        let store =
-            crate::migrate::tests::store_before_kept_open_finding(&places.lists.join("bae"));
+        let store = crate::migrate::tests::store_before_no_build_records(&places.lists.join("bae"));
         std::fs::create_dir_all(places.install_dir()).unwrap();
         crate::install_gate::stamp_this_format(&places).unwrap();
         let held = hook_run(&places, 11);

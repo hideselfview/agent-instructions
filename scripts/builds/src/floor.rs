@@ -19,7 +19,7 @@
 //! than the target free:
 //!   1. the build roots of checkouts that are gone, which nothing builds in;
 //!   2. the least recently used first, each on its own: a DerivedData entry;
-//!      a key of the step store; a shared cache's entry (cache_entries.rs);
+//!      a shared cache's entry (cache_entries.rs);
 //!   3. each free side worktree (free_worktrees.rs), retired whole with what
 //!      is left of its build root, the least recently built first.
 //!
@@ -68,12 +68,6 @@ enum What {
     Folder { path: PathBuf },
     /// An entry of the shared cache whose folder is <cache>.
     Entry { cache: PathBuf, path: PathBuf },
-    /// A unit of the step store <store>, which has no cap: a key of the step
-    /// store (step_store.rs), deleted whole unless a reader holds it.
-    Unit {
-        store: PathBuf,
-        folder: crate::capped_store::Folder,
-    },
 }
 
 /// The volume's free space as the floor's deletions go.
@@ -116,8 +110,6 @@ struct Batch<'a> {
     guards: HashMap<PathBuf, Option<crate::units::Guard>>,
     /// The entries deleted in each cache, with what they took.
     entries: BTreeMap<PathBuf, (usize, u64)>,
-    /// The units deleted in each store, with what they took.
-    units: BTreeMap<PathBuf, (usize, u64)>,
     in_use: usize,
 }
 
@@ -179,18 +171,6 @@ fn delete(tool: &Tool, run: Run, batch: &mut Batch, candidate: &Candidate) -> Re
                 }
             }
         }
-        What::Unit { store, folder } => {
-            if batch.held.holds(&folder.path)
-                || !crate::capped_store::delete_unit(store, folder, run)?
-            {
-                batch.in_use += 1;
-                return Ok(false);
-            }
-            let counts = batch.units.entry(store.clone()).or_default();
-            counts.0 += 1;
-            counts.1 += candidate.kib;
-            Ok(true)
-        }
     }
 }
 
@@ -205,22 +185,13 @@ fn say(run: Run, batch: &Batch) {
             cache.display()
         ));
     }
-    for (store, (count, kib)) in &batch.units {
-        note(format!(
-            "{} {} ({}) of the store {}, the least recently used first",
-            run.deleted(),
-            counted(*count, "unit", "units"),
-            human(*kib),
-            store.display()
-        ));
-    }
     if batch.in_use > 0 {
         note(format!(
-            "kept {} that a build, a process, a reader or a writer's lock uses",
+            "kept {} that a build, a process or a writer's lock uses",
             counted(
                 batch.in_use,
-                "cache entry, file or stored unit",
-                "cache entries, files and stored units"
+                "cache entry or file",
+                "cache entries and files"
             )
         ));
     }
@@ -248,7 +219,6 @@ fn delete_lru(
             held: HeldPaths::read(&tool.system)?,
             guards: HashMap::new(),
             entries: BTreeMap::new(),
-            units: BTreeMap::new(),
             in_use: 0,
         };
         let mut chosen = Vec::new();
@@ -276,7 +246,7 @@ fn delete_lru(
 
 /// The candidates of the floor's second step (module doc): DerivedData's
 /// entries but those of a workspace in one of the main checkouts <mains>,
-/// the units of the step store and the shared caches' entries.
+/// and the shared caches' entries.
 fn used_parts(tool: &Tool, mains: &[PathBuf]) -> Result<Vec<Candidate>> {
     let mut candidates = Vec::new();
     let (_, entries) = derived_data(tool)?;
@@ -292,7 +262,6 @@ fn used_parts(tool: &Tool, mains: &[PathBuf]) -> Result<Vec<Candidate>> {
             used: entry.newest,
         });
     }
-    candidates.extend(store_units(tool)?);
     for entry in crate::cache_entries::all_entries(tool)? {
         candidates.push(Candidate {
             what: What::Entry {
@@ -302,33 +271,6 @@ fn used_parts(tool: &Tool, mains: &[PathBuf]) -> Result<Vec<Candidate>> {
             kib: entry.measured.kib,
             used: entry.measured.newest.unwrap_or(0),
         });
-    }
-    Ok(candidates)
-}
-
-/// The units of the step store, which has no cap, each measured and last
-/// used when the store says.
-fn store_units(tool: &Tool) -> Result<Vec<Candidate>> {
-    let places = &tool.places;
-    let store = crate::step_store::root(places);
-    let units = crate::step_store::units(places)?;
-    let mut candidates = Vec::new();
-    {
-        let paths: Vec<PathBuf> = units.iter().map(|unit| unit.folder.path.clone()).collect();
-        for (unit, measured) in units.into_iter().zip(tool.measure_all(&paths)?) {
-            // A unit gone since the listing holds nothing.
-            let Some(used) = crate::capped_store::used_at(unit.last_use, measured.newest) else {
-                continue;
-            };
-            candidates.push(Candidate {
-                kib: measured.kib,
-                used,
-                what: What::Unit {
-                    store: store.clone(),
-                    folder: unit.folder,
-                },
-            });
-        }
     }
     Ok(candidates)
 }
@@ -436,7 +378,7 @@ fn warn_left(tool: &Tool, roots: &[Root], free: u64) -> Result<()> {
         human(tool.rules.hard_floor_kib)
     )];
     lines.push(format!(
-        "Every DerivedData entry, cache entry and stored unit left is in use, was written in the last {FLOOR_IDLE_MINUTES}m, or is a main checkout's, which stays warm."
+        "Every DerivedData entry and cache entry left is in use, was written in the last {FLOOR_IDLE_MINUTES}m, or is a main checkout's, which stays warm."
     ));
     let warm: Vec<PathBuf> = roots
         .iter()

@@ -110,7 +110,7 @@ pub fn refuse_while_paused(places: &Places, what: &str) -> Result<()> {
 /// `builds pause --why TEXT [--by WHO]`.
 pub fn cmd_pause(places: &Places, args: &crate::args::Args, cwd: &std::path::Path) -> Result<()> {
     let by = crate::lists::store::resolve_by(args, cwd)?;
-    let pause = set(places, &by, args.require("why")?, crate::app_timing::now())?;
+    let pause = set(places, &by, args.require("why")?, crate::clock::now())?;
     crate::output::say(pause.line());
     Ok(())
 }

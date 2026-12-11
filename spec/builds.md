@@ -305,9 +305,9 @@ The spec uses these words:
   alter no target.
 - An agent builds, tests and installs with `builds bazel`, which adds the run's
   priority and the pause to Bazel and passes the rest to it. builds runs no
-  cargo, app build step or other heavy command for an agent: cargo's update of
-  Cargo.lock and cargo's subcommands that only read the workspace run as cargo
-  itself, and a command that uses many cores runs as itself.
+  cargo or other heavy command for an agent: cargo's update of Cargo.lock and
+  cargo's subcommands that only read the workspace run as cargo itself, and a
+  command that uses many cores runs as itself.
 - The person's own build goes first: `builds bazel --person`, and every
   `builds bazel` in a main checkout, passes the highest priority (3) to the
   scheduler, which runs each of its actions before every other waiting action.
@@ -846,8 +846,8 @@ The spec uses these words:
 - The floor deletes in this order, each step only while the volume has less than
   the floor plus its margin free:
   - the build roots of checkouts that are gone;
-  - the least recently used first: each DerivedData entry; each key of the step
-    store, unless a run reads it; and each shared cache's entry;
+  - the least recently used first: each DerivedData entry and each shared
+    cache's entry;
   - each free side worktree, retired whole with what is left of its build root,
     the least recently built first.
 - The floor never deletes what something wrote or used in the last 30 minutes,

@@ -1227,7 +1227,7 @@ pub fn ask_groups(
             ms: began.elapsed().as_millis() as i64,
         };
         let checkout = checkout.as_ref().map(|c| c.path.as_path());
-        let started_at = crate::app_timing::now();
+        let started_at = crate::clock::now();
         let began = crate::clock::Moment::now();
         let mut output = call::run(
             &selected,
@@ -1264,7 +1264,7 @@ pub fn ask_groups(
                 &text_diff,
                 &context,
             );
-            let started_at = crate::app_timing::now();
+            let started_at = crate::clock::now();
             let began = crate::clock::Moment::now();
             let again = call::run_again(&selected, &unanswered, &again_parts, checkout);
             exchanges.push(exchange_of(

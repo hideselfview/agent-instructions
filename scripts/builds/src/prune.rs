@@ -1,10 +1,9 @@
 //! The cleanup's steps: the build roots of checkouts that are gone, Bazel's
-//! output bases (bazel_outputs.rs), the shots
-//! runs (shots_cache.rs), build output in the temporary folders, tests'
+//! output bases (bazel_outputs.rs), the shots runs (shots_cache.rs), build output in the temporary folders, tests'
 //! temporary folders, Claude Code scratch folders, cargo's git checkouts, the
 //! tool versions a repo's scripts install that no checkout runs, and last the
-//! floor (floor.rs), which deletes DerivedData, the step store's keys, the
-//! shared caches' entries and free worktrees to make room.
+//! floor (floor.rs), which deletes DerivedData, the shared caches' entries and
+//! free worktrees to make room.
 
 use std::path::{Path, PathBuf};
 
@@ -134,7 +133,6 @@ pub fn derived_data(tool: &Tool) -> Result<(Measure, Vec<Entry>)> {
 /// Prunes caches and temporary output both setup and explicit prune own.
 pub fn prune_shared(tool: &Tool, run: Run) -> Result<()> {
     crate::shots_cache::prune(tool, run)?;
-    crate::step_store::prune(tool, run)?;
     crate::review::texts::prune(tool, run)?;
     crate::web_picture::prune(tool, run)?;
     crate::agent_prune::prune(tool, run)?;
@@ -220,33 +218,6 @@ pub fn prune_listed(run: Run, what: &str, listing: std::result::Result<Vec<PathB
             errors.join(" ")
         ));
     }
-}
-
-/// Deletes the lock files, in the folders directly under <root>, that no run
-/// took for a day: a run touches its lock file's time each time it takes the
-/// lock, and a lock file holds no bytes. The <what> names them.
-pub fn prune_lock_files(tool: &Tool, run: Run, root: &Path, what: &str) {
-    prune_unwritten_files(tool, run, (root, 1), what);
-}
-
-/// Deletes the files, in the folders directly under <root>, that nothing
-/// wrote for <days> days. The <what> names them.
-pub fn prune_unwritten_files(tool: &Tool, run: Run, (root, days): (&Path, i64), what: &str) {
-    let listing = (|| {
-        let folders: Vec<PathBuf> = match std::fs::read_dir(root) {
-            Ok(entries) => entries
-                .filter_map(|entry| entry.ok())
-                .map(|entry| entry.path())
-                .filter(|path| path.is_dir())
-                .collect(),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => return Err(format!("{}: {error}", root.display())),
-        };
-        old_entries(&folders, days, tool.places.uid, tool.now, |_, meta| {
-            meta.is_file()
-        })
-    })();
-    prune_listed(run, what, listing);
 }
 
 /// The entries directly in <folders> nothing wrote to for more than <days>

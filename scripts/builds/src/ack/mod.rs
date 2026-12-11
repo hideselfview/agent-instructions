@@ -324,7 +324,7 @@ pub fn cmd_ack(places: &Places, session: &agent::Session, args: &Args) -> Result
         &identity,
         args,
         &current_dir()?,
-        crate::app_timing::now(),
+        crate::clock::now(),
     )?);
     Ok(())
 }
@@ -681,7 +681,6 @@ impl Args {
             | Du
             | Fix
             | InstallHook
-            | Waits
             | Land
             | Brief
             | Install

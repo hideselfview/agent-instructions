@@ -744,7 +744,7 @@ fn stopping_a_junk_shell_leaves_what_builds_detached_to_run() {
     // writes itself for a process that another one started.
     let record = crate::process::Detached {
         pid: detached,
-        started: crate::app_timing::now(),
+        started: crate::clock::now(),
         purpose: "check out a commit".to_string(),
         caller: crate::process::Caller {
             pid: shell.id() as i32,

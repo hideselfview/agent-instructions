@@ -12,88 +12,9 @@ use crate::fail;
 use crate::fail::{Context, Result};
 use crate::places::Places;
 
-/// The stamp of the schema before builds indexed the calls that kept a finding
-/// open.
-const BEFORE_KEPT_OPEN_FINDING_STAMP: i64 = 1_502_772_888;
-
-/// The stamp of the schema before builds stopped recording the most memory
-/// each app build step's processes had at once.
-const BEFORE_NO_STEP_PEAKS_STAMP: i64 = 1_628_905_613;
-
-/// The stamp of the schema before builds stopped recording the CPU time of
-/// each app build step.
-const BEFORE_NO_STEP_CPU_STAMP: i64 = 1_535_069_852;
-
-/// The stamp of the schema before builds recorded what each app build step
-/// used.
-const BEFORE_STEP_USAGE_STAMP: i64 = 1_567_075_959;
-
-/// The stamp of the schema before builds recorded the project's coordinator.
-const BEFORE_COORDINATOR_STAMP: i64 = 1_223_515_117;
-
-/// The stamp of the schema before builds recorded what work each app build
-/// step did.
-const BEFORE_STEP_WORK_STAMP: i64 = 245_121_893;
-
-/// The stamp of the schema before builds recorded the branches over the
-/// review's limit.
-const BEFORE_OVER_CAP_STAMP: i64 = 1_181_195_782;
-
-/// The stamp of the schema before builds recorded the hosts' CPU use and the
-/// simulator boots a step waited for.
-const BEFORE_HOST_USAGE_STAMP: i64 = 828_080_699;
-
-/// The stamp of the schema before builds recorded what each cargo run used.
-const BEFORE_CARGO_RUN_USAGE_STAMP: i64 = 724_448_396;
-
-/// The stamp of the schema before builds recorded when each judge last gave a
-/// verdict.
-const BEFORE_JUDGE_VERDICT_STAMP: i64 = 1_085_492_518;
-
-/// The stamp of the schema before builds recorded the calls on shot warnings.
-const BEFORE_SHOT_WARNING_CALL_STAMP: i64 = 1_764_680_597;
-
-/// The stamp of the schema before builds recorded which app builds make
-/// pictures.
-const BEFORE_PICTURE_RUN_STAMP: i64 = 1_391_490_172;
-
-/// The stamp of the schema before builds recorded what each job was granted
-/// and its CPU time over its run.
-const BEFORE_JOB_RECORD_STAMP: i64 = 130_531_711;
-
-/// The stamp of the schema before builds recorded what each job waited for.
-const BEFORE_JOB_WAIT_STAMP: i64 = 1_813_767_683;
-
-/// The stamp of the schema before builds recorded the most memory each cargo
-/// run used.
-const BEFORE_CARGO_RUN_MEMORY_STAMP: i64 = 781_646_396;
-
-/// The stamp of the schema before builds recorded why each build compiled.
-const BEFORE_COMPILE_REASONS_STAMP: i64 = 854_757_435;
-
-/// The stamp of the schema before builds recorded what each `builds run` job
-/// used.
-const BEFORE_RUN_USAGE_STAMP: i64 = 969_434_588;
-
-/// The stamp of the schema before builds stopped recording what each
-/// `builds cargo` run and `builds run` job used and what work each app build
-/// step did, which nothing read.
-const BEFORE_NO_JOB_USAGE_STAMP: i64 = 316_641_380;
-
-/// The stamp of the schema before builds stopped recording what each job was
-/// granted and waited for, which nothing read.
-const BEFORE_NO_JOB_GRANTS_STAMP: i64 = 2_083_326_035;
-
-/// The stamp of the schema before builds stopped recording each host's CPU
-/// use, the simulator boots a step waited for, the outcome of the Rust
-/// release check and the merge base each app build built, which nothing read.
-const BEFORE_NO_REPORT_RECORDS_STAMP: i64 = 505_469_321;
-
-/// The stamp of the schema before builds recorded the token time of each app
-/// build step's job and what each cargo run used beside the tokens it held.
-pub(crate) const BEFORE_JOB_TOKENS_STAMP: i64 = 1_034_605_360;
-/// The schema before builds recorded the shots takes.
-pub(crate) const BEFORE_SHOTS_TAKE_STAMP: i64 = 708_881_807;
+/// The stamp of the schema before builds dropped the records of the app
+/// builds, the `builds cargo` runs and the hook runs, which nothing writes.
+pub(crate) const BEFORE_NO_BUILD_RECORDS_STAMP: i64 = 619_970_105;
 
 /// The stamp of today's schema (`db::STAMP`). A change to the schema changes
 /// its stamp, and builds then fails to compile until the change gives it a
@@ -101,7 +22,7 @@ pub(crate) const BEFORE_SHOTS_TAKE_STAMP: i64 = 708_881_807;
 /// change adds the move, puts that stamp in `STAMPS` under a name that says
 /// what the schema lacked, and sets this to the new schema's stamp, which the
 /// compiler's error names.
-const SCHEMA_STAMP: i64 = 619_970_105;
+const SCHEMA_STAMP: i64 = 1_742_966_272;
 
 // The compiler refuses a schema whose stamp is not SCHEMA_STAMP. A const
 // assert could not print the new stamp, so the check compares two array
@@ -110,30 +31,39 @@ const SCHEMA_STAMP: i64 = 619_970_105;
 const _: [(); SCHEMA_STAMP as usize] = [(); db::STAMP as usize];
 
 /// Every stamp a store can carry that `move_store` moves.
-const STAMPS: [i64; 22] = [
-    BEFORE_SHOTS_TAKE_STAMP,
-    BEFORE_JOB_TOKENS_STAMP,
-    BEFORE_NO_REPORT_RECORDS_STAMP,
-    BEFORE_NO_JOB_GRANTS_STAMP,
-    BEFORE_NO_JOB_USAGE_STAMP,
-    BEFORE_RUN_USAGE_STAMP,
-    BEFORE_COMPILE_REASONS_STAMP,
-    BEFORE_CARGO_RUN_MEMORY_STAMP,
-    BEFORE_JOB_WAIT_STAMP,
-    BEFORE_JOB_RECORD_STAMP,
-    BEFORE_PICTURE_RUN_STAMP,
-    BEFORE_SHOT_WARNING_CALL_STAMP,
-    BEFORE_JUDGE_VERDICT_STAMP,
-    BEFORE_KEPT_OPEN_FINDING_STAMP,
-    BEFORE_NO_STEP_PEAKS_STAMP,
-    BEFORE_NO_STEP_CPU_STAMP,
-    BEFORE_STEP_USAGE_STAMP,
-    BEFORE_COORDINATOR_STAMP,
-    BEFORE_OVER_CAP_STAMP,
-    BEFORE_HOST_USAGE_STAMP,
-    BEFORE_STEP_WORK_STAMP,
-    BEFORE_CARGO_RUN_USAGE_STAMP,
-];
+const STAMPS: [i64; 1] = [BEFORE_NO_BUILD_RECORDS_STAMP];
+
+/// Drops the tables of the records that no code writes or reads, each table
+/// before the table its rows point at.
+const DROP_BUILD_RECORDS: &str = "
+     DROP TABLE IF EXISTS app_build_step_cpu;
+     DROP TABLE IF EXISTS app_build_step_swift_file;
+     DROP TABLE IF EXISTS app_build_step_tokens;
+     DROP TABLE IF EXISTS app_build_step_usage;
+     DROP TABLE IF EXISTS app_build_base_misses;
+     DROP TABLE IF EXISTS app_build_step_shots;
+     DROP TABLE IF EXISTS app_build_step_failed_shot;
+     DROP TABLE IF EXISTS app_build_step_failure;
+     DROP TABLE IF EXISTS app_build_steps;
+     DROP TABLE IF EXISTS app_build_picture_runs;
+     DROP TABLE IF EXISTS app_build_requested_commit;
+     DROP TABLE IF EXISTS app_build_run_commit;
+     DROP TABLE IF EXISTS app_build_runs;
+     DROP TABLE IF EXISTS builds_cargo_run_cores;
+     DROP TABLE IF EXISTS builds_cargo_run_fresh;
+     DROP TABLE IF EXISTS builds_cargo_run_unit;
+     DROP TABLE IF EXISTS builds_cargo_run_failed_test;
+     DROP TABLE IF EXISTS builds_cargo_run_outcome;
+     DROP TABLE IF EXISTS builds_cargo_run_commit;
+     DROP TABLE IF EXISTS builds_cargo_run_crate;
+     DROP TABLE IF EXISTS builds_cargo_runs;
+     DROP TABLE IF EXISTS hook_check_starts;
+     DROP TABLE IF EXISTS hook_check_failed_file;
+     DROP TABLE IF EXISTS hook_check_failure;
+     DROP TABLE IF EXISTS hook_run_checks;
+     DROP TABLE IF EXISTS hook_run_files;
+     DROP TABLE IF EXISTS hook_runs;
+";
 
 /// Moves each project's `builds.sqlite` to today's schema. The moves run in
 /// one transaction, the store is stamped as today's schema, and it must then
@@ -242,15 +172,7 @@ pub fn move_store(path: &Path) -> Result<()> {
             path.display()
         );
     }
-    // A store of the schema before this one lacks only the shots takes, and
-    // has the table of the shots that app builds reused.
-    if found != BEFORE_SHOTS_TAKE_STAMP {
-        move_to_job_tokens(&tx, found)?;
-    }
-    tx.execute_batch(db::SHOTS_TAKE_PART).sql()?;
-    // No table of today's schema keeps what app builds reused.
-    tx.execute_batch("DROP TABLE IF EXISTS app_build_reused_shots;")
-        .sql()?;
+    tx.execute_batch(DROP_BUILD_RECORDS).sql()?;
     tx.pragma_update(None, "user_version", db::stamp()).sql()?;
     let broken: Option<String> = tx
         .query_row("PRAGMA foreign_key_check", [], |row| row.get(0))
@@ -270,96 +192,6 @@ pub fn move_store(path: &Path) -> Result<()> {
     }
     tx.commit().sql()?;
     crate::output::note(format!("moved {} to today's schema", path.display()));
-    Ok(())
-}
-
-/// Brings the store of <found>, a stamp from before the shots takes, to the
-/// schema with each job's token time.
-fn move_to_job_tokens(tx: &rusqlite::Transaction, found: i64) -> Result<()> {
-    // Every store older than these lacks the units each build compiled, and a
-    // store of the schema before them lacks only those.
-    if found != BEFORE_JOB_TOKENS_STAMP
-        && found != BEFORE_NO_REPORT_RECORDS_STAMP
-        && found != BEFORE_NO_JOB_GRANTS_STAMP
-        && found != BEFORE_NO_JOB_USAGE_STAMP
-        && found != BEFORE_RUN_USAGE_STAMP
-    {
-        if found != BEFORE_COMPILE_REASONS_STAMP && found != BEFORE_CARGO_RUN_MEMORY_STAMP {
-            // Every older store lacks the CPU time of each step's intervals, and
-            // a store of the schema before it lacks only that.
-            if found != BEFORE_JOB_WAIT_STAMP {
-                if found != BEFORE_JOB_RECORD_STAMP {
-                    // Every older store lacks the picture builds, and a store of the schema
-                    // before them lacks only those.
-                    if found != BEFORE_PICTURE_RUN_STAMP {
-                        // Every older store lacks the calls on shot warnings, and a store of the
-                        // schema before them lacks only those.
-                        if found != BEFORE_SHOT_WARNING_CALL_STAMP
-                            && found != BEFORE_JUDGE_VERDICT_STAMP
-                            && found != BEFORE_CARGO_RUN_USAGE_STAMP
-                            && found != BEFORE_STEP_WORK_STAMP
-                            && found != BEFORE_HOST_USAGE_STAMP
-                        {
-                            if found != BEFORE_OVER_CAP_STAMP {
-                                if found != BEFORE_COORDINATOR_STAMP {
-                                    if found == BEFORE_KEPT_OPEN_FINDING_STAMP {
-                                        tx.execute_batch(db::REVIEW_KEPT_OPEN_FINDING_PART)
-                                            .sql()?;
-                                    }
-                                    // Every store from before the step usage tables has the table
-                                    // of each step's peak memory and the column of each step's CPU
-                                    // time, which the step usage tables replace.
-                                    if found != BEFORE_STEP_USAGE_STAMP {
-                                        tx.execute_batch("DROP TABLE app_build_step_peaks;")
-                                            .sql()?;
-                                        tx.execute_batch(
-                                            "ALTER TABLE app_build_steps DROP COLUMN cpu_ms;",
-                                        )
-                                        .sql()?;
-                                    }
-                                    tx.execute_batch(db::APP_BUILD_STEP_USAGE_PART).sql()?;
-                                }
-                                tx.execute_batch(db::COORDINATOR_PART).sql()?;
-                            }
-                            tx.execute_batch(db::OVER_CAP_PART).sql()?;
-                        }
-                        if found != BEFORE_SHOT_WARNING_CALL_STAMP {
-                            tx.execute_batch(db::JUDGE_VERDICT_PART).sql()?;
-                        }
-                        tx.execute_batch(db::SHOT_WARNING_CALL_PART).sql()?;
-                    }
-                    tx.execute_batch(db::APP_BUILD_PICTURE_RUN_PART).sql()?;
-                }
-                tx.execute_batch(db::APP_BUILD_STEP_CPU_PART).sql()?;
-            }
-        }
-        for part in db::COMPILE_REASON_PARTS {
-            tx.execute_batch(part).sql()?;
-        }
-    }
-    // Every store from before builds stopped recording what jobs used, were
-    // granted and waited for, or what only the health report read, holds some
-    // of these tables, which no part of today's schema holds.
-    tx.execute_batch(
-        "DROP TABLE IF EXISTS host_cpu_sample;
-         DROP TABLE IF EXISTS simulator_boot_wait;
-         DROP TABLE IF EXISTS rust_check;
-         DROP TABLE IF EXISTS app_build_bases;
-         DROP TABLE IF EXISTS builds_cargo_run_wait;
-         DROP TABLE IF EXISTS builds_cargo_run_reservation;
-         DROP TABLE IF EXISTS app_build_step_wait;
-         DROP TABLE IF EXISTS app_build_step_reservation;
-         DROP TABLE IF EXISTS app_build_step_work;
-         DROP TABLE IF EXISTS builds_cargo_run_memory;
-         DROP TABLE IF EXISTS builds_cargo_run_cpu;
-         DROP TABLE IF EXISTS builds_cargo_run_usage;
-         DROP TABLE IF EXISTS builds_run_usage;",
-    )
-    .sql()?;
-    // Every store lacks the token time of each step's job and what each
-    // cargo run used beside its tokens.
-    tx.execute_batch(db::APP_BUILD_STEP_TOKENS_PART).sql()?;
-    tx.execute_batch(db::CARGO_RUN_CORES_PART).sql()?;
     Ok(())
 }
 

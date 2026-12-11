@@ -1,7 +1,6 @@
 //! An app of a repo, which its `.shots` names (`boards::app_build`): a
 //! Mac app (Xcode, the macOS bridge), an iOS app or an Android app (Gradle,
-//! the Android bridge). An app build ran each app's steps in a process of
-//! its own, and the code calls an app a lane.
+//! the Android bridge). The code calls an app a lane.
 
 use crate::fail;
 use crate::fail::Result;

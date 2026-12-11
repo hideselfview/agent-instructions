@@ -1250,20 +1250,6 @@ and the files as they are (BAZEL).
                               `builds checks run`, where git looks for it
 
 
-WAITS
-
-builds records how long agents wait on two kinds of work: the app build queue
-and app build steps. `builds waits` prints the time of each kind per day and
-per band of load per core (under 1, 1 to 2, 2 to 4, and 4 and over), with each
-row's count, median and total, so a person sees which kind of work agents wait
-on longest and how load changes it.
-
-  {waits}
-      The time of each kind of wait per local day and per band of load, for
-      the current checkout's project unless --project names one; --since
-      counts waits from that day on.
-
-
 LANDING AND REVIEW
 
 A branch's agent puts its commits on origin/main by running `builds land` in

@@ -406,7 +406,7 @@ fn an_ending_that_meets_a_store_an_install_moved_goes_to_the_installed_program()
         .unwrap();
     let ending = Ending {
         number: 1,
-        at: crate::app_timing::now(),
+        at: crate::clock::now(),
         status: 0,
         turn: Some(Turn {
             context: 2203,

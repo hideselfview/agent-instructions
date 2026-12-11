@@ -164,7 +164,6 @@ impl crate::command::Command {
             | Status
             | Fix
             | InstallHook
-            | Waits
             | Brief
             | Install
             | Version

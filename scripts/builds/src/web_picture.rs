@@ -109,11 +109,7 @@ pub fn root(places: &Places) -> PathBuf {
 /// Keeps <png> in a folder of its own and returns its path.
 pub fn keep(places: &Places, png: &[u8]) -> Result<PathBuf> {
     let root = root(places);
-    let id = format!(
-        "{}-{}",
-        crate::app_timing::now(),
-        crate::text::staged_suffix()
-    );
+    let id = format!("{}-{}", crate::clock::now(), crate::text::staged_suffix());
     let folder = root.join(&id);
     let staging = capped_store::stage(&root, folder.clone(), &id)?;
     let file = staging.dir().join(PICTURE);

@@ -1017,7 +1017,6 @@ impl crate::command::Command {
             | Status
             | Fix
             | InstallHook
-            | Waits
             | Land
             | Next
             | Agent(agent::Run | agent::Resume | agent::List | agent::Show | agent::Record)

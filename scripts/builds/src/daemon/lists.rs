@@ -99,7 +99,7 @@ impl Feed {
     /// made or followed is said on stderr, as the model does for the
     /// checkouts, and the stores are still served as read at start.
     pub fn start(places: Places) -> Arc<Feed> {
-        Feed::start_with_clock(places, Box::new(crate::app_timing::now))
+        Feed::start_with_clock(places, Box::new(crate::clock::now))
     }
 
     /// `start`, with <clock> telling the time the integrity checks are paced

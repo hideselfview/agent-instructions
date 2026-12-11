@@ -380,7 +380,7 @@ fn decide_making(
             number,
         }),
     };
-    let noon_that_day = crate::text::local_start_of(date).expect("a real day") + 12 * 3600;
+    let noon_that_day = crate::testing::local_start_of(date).expect("a real day") + 12 * 3600;
     add_decision(db, &new, work, &stamp(noon_that_day)).unwrap()
 }
 

@@ -10,9 +10,17 @@
 //! through sleep: macOS's CLOCK_MONOTONIC, the time since the machine
 //! booted. It does not move when someone sets the wall clock.
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const COUNTS_SLEEP: libc::clockid_t = libc::CLOCK_MONOTONIC;
+
+/// The wall clock, in seconds since 1970.
+pub fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("the clock is after 1970")
+        .as_secs() as i64
+}
 
 /// A moment on the clock that counts through sleep.
 #[derive(Clone, Copy, Debug)]

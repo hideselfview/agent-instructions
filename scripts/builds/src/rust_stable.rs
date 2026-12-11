@@ -340,7 +340,7 @@ pub struct Outcome {
 /// Reads the manifest and checks it, saying in the daemon's log what it made
 /// and what failed; true when nothing failed.
 fn run_once(places: &Places) -> bool {
-    let now = crate::app_timing::now();
+    let now = crate::clock::now();
     let result = match fetch_manifest() {
         Ok(manifest) => check(places, &manifest, now),
         Err(error) => {

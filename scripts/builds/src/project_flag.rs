@@ -60,7 +60,6 @@ impl Args {
             | Pause
             | Resume
             | RulesOnEdit
-            | Waits
             | Agent(
                 agent::Start
                 | agent::Run
