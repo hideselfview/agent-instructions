@@ -63,14 +63,18 @@ fn worker_process(processes: &Processes, me: i32) -> Result<&Process> {
     }
 }
 
-/// The `at` of the newest line of <worker> in <log>.
-fn last_at(log: &str, worker: &str) -> Option<i64> {
+/// The `at` of the newest line of <worker> in <log>; None when it has none.
+/// A line of <worker> with no readable `at` is an error.
+fn last_at(log: &str, worker: &str) -> Result<Option<i64>> {
     let named = format!(" worker={worker} ");
-    log.lines()
-        .rev()
-        .find(|line| line.contains(&named))
-        .and_then(|line| line.split(' ').find_map(|word| word.strip_prefix("at=")))
-        .and_then(|at| at.parse().ok())
+    let Some(line) = log.lines().rev().find(|line| line.contains(&named)) else {
+        return Ok(None);
+    };
+    let at = line.split(' ').find_map(|word| word.strip_prefix("at="));
+    match at.map(str::parse) {
+        Some(Ok(at)) => Ok(Some(at)),
+        _ => fail!("the last line of {worker} in {LOG} has no readable at=: {line}"),
+    }
 }
 
 /// Whether <worker>'s last line in <logs> is at least `EVERY` seconds before
@@ -78,7 +82,7 @@ fn last_at(log: &str, worker: &str) -> Option<i64> {
 fn due(logs: &Path, worker: &str, now: i64) -> Result<bool> {
     let file = logs.join(LOG);
     match crate::text::file_end(&file, TAIL) {
-        Ok((tail, _)) => Ok(last_at(&tail, worker).is_none_or(|at| now - at >= EVERY)),
+        Ok((tail, _)) => Ok(last_at(&tail, worker)?.is_none_or(|at| now - at >= EVERY)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
         Err(error) => Err(error).context(|| format!("reading {}", file.display())),
     }

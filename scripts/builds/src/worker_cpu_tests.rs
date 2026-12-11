@@ -69,3 +69,11 @@ fn a_worker_is_due_every_minute() {
     assert!(!due(&logs, "display", 1059).unwrap());
     assert!(due(&logs, "other", 1001).unwrap());
 }
+
+/// A last line with no readable time is an error, not a missing line.
+#[test]
+fn a_last_line_with_no_readable_time_is_an_error() {
+    let error = last_at("pid=1 worker=local at=soon pid=1\n", "local").unwrap_err();
+    let text = error.text();
+    assert!(text.contains("no readable at="), "{text}");
+}

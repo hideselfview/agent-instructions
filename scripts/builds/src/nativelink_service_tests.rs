@@ -238,22 +238,8 @@ fn the_action_summary_gives_a_workers_own_cpu_per_action() {
     let scratch = crate::testing::Scratch::new("nativelink-summary-worker");
     let logs = scratch.dir.join("logs");
     std::fs::create_dir_all(&logs).unwrap();
-    let epoch = std::process::Command::new("/bin/date")
-        .args([
-            "-u",
-            "-j",
-            "-f",
-            "%Y-%m-%dT%H:%M:%S",
-            "2026-12-10T13:14:54",
-            "+%s",
-        ])
-        .output()
-        .unwrap();
-    let at: i64 = String::from_utf8(epoch.stdout)
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
+    // 2026-12-10T13:14:54 UTC.
+    let at: i64 = 1_796_908_494;
     // The actions end at 13:14:54, 13:17:24 and 13:19:54 UTC.
     let action = |end: &str| {
         format!(
