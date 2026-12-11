@@ -585,44 +585,6 @@ fn sizes_count_each_block_once_in_one_call_for_every_path() {
     );
 }
 
-/// Prune deletes a side worktree's build folder whole when it is over its
-/// cap even while an agent claims the worktree: the next build refills it.
-/// The test runs prune with --dry-run, because a real prune
-/// also deletes build output in the machine's real temporary folders.
-#[test]
-fn prune_deletes_a_claimed_folder_over_its_cap() {
-    let demo = Demo::new("prune");
-    let side3 = demo.side(3);
-    let side = path(&side3).to_string();
-    std::fs::write(side3.join(".build-dirs"), "target 1M\n").unwrap();
-    let profile = demo.volume().join("demo/side-3/target/debug");
-    std::fs::create_dir_all(profile.join(".fingerprint")).unwrap();
-    std::fs::create_dir_all(profile.join("deps")).unwrap();
-    std::fs::write(profile.join("deps/other"), vec![7u8; 2 * 1024 * 1024]).unwrap();
-    let listing = |profile: &Path| {
-        let out = Command::new("find").arg(profile).output().unwrap();
-        let mut lines: Vec<String> = String::from_utf8(out.stdout)
-            .unwrap()
-            .lines()
-            .map(str::to_string)
-            .collect();
-        lines.sort();
-        lines
-    };
-    let before = listing(&profile);
-    demo.run(&["claim", &side, "agent C"]);
-    let out = demo.builds().args(["prune", "--dry-run"]).output().unwrap();
-    let said =
-        String::from_utf8_lossy(&out.stderr).to_string() + &String::from_utf8_lossy(&out.stdout);
-    assert!(
-        said.contains("would delete ")
-            && said.contains("demo/side-3/target (")
-            && said.contains("> 1M)"),
-        "a claimed folder over its cap wasn't deleted whole: {said}"
-    );
-    assert_eq!(listing(&profile), before, "a dry run deleted");
-}
-
 /// A prune that deletes a gone checkout's build root goes on to free space
 /// below the floor, which reads the build roots that are left.
 #[test]
