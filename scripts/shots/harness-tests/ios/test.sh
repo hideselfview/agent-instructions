@@ -3,10 +3,10 @@
 # is in BUILDS_SIMULATOR. builds holds this Mac's simulator lock and sets the
 # variable:
 #
-#   scripts/builds/target/debug/builds simulator run -- scripts/shots/harness-tests/ios/test.sh
+#   builds simulator run -- scripts/shots/harness-tests/ios/test.sh
 #
-# The project is generated from project.yml into .build, a build folder
-# (.build-dirs), with Xcode's derived data beside it.
+# The project is generated from project.yml into .build, with Xcode's derived
+# data beside it.
 set -euo pipefail
 
 if [[ -z "${BUILDS_SIMULATOR:-}" ]]; then
