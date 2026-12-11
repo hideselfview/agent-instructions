@@ -156,14 +156,26 @@ marks_nothing! {
 }
 
 /// A change in the worktrees folder, or in the git dir of a worktree the daemon
-/// does not list, marks the layout: a worktree was added or removed.
+/// does not list, marks the layout alone: a worktree was added or removed.
+macro_rules! marks_the_layout {
+    ($($name:ident: $path:expr,)*) => {$(
+        #[test]
+        fn $name() {
+            let dirty = marked(&[$path]);
+            assert!(dirty.layout);
+            assert!(dirty.git.is_empty() && dirty.refs.is_empty() && dirty.tree.is_empty());
+        }
+    )*};
+}
+
+marks_the_layout! {
+    a_change_in_the_worktrees_folder_marks_the_layout: "/w/demo/.git/worktrees",
+    a_change_in_an_unlisted_worktrees_git_dir_marks_the_layout: "/w/demo/.git/worktrees/side-2",
+}
+
+/// A listed worktree's own git dir marks no layout.
 #[test]
-fn a_worktree_added_or_removed_marks_the_layout() {
-    for path in ["/w/demo/.git/worktrees", "/w/demo/.git/worktrees/side-2"] {
-        let dirty = marked(&[path]);
-        assert!(dirty.layout, "{path}");
-        assert!(dirty.git.is_empty() && dirty.refs.is_empty() && dirty.tree.is_empty());
-    }
+fn a_change_in_a_listed_worktrees_git_dir_marks_no_layout() {
     assert!(!marked(&["/w/demo/.git/worktrees/side-1"]).layout);
 }
 
