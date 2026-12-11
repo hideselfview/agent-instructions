@@ -75,3 +75,23 @@ fn only_the_files_inside_an_unread_folder_are_left_out() {
         [true, false, false, true]
     );
 }
+
+#[test]
+fn a_generated_file_is_left_out_when_the_repo_is_named_by_a_folder_in_it() {
+    let demo = crate::lists::item_fixtures::demo("review-generated-subfolder");
+    let side = demo.add_side(1, "agent", "work");
+    std::fs::create_dir(side.join("sub")).unwrap();
+    std::fs::write(
+        side.join(".gitattributes"),
+        "sub/gen.rs linguist-generated\n",
+    )
+    .unwrap();
+    std::fs::write(side.join("sub/gen.rs"), "generated\n").unwrap();
+    std::fs::write(side.join("sub/own.rs"), "written\n").unwrap();
+    crate::testing::git(&side, &["add", "."]);
+    crate::testing::git(&side, &["commit", "-qm", "Add the files"]);
+    let head = crate::testing::git_out(&side, &["rev-parse", "HEAD"]);
+    let shas = std::slice::from_ref(&head);
+    let read = written_paths(&side.join("sub"), shas, &head, &Unread::default()).unwrap();
+    assert_eq!(read, [".gitattributes", "sub/own.rs"]);
+}

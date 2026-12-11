@@ -140,17 +140,20 @@ pub fn written(repo: &Path, head: &str, patch: &Patch) -> Result<Patch> {
     Ok(patch.added_or_changed(|path| rules::is_lockfile(path) || generated.contains(path)))
 }
 
-/// Those of <paths> that the `.gitattributes` files of <head> mark
-/// `linguist-generated`.
+/// Those of <paths>, each from the top of the checkout that holds <repo>,
+/// that the `.gitattributes` files of <head> mark `linguist-generated`.
 fn generated(repo: &Path, head: &str, paths: &[&str]) -> Result<HashSet<String>> {
     if paths.is_empty() {
         return Ok(HashSet::new());
     }
+    // git check-attr reads each path from the folder it runs in.
+    let top = crate::git::text(repo, &["rev-parse", "--show-toplevel"])?;
+    let top = Path::new(top.trim_end_matches('\n'));
     let source = format!("--source={head}");
     let args = ["check-attr", &source, "-z", "--stdin", "linguist-generated"];
-    let named = || format!("git {} in {}", args.join(" "), repo.display());
+    let named = || format!("git {} in {}", args.join(" "), top.display());
     let input: String = paths.iter().map(|path| format!("{path}\0")).collect();
-    let mut command: Command = boards::git(repo);
+    let mut command: Command = boards::git(top);
     let (output, written) = crate::child_input::run(command.args(args), input.as_bytes())
         .context(|| format!("running {}", named()))?;
     if !output.status.success() {
