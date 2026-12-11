@@ -28,8 +28,9 @@ pub const READ_SCRIPT: &str =
 /// The restart, which `builds fix` runs on a host.
 pub const RESTART_SCRIPT: &str = "sudo -n /usr/bin/killall fseventsd";
 
-/// Prints the commands the user may run through sudo (`sudo -l`).
-const LIST_SCRIPT: &str = "sudo -n -l 2>&1";
+/// Prints the commands the user may run through sudo (`sudo -l`), or why it
+/// cannot say, and exits 0 in either case.
+const LIST_SCRIPT: &str = "sudo -n -l 2>&1; true";
 
 /// Does <listing>, what `LIST_SCRIPT` printed, give the user the restart with
 /// no password? A rule that matches the command but asks for a password does
@@ -83,7 +84,12 @@ pub fn fix_hosts(
         };
         let rss_kib = match parse_rss_kib(&printed) {
             Ok(Some(rss_kib)) => rss_kib,
-            Ok(None) => continue,
+            Ok(None) => {
+                lines.push(format!(
+                    "reading fseventsd's size on {place} found no fseventsd process"
+                ));
+                continue;
+            }
             Err(said) => {
                 lines.push(format!(
                     "reading fseventsd's size on {place} failed: {said}"

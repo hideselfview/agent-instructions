@@ -35,7 +35,7 @@ fn a_big_fseventsd_is_restarted_and_a_small_one_is_left() {
         if script == READ_SCRIPT {
             Ok(match host.name.as_str() {
                 "local" => "fseventsd_rss_kib=5497000\n",
-                "m1" => "fseventsd_rss_kib=4544\n",
+                "m1" | "m2" => "fseventsd_rss_kib=4544\n",
                 _ => "",
             }
             .to_string())
@@ -56,6 +56,14 @@ fn a_big_fseventsd_is_restarted_and_a_small_one_is_left() {
         .cloned()
         .collect();
     assert_eq!(restarts, [format!("local {RESTART_SCRIPT}")]);
+}
+
+#[test]
+fn a_host_with_no_fseventsd_says_so() {
+    let run = |_: &Host, _: &str| -> std::result::Result<String, String> { Ok(String::new()) };
+    let lines = fix_hosts(&[host("m1")], &run);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("found no fseventsd process"), "{lines:?}");
 }
 
 #[test]
