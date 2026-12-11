@@ -14,6 +14,7 @@ use crate::fail::Result;
 use crate::lane::Lane;
 use crate::lists::design_paths::{Globs, PlaceKind, board_scene, changes_no_drawing, classify};
 use crate::shots_declared::ShotNames;
+use boards::app_build::Platform;
 use boards::component_key::ComponentKey;
 
 /// The prefixes a branch's changes pick, and what the picks leave out.
@@ -123,15 +124,20 @@ pub fn picked_in_apps(
             ))
         })
     })?;
-    let shots = found
-        .prefixes
-        .into_iter()
-        .map(|prefix| Ok((crate::shots_config::lane_of(lanes, &prefix)?, prefix)))
-        .collect::<Result<_>>()?;
-    Ok(AppPicks {
-        shots,
-        left_out: found.left_out,
-    })
+    let mut shots = Vec::new();
+    let mut left_out = found.left_out;
+    for prefix in found.prefixes {
+        let lane = crate::shots_config::lane_of(lanes, &prefix)?;
+        // builds takes no web shots (shots_environment.rs).
+        if lane.platform() == Platform::Web {
+            left_out.push(format!(
+                "{prefix} is a web shot, and a web app has no shots test"
+            ));
+        } else {
+            shots.push((lane, prefix));
+        }
+    }
+    Ok(AppPicks { shots, left_out })
 }
 
 #[cfg(test)]

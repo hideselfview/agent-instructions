@@ -36,7 +36,6 @@ use crate::places::Places;
 use crate::shots_declared::ShotDeclarations;
 use crate::shots_drop::Drop;
 use crate::shots_records::Take;
-use boards::app_build::Platform;
 
 /// What starts each line that tells of a dropped shots prefix.
 pub const DROPPED: &str = "shots dropped:";
@@ -295,16 +294,7 @@ pub fn landing(
     for line in &picks.left_out {
         crate::output::note(format!("no take needs to run a shot for this: {line}"));
     }
-    let (web, shots): (Vec<_>, Vec<_>) = picks
-        .shots
-        .into_iter()
-        .partition(|(lane, _)| lane.platform() == Platform::Web);
-    for (_, prefix) in web {
-        crate::output::note(format!(
-            "no take needs to run a shot for this: {prefix} is a web shot, and a web app has no shots test"
-        ));
-    }
-    if shots.is_empty() {
+    if picks.shots.is_empty() {
         return Ok(Ok(Vec::new()));
     }
     let since = branch_since(top, "origin/main", branch)?;
@@ -313,7 +303,7 @@ pub fn landing(
     let own_patches = |head: &str| crate::git::own_patch_ids(top, "origin/main", head);
     let mut target: Option<Vec<String>> = None;
     let found = coverage(
-        &shots,
+        &picks.shots,
         &takes,
         &drops,
         &mut |commit| {
