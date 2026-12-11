@@ -239,26 +239,22 @@ fn a_frame_draws_its_board_or_its_preview_at_the_commit_the_page_names() {
 
 /// A preview's frame reads a row's name with the selector that the
 /// `shots-preview` line gives at the commit the frame draws, and with none
-/// where that commit has no `.app-build`.
+/// where that commit has no `.shots`.
 #[test]
-fn a_preview_frame_reads_row_names_with_the_selector_of_its_commits_app_build() {
+fn a_preview_frame_reads_row_names_with_the_selector_of_its_commits_shots_file() {
     let scratch = Scratch::new("designs-preview-names");
     let (dir, without) = designs_repo(&scratch);
     let dirs = scratch.places().design_dirs();
     let commit = |config: &str| {
-        std::fs::write(dir.join(".app-build"), config).unwrap();
-        git(&dir, &["add", ".app-build"]);
-        git(&dir, &["commit", "-q", "-m", "app-build"]);
+        std::fs::write(dir.join(".shots"), config).unwrap();
+        git(&dir, &["add", ".shots"]);
+        git(&dir, &["commit", "-q", "-m", "shots"]);
         crate::lists::design_paths::full_sha(&dir, "HEAD").unwrap()
     };
     let named = commit("shots-preview .row .row-title .row-cell\n");
     let unmarked = commit("shots-preview-calls N\n");
     let broken = commit("shots-preview .row\n");
-    std::fs::write(
-        dir.join(".app-build"),
-        "shots-preview a .in-the-worktree b\n",
-    )
-    .unwrap();
+    std::fs::write(dir.join(".shots"), "shots-preview a .in-the-worktree b\n").unwrap();
     let selector = |commit: &str| {
         let frame = preview(&dir, commit, "Row", &dirs).unwrap();
         let (_, rest) = frame.split_once("const NAME_SELECTOR = ").unwrap();
@@ -269,7 +265,7 @@ fn a_preview_frame_reads_row_names_with_the_selector_of_its_commits_app_build() 
     assert_eq!(selector(&unmarked), "null");
     let error = preview(&dir, &broken, "Row", &dirs).unwrap_err().text();
     assert!(
-        error.contains(&format!("{broken}:.app-build")) && error.contains("needs the selectors"),
+        error.contains(&format!("{broken}:.shots")) && error.contains("needs the selectors"),
         "{error}"
     );
 }
