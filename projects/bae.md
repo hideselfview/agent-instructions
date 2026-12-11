@@ -113,8 +113,7 @@ bae has four apps:
 
 - bae-android is the Android app. It is in development.
 
-- bae-ios is the iOS app. It is in development: it is a launch shell with no
-  screens yet.
+- bae-ios is the iOS app. It is in development, with screens.
 
   - Each iOS screen matches its iOS board, not the Android app's screen
     (spec/bae.md §1.1). A choice that the iOS boards don't settle, such as a
