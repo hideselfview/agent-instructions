@@ -74,23 +74,9 @@ h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
 .attn-name { font-size: 14px; color: var(--text); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .attn-row .k { font-size: 13px; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* The jobs table: each job joined to a host's token pool, under its project's heading. */
-.jobs-box { display: flex; flex-direction: column; gap: 6px; }
-.jobs-box h2 { margin: 0; font-size: 15px; font-weight: 600; }
-.jobs-sum { color: var(--muted); font-size: 12px; }
-.jobs-sum b { color: var(--text); font: 500 12px var(--font-mono); }
-table.jobs { border-collapse: collapse; width: 100%; font-size: 12.5px; }
-.jobs th { text-align: left; font-weight: 600; color: var(--muted); padding: 6px 16px 6px 0; border-bottom: 1px solid var(--line); }
-.jobs td { padding: 7px 16px 7px 0; border-top: 1px solid var(--line-soft); vertical-align: baseline; }
-.jobs td:nth-child(1), .jobs td:nth-child(2) { font-family: var(--font-mono); }
-.jobs th.num, .jobs td.num { text-align: right; font-family: var(--font-mono); }
-.jobs .st { font-size: 11.5px; font-weight: 600; padding: 2px 7px; border-radius: 6px; background: var(--line-soft); }
-.jobs .st.run { color: var(--accent); }
-.jobs .st.wait { color: var(--muted); }
-.jobs tr.grp td { font: 600 13px var(--font-sans); color: var(--text); padding-top: 16px; border-top: none; }
 
 /* The checkouts, grouped by repo. */
-#findings:empty, #errors:empty, #jobs:empty { display: none; }
+#findings:empty, #errors:empty { display: none; }
 #view { display: flex; flex-direction: column; gap: 20px; }
 .group { display: flex; flex-direction: column; gap: 8px; }
 .group h2 { margin: 0; font-size: 13px; font-weight: 700; color: var(--muted); }
