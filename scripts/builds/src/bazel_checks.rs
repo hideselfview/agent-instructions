@@ -215,10 +215,11 @@ pub fn cmd_run(args: &Args) -> Result<()> {
     )?;
     let top = PathBuf::from(top.trim());
     if !is_bazel_repo(&top) {
-        fail!(
-            "{} has no {MODULE}, so it declares no checks for builds to run",
+        note(format!(
+            "{} has no {MODULE}, so it declares no checks",
             top.display()
-        );
+        ));
+        return Ok(());
     }
     hook(&top)
 }

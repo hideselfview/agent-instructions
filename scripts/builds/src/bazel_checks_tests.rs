@@ -18,6 +18,22 @@ fn a_repo_is_a_bazel_repo_when_its_top_holds_module_bazel() {
     assert!(is_bazel_repo(&top));
 }
 
+/// `builds checks run` passes in a repo that declares no checks, so its
+/// commits go through.
+#[test]
+fn the_hook_of_a_repo_with_no_module_bazel_passes() {
+    let scratch = Scratch::new("bazel-checks-no-module");
+    let top = scratch.dir.join("repo");
+    std::fs::create_dir_all(&top).unwrap();
+    crate::testing::git_out(&top, &["init", "-q"]);
+    let args = crate::args::Args::of(
+        crate::command::Command::Checks(crate::command::checks::Run),
+        &[top.display().to_string()],
+    )
+    .unwrap();
+    cmd_run(&args).unwrap();
+}
+
 /// The hook and land test their targets with the check config, every target
 /// even after one fails, and skip a target this Mac cannot build; the
 /// targets come last.
