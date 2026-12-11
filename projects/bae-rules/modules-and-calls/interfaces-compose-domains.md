@@ -90,7 +90,8 @@ coven::fragment!(
 
 ### Starting an interface
 
-Only the composition root starts an interface: `BridgeHost` and
-`AppHandle::start` in bae-bridge, the bootstrap, and bae-desktop, which builds
-and runs the MCP and Subsonic servers. Flag a change outside the composition
-root that builds or starts an interface's server or service.
+Only the composition root starts an interface: bae-app-base, whose bootstrap
+starts casting, and bae-app-desktop, which builds and runs the MCP and Subsonic
+servers. bae-bridge, the apps' interface, opens and closes a library through one
+of them. Flag a change outside the composition root that builds or starts an
+interface's server or service.
