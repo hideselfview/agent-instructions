@@ -19,6 +19,13 @@ bazel_dep(name = "aspect_bazel_lib", version = "2.22.0")
 # removed; this version no longer does.
 bazel_dep(name = "rules_go", version = "0.65.0")
 
+# The node that builds' tests run the dashboard page's scripts in.
+bazel_dep(name = "rules_nodejs", version = "6.7.3")
+
+node = use_extension("@rules_nodejs//nodejs:extensions.bzl", "node")
+node.toolchain()
+use_repo(node, "nodejs_darwin_arm64")
+
 # A hermetic Python for mdformat, the BUILD generator and the test runner.
 python = use_extension("@rules_python//python/extensions:python.bzl", "python")
 python.toolchain(

@@ -14,6 +14,10 @@ APART = ["scripts/builds"]
 # each a one-core action that runs its part of the tests.
 SHARDS = {"scripts/builds:unit_tests": 16}
 
+# The test targets that run a script of the dashboard's page in node, which
+# Bazel gives them (CARGO_BIN_EXE_node), never the machine's PATH.
+NODE = ["scripts/builds:unit_tests"]
+
 def rust_test(name, size = "medium", tags = [], data = [], exec_properties = None, target_compatible_with = None, **kwargs):
     package = native.package_name()
     apart = package in APART
@@ -26,6 +30,8 @@ def rust_test(name, size = "medium", tags = [], data = [], exec_properties = Non
         **kwargs
     )
     programs = [":builds"] if apart else []
+    if "%s:%s" % (package, name) in NODE:
+        programs.append("@nodejs_darwin_arm64//:node_bin")
     py_test(
         name = name,
         srcs = ["//bazel:rust_tests.py"],

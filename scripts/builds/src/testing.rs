@@ -498,11 +498,13 @@ pub fn design_system(dir: &Path, token: &str, bundle_css: &str, bundle_js: &str)
 /// node and returns what it prints as JSON.
 pub fn run_script(script: &str, expression: &str) -> serde_json::Value {
     let program = format!("{script}\nconsole.log(JSON.stringify({expression}));");
-    let out = std::process::Command::new("node")
+    let node = std::env::var_os("CARGO_BIN_EXE_node")
+        .expect("Bazel gives these tests the node that runs the page's script");
+    let out = std::process::Command::new(node)
         .arg("-e")
         .arg(program)
         .output()
-        .expect("these tests run the page's script in node, which must be installed");
+        .expect("the node that Bazel gives runs");
     assert!(
         out.status.success(),
         "{}",

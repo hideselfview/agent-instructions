@@ -1000,6 +1000,9 @@ The spec uses these words:
   its own, in a sandbox that refuses a write outside its temporary folder. Each
   test target of builds asks NativeLink for one core, so its processes run one
   at a time. The unit tests run in 16 shards, each its own one-core action.
+- A test of builds that runs a script of the dashboard's page runs it in a
+  `node` that Bazel downloads and gives the test, never in one on the machine's
+  PATH.
 - The cleanup service that the service manager runs runs a copy of builds in a
   folder named for builds' version:
   `~/.local/lib/builds-services/cleanup/<builds' version>/builds`. An install
