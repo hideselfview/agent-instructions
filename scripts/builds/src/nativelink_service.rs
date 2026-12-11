@@ -56,8 +56,9 @@
 //! `current` names or, for a worker, the installed Xcodes changed. It never
 //! stops a worker that runs an action: it holds the worker's lock
 //! (`run/worker.hold` in its folder), which run.sh waits for before it
-//! starts a worker, sends the worker SIGINT, on which NativeLink takes no
-//! new action and exits once its running ones end, waits for it to exit, and
+//! starts a worker, sends the worker SIGINT, on which NativeLink tells the
+//! scheduler to offer it nothing more (`drain_on_shutdown`) and exits once its
+//! running actions end, waits for it to exit, and
 //! loads the new job before it lets the lock go. No worker starts without
 //! the entrypoint, action-entry.sh, which runs each action as `builds
 //! worker-action` (worker_action.rs): its config names it, and a worker that

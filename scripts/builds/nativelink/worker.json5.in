@@ -58,6 +58,9 @@
         // Run before the worker takes each action it is offered: the worker
         // takes it only while its Mac can (worker_precondition.rs).
         experimental_precondition_script: "@BUILDS@ worker-precondition@PRECONDITION_ARGS@",
+        // On SIGINT, builds' drain, the scheduler offers the worker nothing
+        // more while its running actions finish.
+        drain_on_shutdown: true,
         platform_properties: {
           OSFamily: { values: ["macos"] },
           cpu_arch: { values: ["arm64"] },

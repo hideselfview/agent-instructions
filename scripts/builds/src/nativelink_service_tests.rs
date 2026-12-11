@@ -17,7 +17,8 @@ const BUILDS: &str = "/h/.local/bin/builds";
 /// display, the main pool, the entrypoint of its program folder, what the entrypoint needs
 /// to hold an action to its cores and log it, and its stores under the
 /// service's folder, with no placeholder left. Its precondition is `builds
-/// worker-precondition`.
+/// worker-precondition`, and its drain tells the scheduler to offer it
+/// nothing more.
 #[test]
 fn the_worker_config_counts_cores_and_devices() {
     let mut mac = here(Place::Server { relay: None });
@@ -36,6 +37,7 @@ fn the_worker_config_counts_cores_and_devices() {
     assert!(text.contains(
         "experimental_precondition_script: \"/h/.local/bin/builds worker-precondition\","
     ));
+    assert!(text.contains("drain_on_shutdown: true,"));
     assert!(text.contains("name: \"local-\""));
     assert!(text.contains("max_inflight_tasks: 10,"));
     assert!(text.contains("cpu_count: { values: [\"10\"] }"));
@@ -85,6 +87,7 @@ fn the_display_worker_takes_one_action_while_the_mac_can_show_windows() {
     assert!(text.contains(
         "experimental_precondition_script: \"/h/.local/bin/builds worker-precondition --windows\","
     ));
+    assert!(text.contains("drain_on_shutdown: true,"));
     assert_eq!(display_cores(10), 3);
     assert_eq!(display_cores(1), 1);
 }
