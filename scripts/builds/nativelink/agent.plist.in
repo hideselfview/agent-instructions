@@ -14,8 +14,11 @@
        the window server and the simulators. -->
   <key>LimitLoadToSessionType</key>
   <string>Aqua</string>
+  <!-- Interactive: launchd runs the job with an app's limits, none. A
+       Standard job runs at a lower scheduling class, which macOS keeps on
+       the efficiency cores while the performance cores idle. -->
   <key>ProcessType</key>
-  <string>Standard</string>
+  <string>Interactive</string>
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>

@@ -986,11 +986,13 @@ The spec uses these words:
 - `builds install` installs this Mac's NativeLink jobs, and `builds host setup`
   a host's: the server on the Mac that the record names, and on every Mac a
   relay and the workers. An install on a Mac that does not run the server
-  removes the server's config and stores there. The NativeLink binary goes in a
-  folder of its release,
-  `~/.local/lib/builds-services/nativelink-release/<release>/`, so its path
-  changes only with the release: macOS's Developer Tools grant and its malware
-  scans know the binary by its path. The scripts go in one folder,
+  removes the server's config and stores there. launchd runs each NativeLink job
+  as an interactive process, with an app's scheduling, so the worker's actions
+  run on every core: a standard job's processes run at a lower class, which
+  macOS keeps on the efficiency cores. The NativeLink binary goes in a folder of
+  its release, `~/.local/lib/builds-services/nativelink-release/<release>/`, so
+  its path changes only with the release: macOS's Developer Tools grant and its
+  malware scans know the binary by its path. The scripts go in one folder,
   `~/.local/lib/builds-services/nativelink/<release>-<the scripts' hash>/`,
   whose `nativelink` links to the release's binary. An install writes each
   folder once and never writes over it. Each job runs Apple's bash on the
