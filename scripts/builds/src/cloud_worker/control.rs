@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::cloud_worker::aws::{Cloud, Instance, Life, Volume};
-use crate::cloud_worker::sizes::types_within;
+use crate::cloud_worker::sizes;
 use crate::cloud_worker::state::{BoxState, Live, Report};
 use crate::cloud_worker::{Call, Waiting, append_start_log, worker_name};
 use crate::fail::Result;
@@ -27,6 +27,10 @@ const HOLD: i64 = 10 * 60;
 
 /// Why no box starts when none has room.
 pub const NO_ROOM: &str = "no spot room";
+
+/// Why no box starts when the running boxes leave no type's vCPUs of the spot
+/// quota.
+pub const NO_QUOTA: &str = "no spot quota";
 
 /// What a tick reads.
 pub struct Inputs<'a> {
@@ -155,6 +159,7 @@ impl Control {
                     started = Some((number, kind, instance));
                 }
                 Ok(Started::NoRoom) => self.hold = Some((now + HOLD, NO_ROOM.to_string())),
+                Ok(Started::NoQuota) => self.hold = Some((now + HOLD, NO_QUOTA.to_string())),
                 Ok(Started::NoBox) => {}
                 Err(error) => {
                     let why = error.text();
@@ -283,13 +288,15 @@ pub enum Started {
     },
     /// No box of the ones that are off had room for any type.
     NoRoom,
+    /// The running boxes leave no type's vCPUs of the spot quota.
+    NoQuota,
     /// No box is off.
     NoBox,
 }
 
-/// Starts the first of <off>, in order, that has room: asks for each type the
-/// spot quota covers in turn in its zone, then in the next box's. A quota
-/// that covers no type leaves no room.
+/// Starts the first of <off>, in order, that has room: asks for each type that
+/// the spot quota's free vCPUs cover in turn in its zone, then in the next
+/// box's.
 pub fn start<'a>(
     cloud: &dyn Cloud,
     off: impl Iterator<Item = &'a Volume>,
@@ -299,7 +306,15 @@ pub fn start<'a>(
     if off.peek().is_none() {
         return Ok(Started::NoBox);
     }
-    let kinds = types_within(cloud.spot_quota()?);
+    let instances = cloud.instances()?;
+    let running = instances
+        .iter()
+        .filter(|instance| instance.life.is_live())
+        .map(|instance| instance.kind.as_str());
+    let kinds = sizes::types_within(sizes::free(cloud.spot_quota()?, running)?);
+    if kinds.clone().next().is_none() {
+        return Ok(Started::NoQuota);
+    }
     for volume in off {
         for kind in kinds.clone() {
             if let Some(instance) = cloud.launch(volume.number, &volume.zone, kind)? {

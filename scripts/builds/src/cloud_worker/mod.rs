@@ -519,9 +519,15 @@ fn start_box(files: &Files, cloud: &AwsCli, volume: &Volume) -> Result<String> {
             waiting,
         )
     };
-    let started = control::start(cloud, std::iter::once(volume), &log)?;
-    let control::Started::Box { instance, .. } = started else {
-        fail!("{}: {}", worker_name(volume.number), control::NO_ROOM);
+    let instance = match control::start(cloud, std::iter::once(volume), &log)? {
+        control::Started::Box { instance, .. } => instance,
+        control::Started::NoRoom => {
+            fail!("{}: {}", worker_name(volume.number), control::NO_ROOM)
+        }
+        control::Started::NoQuota => {
+            fail!("{}: {}", worker_name(volume.number), control::NO_QUOTA)
+        }
+        control::Started::NoBox => unreachable!("one volume was given to start"),
     };
     cloud.wait_running(&instance)?;
     cloud.attach(&volume.id, &instance)?;

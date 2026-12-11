@@ -491,10 +491,12 @@ The spec uses these words:
   minutes between them. It starts one more once the newest box has connected and
   that combined wait is at least 15 minutes and higher than when the box
   connected, up to the boxes the account's spot quota allows. It ends a box's
-  instance after 30 minutes with no action. A start asks for each type the quota
-  covers, the largest first and c8g before c7g at a size, in the zone of the
-  box's cache volume, then in the next box's zone. When no zone has room, builds
-  tries again 10 minutes later and starts no on-demand instance.
+  instance after 30 minutes with no action. A start asks for each type that the
+  quota's vCPUs, less those of the running boxes, cover, the largest first and
+  c8g before c7g at a size, in the zone of the box's cache volume, then in the
+  next box's zone. When no zone has room, or the running boxes leave no type's
+  vCPUs of the quota, builds tries again 10 minutes later and starts no
+  on-demand instance.
 - A box's size is the largest of 96, 64, 48, 32 and 16 vCPUs that the account's
   spot vCPU quota covers. The quota covers as many boxes as it has that many
   vCPUs, at most 10, and `builds cloud-worker quota` prints the size and that

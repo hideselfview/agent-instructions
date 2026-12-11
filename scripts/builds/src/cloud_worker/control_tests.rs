@@ -10,7 +10,8 @@ const NOW: i64 = 1_800_000_000;
 const MINUTE: i64 = 60;
 
 /// AWS with a volume for each box, whose launches have room only for
-/// `room`'s types, in an account whose spot quota covers a 96 vCPU box.
+/// `room`'s types, in an account whose spot quota covers each box at 96
+/// vCPUs.
 struct Aws {
     volumes: Vec<Volume>,
     instances: RefCell<Vec<Instance>>,
@@ -39,7 +40,7 @@ impl Aws {
             room: (1..=boxes)
                 .map(|number| (zone(number), "c8g.24xlarge".to_string()))
                 .collect(),
-            quota: 96,
+            quota: 96 * boxes as u64,
             calls: RefCell::default(),
         }
     }
@@ -413,4 +414,52 @@ fn a_hold_that_ends_no_longer_stops_a_call_for_a_box() {
     };
     assert!(!job.control.calls_for_a_box(waiting, NOW + 10 * MINUTE - 1));
     assert!(job.control.calls_for_a_box(waiting, NOW + 10 * MINUTE));
+}
+
+fn unavailable(why: &str) -> BoxState {
+    BoxState::Unavailable {
+        why: why.to_string(),
+    }
+}
+
+#[test]
+fn a_quota_that_covers_no_type_is_why_no_box_starts() {
+    let mut job = Job::with(1);
+    job.aws.quota = 8;
+    job.waits = vec![15 * MINUTE];
+    assert_eq!(job.tick(), [unavailable("no spot quota")]);
+    assert_eq!(job.launches(), [""; 0]);
+}
+
+/// A job whose first box, of <kind>, runs and is connected, with the wait
+/// grown since, in an account with a quota of <quota> vCPUs.
+fn with_a_running_box(quota: u64, kind: &str) -> Job {
+    let mut job = Job::with(2);
+    job.aws.quota = quota;
+    job.aws.room = vec![(zone(1), kind.to_string())];
+    job.waits = vec![15 * MINUTE];
+    job.tick();
+    job.connected.insert(1, 1);
+    job.tick();
+    job.aws.calls();
+    job.waits = vec![20 * MINUTE];
+    job
+}
+
+#[test]
+fn the_next_box_asks_for_what_the_running_boxes_leave_of_the_quota() {
+    let mut job = with_a_running_box(80, "c8g.16xlarge");
+    job.tick();
+    assert_eq!(
+        job.launches(),
+        ["launch 2 c8g.4xlarge", "launch 2 c7g.4xlarge"]
+    );
+}
+
+#[test]
+fn running_boxes_that_use_the_whole_quota_are_why_the_next_does_not_start() {
+    let mut job = with_a_running_box(64, "c8g.16xlarge");
+    let states = job.tick();
+    assert_eq!(states[1], unavailable("no spot quota"));
+    assert_eq!(job.launches(), [""; 0]);
 }

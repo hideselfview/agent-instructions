@@ -2,6 +2,9 @@
 //! box is of the largest size the quota covers, and the stack has a box for
 //! each time the quota covers that size.
 
+use crate::fail;
+use crate::fail::Result;
+
 /// The instance types a box may be, each with its vCPUs, in the order a start
 /// asks for them: the largest size first, and c8g before c7g at a size. c7g
 /// has no type of 96 vCPUs.
@@ -20,13 +23,27 @@ const TYPES: [(u64, &str); 9] = [
 /// The most boxes the stack makes (cloud-worker/stack.yaml `BoxCount`).
 const MOST_BOXES: u64 = 10;
 
-/// The types a start asks for, in order, under a quota of <quota> vCPUs: each
-/// the quota covers.
-pub fn types_within(quota: u64) -> impl Iterator<Item = &'static str> + Clone {
+/// The types a start asks for, in order, with <vcpus> of the quota free:
+/// each that they cover.
+pub fn types_within(vcpus: u64) -> impl Iterator<Item = &'static str> + Clone {
     TYPES
         .into_iter()
-        .filter(move |(vcpus, _)| *vcpus <= quota)
+        .filter(move |(of_type, _)| *of_type <= vcpus)
         .map(|(_, kind)| kind)
+}
+
+/// The vCPUs of a quota of <quota> that instances of the types <running>
+/// leave free: none when they use more than the quota, as after AWS lowers
+/// it.
+pub fn free<'a>(quota: u64, running: impl IntoIterator<Item = &'a str>) -> Result<u64> {
+    let mut used = 0;
+    for kind in running {
+        let Some((vcpus, _)) = TYPES.into_iter().find(|(_, known)| *known == kind) else {
+            fail!("a cloud box runs a {kind}, a type builds starts none of");
+        };
+        used += vcpus;
+    }
+    Ok(quota.saturating_sub(used))
 }
 
 /// The size of a box in vCPUs under a quota of <quota> vCPUs, and how many
