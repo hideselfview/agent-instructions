@@ -732,8 +732,8 @@ function hostFigure(name, load, host, memory, volume, simulator) {
     item("memory", pressure, pressureTitle),
     item("compressor", compressor, compressorTitle), item("swap", swapping, swappingTitle),
     item("free", free, freeTitle),
-    simulator ? item("ios sims", h("span", {class: "vl"}, String(simulator.booted), h("small", {class: "held"}, simulator.waiting + " wait")),
-      "iOS simulator devices booted on " + name + ", and the steps that wait for one now and that " + name + " can take. `builds simulator devices <count>` sets how many stay booted.") : null);
+    simulator ? item("ios sims", h("span", {class: "vl"}, String(simulator.booted), simulator.waiting === null ? null : h("small", {class: "held"}, simulator.waiting + " wait")),
+      "iOS simulator devices booted on " + name + ", and the actions that wait in the scheduler's queue for a simulator. `builds simulator devices <count>` sets how many stay booted.") : null);
 }
 
 // 12m 26s, 2h 05m, 45s: the time a person reads, in minutes and seconds.
@@ -797,7 +797,7 @@ function render() {
   const hostRows = [hostFigure("local", state.load, null, state.local_memory, state.volume, devicesOf("local")),
     ...state.hosts.map(host => hostFigure(host.name, host.load && {now: host.load, cores: host.cores, history: host.history}, host, host.memory, null, devicesOf(host.name)))];
   document.getElementById("top").replaceChildren(...hostRows,
-    ...state.upkeep_errors.map(([host, why]) => figure("bad line", why, h("div", {class: "row"}, h("span", {class: "h"}, host), h("span", {class: "v"}, "cannot keep its simulator devices or stop idle Gradle daemons")))));
+    ...state.upkeep_errors.map(([host, why]) => figure("bad line", why, h("div", {class: "row"}, h("span", {class: "h"}, host), h("span", {class: "v"}, "cannot keep its simulator devices")))));
   actionsView();
   findingsView();
   const root = document.getElementById("view");

@@ -58,7 +58,7 @@ use crate::fail;
 use crate::fail::{Context, Result};
 use crate::output::note;
 use crate::places::Places;
-use crate::simulator_lock::{Lease, LeaseFor};
+use crate::simulator_lock::Lease;
 use crate::system::System;
 
 /// The command's word after `builds`.
@@ -331,53 +331,6 @@ impl Drop for Jobserver {
     }
 }
 
-/// Leases one of this Mac's devices `builds-1` to `builds-<count>`, waiting
-/// while others lease them all, which only `builds simulator run` does: the
-/// scheduler runs no more actions at once than the worker has devices.
-fn lease(places: &Places, count: usize) -> Result<Lease> {
-    if count == 0 {
-        fail!("this worker keeps no simulator devices (`builds host simulators`)");
-    }
-    let what = "a Bazel test action";
-    let devices: Vec<String> = (1..=count).map(crate::simulator::device_name).collect();
-    let mut change = None;
-    let mut said = false;
-    loop {
-        let mut holder = String::new();
-        for device in &devices {
-            match crate::simulator_lock::try_take(
-                places,
-                crate::host::LOCAL,
-                device,
-                what,
-                LeaseFor::Run,
-            )? {
-                Ok(lease) => return Ok(lease),
-                Err(by) => holder = by,
-            }
-        }
-        if !said {
-            note(format!(
-                "waiting for a simulator device, which {holder} leases"
-            ));
-            said = true;
-        }
-        let change = match &change {
-            Some(change) => change,
-            None => {
-                let file = places.app_simulator_lock_file(crate::host::LOCAL, &devices[0]);
-                let folder = file.parent().expect("a lock file has a folder");
-                change.insert(crate::lock_wake::Change::start(folder)?)
-            }
-        };
-        for device in &devices {
-            let file = places.app_simulator_lock_file(crate::host::LOCAL, device);
-            change.watch_lock(&file, libc::LOCK_EX)?;
-        }
-        change.wait(&[], what, None)?;
-    }
-}
-
 /// The device an action runs in, leased until this drops.
 struct Simulator<'a> {
     places: &'a Places,
@@ -413,7 +366,7 @@ impl<'a> Simulator<'a> {
         count: usize,
         device_type: &str,
     ) -> Result<Simulator<'a>> {
-        let lease = lease(places, count)?;
+        let lease = crate::simulator_lock::lease(places, count, "a Bazel test action")?;
         let log = crate::simulator_log::Log::new(places, crate::host::LOCAL, "a Bazel test action");
         let ready = crate::simulator::ready(
             &mut script_runner(places, system, &developer_dir),

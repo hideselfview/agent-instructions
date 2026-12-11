@@ -153,10 +153,16 @@ impl Places {
         self.lists.with_file_name("install")
     }
 
-    /// The file whose first line names the rule live builds runs under
-    /// (reservations.rs `Rule::live`), beside the stores' folder.
+    /// The file of the number of simulator devices builds keeps booted
+    /// (simulator_devices.rs `count`), beside the stores' folder.
     pub fn live_rule_file(&self) -> PathBuf {
         self.lists.with_file_name("live-rule")
+    }
+
+    /// The file that says builds is paused (pause.rs), beside the stores'
+    /// folder.
+    pub fn pause_file(&self) -> PathBuf {
+        self.lists.with_file_name("paused")
     }
 
     pub fn trash(&self) -> PathBuf {
@@ -230,15 +236,9 @@ impl Places {
         self.root.join("caches")
     }
 
-    /// The lock on <host>'s display, which every step that opens windows on
-    /// the host holds while it runs, across repos and lanes (window_lock.rs).
-    pub fn app_window_lock_file(&self, host: &str) -> PathBuf {
-        self.root.join(".app-windows").join(host)
-    }
-
-    /// The lease on <host>'s iOS simulator device <device>, which a test or
-    /// shots run of a lane that uses the simulator holds while it runs in
-    /// the device, across repos and lanes (simulator_lock.rs).
+    /// The lease on <host>'s iOS simulator device <device>, which a test
+    /// action or a `builds simulator run` holds while it runs in the device, across
+    /// repos (simulator_lock.rs).
     pub fn app_simulator_lock_file(&self, host: &str, device: &str) -> PathBuf {
         self.root
             .join(".app-simulators")

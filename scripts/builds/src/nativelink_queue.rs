@@ -30,8 +30,19 @@ pub struct Queued {
 impl Queued {
     /// Whether the action asks for a display: a `display` count above 0.
     pub fn asks_for_display(&self) -> bool {
+        self.asks_for("display")
+    }
+
+    /// Whether the action asks for a simulator device: a `simulator` count
+    /// above 0.
+    pub fn asks_for_simulator(&self) -> bool {
+        self.asks_for("simulator")
+    }
+
+    /// Whether the action asks for a count above 0 of the resource <name>.
+    fn asks_for(&self, name: &str) -> bool {
         self.platform_properties
-            .get("display")
+            .get(name)
             .and_then(|count| count.parse::<u64>().ok())
             .is_some_and(|count| count > 0)
     }

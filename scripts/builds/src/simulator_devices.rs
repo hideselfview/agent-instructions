@@ -1,6 +1,6 @@
 //! How many simulator devices builds keeps booted: the number the person
-//! sets with `builds simulator devices <count>`, which is the live rule's
-//! `devices-N` word (reservations.rs `Rule`). builds boots no device and shuts
+//! sets with `builds simulator devices <count>`, which writes it as
+//! `devices-N` in `Places::live_rule_file`. builds boots no device and shuts
 //! none down on its own account: the builds daemon keeps the first <count> of
 //! builds' devices (`builds-1` on) booted on each host that keeps devices
 //! (host.rs `keeps_simulators`), and shuts down the booted ones above it
@@ -8,14 +8,47 @@
 
 use crate::fail;
 use crate::fail::Result;
+use crate::nativelink_queue::Queued;
 use crate::places::Places;
-use crate::reservations::Rule;
 
-/// The count of devices to keep booted on host <host>: the rule's, or 0 for a
-/// host that keeps no simulator devices.
-pub fn kept_on(places: &Places, host: &str, rule: &Rule) -> Result<usize> {
+/// The number of devices builds keeps booted when the file of it
+/// (`Places::live_rule_file`) does not exist.
+const DEFAULT_COUNT: usize = 1;
+
+/// The number of devices the person has builds keep booted: the `devices-N`
+/// on the first line of `Places::live_rule_file`, else `DEFAULT_COUNT`. A
+/// file that says anything else fails, naming the file.
+pub fn count(places: &Places) -> Result<usize> {
+    let file = places.live_rule_file();
+    let text = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(error) if crate::fail::gone(&error) => return Ok(DEFAULT_COUNT),
+        Err(error) => fail!("reading {}: {error}", file.display()),
+    };
+    let line = text.lines().next().unwrap_or("").trim();
+    match line
+        .strip_prefix("devices-")
+        .and_then(|digits| digits.parse::<usize>().ok())
+        .filter(|count| *count >= 1)
+    {
+        Some(count) => Ok(count),
+        None => fail!(
+            "{}: the file says devices-<N>, a count of 1 or more, not {line:?}",
+            file.display()
+        ),
+    }
+}
+
+/// Writes <count> as the number of devices builds keeps booted.
+pub fn set_count(places: &Places, count: usize) -> Result<()> {
+    crate::whole_file::write(&places.live_rule_file(), format!("devices-{count}\n"))
+}
+
+/// The count of devices to keep booted on host <host>: the person's, or 0 for
+/// a host that keeps no simulator devices.
+pub fn kept_on(places: &Places, host: &str) -> Result<usize> {
     Ok(if crate::host::keeps_simulators(places, host)? {
-        rule.devices_max
+        count(places)?
     } else {
         0
     })
@@ -41,49 +74,6 @@ pub fn to_shut_down(count: usize, unleased: &[usize]) -> Vec<usize> {
     above
 }
 
-/// <name>, the first line of the live rule's file, with its `devices-N` word
-/// set to <count>, added when it has none.
-pub fn rule_name_with(name: &str, count: usize) -> String {
-    let word = format!("devices-{count}");
-    let mut found = false;
-    let mut words: Vec<String> = name
-        .split('+')
-        .filter(|word| !word.is_empty())
-        .map(|old| {
-            if old.starts_with("devices-") {
-                found = true;
-                word.clone()
-            } else {
-                old.to_string()
-            }
-        })
-        .collect();
-    if !found {
-        words.push(word);
-    }
-    words.join("+")
-}
-
-/// Writes <count> as the number of devices builds keeps booted: the
-/// `devices-N` word of the first line of the live rule's file, which keeps
-/// every other word and line. A file that does not exist starts from the
-/// default rule.
-pub fn set_count(places: &Places, count: usize) -> Result<()> {
-    let file = places.live_rule_file();
-    let text = match std::fs::read_to_string(&file) {
-        Ok(text) => text,
-        Err(error) if crate::fail::gone(&error) => format!("{}\n", Rule::DEFAULT_NAME),
-        Err(error) => fail!("reading {}: {error}", file.display()),
-    };
-    let mut lines = text.lines();
-    let name = rule_name_with(lines.next().unwrap_or("").trim(), count);
-    let written = std::iter::once(name)
-        .chain(lines.map(str::to_string))
-        .collect::<Vec<_>>()
-        .join("\n");
-    crate::whole_file::write(&file, format!("{written}\n"))
-}
-
 /// How many of builds' devices on <host> builds last saw booted, which the
 /// simulator log records (simulator_log.rs).
 pub fn booted_on(places: &Places, host: &str) -> Result<usize> {
@@ -99,24 +89,27 @@ pub struct Figure {
     pub host: String,
     /// The devices of builds booted now on <host>.
     pub booted: usize,
-    /// The jobs that wait for a simulator device now and that <host> can take.
-    pub waiting: usize,
+    /// The actions that wait in the scheduler's queue for a simulator; None
+    /// while the queue is not read.
+    pub waiting: Option<usize>,
 }
 
-/// The simulator figure of each host that keeps devices, at <ledger>: the
-/// devices builds last saw booted there, and the jobs in the ledger that wait
-/// for a device and that the host can take.
-pub fn figures(places: &Places, ledger: &crate::reservations::Ledger) -> Result<Vec<Figure>> {
+/// The simulator figure of each host that keeps devices: the devices builds
+/// last saw booted there, and the actions of <queued>, the scheduler's queue,
+/// that ask for a simulator.
+pub fn figures(places: &Places, queued: Option<&[Queued]>) -> Result<Vec<Figure>> {
+    let waiting = queued.map(|queued| {
+        queued
+            .iter()
+            .filter(|action| action.asks_for_simulator())
+            .count()
+    });
     let mut figures = Vec::new();
     for host in crate::host::all(places)? {
         if crate::host::keeps_simulators(places, &host.name)? {
             figures.push(Figure {
                 booted: booted_on(places, &host.name)?,
-                waiting: ledger
-                    .waiting
-                    .iter()
-                    .filter(|waiter| waiter.things.simulator && waiter.hosts.contains(&host.name))
-                    .count(),
+                waiting,
                 host: host.name,
             });
         }
@@ -163,14 +156,13 @@ pub fn cmd_devices(
         crate::install_gate::require_this_format(places)?;
         set_count(places, count)?;
         let ssh = system.ssh(&places.root);
-        let rule = Rule::live(places)?;
         let mut failures = Vec::new();
         for host in crate::host::all(places)? {
             let mut run = |script: &str, what: &str| {
                 crate::host::output_at(&ssh, &host, script, what)
                     .map_err(crate::fail::Fail::Message)
             };
-            let kept = kept_on(places, &host.name, &rule)?;
+            let kept = kept_on(places, &host.name)?;
             if let Err(error) = crate::simulator_lock::keep_devices(places, &host, kept, &mut run) {
                 failures.push(format!("{}: {}", host.name, error.text()));
             }
@@ -192,10 +184,13 @@ pub fn cmd_devices(
             );
         }
     }
-    let rule = Rule::live(places)?;
     crate::output::answer_line(format!(
         "builds keeps {} booted on each host that keeps simulator devices",
-        crate::text::counted(rule.devices_max, "simulator device", "simulator devices")
+        crate::text::counted(
+            self::count(places)?,
+            "simulator device",
+            "simulator devices"
+        )
     ));
     let ssh = system.ssh(&places.root);
     for host in crate::host::all(places)? {

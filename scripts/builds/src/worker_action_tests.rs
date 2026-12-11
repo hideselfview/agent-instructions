@@ -98,7 +98,7 @@ fn device_is_free(scratch: &Scratch) -> bool {
         crate::host::LOCAL,
         "builds-1",
         "a test",
-        LeaseFor::Look,
+        crate::simulator_lock::LeaseFor::Look,
     )
     .unwrap()
     .is_ok()
@@ -243,35 +243,6 @@ fn a_variable_that_is_not_utf_8_fails_the_action() {
         error.contains("BUILDS_SIMULATOR_TYPE is not UTF-8"),
         "{error}"
     );
-}
-
-/// A device that another run leases is waited for.
-#[test]
-fn a_lease_waits_for_a_device_that_another_run_leases() {
-    let scratch = Scratch::new("worker-action-wait");
-    let places = scratch.places();
-    let held = crate::simulator_lock::try_take(
-        &places,
-        crate::host::LOCAL,
-        "builds-1",
-        "a simulator run",
-        LeaseFor::Look,
-    )
-    .unwrap()
-    .ok()
-    .unwrap();
-    std::thread::scope(|scope| {
-        let waits = scope.spawn(|| lease(&places, 1).unwrap().device());
-        drop(held);
-        assert_eq!(waits.join().unwrap(), "builds-1");
-    });
-}
-
-#[test]
-fn a_worker_with_no_device_refuses_a_simulator_action() {
-    let scratch = Scratch::new("worker-action-none");
-    let error = lease(&scratch.places(), 0).err().unwrap().text();
-    assert!(error.contains("keeps no simulator devices"), "{error}");
 }
 
 #[test]

@@ -511,7 +511,7 @@ impl Taking<'_> {
             checkout: dir.to_path_buf(),
             verb,
             args,
-            priority: crate::reservations::priority_of(&self.tool.places, checkout.as_ref())?,
+            priority: crate::priority::priority_of(&self.tool.places, checkout.as_ref())?,
             queue: Queue::InTurn,
             download: Download::Reports,
             project: None,

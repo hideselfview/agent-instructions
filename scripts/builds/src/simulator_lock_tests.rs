@@ -32,10 +32,6 @@ fn host_named(name: &str) -> crate::host::Host {
     }
 }
 
-fn ledger_written(places: &Places) -> bool {
-    crate::reservations::dir_of(places).exists()
-}
-
 fn shut_down_any(ran: &[String]) -> bool {
     ran.iter().any(|script| script.contains("simctl shutdown"))
 }
@@ -44,10 +40,9 @@ fn booted_any(ran: &[String]) -> bool {
     ran.iter().any(|script| script.contains("bootstatus"))
 }
 
-/// With the kept count of devices booted, the round holds nothing: a hold
-/// changes the ledger, which wakes every job that waits.
+/// With the kept count of devices booted, the round does nothing.
 #[test]
-fn a_round_with_the_kept_devices_booted_holds_nothing() {
+fn a_round_with_the_kept_devices_booted_does_nothing() {
     let scratch = crate::testing::Scratch::new("simulator-round-nothing");
     let places = scratch.places();
     let mut ran = Vec::new();
@@ -58,7 +53,6 @@ fn a_round_with_the_kept_devices_booted_holds_nothing() {
         &mut host((true, false), &mut ran),
     )
     .unwrap();
-    assert!(!ledger_written(&places), "the round wrote to the ledger");
     assert!(!shut_down_any(&ran) && !booted_any(&ran), "{ran:?}");
 }
 
@@ -216,4 +210,27 @@ fn a_host_that_keeps_no_devices_shuts_every_free_one_down() {
             "{ran:?}"
         );
     }
+}
+
+/// A device that another run leases is waited for.
+#[test]
+fn a_lease_waits_for_a_device_that_another_run_leases() {
+    let scratch = crate::testing::Scratch::new("simulator-lease-wait");
+    let places = scratch.places();
+    let held = try_take(&places, "local", "builds-1", "a run", LeaseFor::Look)
+        .unwrap()
+        .ok()
+        .unwrap();
+    std::thread::scope(|scope| {
+        let waits = scope.spawn(|| lease(&places, 1, "another run").unwrap().device());
+        drop(held);
+        assert_eq!(waits.join().unwrap(), "builds-1");
+    });
+}
+
+#[test]
+fn a_mac_with_no_device_refuses_a_lease() {
+    let scratch = crate::testing::Scratch::new("simulator-lease-none");
+    let error = lease(&scratch.places(), 0, "a run").err().unwrap().text();
+    assert!(error.contains("keeps no simulator devices"), "{error}");
 }

@@ -350,12 +350,11 @@ impl Here {
     /// This Mac: its cores, the devices builds keeps booted here and its
     /// place in the service.
     pub fn this_mac(places: &Places, system: &System) -> Result<Here> {
-        let rule = crate::reservations::Rule::live(places)?;
         Ok(Here {
             host: crate::host::LOCAL.to_string(),
             cores: cores(),
             core_share: crate::host::core_share(places, crate::host::LOCAL)?,
-            simulators: crate::simulator_devices::kept_on(places, crate::host::LOCAL, &rule)?,
+            simulators: crate::simulator_devices::kept_on(places, crate::host::LOCAL)?,
             signing: true,
             place: Place::of(places, system, crate::host::LOCAL)?,
         })

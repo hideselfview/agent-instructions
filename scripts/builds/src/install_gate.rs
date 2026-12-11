@@ -120,32 +120,11 @@ pub const VARIABLE: &str = "BUILDS_USE";
 pub const STATE_VARIABLE: &str = "BUILDS_STATE_USE";
 
 /// The format of the state that builds processes write for each other: the
-/// shapes of the core ledger's records, the hosts file, the records of the
-/// apps' builds and the other files a running builds reads that
-/// another builds process writes. A change
-/// of any raises it, and `builds install` then waits for every state use
-/// before it moves them. Format 11 gives each record of the core ledger no count of its tools' cores
-/// apart from its cores, format 12 adds to each reservation whether its
-/// job runs the person's way and which of its job's processes gave its cores
-/// back while they wait for another job (reservations.rs `lend`), and format
-/// 13 adds to each waiting job's record what its latest look found on each of
-/// its hosts (reservations.rs `Look`), format 14 takes from each
-/// reservation the mark that said a person's job had suspended it, and
-/// format 15 takes the cores and memory out of the ledger's records, the
-/// queue tickets, since each host's token pool handed out its cores then,
-/// and takes the booking's words out of the live rule's
-/// file. Format 16 runs each app's build in a worktree, with no app
-/// checkouts, lanes or queue: it takes the checkout counts out of the live
-/// rule's file and deletes each repo's sets of app checkouts, their removal
-/// and owner records, locks and queues (install.rs `move_to_format_16`).
-/// Format 17 added to each app build's record whether one of its steps runs
-/// Gradle, and format 18 takes that out again with the Gradle lock file: the
-/// ledger alone records who holds the Gradle daemons, shared by each Gradle
-/// step and alone by the builds daemon's stop of idle ones
-/// (reservations.rs `hold_gradle_daemons`). Format 18 also deletes the room
-/// files of the step store and the hit store, which have no cap
-/// (install.rs `move_to_format_18`).
-pub const FORMAT: u32 = 18;
+/// hosts file, the records of the apps' builds and the other files a running
+/// builds reads that another builds process writes. A change of any raises
+/// it, and `builds install` then waits for every state use before it moves
+/// them (install.rs `move_to_format_19`).
+pub const FORMAT: u32 = 19;
 
 /// Runs the program at this program's path with this process's arguments in
 /// its place; returns only when it cannot, with the error that says why.

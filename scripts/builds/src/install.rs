@@ -168,110 +168,36 @@ pub fn move_host_state(places: &crate::places::Places, say: &mut dyn FnMut(Strin
     Ok(())
 }
 
-/// Moves this Mac's stored state to format 18 (install_gate.rs `FORMAT`):
-/// deletes the Gradle lock files (`.app-gradle` at the volume's root), which
-/// no build reads since the ledger alone records who holds a host's Gradle
-/// daemons, and the room ledgers and room locks of the step store and the
-/// hit store (store_room.rs), which have no cap now.
-fn move_to_format_18(places: &crate::places::Places) -> Result<()> {
-    let mut paths = vec![places.root.join(".app-gradle")];
-    // The hit store's folder, which builds' compiler wrapper wrote.
-    for store in [
-        crate::step_store::root(places),
-        places.caches().join("compile-hits"),
-    ] {
-        paths.push(store.join(crate::store_room::LEDGER));
-        paths.push(store.join(crate::store_room::LOCK));
-    }
-    for path in paths {
-        crate::units::remove(&path)?;
-    }
-    Ok(())
-}
-
-/// Moves this Mac's stored state to format 16 (install_gate.rs `FORMAT`),
-/// where each app's build runs in a worktree: takes the app checkout counts
-/// out of the live rule's file (reservations.rs `drop_checkout_words`) and
-/// deletes, in each repo's folder on the build volume, the files the app
-/// checkouts' lanes kept: each lane's set of app checkouts, their removal
-/// and owner records, locks and queue (`lane_file`). It also deletes every
-/// record of a run the dashboard started (the `.json` and `.log` files in
-/// the daemon's runs folder): the dashboard starts only shots runs now, and
-/// their record names its commit `commit` (daemon/runs.rs). The worktrees of
-/// the app checkouts stay until the person removes them.
-fn move_to_format_16(places: &crate::places::Places) -> Result<()> {
-    crate::reservations::drop_checkout_words(places)?;
-    let runs = places.daemon_dir().join("runs");
-    match std::fs::read_dir(&runs) {
-        Ok(entries) => {
-            for entry in entries {
-                let path = entry
-                    .context(|| format!("reading {}", runs.display()))?
-                    .path();
-                let name = crate::checkout::file_name(&path);
-                if name.ends_with(".json") || name.ends_with(".log") {
-                    std::fs::remove_file(&path)
-                        .context(|| format!("deleting {}", path.display()))?;
-                }
-            }
-        }
+/// Moves this Mac's stored state to format 19 (install_gate.rs `FORMAT`),
+/// which has no record of who holds each host's things: moves a pause from
+/// that record's folder (`reservations`, beside the hosts file) to
+/// `Places::pause_file`, deletes the folder, and leaves in the file of the
+/// simulator device count only that count.
+fn move_to_format_19(places: &crate::places::Places) -> Result<()> {
+    let record = crate::host::hosts_file(places).with_file_name("reservations");
+    let paused = record.join("paused");
+    match std::fs::rename(&paused, places.pause_file()) {
+        Ok(()) => {}
         Err(error) if crate::fail::gone(&error) => {}
-        Err(error) => crate::fail!("reading {}: {error}", runs.display()),
+        Err(error) => crate::fail!("moving {}: {error}", paused.display()),
     }
-    let repos = match std::fs::read_dir(&places.root) {
-        Ok(read) => read,
+    match std::fs::remove_dir_all(&record) {
+        Ok(()) => {}
+        Err(error) if crate::fail::gone(&error) => {}
+        Err(error) => crate::fail!("deleting {}: {error}", record.display()),
+    }
+    let file = places.live_rule_file();
+    let text = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
         Err(error) if crate::fail::gone(&error) => return Ok(()),
-        Err(error) => crate::fail!("reading {}: {error}", places.root.display()),
+        Err(error) => crate::fail!("reading {}: {error}", file.display()),
     };
-    for repo in repos {
-        let repo = repo.context(|| format!("reading {}", places.root.display()))?;
-        // macOS's own folders at the volume's root hold no repo, and most
-        // are closed to the user.
-        let macos = repo
-            .file_name()
-            .to_str()
-            .is_some_and(|name| crate::places::MACOS_ENTRIES.contains(&name));
-        if macos || !repo.file_type().is_ok_and(|kind| kind.is_dir()) {
-            continue;
-        }
-        let entries = std::fs::read_dir(repo.path())
-            .context(|| format!("reading {}", repo.path().display()))?;
-        for entry in entries {
-            let entry = entry.context(|| format!("reading {}", repo.path().display()))?;
-            if !entry.file_name().to_str().is_some_and(lane_file) {
-                continue;
-            }
-            let path = entry.path();
-            let removed = if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                std::fs::remove_dir_all(&path)
-            } else {
-                std::fs::remove_file(&path)
-            };
-            removed.context(|| format!("deleting {}", path.display()))?;
-        }
-    }
-    Ok(())
-}
-
-/// Is <name> one of the files an app checkouts' lane kept in its repo's
-/// folder before format 16: `app-<lane>-checkouts`, `-checkouts-removed`,
-/// `-owners`, `.locks` or `.queue`?
-fn lane_file(name: &str) -> bool {
-    let Some(rest) = name.strip_prefix("app-") else {
-        return false;
-    };
-    [
-        "-checkouts",
-        "-checkouts-removed",
-        "-owners",
-        ".locks",
-        ".queue",
-    ]
-    .iter()
-    .any(|end| {
-        rest.strip_suffix(end)
-            .is_some_and(|lane| !lane.is_empty() && !lane.contains(['.', '/']))
-    })
+    let name = text.lines().next().unwrap_or("").trim();
+    let count = name
+        .split('+')
+        .find(|word| word.starts_with("devices-"))
+        .unwrap_or("devices-1");
+    crate::whole_file::write(&file, format!("{count}\n"))
 }
 
 /// How `replace_program` ended.
@@ -358,11 +284,8 @@ fn replace_program(
     // Format 17 moves nothing: the app builds that wrote the earlier records
     // have ended.
     let format = crate::install_gate::format_of(places)?;
-    if format < 16 {
-        move_to_format_16(places)?;
-    }
-    if format < 18 {
-        move_to_format_18(places)?;
+    if format < 19 {
+        move_to_format_19(places)?;
     }
     crate::install_gate::stamp_this_format(places)?;
     put()?;
@@ -782,72 +705,24 @@ mod tests {
         (scratch, places)
     }
 
-    /// The move to format 16 deletes each repo folder's lane files and
-    /// keeps its other files, deletes every run record of the dashboard, and
-    /// passes over macOS's own folders at the volume's root, which the user
-    /// cannot read.
+    /// The move to format 19 keeps a pause, deletes the record of who holds
+    /// each host's things, and leaves in the device count's file only the
+    /// count; a second move finds nothing to do.
     #[test]
-    fn the_move_to_format_16_deletes_the_lane_files_and_reads_no_macos_folder() {
-        use std::os::unix::fs::PermissionsExt;
-        let scratch = crate::testing::Scratch::new("install-format-16");
+    fn the_move_to_format_19_keeps_the_pause_and_the_device_count() {
+        let scratch = crate::testing::Scratch::new("install-format-19");
         let places = scratch.places();
-        let repo = places.root.join("demo");
-        std::fs::create_dir_all(repo.join("app-mac.locks")).unwrap();
-        for file in ["app-mac-checkouts", "app-ios.queue", "side-1.json"] {
-            std::fs::write(repo.join(file), "").unwrap();
-        }
-        let runs = places.daemon_dir().join("runs");
-        std::fs::create_dir_all(&runs).unwrap();
-        for file in [
-            "demo.mac.json",
-            "demo.shots.mac.a.json",
-            "demo.shots.mac.a.log",
-        ] {
-            std::fs::write(runs.join(file), "").unwrap();
-        }
-        let closed = places.root.join(".Spotlight-V100");
-        std::fs::create_dir_all(&closed).unwrap();
-        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).unwrap();
-        let moved = move_to_format_16(&places);
-        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).unwrap();
-        moved.unwrap();
-        let mut left: Vec<String> = std::fs::read_dir(&repo)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        left.sort();
-        assert_eq!(left, ["side-1.json"]);
-        assert_eq!(std::fs::read_dir(&runs).unwrap().count(), 0);
-    }
-
-    /// The move to format 18 deletes the Gradle lock files and the room
-    /// files of the stores that have no cap, and finds nothing to do when
-    /// they are gone.
-    #[test]
-    fn the_move_to_format_18_deletes_the_gradle_locks_and_the_stores_room_files() {
-        let scratch = crate::testing::Scratch::new("install-format-18");
-        let places = scratch.places();
-        let locks = places.root.join(".app-gradle");
-        std::fs::create_dir_all(&locks).unwrap();
-        std::fs::write(locks.join("local"), "").unwrap();
-        let steps = crate::step_store::root(&places);
-        let hits = places.caches().join("compile-hits");
-        for store in [&steps, &hits] {
-            std::fs::create_dir_all(store).unwrap();
-            std::fs::write(store.join(".room"), "12\n").unwrap();
-            std::fs::write(store.join(".room.lock"), "").unwrap();
-        }
-        std::fs::create_dir_all(steps.join("bridge")).unwrap();
-        move_to_format_18(&places).unwrap();
-        assert!(!locks.exists());
-        for store in [&steps, &hits] {
-            assert!(!store.join(".room").exists() && !store.join(".room.lock").exists());
-        }
-        assert!(
-            steps.join("bridge").is_dir(),
-            "the move deleted a stored step"
-        );
-        move_to_format_18(&places).unwrap();
+        let record = crate::host::hosts_file(&places).with_file_name("reservations");
+        std::fs::create_dir_all(&record).unwrap();
+        std::fs::write(record.join("paused"), "me\t1000\twhy\n").unwrap();
+        std::fs::write(record.join("reserved.1.1"), "").unwrap();
+        std::fs::create_dir_all(places.live_rule_file().parent().unwrap()).unwrap();
+        std::fs::write(places.live_rule_file(), "before-2026-12-08+devices-2\n").unwrap();
+        move_to_format_19(&places).unwrap();
+        move_to_format_19(&places).unwrap();
+        assert!(!record.exists());
+        assert_eq!(crate::pause::read(&places).unwrap().unwrap().by, "me");
+        assert_eq!(crate::simulator_devices::count(&places).unwrap(), 2);
     }
 
     /// A waiter whose version the record does not name installs nothing: a

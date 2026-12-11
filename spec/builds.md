@@ -317,96 +317,59 @@ The spec uses these words:
   build 0. The scheduler never stops a running action, for the person's build or
   any other. The priority is part of no action's cache key, so the person's
   builds and the agents' builds share every cached action.
-- Each time a waiting job looks at the hosts, builds takes for each host the
-  first reason of these that keeps the job off it: builds is paused; a job there
-  holds the windows the job needs; a stop of idle Gradle daemons holds them
-  there; jobs hold every simulator device the job may use there; a job ahead of
-  it in line waits there for a thing the job uses too; or a process outside
-  builds' records holds a lock the job needs. The job's record in the ledger
-  carries the reasons of its latest look.
-- Live builds runs under one rule, named by the first line of the file
-  `live-rule` beside the lists' folder, or by the default name when the file
-  does not exist: `devices-1`. Each operation, such as a simulator round, reads
-  the file when its ask starts, and a job keeps the rule its ask read while it
-  waits; an edit applies to the next ask. A word sets one setting: the simulator
-  devices each host that keeps devices keeps booted, which its jobs use
-  (`devices-N`; `builds simulator devices <count>` writes it). A file that names
-  no rule fails every job that reads it, naming the file. `before-2026-12-08`
-  names the rule builds ran under before 2026-12-08. The installs that took the
-  booking of cores and memory, and the counts of app checkouts, out of builds'
-  state took the words of those settings out of the file too, and kept the
-  file's other words and lines.
-- builds keeps one record for each host of the things on it that one job at a
-  time holds: each of its simulator devices by name, its windows and its Gradle
-  daemons, and of who holds each. A job asks the record once for the things it
-  uses (a simulator device, the windows or the Gradle daemons), gets all of them
-  at once on one host or waits holding none, and holds them until its last
-  process exits. A job that uses none of them gets its place at once, unless
-  builds is paused. A simulator step uses one device, whatever the number of its
-  scenes: it takes a booted device that no job holds first, then another device
-  builds knows, then a new one, among the first `devices-N`; it takes one that
-  is shut down, which boots it. Two jobs never share a device, and two jobs
-  share the windows only when both share them. Each thing has its own line: the
-  jobs that wait for one thing take it in this order, then by when they began to
-  wait: the person's own job, then the builds of items placed first in the
-  queue, then every other job. A job passes the jobs ahead of it that wait for
-  things it does not use. When a step that ran in a device ends, builds ends the
-  apps that run in the device (`simctl terminate` of each) and uninstalls each
-  app that is not Apple's (`simctl uninstall` of each bundle id of
-  `simctl listapps` that is not `com.apple.*` and has `ApplicationType = User`),
-  so an idle device holds only the simulator's own processes and apps, and no
-  data container of a test app. A step that ran to its end fails, naming the
-  device, when either fails. `builds host list` shows, for each host, how many
-  jobs run there, what holds its things and which jobs wait for it, and then,
-  for each Mac's NativeLink worker, whether it is connected to the scheduler,
-  how many of its slots run actions and its counted resources, as the scheduler
+- A `builds simulator run`, which runs a command outside Bazel, and each test
+  action that runs in a simulator lease one device each and share none. When the
+  run ends, builds ends the apps that run in the device (`simctl terminate` of
+  each) and uninstalls each app that is not Apple's (`simctl uninstall` of each
+  bundle id of `simctl listapps` that is not `com.apple.*` and has
+  `ApplicationType = User`), so an idle device holds only the simulator's own
+  processes and apps, and no data container of a test app. A run that ended
+  fails, naming the device, when either fails. `builds host list` shows, for
+  each Mac's NativeLink worker, whether it is connected to the scheduler, how
+  many of its slots run actions and its counted resources, as the scheduler
   lists them.
 - A host's record says whether it keeps simulator devices
   (`builds host simulators <name> keep|none`); this Mac always keeps them. The
-  builds daemon shuts down each device on a host that keeps none that no job
-  holds.
-- `builds pause --why TEXT` holds every new job and `builds resume` ends the
-  hold. While builds is paused, each job, except the person's own job (below),
-  waits on its host before it reserves its place, and says each minute that
-  builds is paused, by whom, since when and why; none fails or times out. A job
-  that runs already finishes. In the same way each new Bazel invocation that
-  builds, tests or runs, except the person's, waits before Bazel starts, and one
-  that has started finishes. `builds agent run` and `builds agent resume` refuse
-  while builds is paused, naming the pause. `builds host list` and the dashboard
-  show the pause on their first line.
-- The person's own job goes first in the line for each thing it uses and waits
-  for the thing as any job does: builds never stops or pauses a running job, for
-  the person's job or any other. `builds bazel --person ...` marks one command
-  as the person's until it ends. A person's job runs while builds is paused,
-  since the pause holds the agents' work and never the person's live build.
-- Every job that builds runs for an agent (a simulator run and the processes of
-  the simulator devices it uses) runs 5 nice values below the process that
-  started it, on this Mac and on a host, so the control processes (the agents'
-  sessions, `builds fix`, the dashboard daemon and ssh) keep their share of the
-  CPU when a host is oversubscribed, whatever nice value they run at themselves.
-  When builds boots a simulator device it lowers the device's `launchd_sim`,
-  which launchd starts and whose processes inherit its priority, by 5 nice
-  values, whoever boots it, since the device stays booted for later runs. The
-  processes of the person's own job run at the normal priority.
+  builds daemon shuts down each device on a host that keeps none that no run
+  leases.
+- `builds pause --why TEXT` holds every new Bazel invocation that builds, tests
+  or runs, and every new `builds simulator run`, except the person's, and
+  `builds resume` ends the hold. Each waits before it starts and says each
+  minute that builds is paused, by whom, since when and why; none fails or times
+  out. One that has started finishes. `builds agent run` and
+  `builds agent resume` refuse while builds is paused, naming the pause.
+  `builds host list` and the dashboard show the pause on their first line.
+  `builds bazel --person ...` marks one command as the person's until it ends,
+  and that command runs while builds is paused, since the pause holds the
+  agents' work and never the person's live build.
+- A `builds simulator run` and its command, and the processes of the simulator
+  devices builds boots, run 5 nice values below the process that started them,
+  so the control processes (the agents' sessions, `builds fix`, the dashboard
+  daemon and ssh) keep their share of the CPU when a host is oversubscribed,
+  whatever nice value they run at themselves. When builds boots a simulator
+  device it lowers the device's `launchd_sim`, which launchd starts and whose
+  processes inherit its priority, by 5 nice values, whoever boots it, since the
+  device stays booted for later runs.
 - builds keeps exactly the number of simulator devices booted that the person
   sets, one unless they change it, and never boots or shuts one down on its own
   account: no wait, idle time or load changes the number.
-  `builds simulator devices <count>` writes the count (the live rule's
-  `devices-N`) and keeps each host to it at once: it boots the devices below the
-  count that are shut down, making one that does not exist from the type of
-  another of builds' devices, and shuts down each idle device above it. A device
-  above the count that a run leases shuts down when the run ends.
-  `builds simulator devices` with no count prints the count and how many devices
-  are booted on each host that keeps devices. The daemon keeps that many booted
-  from then on in each round, and boots one that crashed or that a process
-  outside builds shut down. A host that keeps no simulator devices has a count
-  of 0: the daemon shuts down each device that no job holds. The dashboard's row
-  for each host that keeps devices shows "ios sims": the devices booted there
-  now and the jobs that wait for one now and that the host can take. When the
-  daemon cannot boot or shut one down, the dashboard's top bar names the host
-  and shows the error until a later round succeeds. When it cannot read the
-  hosts or the app builds' records, it changes nothing, and the top bar shows
-  that error for every host until a later round reads them.
+  `builds simulator devices <count>` writes the count (`devices-N` in the file
+  `live-rule` beside the lists' folder, and 1 when the file does not exist) and
+  keeps each host to it at once: it boots the devices below the count that are
+  shut down, making one that does not exist from the type of another of builds'
+  devices, and shuts down each idle device above it. A device above the count
+  that a run leases shuts down when the run ends. `builds simulator devices`
+  with no count prints the count and how many devices are booted on each host
+  that keeps devices. The daemon keeps that many booted from then on in each
+  round, and boots one that crashed or that a process outside builds shut down.
+  A host that keeps no simulator devices has a count of 0: the daemon shuts down
+  each device that no run leases. The dashboard's row for each host that keeps
+  devices shows "ios sims": the devices booted there now and the actions that
+  wait in the scheduler's queue for a simulator. When the daemon cannot boot or
+  shut one down, the dashboard's top bar names the host and shows the error
+  until a later round succeeds. When it cannot read the hosts or the count, it
+  changes nothing, and the top bar shows that error for every host until a later
+  round reads them.
 - builds logs every create, boot, shutdown and delete of its simulator devices
   on each host, with what asked for it: builds, with the job and the reason, or
   another process. Another process, such as xcodebuild, which shuts a device
@@ -870,11 +833,8 @@ The spec uses these words:
   is part of, so a waiting action's project and agent read unknown. The
   dashboard reads the scheduler every 5 seconds while a page is open and every
   minute otherwise. The action's text wraps within its column, so the table
-  keeps the width of its panel at any text length. A waiting job's record in the
-  ledger carries, for each of its hosts, the reason its latest look found (as
-  for the reasons above); the job rewrites the record when one of these changes,
-  and leaves it as it is after a look that changes none. The dashboard's buttons
-  that change state work only from this Mac.
+  keeps the width of its panel at any text length. The dashboard's buttons that
+  change state work only from this Mac.
 
 ## Disk
 
@@ -1046,13 +1006,13 @@ The spec uses these words:
   once the earlier waiter ends. When the waiter fails, `builds land` says so
   until an install succeeds.
 - One format stamp covers the state that builds processes write for each other:
-  the core ledger, the hosts file, the records of the apps' builds, and every
-  other file a running builds reads that another builds process writes. Each
-  process that reads that state holds a use of the install gate for its whole
-  life; an app build holds one for the processes that build its apps, and a
-  builds command that an app build's step starts runs under that use and never
-  waits for an install that waits for the app build, even when a script cleared
-  its environment. When an install changes the format, its waiter also waits for
+  the hosts file, the records of the apps' builds, and every other file a
+  running builds reads that another builds process writes. Each process that
+  reads that state holds a use of the install gate for its whole life; an app
+  build holds one for the processes that build its apps, and a builds command
+  that an app build's step starts runs under that use and never waits for an
+  install that waits for the app build, even when a script cleared its
+  environment. When an install changes the format, its waiter also waits for
   each other use of the state once no app build is left. A process that waited
   for an install runs the installed builds in its place, since it did nothing
   yet; a process that finds the state in another format with no install to wait

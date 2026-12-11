@@ -14,34 +14,35 @@ fn the_idle_devices_above_the_count_shut_down_highest_first() {
 }
 
 #[test]
-fn the_rule_name_gets_the_count_and_keeps_its_other_words() {
-    assert_eq!(
-        rule_name_with("apps-local+devices-1+checkouts-mac-2", 3),
-        "apps-local+devices-3+checkouts-mac-2"
-    );
-    assert_eq!(rule_name_with("apps-local", 2), "apps-local+devices-2");
-    assert_eq!(rule_name_with("", 2), "devices-2");
+fn setting_the_count_writes_it_and_a_missing_file_means_one() {
+    let scratch = crate::testing::Scratch::new("simulator-devices-set");
+    let places = scratch.places();
+    assert_eq!(count(&places).unwrap(), 1);
+    set_count(&places, 2).unwrap();
+    assert_eq!(count(&places).unwrap(), 2);
+    assert_eq!(kept_on(&places, "local").unwrap(), 2);
 }
 
 #[test]
-fn setting_the_count_rewrites_the_live_rule_and_keeps_other_lines() {
-    let scratch = crate::testing::Scratch::new("simulator-devices-set");
+fn a_file_that_names_no_count_fails_naming_the_file() {
+    let scratch = crate::testing::Scratch::new("simulator-devices-bad");
     let places = scratch.places();
     let file = places.live_rule_file();
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(&file, "before-2026-12-08+devices-1\nset by hand\n").unwrap();
-    set_count(&places, 2).unwrap();
-    assert_eq!(
-        std::fs::read_to_string(&file).unwrap(),
-        "before-2026-12-08+devices-2\nset by hand\n"
-    );
-    assert_eq!(Rule::live(&places).unwrap().devices_max, 2);
+    std::fs::write(&file, "devices-0\n").unwrap();
+    let error = count(&places).unwrap_err().text();
+    assert!(error.contains(&file.display().to_string()), "{error}");
 }
 
 #[test]
-fn a_host_that_keeps_no_devices_keeps_none_booted() {
-    let scratch = crate::testing::Scratch::new("simulator-devices-kept");
+fn the_figure_counts_the_queued_actions_that_ask_for_a_simulator() {
+    let scratch = crate::testing::Scratch::new("simulator-devices-figure");
     let places = scratch.places();
-    let rule = Rule::named("devices-2").unwrap();
-    assert_eq!(kept_on(&places, "local", &rule).unwrap(), 2);
+    let queued = crate::nativelink_queue::parse(
+        r#"[{"operation_id": "a", "queued_since_ms": 1, "priority": 0, "platform_properties": {"simulator": "1"}},
+            {"operation_id": "b", "queued_since_ms": 1, "priority": 0, "platform_properties": {"display": "1"}}]"#,
+    )
+    .unwrap();
+    assert_eq!(figures(&places, Some(&queued)).unwrap()[0].waiting, Some(1));
+    assert_eq!(figures(&places, None).unwrap()[0].waiting, None);
 }

@@ -86,8 +86,7 @@ pub fn setup_here_words(
     system: &crate::system::System,
     host: &Host,
 ) -> Result<String> {
-    let rule = crate::reservations::Rule::live(places)?;
-    let simulators = crate::simulator_devices::kept_on(places, &host.name, &rule)?;
+    let simulators = crate::simulator_devices::kept_on(places, &host.name)?;
     let share = host::core_share(places, &host.name)?;
     let mut setup = format!(
         "host setup-here --worker {} --simulators {simulators} --core-share {share}",

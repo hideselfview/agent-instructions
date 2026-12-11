@@ -1,5 +1,5 @@
 //! A wait for a file lock that a stop signal can end, such as the wait for a
-//! host's window lock (window_lock.rs). Threads blocked in `flock` report
+//! simulator device's lock (simulator_lock.rs). Threads blocked in `flock` report
 //! over a channel and write a byte to a pipe for each report, and the waiter
 //! sleeps in a kqueue that watches the pipe and the stop signals (group_run.rs
 //! `STOP_SIGNALS`), which end every wait of a build. The kqueue counts the

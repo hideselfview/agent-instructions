@@ -36,7 +36,7 @@ use crate::fail;
 use crate::fail::{Context, Fail, Result};
 use crate::pause::Pause;
 use crate::places::Places;
-use crate::reservations::Priority;
+use crate::priority::Priority;
 
 /// The scheduler's client address (`/Volumes/Builds/nativelink/CLIENT.md`).
 const SCHEDULER: &str = "127.0.0.1:50051";
@@ -267,6 +267,16 @@ pub fn wait_while_paused(
         }
         clock.sleep(PAUSE_LOOK);
     }
+}
+
+/// `wait_while_paused` on this Mac's pause, by the real clock, saying each
+/// line to the caller.
+pub fn wait_while_paused_here(places: &Places) {
+    wait_while_paused(
+        &mut || crate::pause::read(places),
+        &mut RealClock(Moment::now()),
+        &mut |line| crate::output::note(line),
+    );
 }
 
 /// Fails, naming the service and `builds host list`, unless the NativeLink
@@ -554,11 +564,7 @@ fn start<T>(
     let places = Places::from_env()?;
     if invocation.verb.executes() {
         if invocation.priority != Priority::Person {
-            wait_while_paused(
-                &mut || crate::pause::read(&places),
-                &mut RealClock(Moment::now()),
-                &mut |line| crate::output::note(line),
-            );
+            wait_while_paused_here(&places);
         }
         require_scheduler(&ready_file(&places), SCHEDULER)?;
     }
@@ -601,7 +607,7 @@ fn start<T>(
 
 /// `builds bazel [--person] [--download] <verb> [--affected] [<args>...]`:
 /// runs the verb in the working folder, at the person's priority with
-/// `--person`, else at the priority of the checkout (reservations.rs
+/// `--person`, else at the priority of the checkout (priority.rs
 /// `priority_of`), and exits with Bazel's code. `--affected`, among the words
 /// before a `--`, stands for the targets the branch's changes alter
 /// (affected.rs `of_branch`); when they alter none, builds says so and runs
@@ -631,7 +637,7 @@ pub fn cmd_bazel(args: &crate::args::Args) -> Result<()> {
         Priority::Person
     } else {
         let checkout = Checkout::at_keeping_env(&dir)?;
-        crate::reservations::priority_of(&Places::from_env()?, checkout.as_ref())?
+        crate::priority::priority_of(&Places::from_env()?, checkout.as_ref())?
     };
     let invocation = Invocation {
         checkout: dir,

@@ -157,7 +157,7 @@ fn build(places: &Places, top: &Path) -> Result<PathBuf> {
             format!("--script_path={}", script.display()),
             PROGRAM.to_string(),
         ],
-        priority: crate::reservations::priority_of(places, Checkout::at(top)?.as_ref())?,
+        priority: crate::priority::priority_of(places, Checkout::at(top)?.as_ref())?,
         queue: Queue::InTurn,
         download: Download::TopLevel,
         project: None,

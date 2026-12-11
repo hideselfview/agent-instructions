@@ -696,73 +696,37 @@ CORES
 No job books cores or memory: NativeLink runs every Bazel action on
 whichever Mac has a free slot (NATIVELINK).
 
-builds keeps one record on this Mac for each host, of the things on it that
-one job at a time holds: each of its simulator devices by name and its
-windows, and of who holds each. A job asks the record once for the things it
-uses (a simulator device for a simulator run, the windows for a job that
-opens them). It gets all of them at once on one host, or
-waits holding none of them, and holds them until its last process exits. A job
-that uses none of them gets its place at once, unless builds is paused. Two
-jobs never share a simulator device, and two jobs share the windows only when
-both share them. A Bazel test
-action leases a device of the same count with the same lock (NATIVELINK). A
-job takes a
-booted device that no job holds first, then another device builds knows, then
-a new one (`builds-1`, `builds-2` and on), among the first N, where N is the
-number of devices the live rule keeps booted (`devices-N`). It takes a device
-that is shut down, which boots it, and else waits for a device in use.
-When a job that ran in a device ends, builds ends the apps that still run in
-it and uninstalls each app that is not Apple's, so an idle device holds only
-the simulator's own processes and apps. Every job runs 5 nice values below the process that started it, and the
-`launchd_sim` of each simulator device it boots too, so the control processes
-keep their CPU share; the person's job keeps its starter's nice value.
+A Bazel test action and a `builds simulator run` each lease one of their Mac's
+simulator devices (`builds-1`, `builds-2` and on, up to the count below), and
+the run's processes keep the lease for as long as they live, so two runs never
+share a device. A run that finds no device free says so and waits for one. When
+a run that used a device ends, builds ends the apps that still run in it and
+uninstalls each app that is not Apple's, so an idle device holds only the
+simulator's own processes and apps. A `builds simulator run` and its command
+run 5 nice values below the process that started it, and so does the
+`launchd_sim` of each device builds boots, so the control processes keep their
+CPU share.
 
-A job whose things are held waits, says so each minute (the wait does not
-count against a time limit), and starts when a thing it waits for
-frees, such as a device that a run whose builds process ended still holds.
-Each thing has its own line: the jobs that wait for one thing take it in this
-order, then by when they began to wait: the person's own builds (run from a
-main checkout), then the builds of items placed first in the queue, then
-every other job. A job passes the jobs ahead of it that wait for things it
-does not use.
 builds keeps exactly N simulator devices booted on each host that keeps them,
 one unless the person changes it, and never boots or shuts one down on its own
 account: no wait or idle time changes N. `builds simulator devices <count>`
-sets N (it writes `devices-N` of the live rule) and acts at once: it boots the
-devices below the count that are shut down, and shuts down each idle device
-above it; a device above it that a run leases shuts down when the run ends.
-`builds simulator devices` alone prints N and how many devices are booted on
-each host. The builds daemon keeps N booted from then on, so it boots a device
-that crashed or that a process outside builds shut down. The dashboard shows
-the booted devices and the jobs that wait for one in its top bar. `builds host
-list` shows, for each host, how many jobs run there, what holds its things,
-and which jobs wait for it.
+sets N and acts at once: it boots the devices below the count that are shut
+down, and shuts down each idle device above it; a device above it that a run
+leases shuts down when the run ends. `builds simulator devices` alone prints N
+and how many devices are booted on each host. The builds daemon keeps N booted
+from then on, so it boots a device that crashed or that a process outside
+builds shut down. The dashboard shows each host's booted devices and the
+actions that wait for a simulator in its top bar. N is the line `devices-N` of
+the file `live-rule` beside the lists' folder, or 1 when the file does not
+exist.
 
-THE LIVE RULE. Live builds runs under one rule, the first line of the file
-`live-rule` beside the lists' folder, or this one when the file does not exist:
-
-  devices-1
-
-Each word sets one setting: `devices-N` sets the simulator devices a host
-keeps booted, which its jobs use (`builds simulator devices` sets it).
-`before-2026-12-08` names the rule builds ran under before 2026-12-08. The
-installs that took cores, memory and app checkouts out of builds' state took
-their words out of the file too.
-
-`builds bazel --person ...` marks one command as the person's until it ends.
-The job goes first in the line for each thing it uses and waits
-for the thing as any job does: builds never stops or pauses a running job for
-it. The person's job runs while builds is paused (below).
-
-While builds is paused, no job starts and none fails: each job waits before
-it reserves its place, on every host, and says each minute that
-builds is paused, by whom, since when and why (the wait does not count against
-a time limit). A job that runs already finishes. The pause holds each
-new Bazel invocation that builds, tests or runs before Bazel starts, except
-the person's, and an invocation that has started finishes (BAZEL). `builds agent run` and
+While builds is paused, each new Bazel invocation that builds, tests or runs
+waits before Bazel starts, except the person's (`builds bazel --person ...`
+marks one command as the person's), and one that has started finishes (BAZEL).
+A new `builds simulator run` waits in the same way. `builds agent run` and
 `builds agent resume` refuse while builds is paused, naming the pause, so no
-coordinator starts an agent. `builds host list` and the
-dashboard show the pause on the first line.
+coordinator starts an agent. `builds host list` and the dashboard show the
+pause on the first line.
 
   {pause}
       Pauses builds. Pausing again keeps the first beginning and takes the new
@@ -1643,7 +1607,7 @@ INSTALLING
       the schema it started with, puts builds on PATH, restarts
       each running dashboard, and installs the same builds on every host.
       An install that keeps every store's schema and the format of the
-      stored state (the core ledger, the hosts file, and the app builds'
+      stored state (the hosts file and the app builds'
       records) waits for none of them and moves nothing. An install
       whose schema only adds to the stores' (a new table, a column after the
       old ones that a write may leave out, an index that refuses no write,

@@ -1,7 +1,8 @@
 //! `builds simulator run -- <command> [<args>...]`: runs a command outside
-//! Bazel, such as the tests of builds' iOS shots harness: leasing one of this Mac's
-//! simulator devices through this Mac's record (reservations.rs), with the
-//! device booted and its id in `BUILDS_SIMULATOR` (simulator.rs).
+//! Bazel, such as the tests of builds' iOS shots harness: it leases one of this
+//! Mac's simulator devices (simulator_lock.rs) and runs the command with the
+//! device booted and its id in `BUILDS_SIMULATOR` (simulator.rs). It waits
+//! while builds is paused.
 //!
 //! The device is of the type the `simulator` line of the `.shots` of the repo
 //! at the current folder names. A repo whose `.shots` names none, such as
@@ -34,37 +35,17 @@ pub fn cmd_simulator(
     let here = std::env::current_dir().context(|| "reading the current folder".to_string())?;
     let device_type = device_type_at(&here)?;
     end_on_stop_signals();
+    crate::bazel::wait_while_paused_here(places);
+    lower_priority();
     let what = format!("`builds simulator run` of {command} in {}", here.display());
     let mut run = |script: &str, what: &str| crate::host::output_here(system, script, what);
     let log = crate::simulator_log::Log::new(places, crate::host::LOCAL, &what);
-    let local = crate::host::Host::local();
-    let reservation = crate::reservations::reserve(
+    let lease = crate::simulator_lock::lease(
         places,
-        &crate::reservations::Ask {
-            request: crate::reservations::Request {
-                job: crate::reservations::Job::Simulator,
-                things: crate::reservations::Things {
-                    simulator: true,
-                    ..Default::default()
-                },
-                standing: crate::reservations::Standing::waits(
-                    crate::reservations::Priority::Normal,
-                ),
-                hosts: &[crate::reservations::Capacity {
-                    host: local.name.clone(),
-                    cores: local.cores,
-                }],
-                preferred: None,
-            },
-            what: &what,
-            worktree: None,
-            rule: crate::reservations::Rule::live(places)?,
-        },
-        &|words| note(words),
+        crate::simulator_devices::kept_on(places, crate::host::LOCAL)?,
+        &what,
     )?;
-    let device = reservation
-        .device()
-        .expect("a run in the simulator asks for a device");
+    let device = lease.device();
     let root = crate::simulator::BuildsRoot::here(&places.root);
     let ready = match &device_type {
         Some(device_type) => crate::simulator::ready(&mut run, &log, &root, &device, device_type)?,
@@ -95,6 +76,25 @@ pub fn cmd_simulator(
     ended.context(|| {
         format!("{command} finished, and builds could not end and uninstall the apps in the simulator device {device}")
     })
+}
+
+/// Lowers this process by `simulator::NICE`, which the command it starts
+/// inherits. Says so when the system refuses, since the command then outranks
+/// the control processes.
+fn lower_priority() {
+    // SAFETY: getpriority and setpriority read and set this process's nice
+    // value.
+    let refused = unsafe {
+        let now = libc::getpriority(libc::PRIO_PROCESS, 0);
+        libc::setpriority(libc::PRIO_PROCESS, 0, now + crate::simulator::NICE) != 0
+    };
+    if refused {
+        note(format!(
+            "builds could not lower its priority by {}: {}",
+            crate::simulator::NICE,
+            std::io::Error::last_os_error()
+        ));
+    }
 }
 
 /// The device type that the `.shots` of the repo at <here> names in its

@@ -975,16 +975,6 @@ pub fn cmd_list(tool: &Tool, ssh: &Ssh) -> Result<()> {
         }
         crate::output::answer_line(line);
     }
-    let capacities: Vec<crate::reservations::Capacity> = probed
-        .iter()
-        .map(|(host, probe)| crate::reservations::Capacity {
-            host: host.name.clone(),
-            cores: probe.as_ref().map_or(host.cores, |probe| probe.cores),
-        })
-        .collect();
-    for line in crate::reservations::lines(&tool.places, &capacities)? {
-        crate::output::answer_line(format!("jobs: {line}"));
-    }
     match crate::nativelink_workers::read(
         std::net::Ipv4Addr::LOCALHOST,
         crate::nativelink_service::WORKER_PORT,

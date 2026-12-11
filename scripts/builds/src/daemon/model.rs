@@ -870,19 +870,19 @@ impl Model {
             }
             // Each host keeps the person's count of simulator devices
             // booted; a host that fails stays as it is until the next round, and the dashboard
-            // shows why. When the hosts or the live rule cannot be read, no
+            // shows why. When the hosts or the count cannot be read, no
             // host changes, and the dashboard shows that error for every host.
             let upkeep_errors = match crate::host::all(&self.places)
-                .and_then(|hosts| Ok((hosts, crate::reservations::Rule::live(&self.places)?)))
+                .and_then(|hosts| Ok((hosts, crate::simulator_devices::count(&self.places)?)))
             {
-                Ok((hosts, rule)) => {
+                Ok((hosts, count)) => {
                     let mut errors = Vec::new();
                     for host in hosts {
                         let devices = crate::simulator_lock::keep_kept_devices(
                             &self.places,
                             &ssh,
                             &host,
-                            &rule,
+                            count,
                         );
                         if let Err(error) = devices {
                             errors.push((host.name, error.text()));
@@ -892,7 +892,10 @@ impl Model {
                 }
                 Err(error) => vec![(
                     "every host".to_string(),
-                    format!("reading the hosts and the live rule: {}", error.text()),
+                    format!(
+                        "reading the hosts and the count of simulator devices: {}",
+                        error.text()
+                    ),
                 )],
             };
             {
@@ -1536,8 +1539,11 @@ impl Model {
             }
             repo.checkouts.push(checkout);
         }
-        let ledger = crate::reservations::read(&self.places)?;
-        let simulator = crate::simulator_devices::figures(&self.places, &ledger)?;
+        let queued = state
+            .actions
+            .as_ref()
+            .and_then(|reading| reading.queued.as_ref().ok());
+        let simulator = crate::simulator_devices::figures(&self.places, queued.map(Vec::as_slice))?;
         let now_ms = (crate::job_claim::now_nanos() / 1_000_000) as u64;
         let actions = state
             .actions

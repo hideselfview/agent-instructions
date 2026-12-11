@@ -1,11 +1,8 @@
 //! The leases on a host's iOS simulator devices. builds keeps devices on a
-//! host named `builds-1`, `builds-2` and on, and each test and shots run of
-//! a lane whose platform uses the simulator (`Platform::Ios`) leases one
-//! while it runs, on this Mac as on a host, across repos, so two runs never
-//! install their apps over each other's. The run asks the host's record for
-//! its device with the rest of what it needs (reservations.rs), which takes
-//! the lease, among the first `Rule::devices_max` devices. The lane's build
-//! steps lease none.
+//! host named `builds-1`, `builds-2` and on, and each Bazel test action that
+//! names a simulator device type (worker_action.rs) and each `builds
+//! simulator run` leases one while it runs, across repos, so two runs never
+//! install their apps over each other's.
 //!
 //! A lease is the host lock (host_lock.rs) in the file
 //! `<root>/.app-simulators/<host>.<device>`, so it frees when the run's last
@@ -13,7 +10,8 @@
 
 use crate::fail;
 use crate::fail::Result;
-use crate::host_lock::{Access, Descriptor, Held};
+use crate::host_lock::{Descriptor, Held};
+use crate::output::note;
 use crate::places::Places;
 
 /// What a lease is for.
@@ -39,6 +37,62 @@ impl Lease {
     }
 }
 
+/// Leases one of this Mac's devices `builds-1` to `builds-<count>` for a run
+/// <what> describes, waiting while others lease them all.
+pub fn lease(places: &Places, count: usize, what: &str) -> Result<Lease> {
+    if count == 0 {
+        fail!("this Mac keeps no simulator devices (`builds host simulators`)");
+    }
+    let devices: Vec<String> = (1..=count).map(crate::simulator::device_name).collect();
+    let mut change = None;
+    let mut said = false;
+    loop {
+        let mut holder = String::new();
+        for device in &devices {
+            match try_take(places, crate::host::LOCAL, device, what, LeaseFor::Run)? {
+                Ok(lease) => return Ok(lease),
+                Err(by) => holder = by,
+            }
+        }
+        if !said {
+            note(format!(
+                "waiting for a simulator device, which {holder} leases"
+            ));
+            said = true;
+        }
+        let change = match &change {
+            Some(change) => change,
+            None => {
+                let file = places.app_simulator_lock_file(crate::host::LOCAL, &devices[0]);
+                let folder = file.parent().expect("a lock file has a folder");
+                change.insert(crate::lock_wake::Change::start(folder)?)
+            }
+        };
+        for device in &devices {
+            let file = places.app_simulator_lock_file(crate::host::LOCAL, device);
+            change.watch_lock(&file, libc::LOCK_EX)?;
+        }
+        change.wait(&[], what, None)?;
+    }
+}
+
+/// Leases each of <host>'s devices <devices> that no run leases, for a look
+/// <what> describes, which keeps them while this process holds the leases.
+pub fn take_free(
+    places: &Places,
+    host: &str,
+    what: &str,
+    devices: &[String],
+) -> Result<Vec<Lease>> {
+    let mut leases = Vec::new();
+    for device in devices {
+        if let Ok(lease) = try_take(places, host, device, what, LeaseFor::Look)? {
+            leases.push(lease);
+        }
+    }
+    Ok(leases)
+}
+
 /// Leases <host>'s device <device> for the run or look <what> describes
 /// when no other run leases it: the lease, or the words that name the run
 /// that leases it. A run's processes keep its lease.
@@ -54,7 +108,7 @@ pub fn try_take(
         LeaseFor::Run => Descriptor::Inherited,
         LeaseFor::Look => Descriptor::Closed,
     };
-    let held = match crate::host_lock::try_hold(&file, what, (Access::Exclusive, descriptor))? {
+    let held = match crate::host_lock::try_hold(&file, what, descriptor)? {
         Ok(held) => held,
         Err(holder) => return Ok(Err(holder)),
     };
@@ -73,13 +127,13 @@ pub fn holder(places: &Places, host: &str, device: &str) -> Result<Option<String
 /// Compares <host>'s simulator devices with the states builds last saw of
 /// them, which writes each change that another process made to the host's
 /// simulator log (simulator_log.rs), and then keeps the number of devices
-/// booted that <rule>'s `devices-N` gives (simulator_devices.rs), reaching
+/// booted that <count>, the person's, gives (simulator_devices.rs), reaching
 /// <host> with <ssh>. The builds daemon runs it for each host each round.
 pub fn keep_kept_devices(
     places: &Places,
     ssh: &crate::host::Ssh,
     host: &crate::host::Host,
-    rule: &crate::reservations::Rule,
+    count: usize,
 ) -> Result<()> {
     let mut run = |script: &str, what: &str| {
         crate::host::output_at(ssh, host, script, what).map_err(crate::fail::Fail::Message)
@@ -87,7 +141,11 @@ pub fn keep_kept_devices(
     keep_devices(
         places,
         host,
-        crate::simulator_devices::kept_on(places, &host.name, rule)?,
+        if crate::host::keeps_simulators(places, &host.name)? {
+            count
+        } else {
+            0
+        },
         &mut run,
     )
 }
@@ -98,9 +156,8 @@ pub fn keep_kept_devices(
 /// down each booted device of a higher number that no run leases. A host
 /// that keeps no devices has a count of 0. It reads the host's devices and
 /// logs each change. It boots a device that does not exist only when the host
-/// has another of builds' devices, whose type it takes. It holds nothing
-/// while there is nothing to do, since each hold changes the ledger, which
-/// wakes every job that waits. A run that leases a device boots it itself,
+/// has another of builds' devices, whose type it takes. It leases only the
+/// devices it boots or shuts down. A run that leases a device boots it itself,
 /// so the round leaves leased devices to it, and the round shuts down a
 /// device above the count that a run leases when the run ends.
 pub fn keep_devices(
@@ -152,13 +209,8 @@ fn boot_devices(
         .map(|number| crate::simulator::device_name(*number))
         .collect();
     let what = "the builds daemon's boot of a shut down simulator device";
-    let upkeep = crate::reservations::hold_free(places, &host.name, what, &names)?;
-    let free: Vec<String> = upkeep
-        .hold
-        .devices()
-        .iter()
-        .map(|lease| lease.device())
-        .collect();
+    let leases = take_free(places, &host.name, what, &names)?;
+    let free: Vec<String> = leases.iter().map(|lease| lease.device()).collect();
     let why =
         format!("the host keeps {count} devices booted, and the builds daemon found it shut down");
     let root = crate::simulator::BuildsRoot::of(places, host);
@@ -213,13 +265,8 @@ fn shut_down_above(
         .collect();
     let names: Vec<String> = chosen.iter().map(|device| device.name.clone()).collect();
     let what = "the builds daemon's shutdown of simulator devices above the count";
-    let upkeep = crate::reservations::hold_free(places, host, what, &names)?;
-    let free: Vec<String> = upkeep
-        .hold
-        .devices()
-        .iter()
-        .map(|lease| lease.device())
-        .collect();
+    let leases = take_free(places, host, what, &names)?;
+    let free: Vec<String> = leases.iter().map(|lease| lease.device()).collect();
     for device in chosen.iter().filter(|device| free.contains(&device.name)) {
         crate::simulator::shut_down(
             run,

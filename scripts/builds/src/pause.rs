@@ -1,14 +1,12 @@
-//! `builds pause` and `builds resume`: while builds is paused, no new job
-//! starts on any host and nothing that asks for one fails. A job that asks
-//! for cores waits before it books them (reservations.rs), and `builds agent
-//! run` and `builds agent resume` refuse (agent_command.rs), so a session
-//! that can act on the refusal starts no agent. A running job finishes.
+//! `builds pause` and `builds resume`: while builds is paused, no new Bazel
+//! build or `builds simulator run` starts, except the person's, and nothing
+//! that asks for one fails: it waits (bazel.rs `wait_while_paused`). `builds
+//! agent run` and `builds agent resume` refuse (agent_command.rs), so a
+//! session that can act on the refusal starts no agent. A running build
+//! finishes.
 //!
-//! The pause is one record, the file `paused` in the core ledger's folder,
-//! so a waiting job's watch of the folder sees a pause begin and end: its
-//! line holds who paused builds, when and why.
-
-use std::path::PathBuf;
+//! The pause is one record, the file `Places::pause_file`: its line holds who
+//! paused builds, when and why.
 
 use crate::fail;
 use crate::fail::Result;
@@ -36,13 +34,23 @@ impl Pause {
     }
 }
 
-fn file_of(places: &Places) -> PathBuf {
-    crate::reservations::dir_of(places).join("paused")
+/// <text> as one field of the pause's line, which tabs separate.
+fn field(text: &str) -> String {
+    text.replace(['\t', '\n', '\r'], " ")
+}
+
+/// The lock that `set` and `clear` hold, so that neither writes over the
+/// record the other just read.
+fn lock(places: &Places) -> Result<std::fs::File> {
+    let path = places.pause_file().with_extension("lock");
+    let file = crate::flock::open_creating(&path)?;
+    crate::flock::lock(&file, libc::LOCK_EX, &path)?;
+    Ok(file)
 }
 
 /// The pause now, or None when builds runs.
 pub fn read(places: &Places) -> Result<Option<Pause>> {
-    let file = file_of(places);
+    let file = places.pause_file();
     let text = match std::fs::read_to_string(&file) {
         Ok(text) => text,
         Err(error) if crate::fail::gone(&error) => return Ok(None),
@@ -65,15 +73,15 @@ pub fn read(places: &Places) -> Result<Option<Pause>> {
 /// Pauses builds as <by> at <now> for <why>. A pause that runs already keeps
 /// its beginning and takes the new who and why.
 pub fn set(places: &Places, by: &str, why: &str, now: i64) -> Result<Pause> {
-    let (_, _lock) = crate::reservations::open(places)?;
+    let _lock = lock(places)?;
     let since = read(places)?.map_or(now, |pause| pause.since);
     let pause = Pause {
-        by: crate::reservations::field(by),
+        by: field(by),
         since,
-        why: crate::reservations::field(why),
+        why: field(why),
     };
     crate::whole_file::write(
-        &file_of(places),
+        &places.pause_file(),
         format!("{}\t{}\t{}\n", pause.by, pause.since, pause.why),
     )?;
     Ok(pause)
@@ -81,8 +89,8 @@ pub fn set(places: &Places, by: &str, why: &str, now: i64) -> Result<Pause> {
 
 /// Ends the pause; false when builds was not paused.
 pub fn clear(places: &Places) -> Result<bool> {
-    let (_, _lock) = crate::reservations::open(places)?;
-    let file = file_of(places);
+    let _lock = lock(places)?;
+    let file = places.pause_file();
     match std::fs::remove_file(&file) {
         Ok(()) => Ok(true),
         Err(error) if crate::fail::gone(&error) => Ok(false),

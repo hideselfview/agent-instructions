@@ -6,7 +6,7 @@
 //! `builds-2` and on, each of the device type the repo's `.shots` names
 //! (`simulator <app> <device type id>`), and each run leases
 //! one (simulator_lock.rs), so runs on one host go at once, each in a device
-//! of its own, as many as the host's memory books (reservations.rs).
+//! of its own, among the devices builds keeps booted.
 //!
 //! Holding its lease, before a run, builds reads the host's runtimes and
 //! devices, and `plan` decides what to do with no side effects: use the
@@ -109,6 +109,14 @@ pub fn device_number(name: &str) -> Option<usize> {
         .flatten()
         .filter(|number| *number > 0)
 }
+
+/// How many nice values a booted device's processes, and the command of a
+/// `builds simulator run`, run below the process that started them, so that
+/// the control processes (the agents' sessions, `builds fix`, the dashboard
+/// daemon and ssh) keep their share of the CPU on a busy host, whatever nice
+/// value they run at themselves. Not macOS's background class, which confines
+/// a process to the efficiency cores.
+pub const NICE: libc::c_int = 5;
 
 /// The variable that gives a run the id of the booted device.
 pub const VARIABLE: &str = "BUILDS_SIMULATOR";
@@ -648,14 +656,14 @@ pub fn boot(
 ) -> Result<()> {
     // The device's processes start under its `launchd_sim`, which launchd
     // starts, so they take its priority and not the step's: it runs
-    // `NICE` below where it started (reservations.rs `NICE`; renice -n adds to
+    // `NICE` below where it started (`NICE`; renice -n adds to
     // the current value), and the processes it starts later inherit that.
     log.change(Change::Boot, (name, udid), why, || {
         clear_wallpaper_store(run, name, udid)?;
         run(
             &format!(
                 "xcrun simctl bootstatus {udid} -b && renice -n {} -p $(pgrep -f '[l]aunchd_sim.*'{udid})",
-                crate::reservations::NICE,
+                NICE,
                 udid = sh_quote(udid)
             ),
             &format!("booting the simulator device {name}"),
@@ -898,9 +906,9 @@ pub fn setup_plan(images: &[Image], devices: &[Device], build: &str) -> Setup {
 /// its Xcode chooses for the SDK, checks that the host has it, moves the
 /// data of each of builds' devices that keeps it in the home folder to
 /// <root>, the host's builds root, by deleting and creating the device again
-/// while the host's record holds it (reservations.rs `hold_free`), and then
+/// while it leases the device (simulator_lock.rs `take_free`), and then
 /// removes the host's record of having no runtime it can use. When a run
-/// leases such a device, or waits for one, setup moves the others and then
+/// leases such a device, setup moves the others and then
 /// fails naming it, keeping the record, since a run on that device would
 /// fail. Returns what it says about the host.
 pub fn set_up(
@@ -1008,27 +1016,22 @@ pub fn set_up(
             continue;
         }
         // Held until the device is made again, at the end of this pass.
-        let upkeep = crate::reservations::hold_free(
+        let leases = crate::simulator_lock::take_free(
             places,
             name,
             "`builds host setup`, which moves the device's data to the build volume",
             std::slice::from_ref(&device.name),
         )?;
-        if let Some((_, left)) = upkeep.left.first() {
-            held.push(match left {
-                crate::reservations::Left::Reserved(what) => {
-                    format!("{} ({what} leases it)", device.name)
-                }
-                crate::reservations::Left::Leased => {
-                    match crate::simulator_lock::holder(places, name, &device.name)? {
-                        Some(holder) => format!("{} ({holder} leases it)", device.name),
-                        None => format!(
-                            "{} (processes of a run whose builds process ended lease it)",
-                            device.name
-                        ),
-                    }
-                }
-            });
+        if leases.is_empty() {
+            held.push(
+                match crate::simulator_lock::holder(places, name, &device.name)? {
+                    Some(holder) => format!("{} ({holder} leases it)", device.name),
+                    None => format!(
+                        "{} (processes of a run whose builds process ended lease it)",
+                        device.name
+                    ),
+                },
+            );
             continue;
         }
         delete(

@@ -1,13 +1,10 @@
-//! A lock on a resource of one host that every repo's builds share: its
-//! windows and displays (window_lock.rs) or one of its iOS simulator devices
-//! (simulator_lock.rs). The lock is
-//! a file in the build volume's root. For a resource, the descriptor stays
-//! open in every process the step starts, so the lock lasts as long as the
-//! step's processes do, and frees when they die. For a build, the descriptor
-//! closes in those processes, so the lock frees when the build's own process
-//! ends (`Descriptor`). An exclusive
-//! holder writes what it runs to `<lock file>.run` beside the lock file, for
-//! a waiter to name.
+//! The exclusive lock on one of a host's iOS simulator devices
+//! (simulator_lock.rs), which every repo's runs share: a file on the build
+//! volume. For a run, the descriptor stays open in every process the run
+//! starts, so the lock lasts as long as those processes do, and frees when
+//! they die. For a look at a device, it closes in those processes, so the lock
+//! frees when the looking process ends (`Descriptor`). The holder writes what
+//! it runs to `<lock file>.run` beside the lock file, for a waiter to name.
 
 use std::fs::File;
 use std::os::fd::AsRawFd;
@@ -18,26 +15,6 @@ use serde::{Deserialize, Serialize};
 use crate::fail;
 use crate::fail::{Context, Result};
 use crate::output::note;
-
-/// How a step uses a host's resource.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Access {
-    /// A step that uses the resource beside others: a window capture on the
-    /// harness's shared display.
-    Shared,
-    /// A step that uses the resource alone.
-    Exclusive,
-}
-
-impl Access {
-    /// The flock mode that takes the lock with this access.
-    pub fn mode(self) -> libc::c_int {
-        match self {
-            Access::Shared => libc::LOCK_SH,
-            Access::Exclusive => libc::LOCK_EX,
-        }
-    }
-}
 
 /// Whether a lock's descriptor stays open in the processes a step starts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,39 +40,35 @@ struct Holder {
 pub struct Held {
     /// Dropped after `drop` runs, so the lock outlasts the run file.
     _lock: File,
-    run_file: Option<PathBuf>,
+    run_file: PathBuf,
 }
 
 impl Drop for Held {
     fn drop(&mut self) {
         // Removed while the lock is still held, so a waiter never reads the
         // record of a run that has ended.
-        if let Some(run_file) = &self.run_file
-            && let Err(error) = std::fs::remove_file(run_file)
+        if let Err(error) = std::fs::remove_file(&self.run_file)
             && error.kind() != std::io::ErrorKind::NotFound
         {
             note(format!(
                 "could not remove {}, so a waiting run may name a run that ended: {error}",
-                run_file.display()
+                self.run_file.display()
             ));
         }
     }
 }
 
-/// Takes the lock file <file> with <access> for the step <what> describes,
-/// passing it to the step's processes as <descriptor> says, when no run
-/// holds it in a way that
-/// excludes <access>: the held lock, or the words that name the run that
-/// holds it.
+/// Takes the lock file <file> for the run <what> describes, passing it to the
+/// run's processes as <descriptor> says, when no run holds it: the held lock,
+/// or the words that name the run that holds it.
 pub fn try_hold(
     file: &Path,
     what: &str,
-    (access, descriptor): (Access, Descriptor),
+    descriptor: Descriptor,
 ) -> Result<std::result::Result<Held, String>> {
     create_folder_of(file)?;
-    let mode = access.mode();
-    match crate::flock::try_lock_creating(file, mode)? {
-        Some(lock) => Ok(Ok(hold(file, lock, what, (access, descriptor))?)),
+    match crate::flock::try_lock_creating(file, libc::LOCK_EX)? {
+        Some(lock) => Ok(Ok(hold(file, lock, what, descriptor)?)),
         None => Ok(Err(
             holder_of(file)?.unwrap_or_else(|| "another run".to_string())
         )),
@@ -115,44 +88,37 @@ fn holder_file(file: &Path) -> PathBuf {
     file.with_file_name(name)
 }
 
-/// What the run holding the lock file <file> exclusively runs, when there
+/// What the run holding the lock file <file> runs, when there
 /// is one that still lives.
 pub fn holder_of(file: &Path) -> Result<Option<String>> {
     holder_in(&holder_file(file))
 }
 
-/// <lock>, the lock file <file> locked with <access>, held for the step
-/// <what> describes: passed to the step's processes when <descriptor> says
-/// so, and for an exclusive holder named in the holder record.
-fn hold(
-    file: &Path,
-    lock: File,
-    what: &str,
-    (access, descriptor): (Access, Descriptor),
-) -> Result<Held> {
+/// <lock>, the lock file <file> locked, held for the run <what> describes:
+/// passed to the run's processes when <descriptor> says so, and named in the
+/// holder record.
+fn hold(file: &Path, lock: File, what: &str, descriptor: Descriptor) -> Result<Held> {
     if descriptor == Descriptor::Inherited
         && let Err(error) = crate::flock::inherit(lock.as_raw_fd())
     {
-        // Keep the resource locked while the step's processes still use it.
+        // Keep the resource locked while the run's processes still use it.
         fail!(
-            "Builds could not pass the lock at {} to the step: {error}",
+            "Builds could not pass the lock at {} to the run: {error}",
             file.display()
         );
     }
     let held = Held {
         _lock: lock,
-        run_file: (access == Access::Exclusive).then(|| holder_file(file)),
+        run_file: holder_file(file),
     };
-    if let Some(run_file) = &held.run_file {
-        let holder = Holder {
-            pid: std::process::id() as i32,
-            what: what.to_string(),
-        };
-        crate::whole_file::write(
-            run_file,
-            serde_json::to_vec(&holder).expect("a holder serializes"),
-        )?;
-    }
+    let holder = Holder {
+        pid: std::process::id() as i32,
+        what: what.to_string(),
+    };
+    crate::whole_file::write(
+        &held.run_file,
+        serde_json::to_vec(&holder).expect("a holder serializes"),
+    )?;
     Ok(held)
 }
 

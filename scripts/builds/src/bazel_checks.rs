@@ -51,7 +51,7 @@ use crate::fail;
 use crate::fail::{Context, Fail, Result};
 use crate::output::note;
 use crate::places::Places;
-use crate::reservations::Priority;
+use crate::priority::Priority;
 use boards::{git, git_text};
 
 /// The file whose presence at a repo's top makes it a Bazel repo.
@@ -226,10 +226,10 @@ pub fn differing(sources: &[String], dirty: &[String]) -> Vec<String> {
 }
 
 /// The priority of an invocation in the checkout at <top>
-/// (reservations.rs `priority_of`).
+/// (priority.rs `priority_of`).
 fn priority(top: &Path) -> Result<Priority> {
     let checkout = Checkout::at_keeping_env(top)?;
-    crate::reservations::priority_of(&Places::from_env()?, checkout.as_ref())
+    crate::priority::priority_of(&Places::from_env()?, checkout.as_ref())
 }
 
 /// The names in <text>, a git listing that `-z` ends with a NUL each.

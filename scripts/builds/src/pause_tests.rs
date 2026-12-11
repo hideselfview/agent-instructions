@@ -13,11 +13,7 @@ fn pausing_twice_leaves_one_record_with_the_first_beginning_and_the_new_why() {
         (1_000, "someone", "still fixing builds")
     );
     assert_eq!(read(&places).unwrap(), Some(second));
-    let files = std::fs::read_dir(crate::reservations::dir_of(&places))
-        .unwrap()
-        .filter(|entry| entry.as_ref().unwrap().file_name() == "paused")
-        .count();
-    assert_eq!(files, 1);
+    assert!(places.pause_file().is_file());
 }
 
 #[test]
@@ -36,12 +32,12 @@ fn the_line_names_who_paused_builds_since_when_and_why() {
     let pause = Pause {
         by: "grid-coordinator".to_string(),
         since: 1_800_000_000,
-        why: "fixing the ledger".to_string(),
+        why: "fixing the store".to_string(),
     };
     let line = pause.line();
     assert!(
         line.starts_with("builds is paused by grid-coordinator since 20")
-            && line.ends_with(": fixing the ledger"),
+            && line.ends_with(": fixing the store"),
         "{line}"
     );
 }

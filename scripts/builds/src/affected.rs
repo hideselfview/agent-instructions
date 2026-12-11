@@ -21,7 +21,7 @@ use crate::bazel::{Download, Invocation, Verb};
 use crate::fail;
 use crate::fail::{Context, Result};
 use crate::places::Places;
-use crate::reservations::Priority;
+use crate::priority::Priority;
 
 /// The volume's folder of the trees that builds compares and of bazel-diff.
 pub const FOLDER: &str = ".affected";
