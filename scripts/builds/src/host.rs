@@ -506,7 +506,11 @@ fn silent_on(target: &str, port: u16) -> std::result::Result<(), String> {
 /// Runs `probe_script` on the host <target> names, or on this Mac for None,
 /// and reads its answer. The error says what ssh or the script printed.
 pub fn read_probe(ssh: &Ssh, target: Option<&str>) -> std::result::Result<Probe, String> {
-    if let Some(target) = target {
+    // A stand-in ssh says itself whether a host answers: no connection of
+    // builds' own reaches a machine from a test.
+    if let Some(target) = target
+        && ssh.system.runs_real_programs()
+    {
         silent(target)?;
     }
     let command = command_on(ssh, target, &probe_script(), Terminal::None).map_err(Fail::text)?;
