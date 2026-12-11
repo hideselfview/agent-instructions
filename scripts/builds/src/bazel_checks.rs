@@ -175,17 +175,21 @@ fn priority(top: &Path) -> Result<Priority> {
     crate::reservations::priority_of(&Places::from_env()?, checkout.as_ref())
 }
 
+/// The names in <text>, a git listing that `-z` ends with a NUL each.
+fn nul_list(text: &str) -> Vec<String> {
+    text.split('\0')
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 /// Every staged path, deleted ones included.
-fn staged_paths(top: &Path) -> Result<Vec<String>> {
+pub fn staged_paths(top: &Path) -> Result<Vec<String>> {
     let text = git_text(
         git(top).args(["diff", "--cached", "--name-only", "-z", "--no-renames"]),
         "list the staged files",
     )?;
-    Ok(text
-        .split('\0')
-        .filter(|path| !path.is_empty())
-        .map(str::to_string)
-        .collect())
+    Ok(nul_list(&text))
 }
 
 /// The bytes of <file> under <top>, or None when there is no such file.
@@ -232,11 +236,7 @@ fn unstaged_among(top: &Path, files: &[String]) -> Result<Vec<String>> {
             .args(files),
         "list the unstaged changes",
     )?;
-    Ok(text
-        .split('\0')
-        .filter(|name| !name.is_empty())
-        .map(str::to_string)
-        .collect())
+    Ok(nul_list(&text))
 }
 
 /// The hook of the repo at <top>; see the module's comment.

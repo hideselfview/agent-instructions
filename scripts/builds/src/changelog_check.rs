@@ -66,20 +66,7 @@ pub fn refusal(staged: &[String], added: &[String]) -> Option<String> {
 /// `builds checks changelog`, which the hook runs in the repo's top.
 pub fn cmd() -> Result<()> {
     let top = Path::new(".");
-    let staged: Vec<String> = git_text(
-        git(top).args([
-            "diff",
-            "--cached",
-            "--name-only",
-            "-z",
-            "--diff-filter=ACMR",
-        ]),
-        "list the staged files",
-    )?
-    .split('\0')
-    .filter(|name| !name.is_empty())
-    .map(str::to_string)
-    .collect();
+    let staged = crate::bazel_checks::staged_paths(top)?;
     let diff = git_text(
         git(top).args([
             "diff",
