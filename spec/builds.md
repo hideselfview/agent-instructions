@@ -167,8 +167,14 @@ The spec uses these words:
   person's word. The dashboard's Backlog tab lists the backlog's items and
   starts none.
 - A flaky test is queue work placed last, which an agent takes only once no
-  other item is open. Speed work waits in the backlog, because it needs a quiet
-  machine.
+  other item is open. Speed work that measures (profiling, benchmarking, timing
+  a build) waits in the backlog, because it needs a quiet machine.
+- A build-speed problem is a cause, confirmed in the logs or the code, that
+  slows builds or wastes the hosts' CPU, memory or disk. Its fix is queue work
+  placed first. While a fix is open, the coordinator stops the running feature
+  agents (their items keep their worktrees) and holds their items on a condition
+  that it ends once the fixes land. Work that moves load off the Macs, and
+  module splits that cut rebuilds, count as speed work.
 - A work item waits on a question, an item (of its own or another project) or a
   condition. A condition names the agent, the coordinator or CI as the one who
   ends it, never the person: work that waits on the person waits on a your-step

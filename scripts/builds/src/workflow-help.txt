@@ -411,6 +411,8 @@ HANDOFF, AUDITS AND FLAKY TESTS
     machine: on a loaded one, load skews every number, and repeated runs slow
     every other agent.
     - Speed work means measuring: profiling, benchmarking or timing a build.
+      A fix whose cause the logs or the code already confirm is queue work,
+      placed first, and pauses feature work (DISPATCH, Order).
     - A test that does more work than its behavior needs, such as one that
       builds setup it could share or runs its cases in a loop, is queue work,
       never backlog work. An agent fixes it from the test's code, under
@@ -476,6 +478,17 @@ Order:
     work that slows the agents, and cleanups the person marks critical,
     placed first (`--priority first`). Ask before placing a cleanup first.
     Other cleanups start once no critical item is ready.
+  - A build-speed problem pauses feature work until its fix lands. A
+    build-speed problem is a cause, confirmed in the logs or the code, that
+    slows builds or wastes the hosts' CPU, memory or disk. When you find
+    one, queue its fix placed first, stop the running feature agents
+    (`builds item stop`, which keeps each worktree), and put each of their
+    items on a wait for a condition that you end (`builds item wait --on
+    TEXT --until coordinator`). End those conditions once the fixes land,
+    and feature work resumes. Work that moves load off the Macs, and module
+    splits that cut rebuilds, count as speed work. A fix whose cause is
+    already confirmed is queue work; only measuring to find a cause is
+    backlog work (HANDOFF, AUDITS AND FLAKY TESTS).
   - Queue a plan's items with the waits of its layers, and set each wait
     only on what the item uses (PLAN, BRIEF, EXECUTE).
   - Take items from `builds next`, from the top, in the order that `builds
