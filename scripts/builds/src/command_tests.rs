@@ -184,7 +184,6 @@ fn the_commands_that_run_work_keep_this_mac_awake_and_the_rest_do_not() {
         "checks run",
         "item take 1 --repo bae --branch b",
         "new",
-        "setup",
         "prune",
         "install",
         "host setup-here",
