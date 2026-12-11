@@ -4,4 +4,7 @@ package(default_visibility = ["//visibility:public"])
 
 check_srcs()
 
-exports_files(["rules_rust-exec-groups.patch"])
+exports_files([
+    "rules_rust-doc-tests-run-on-the-mac.patch",
+    "rules_rust-exec-groups.patch",
+])
