@@ -1016,8 +1016,10 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
       no simulator devices: the builds daemon shuts down each device on the
       host that no job holds; `keep` undoes it, and this Mac
       always keeps them. `core-share <name> <percent>` records the share of its
-      cores, a whole percent from 1 to 100, that the NativeLink worker of
-      the Mac <name> (`local` or a recorded host) offers, then gives that
+      cores, a whole percent from 1 to 200, that the NativeLink worker of
+      the Mac <name> (`local` or a recorded host) offers (a share above 100
+      offers more slots than cores, for steps that wait on their inputs and
+      outputs), then gives that
       Mac's workers their new cores: each worker whose cores changed
       finishes its running actions and restarts. A host that does not
       answer fails the command before it records anything; when the command

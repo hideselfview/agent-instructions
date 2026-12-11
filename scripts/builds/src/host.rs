@@ -604,11 +604,12 @@ pub fn core_share(places: &Places, name: &str) -> Result<usize> {
     }
 }
 
-/// <text> as a core share: a whole percent from 1 to 100.
+/// <text> as a core share: a whole percent from 1 to 200. A share above 100
+/// offers more slots than cores, for steps that wait on inputs and outputs.
 fn parse_core_share(text: &str) -> Result<usize> {
     match text.parse() {
-        Ok(share @ 1..=100) => Ok(share),
-        _ => fail!("a core share is a whole percent from 1 to 100, not {text:?}"),
+        Ok(share @ 1..=200) => Ok(share),
+        _ => fail!("a core share is a whole percent from 1 to 200, not {text:?}"),
     }
 }
 

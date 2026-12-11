@@ -292,8 +292,13 @@ fn a_core_share_of_zero_is_refused() {
 }
 
 #[test]
-fn a_core_share_above_all_the_cores_is_refused() {
-    assert!(parse_core_share("101").is_err());
+fn a_core_share_above_all_the_cores_reads() {
+    assert_eq!(parse_core_share("129").unwrap(), 129);
+}
+
+#[test]
+fn a_core_share_above_twice_the_cores_is_refused() {
+    assert!(parse_core_share("201").is_err());
 }
 
 #[test]

@@ -432,7 +432,9 @@ The spec uses these words:
 - Each Mac's worker offers its Mac's share of the cores, rounded, so the agents'
   sessions and the person's apps keep the rest. A Mac's share is 70% until
   `builds host core-share <name> <percent>` records another one for it, this Mac
-  (`local`) included. The command also gives that Mac's workers their new cores
+  (`local`) included, from 1% to 200%. A share above 100% offers more slots than
+  the Mac has cores, because a step spends part of its time waiting on its
+  inputs and outputs. The command also gives that Mac's workers their new cores
   at once: each worker whose cores changed finishes its running actions and
   restarts, and no server restarts. Removing a host forgets its share. Each
   action takes from its worker the cores it asks for, and the worker holds it to
