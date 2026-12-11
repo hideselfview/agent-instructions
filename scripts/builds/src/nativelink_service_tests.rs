@@ -694,24 +694,8 @@ fn a_cloud_box_worker_is_a_linux_worker_on_the_tunnel() {
     assert_eq!(comments.count(), 1, "{text}");
 }
 
-/// The worker in a Mac's container offers the slots it is given and reaches
-/// the server through the Mac's relay on the container network.
 #[test]
-fn a_container_worker_takes_its_slots_and_the_macs_address() {
-    let text = linux_worker_config(
-        "m1-linux",
-        LinuxSlots::Count(7),
-        Ipv4Addr::new(192, 168, 64, 1),
-        10 * GIB,
-    );
-    assert!(!text.contains('@'), "{text}");
-    assert!(text.contains("name: \"m1-linux-\""));
-    assert!(text.contains("max_inflight_tasks: 7,"));
-    assert!(text.contains("cpu_count: { values: [\"7\"] },"));
-    assert!(text.contains("host: { values: [\"m1-linux\"] },"));
-    assert_eq!(text.matches("grpc://192.168.64.1:50051").count(), 2);
-    assert!(text.contains("uri: \"grpc://192.168.64.1:50061\""));
-    assert!(text.contains(&format!("max_bytes: {}, evict_bytes: {GIB}", 10 * GIB)));
+fn the_linux_pin_is_the_macs_release() {
     assert!(LINUX_URL.contains(VERSION), "{LINUX_URL}");
     assert_eq!(LINUX_BINARY_SHA256.len(), 64);
 }

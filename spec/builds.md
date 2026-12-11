@@ -395,9 +395,10 @@ The spec uses these words:
 - One content-addressed store, which the scheduler serves to every host, keeps
   each action's inputs and outputs by their hashes. An action that any host ran
   before is a cache hit in any folder on any host, so every folder starts warm.
-  The store keeps at most 230 GiB of files and 2 GiB of action results, and each
-  worker's copy of the actions' inputs at most 10 GiB, each evicting the least
-  recently used first.
+  The store keeps at most 230 GiB of files and 2 GiB of action results, each Mac
+  worker's copy of the actions' inputs at most 10 GiB, and each cloud box's
+  copy, on its cache volume, at most 300 GiB, each evicting the least recently
+  used first.
 - Each Mac's worker offers its Mac's share of the cores, rounded. A share under
   100% leaves the rest to the agents' sessions and the person's apps. A Mac's
   share is 70% until `builds host core-share <name> <percent>` records another

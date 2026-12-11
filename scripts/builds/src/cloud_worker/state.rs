@@ -9,85 +9,70 @@ use serde::{Deserialize, Serialize};
 use crate::fail::{Context, Result};
 use crate::nativelink_workers::Worker;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+/// The instance of a box that runs or starts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Live {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub instance: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "lowercase")]
 pub enum BoxState {
     Off,
-    Starting,
-    Running,
+    Starting(Live),
+    Running(Live),
     Stopping,
-    Unavailable,
+    Unavailable { why: String },
 }
 
 impl BoxState {
-    pub fn word(self) -> &'static str {
+    pub fn word(&self) -> &'static str {
         match self {
             BoxState::Off => "off",
-            BoxState::Starting => "starting",
-            BoxState::Running => "running",
+            BoxState::Starting(_) => "starting",
+            BoxState::Running(_) => "running",
             BoxState::Stopping => "stopping",
-            BoxState::Unavailable => "unavailable",
+            BoxState::Unavailable { .. } => "unavailable",
+        }
+    }
+
+    /// The instance, while the box runs or starts.
+    pub fn live(&self) -> Option<&Live> {
+        match self {
+            BoxState::Starting(live) | BoxState::Running(live) => Some(live),
+            BoxState::Off | BoxState::Stopping | BoxState::Unavailable { .. } => None,
         }
     }
 }
 
 /// What a tick found of one box.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Report {
     pub number: usize,
+    #[serde(flatten)]
     pub state: BoxState,
-    /// Why an unavailable box is unavailable.
-    pub why: Option<String>,
-    /// The type and id of its instance while it runs or starts.
-    pub live: Option<(String, String)>,
-}
-
-impl Report {
-    pub fn idle(number: usize, state: BoxState) -> Report {
-        Report {
-            number,
-            state,
-            why: None,
-            live: None,
-        }
-    }
-
-    pub fn unavailable(number: usize, why: &str) -> Report {
-        Report {
-            why: Some(why.to_string()),
-            ..Report::idle(number, BoxState::Unavailable)
-        }
-    }
-
-    pub fn live(number: usize, state: BoxState, kind: &str, instance: &str) -> Report {
-        Report {
-            live: Some((kind.to_string(), instance.to_string())),
-            ..Report::idle(number, state)
-        }
-    }
 }
 
 /// One box in the file.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BoxLine {
-    pub number: usize,
-    pub state: BoxState,
-    pub why: Option<String>,
-    /// The instance's type and id, while the box runs or starts.
-    #[serde(rename = "type")]
-    pub kind: Option<String>,
-    pub instance: Option<String>,
-    /// When the state or why last changed, in seconds since 1970.
+    #[serde(flatten)]
+    pub report: Report,
+    /// When the state last changed, in seconds since 1970.
     pub changed: i64,
 }
 
 /// The file.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct State {
-    /// When the job wrote it, in seconds since 1970.
+    /// When the job last saw the boxes, in seconds since 1970.
     pub updated: i64,
     /// Why no box can run at all, when the job knows no box's state.
     pub unavailable: Option<String>,
+    /// What failed at the job's last look.
+    pub failed: Vec<String>,
     pub boxes: Vec<BoxLine>,
     /// The month of `hours`, `YYYY-MM`.
     pub month: String,
@@ -123,24 +108,22 @@ impl State {
                     before
                         .boxes
                         .iter()
-                        .find(|line| line.number == report.number)
+                        .find(|line| line.report.number == report.number)
                 });
-                let (kind, instance) = report.live.clone().unzip();
-                if let (Some(before), Some(was)) = (before, was)
-                    && instance.is_some()
-                    && was.instance == instance
+                if let (Some(before), Some(was), Some(live)) = (before, was, report.state.live())
+                    && was
+                        .report
+                        .state
+                        .live()
+                        .is_some_and(|ran| ran.instance == live.instance)
                 {
                     hours += (seen.now - before.updated) as f64 / 3600.0;
                 }
                 let changed = was
-                    .filter(|was| was.state == report.state && was.why == report.why)
+                    .filter(|was| was.report.state == report.state)
                     .map_or(seen.now, |was| was.changed);
                 BoxLine {
-                    number: report.number,
-                    state: report.state,
-                    why: report.why.clone(),
-                    kind,
-                    instance,
+                    report: report.clone(),
                     changed,
                 }
             })
@@ -148,6 +131,7 @@ impl State {
         State {
             updated: seen.now,
             unavailable: seen.unavailable.map(str::to_string),
+            failed: Vec::new(),
             boxes,
             month: seen.month.to_string(),
             hours,
@@ -155,6 +139,14 @@ impl State {
                 .spot_price
                 .or_else(|| before.and_then(|before| before.spot_price.clone())),
         }
+    }
+
+    /// The file's last contents with <why>, what kept a look from seeing the
+    /// boxes.
+    pub fn after_failure(file: &Path, why: String) -> Result<State> {
+        let mut state = State::read(file)?.unwrap_or_default();
+        state.failed = vec![why];
+        Ok(state)
     }
 
     pub fn parse(json: &str, file: &Path) -> Result<State> {
@@ -175,33 +167,43 @@ impl State {
         crate::whole_file::write(file, json + "\n")
     }
 
-    /// The lines of `builds host list`: each box's state, why when
-    /// unavailable, its type while it runs and the slots in use that
-    /// <workers>, the scheduler's, report.
-    pub fn lines(&self, workers: &[Worker]) -> Vec<String> {
-        if let Some(why) = &self.unavailable {
-            return vec![format!("cloud boxes: unavailable ({why})")];
-        }
-        self.boxes
+    /// The lines of `builds host list`: what failed at the job's last look,
+    /// then each box's state, why when unavailable, its type while it runs
+    /// and the slots in use that <workers>, the scheduler's, report; None when
+    /// the scheduler does not answer.
+    pub fn lines(&self, workers: Option<&[Worker]>) -> Vec<String> {
+        let failed = self
+            .failed
             .iter()
-            .map(|line| {
-                let name = crate::cloud_worker::worker_name(line.number);
-                let mut said = format!("{name}: {}", line.state.word());
-                if let Some(why) = &line.why {
-                    said.push_str(&format!(" ({why})"));
+            .map(|why| format!("cloud boxes: the job's last look failed: {why}"));
+        let mut lines: Vec<String> = failed.collect();
+        if let Some(why) = &self.unavailable {
+            lines.push(format!("cloud boxes: unavailable ({why})"));
+        }
+        for line in &self.boxes {
+            let Report { number, state } = &line.report;
+            let name = crate::cloud_worker::worker_name(*number);
+            let mut said = format!("{name}: {}", state.word());
+            if let BoxState::Unavailable { why } = state {
+                said.push_str(&format!(" ({why})"));
+            }
+            if let Some(live) = state.live() {
+                said.push_str(&format!(", {}", live.kind));
+                match workers {
+                    None => said.push_str(", slots unknown"),
+                    Some(workers) => {
+                        if let Some(worker) = workers.iter().find(|worker| worker.is_of(&name)) {
+                            said.push_str(&format!(
+                                ", {} of {} slots running",
+                                worker.running_actions, worker.max_inflight_tasks
+                            ));
+                        }
+                    }
                 }
-                if let Some(kind) = &line.kind {
-                    said.push_str(&format!(", {kind}"));
-                }
-                if let Some(worker) = workers.iter().find(|worker| worker.is_of(&name)) {
-                    said.push_str(&format!(
-                        ", {} of {} slots running",
-                        worker.running_actions, worker.max_inflight_tasks
-                    ));
-                }
-                said
-            })
-            .collect()
+            }
+            lines.push(said);
+        }
+        lines
     }
 }
 

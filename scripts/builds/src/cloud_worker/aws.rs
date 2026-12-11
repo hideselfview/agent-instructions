@@ -75,7 +75,6 @@ pub struct Instance {
     pub number: usize,
     pub life: Life,
     pub kind: String,
-    pub zone: String,
     pub ip: Option<String>,
     /// When it was launched, as AWS prints it, which sorts by time.
     pub launched: String,
@@ -347,17 +346,11 @@ pub fn parse_instances(json: &str) -> Result<Vec<Instance>> {
         instance_id: String,
         instance_type: String,
         launch_time: String,
-        placement: Placement,
         public_ip_address: Option<String>,
         state: Named,
         state_reason: Option<Reason>,
         #[serde(default)]
         tags: Vec<Tag>,
-    }
-    #[derive(Deserialize)]
-    #[serde(rename_all = "PascalCase")]
-    struct Placement {
-        availability_zone: String,
     }
     #[derive(Deserialize)]
     #[serde(rename_all = "PascalCase")]
@@ -392,7 +385,6 @@ pub fn parse_instances(json: &str) -> Result<Vec<Instance>> {
                 id: instance.instance_id,
                 life,
                 kind: instance.instance_type,
-                zone: instance.placement.availability_zone,
                 ip: instance.public_ip_address,
                 launched: instance.launch_time,
             })

@@ -15,7 +15,7 @@
       name: "SERVER_CAS",
       grpc: {
         instance_name: "main",
-        endpoints: [{ address: "grpc://@SERVER@:50051" }],
+        endpoints: [{ address: "grpc://127.0.0.1:50051" }],
         store_type: "cas",
         connections_per_endpoint: 4,
       },
@@ -24,7 +24,7 @@
       name: "SERVER_AC",
       grpc: {
         instance_name: "main",
-        endpoints: [{ address: "grpc://@SERVER@:50051" }],
+        endpoints: [{ address: "grpc://127.0.0.1:50051" }],
         store_type: "ac",
       },
     },
@@ -47,7 +47,7 @@
     {
       local: {
         name: "@NAME@-",
-        worker_api_endpoint: { uri: "grpc://@SERVER@:50061" },
+        worker_api_endpoint: { uri: "grpc://127.0.0.1:50061" },
         max_inflight_tasks: @SLOTS@,
         // Bazel's longest test timeout ("eternal").
         max_action_timeout_s: 3600,

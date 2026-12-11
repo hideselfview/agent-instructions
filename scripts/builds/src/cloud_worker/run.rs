@@ -10,7 +10,7 @@ use std::process::Child;
 use std::time::Duration;
 
 use crate::cloud_worker::aws::{AwsCli, Cloud, Instance, Life, Volume};
-use crate::cloud_worker::box_ssh::{self, HostKey};
+use crate::cloud_worker::box_ssh;
 use crate::cloud_worker::control::{Control, Inputs};
 use crate::cloud_worker::state::{BoxState, Report, Seen, State};
 use crate::cloud_worker::{Files, Waiting, append, cloud, queue, worker_name};
@@ -43,7 +43,7 @@ struct Job {
     ran: BTreeSet<usize>,
     /// When the spot price was last read.
     priced: Option<i64>,
-    /// What went wrong at the last look, so each thing is said once until it
+    /// What failed at the last look, so each thing is said once until it
     /// changes.
     said: Vec<String>,
 }
@@ -52,10 +52,14 @@ pub fn run(tool: &Tool) -> Result<()> {
     let files = Files::of(&tool.places);
     let mut job = Job::default();
     loop {
-        let failed = match job.look(tool, &files) {
-            Ok(failed) => failed,
-            Err(error) => vec![error.text()],
-        };
+        let written = job
+            .look(tool, &files)
+            .or_else(|error| State::after_failure(&files.state(), error.text()))
+            .and_then(|state| {
+                state.write(&files.state())?;
+                Ok(state.failed)
+            });
+        let failed = written.unwrap_or_else(|error| vec![error.text()]);
         for message in failed.iter().filter(|message| !job.said.contains(message)) {
             note(message);
         }
@@ -65,8 +69,8 @@ pub fn run(tool: &Tool) -> Result<()> {
 }
 
 impl Job {
-    /// One round; returns what failed in it.
-    fn look(&mut self, tool: &Tool, files: &Files) -> Result<Vec<String>> {
+    /// One round; returns the boxes' state with what failed in it.
+    fn look(&mut self, tool: &Tool, files: &Files) -> Result<State> {
         let now = crate::clock::now();
         let before = State::read(&files.state())?;
         let month = crate::text::local_second(now)[..7].to_string();
@@ -78,7 +82,7 @@ impl Job {
             None
         };
         if let Some(why) = missing {
-            State::after(
+            return Ok(State::after(
                 before.as_ref(),
                 Seen {
                     now,
@@ -87,9 +91,7 @@ impl Job {
                     boxes: &[],
                     spot_price: None,
                 },
-            )
-            .write(&files.state())?;
-            return Ok(Vec::new());
+            ));
         }
 
         let cloud = cloud(tool, files)?;
@@ -135,11 +137,10 @@ impl Job {
             failed.push(error.text());
         }
         self.ran.clear();
-        for report in tick
-            .boxes
-            .iter()
-            .filter(|report| report.state == BoxState::Running)
-        {
+        for report in &tick.boxes {
+            if !matches!(report.state, BoxState::Running(_)) {
+                continue;
+            }
             match copy_log(tool, files, report.number, &instances) {
                 Ok(true) => {
                     self.ran.insert(report.number);
@@ -148,7 +149,7 @@ impl Job {
                 Err(error) => failed.push(error.text()),
             }
         }
-        State::after(
+        let mut state = State::after(
             before.as_ref(),
             Seen {
                 now,
@@ -157,9 +158,9 @@ impl Job {
                 boxes: &tick.boxes,
                 spot_price,
             },
-        )
-        .write(&files.state())?;
-        Ok(failed)
+        );
+        state.failed = failed;
+        Ok(state)
     }
 
     /// AWS's volumes and instances: read again, unless the control watches no
@@ -173,7 +174,7 @@ impl Job {
         if let Some((read, volumes, instances)) = &self.aws
             && now - read < IDLE_AWS_PERIOD
             && !self.control.watches_an_instance()
-            && !self.control.calls_for_a_box(waiting)
+            && !self.control.calls_for_a_box(waiting, now)
         {
             return Ok((volumes.clone(), instances.clone()));
         }
@@ -195,7 +196,7 @@ impl Job {
             return Ok(None);
         }
         let live = boxes.iter().find_map(|report| {
-            let (kind, _) = report.live.as_ref()?;
+            let kind = &report.state.live()?.kind;
             let volume = volumes
                 .iter()
                 .find(|volume| volume.number == report.number)?;
@@ -221,7 +222,7 @@ impl Job {
     ) -> Result<()> {
         let wanted: BTreeMap<usize, &str> = boxes
             .iter()
-            .filter(|report| report.live.is_some() && set_up.contains(&report.number))
+            .filter(|report| report.state.live().is_some() && set_up.contains(&report.number))
             .filter_map(|report| Some((report.number, address(instances, report.number)?)))
             .collect();
         let mut stale = Vec::new();
@@ -245,6 +246,10 @@ impl Job {
             if self.tunnels.contains_key(&number) {
                 continue;
             }
+            // The socket of a tunnel that was killed stays, and ssh shares no
+            // connection over a socket that is there already.
+            files.make_sockets()?;
+            crate::whole_file::remove_if_present(&files.socket(number))?;
             let child = box_ssh::tunnel(&tool.system, files, number, ip)?
                 .spawn()
                 .context(|| format!("starting the tunnel to {}", worker_name(number)))?;
@@ -273,17 +278,9 @@ fn copy_log(tool: &Tool, files: &Files, number: usize, instances: &[Instance]) -
     let copy = files.actions_log(number);
     let have = crate::whole_file::stat(&copy)?.map_or(0, |meta| meta.len());
     let script = format!("[ ! -e {BOX_LOG} ] || tail -c +{} {BOX_LOG}", have + 1);
-    let output = box_ssh::command(
-        &tool.system,
-        files,
-        number,
-        ip,
-        HostKey::Recorded,
-        &[],
-        Some(&script),
-    )?
-    .output()
-    .context(|| format!("copying {name}'s action log"))?;
+    let output = box_ssh::over_tunnel(&tool.system, files, number, ip, &script)?
+        .output()
+        .context(|| format!("copying {name}'s action log"))?;
     if !output.status.success() {
         fail!(
             "copying {name}'s action log failed ({}): {}",

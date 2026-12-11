@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::cloud_worker::aws::{Cloud, Instance, Life, Volume};
-use crate::cloud_worker::state::{BoxState, Report};
+use crate::cloud_worker::state::{BoxState, Live, Report};
 use crate::cloud_worker::{Call, Waiting, append_start_log, worker_name};
 use crate::fail::Result;
 use crate::nativelink_queue::Queued;
@@ -137,7 +137,7 @@ impl Control {
             self.hold = None;
         }
         let mut started = None;
-        if self.calls_for_a_box(waiting) && self.wants_another(&live, waiting.wait_ms) {
+        if self.calls_for_a_box(waiting, now) && self.wants_another(&live, waiting.wait_ms) {
             let off = inputs.volumes.iter().filter(|volume| {
                 volume.available
                     && inputs.set_up.contains(&volume.number)
@@ -174,36 +174,43 @@ impl Control {
             .iter()
             .map(|volume| {
                 let number = volume.number;
-                if let Some((_, kind, instance)) =
-                    started.as_ref().filter(|(started, ..)| *started == number)
-                {
-                    return Report::live(number, BoxState::Starting, kind, instance);
-                }
-                if let Some(instance) = live.iter().find(|instance| instance.number == number) {
-                    let state = if instance.life == Life::Running
+                let started = started.as_ref().filter(|(started, ..)| *started == number);
+                let live = live.iter().find(|instance| instance.number == number);
+                let state = if let Some((_, kind, instance)) = started {
+                    BoxState::Starting(Live {
+                        kind: kind.clone(),
+                        instance: instance.clone(),
+                    })
+                } else if let Some(instance) = live {
+                    let of = Live {
+                        kind: instance.kind.clone(),
+                        instance: instance.id.clone(),
+                    };
+                    if instance.life == Life::Running
                         && connected(inputs.workers, instance).is_some()
                     {
-                        BoxState::Running
+                        BoxState::Running(of)
                     } else {
-                        BoxState::Starting
-                    };
-                    return Report::live(number, state, &instance.kind, &instance.id);
-                }
+                        BoxState::Starting(of)
+                    }
                 // A volume stays attached until its instance is gone.
-                let ending = !volume.available
+                } else if !volume.available
                     || inputs
                         .instances
                         .iter()
-                        .any(|instance| instance.number == number && ended.contains(&instance.id));
-                if ending {
-                    Report::idle(number, BoxState::Stopping)
+                        .any(|instance| instance.number == number && ended.contains(&instance.id))
+                {
+                    BoxState::Stopping
                 } else if !inputs.set_up.contains(&number) {
-                    Report::unavailable(number, "no setup")
+                    BoxState::Unavailable {
+                        why: "no setup".to_string(),
+                    }
                 } else if let Some((_, why)) = &self.hold {
-                    Report::unavailable(number, why)
+                    BoxState::Unavailable { why: why.clone() }
                 } else {
-                    Report::idle(number, BoxState::Off)
-                }
+                    BoxState::Off
+                };
+                Report { number, state }
             })
             .collect();
         Ok(Tick { boxes, failed })
@@ -216,9 +223,10 @@ impl Control {
     }
 
     /// Whether the combined wait of <waiting> is long enough to start a box,
-    /// and no hold keeps one from starting.
-    pub fn calls_for_a_box(&self, waiting: Waiting) -> bool {
-        self.hold.is_none() && waiting.wait_ms >= WAIT_LIMIT_MS
+    /// and no hold keeps one from starting at <now>.
+    pub fn calls_for_a_box(&self, waiting: Waiting, now: i64) -> bool {
+        self.hold.as_ref().is_none_or(|(until, _)| *until <= now)
+            && waiting.wait_ms >= WAIT_LIMIT_MS
     }
 
     /// Logs each instance the control saw live that AWS took back, and forgets

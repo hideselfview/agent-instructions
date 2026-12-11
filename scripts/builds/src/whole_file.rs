@@ -35,8 +35,28 @@ pub struct Staged {
 /// folder needs no new disk space, so the put does not fail where writing
 /// the contents could.
 pub fn stage(file: &Path, contents: impl AsRef<[u8]>) -> Result<Staged> {
+    stage_with_mode(file, contents, 0o666)
+}
+
+/// `write`, with a file that only its owner can read: the `part` file is
+/// created so, and no one else can ever read the contents.
+pub fn write_private(file: &Path, contents: impl AsRef<[u8]>) -> Result<()> {
+    stage_with_mode(file, contents, 0o600)?.put()
+}
+
+/// `stage`, with the `part` file created with <mode>, less the umask's bits.
+fn stage_with_mode(file: &Path, contents: impl AsRef<[u8]>, mode: u32) -> Result<Staged> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
     let part = file.with_extension(format!("{}.part", crate::text::staged_suffix()));
-    std::fs::write(&part, contents).context(|| format!("writing {}", part.display()))?;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(mode)
+        .open(&part)
+        .and_then(|mut out| out.write_all(contents.as_ref()))
+        .context(|| format!("writing {}", part.display()))?;
     Ok(Staged {
         part,
         file: file.to_path_buf(),

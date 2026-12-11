@@ -515,8 +515,6 @@ struct WorkerValues<'a> {
     display: usize,
     pool: &'a str,
     signing: bool,
-    /// Where the worker reaches the scheduler and the store.
-    server: Ipv4Addr,
     store_max_bytes: u64,
     store_evict_bytes: u64,
     /// What only a Mac worker states; None for a Linux worker.
@@ -563,7 +561,6 @@ fn fill_worker(template: &str, values: &WorkerValues) -> String {
         .replace("@POOL@", values.pool)
         .replace("@SIGNING@", if values.signing { "1" } else { "0" })
         .replace("@BUILDS@", &values.builds.display().to_string())
-        .replace("@SERVER@", &values.server.to_string())
         .replace(
             "@WORKER_CAS_MAX_BYTES@",
             &values.store_max_bytes.to_string(),
@@ -625,7 +622,6 @@ pub fn worker_config(
             display,
             pool,
             signing: here.signing,
-            server: Ipv4Addr::LOCALHOST,
             store_max_bytes: WORKER_CAS_MAX_BYTES,
             store_evict_bytes: WORKER_CAS_EVICT_BYTES,
             mac: Some(MacValues {
@@ -645,36 +641,13 @@ const LINUX_ROOT: &str = "/var/lib/builds";
 /// The size of a cloud box's local store, on its cache volume.
 const CLOUD_STORE_BYTES: u64 = 300 * GIB;
 
-/// The slots a Linux worker offers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LinuxSlots {
-    /// This many, for the worker in a Mac's container.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "no command installs a Mac's Linux worker")
-    )]
-    Count(usize),
-    /// A cloud box's, which its boot script (cloud-worker/stack.yaml) sets in
-    /// `NL_SLOTS` from the instance's cores.
-    BootScript,
-}
-
-/// The config of the Linux worker named <name>, which offers <slots>, reaches
-/// the scheduler and the store at <server> and keeps a local store of
-/// <store_bytes>. It is worker.json5.in without its comments and the lines
-/// that only a Mac worker has.
-pub fn linux_worker_config(
-    name: &str,
-    slots: LinuxSlots,
-    server: Ipv4Addr,
-    store_bytes: u64,
-) -> String {
-    // `max_inflight_tasks` is a number, which NativeLink reads from a variable
-    // only when it is a string; `cpu_count`'s value is quoted already.
-    let (slots, cpu_count) = match slots {
-        LinuxSlots::Count(count) => (count.to_string(), count.to_string()),
-        LinuxSlots::BootScript => ("\"${NL_SLOTS}\"".to_string(), "${NL_SLOTS}".to_string()),
-    };
+/// The config of cloud box <number>'s worker, `cloud-<number>`, which reaches
+/// the scheduler and the store through the SSH tunnel's forwards on the box's
+/// 127.0.0.1. The box's boot script (cloud-worker/stack.yaml) sets its slots
+/// in `NL_SLOTS` from the instance's cores. The config is worker.json5.in
+/// without its comments and the lines that only a Mac worker has.
+pub fn cloud_worker_config(number: usize) -> String {
+    let name = crate::cloud_worker::worker_name(number);
     let template: String = WORKER
         .split_inclusive('\n')
         .filter(|line| !line.trim_start().starts_with("//"))
@@ -688,35 +661,25 @@ pub fn linux_worker_config(
             logs: &root.join("logs"),
             programs: &programs,
             builds: &programs.join("builds"),
-            name,
-            host: name,
+            name: &name,
+            host: &name,
             os: "linux",
-            slots: &slots,
-            cpu_count: &cpu_count,
+            // `max_inflight_tasks` is a number, which NativeLink reads from a
+            // variable only when it is a string; `cpu_count`'s value is quoted
+            // already.
+            slots: "\"${NL_SLOTS}\"",
+            cpu_count: "${NL_SLOTS}",
             simulators: 0,
             display: 0,
             pool: MAIN_POOL,
             signing: false,
-            server,
-            store_max_bytes: store_bytes,
-            store_evict_bytes: store_bytes / 10,
+            store_max_bytes: CLOUD_STORE_BYTES,
+            store_evict_bytes: CLOUD_STORE_BYTES / 10,
             mac: None,
         },
     );
     format!(
         "// The NativeLink worker {name}, which builds renders (nativelink_service.rs).\n{config}"
-    )
-}
-
-/// The config of cloud box <number>'s worker, `cloud-<number>`, which reaches
-/// the scheduler and the store through the SSH tunnel's forwards on the box's
-/// 127.0.0.1.
-pub fn cloud_worker_config(number: usize) -> String {
-    linux_worker_config(
-        &crate::cloud_worker::worker_name(number),
-        LinuxSlots::BootScript,
-        Ipv4Addr::LOCALHOST,
-        CLOUD_STORE_BYTES,
     )
 }
 

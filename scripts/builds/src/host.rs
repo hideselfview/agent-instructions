@@ -968,17 +968,17 @@ pub fn cmd_list(tool: &Tool, ssh: &Ssh) -> Result<()> {
                     ));
                 }
             }
-            workers
+            Some(workers)
         }
         Err(error) => {
             crate::output::answer_line(format!(
                 "workers: the NativeLink scheduler does not answer: {}",
                 error.text()
             ));
-            Vec::new()
+            None
         }
     };
-    for line in crate::cloud_worker::host_lines(&tool.places, ssh, &workers)? {
+    for line in crate::cloud_worker::host_lines(&tool.places, ssh, workers.as_deref()) {
         crate::output::answer_line(line);
     }
     Ok(())

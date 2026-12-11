@@ -41,6 +41,8 @@ struct Files {
     folder: PathBuf,
     /// The NativeLink service's folder on the build volume.
     service: PathBuf,
+    /// The folder of the tunnels' sockets, short enough for a socket's path.
+    sockets: PathBuf,
 }
 
 impl Files {
@@ -50,6 +52,7 @@ impl Files {
                 .home
                 .join("Library/Application Support/builds/cloud-worker"),
             service: crate::nativelink_service::root(places),
+            sockets: places.root.join(".builds-ssh"),
         }
     }
 
@@ -72,6 +75,12 @@ impl Files {
         self.folder.join(format!("box-{number}.known_hosts"))
     }
 
+    /// The socket of the tunnel to box <number>, which other ssh connections
+    /// to the box go through.
+    fn socket(&self, number: usize) -> PathBuf {
+        self.sockets.join(format!("cloud-{number}"))
+    }
+
     /// The id of the volume that `setup` last set box <number> up on.
     fn set_up_volume(&self, number: usize) -> PathBuf {
         self.folder.join(format!("box-{number}.volume"))
@@ -92,12 +101,11 @@ impl Files {
     }
 
     fn make_folder(&self) -> Result<()> {
-        use std::os::unix::fs::DirBuilderExt;
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&self.folder)
-            .context(|| format!("creating {}", self.folder.display()))
+        make_private_folder(&self.folder)
+    }
+
+    fn make_sockets(&self) -> Result<()> {
+        make_private_folder(&self.sockets)
     }
 
     fn state(&self) -> PathBuf {
@@ -113,6 +121,16 @@ impl Files {
         self.service
             .join(format!("logs/cloud/{number}/actions.log"))
     }
+}
+
+/// Makes <folder>, which only the person can read.
+fn make_private_folder(folder: &Path) -> Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(folder)
+        .context(|| format!("creating {}", folder.display()))
 }
 
 /// The waiting Linux steps.
@@ -334,23 +352,11 @@ fn credentials(tool: &Tool, ssh: &Ssh, server: Option<&Host>) -> Result<()> {
 
 /// Writes the credentials file whole, which no one but the person can read.
 fn write_credentials(files: &Files, id: &str, secret: &str) -> Result<()> {
-    use std::os::unix::fs::OpenOptionsExt;
     files.make_folder()?;
-    let file = files.credentials();
-    let part = file.with_extension(format!("{}.part", crate::text::staged_suffix()));
-    std::fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(0o600)
-        .open(&part)
-        .and_then(|mut out| {
-            write!(
-                out,
-                "[default]\naws_access_key_id = {id}\naws_secret_access_key = {secret}\n"
-            )
-        })
-        .context(|| format!("writing {}", part.display()))?;
-    std::fs::rename(&part, &file).context(|| format!("replacing {}", file.display()))
+    crate::whole_file::write_private(
+        &files.credentials(),
+        format!("[default]\naws_access_key_id = {id}\naws_secret_access_key = {secret}\n"),
+    )
 }
 
 /// One line of input, which the terminal does not echo, with no space around
@@ -586,28 +592,33 @@ fn end_instance(
 }
 
 /// The lines of `builds host list` for the boxes, from the state file on the
-/// server's Mac and the slots <workers>, the scheduler's, report.
+/// server's Mac and the slots <workers>, the scheduler's, report; None when it
+/// does not answer. A state that cannot be read is one line that says why.
 pub fn host_lines(
     places: &Places,
     ssh: &Ssh,
-    workers: &[crate::nativelink_workers::Worker],
-) -> Result<Vec<String>> {
+    workers: Option<&[crate::nativelink_workers::Worker]>,
+) -> Vec<String> {
+    match read_state(places, ssh) {
+        Ok(Some(state)) => state.lines(workers),
+        Ok(None) => vec!["cloud boxes: not set up".to_string()],
+        Err(error) => vec![format!("cloud boxes: state unknown: {}", error.text())],
+    }
+}
+
+/// The state file on the server's Mac; None when it has none.
+fn read_state(places: &Places, ssh: &Ssh) -> Result<Option<state::State>> {
     let file = Files::of(places).state();
     let name = crate::nativelink_server::host(places)?;
-    let state = if name == crate::host::LOCAL {
-        state::State::read(&file)?
-    } else {
-        let host = crate::host::named(places, &name)?;
-        let quoted = crate::host::sh_quote(&file.to_string_lossy());
-        let script = format!("[ ! -e {quoted} ] || cat {quoted}");
-        let printed = crate::host::output_at(ssh, &host, &script, "reading the cloud boxes' state")
-            .map_err(fail::Fail::Message)?;
-        (!printed.trim().is_empty())
-            .then(|| state::State::parse(&printed, &file))
-            .transpose()?
-    };
-    Ok(match state {
-        Some(state) => state.lines(workers),
-        None => vec!["cloud boxes: not set up".to_string()],
-    })
+    if name == crate::host::LOCAL {
+        return state::State::read(&file);
+    }
+    let host = crate::host::named(places, &name)?;
+    let quoted = crate::host::sh_quote(&file.to_string_lossy());
+    let script = format!("[ ! -e {quoted} ] || cat {quoted}");
+    let printed = crate::host::output_at(ssh, &host, &script, "reading the cloud boxes' state")
+        .map_err(fail::Fail::Message)?;
+    (!printed.trim().is_empty())
+        .then(|| state::State::parse(&printed, &file))
+        .transpose()
 }

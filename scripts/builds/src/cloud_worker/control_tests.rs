@@ -69,7 +69,6 @@ impl Cloud for Aws {
             number,
             life: Life::Running,
             kind: kind.to_string(),
-            zone: zone.to_string(),
             ip: Some("203.0.113.1".to_string()),
             launched: id.clone(),
         });
@@ -136,8 +135,8 @@ impl Job {
             .collect()
     }
 
-    /// One tick; returns each box's state and why.
-    fn tick(&mut self) -> Vec<(BoxState, Option<String>)> {
+    /// One tick; returns each box's state.
+    fn tick(&mut self) -> Vec<BoxState> {
         let queued: Vec<Queued> = self
             .waits
             .iter()
@@ -168,10 +167,7 @@ impl Job {
             )
             .unwrap();
         assert_eq!(tick.failed, Vec::<String>::new());
-        tick.boxes
-            .into_iter()
-            .map(|report| (report.state, report.why))
-            .collect()
+        tick.boxes.into_iter().map(|report| report.state).collect()
     }
 
     fn launches(&self) -> Vec<String> {
@@ -180,6 +176,14 @@ impl Job {
             .into_iter()
             .filter(|call| call.starts_with("launch"))
             .collect()
+    }
+}
+
+/// The instance <instance> of the type <kind>.
+fn live(kind: &str, instance: &str) -> Live {
+    Live {
+        kind: kind.to_string(),
+        instance: instance.to_string(),
     }
 }
 
@@ -286,7 +290,9 @@ fn a_start_tries_each_type_then_the_next_box_and_waits_10_minutes_for_room() {
     let mut job = Job::with(2);
     job.aws.room.clear();
     job.waits = vec![15 * MINUTE];
-    let unavailable = (BoxState::Unavailable, Some(NO_ROOM.to_string()));
+    let unavailable = BoxState::Unavailable {
+        why: NO_ROOM.to_string(),
+    };
     assert_eq!(job.tick(), [unavailable.clone(), unavailable.clone()]);
     assert_eq!(
         job.launches(),
@@ -308,7 +314,7 @@ fn a_start_tries_each_type_then_the_next_box_and_waits_10_minutes_for_room() {
     job.now += 1;
     assert_eq!(
         job.tick(),
-        [(BoxState::Off, None), (BoxState::Starting, None)]
+        [BoxState::Off, BoxState::Starting(live(KINDS[2], "i-1"))]
     );
     assert_eq!(job.launches().len(), 6);
 }
@@ -321,7 +327,7 @@ fn a_box_ends_after_30_minutes_with_no_step() {
     job.waits.clear();
     job.connected.insert(1, 1);
     job.now += 20 * MINUTE;
-    assert_eq!(job.tick(), [(BoxState::Running, None)]);
+    assert_eq!(job.tick(), [BoxState::Running(live(KINDS[0], "i-1"))]);
 
     job.connected.insert(1, 0);
     job.now += 30 * MINUTE - 1;
@@ -329,10 +335,10 @@ fn a_box_ends_after_30_minutes_with_no_step() {
     assert!(!job.aws.calls().contains(&"terminate i-1".to_string()));
 
     job.now += 1;
-    assert_eq!(job.tick(), [(BoxState::Stopping, None)]);
+    assert_eq!(job.tick(), [BoxState::Stopping]);
     assert!(job.aws.calls().contains(&"terminate i-1".to_string()));
     job.connected.clear();
-    assert_eq!(job.tick(), [(BoxState::Off, None)]);
+    assert_eq!(job.tick(), [BoxState::Off]);
     assert_eq!(
         job.lines(),
         [
@@ -351,7 +357,7 @@ fn an_instance_that_aws_ends_leaves_its_box_off() {
     job.tick();
 
     job.aws.instances.borrow_mut()[0].life = Life::Reclaimed;
-    assert_eq!(job.tick(), [(BoxState::Off, None)]);
+    assert_eq!(job.tick(), [BoxState::Off]);
     job.tick();
     assert_eq!(
         job.lines()[1..],
@@ -382,4 +388,20 @@ fn a_running_box_gets_its_volume() {
     job.aws.calls();
     job.tick();
     assert_eq!(job.aws.calls(), ["attach vol-1 i-1"]);
+}
+
+/// The job reads AWS again before a tick that may start a box, the tick on
+/// which a hold ends included.
+#[test]
+fn a_hold_that_ends_no_longer_stops_a_call_for_a_box() {
+    let mut job = Job::with(1);
+    job.aws.room.clear();
+    job.waits = vec![15 * MINUTE];
+    job.tick();
+    let waiting = Waiting {
+        wait_ms: 15 * 60 * 1000,
+        steps: 1,
+    };
+    assert!(!job.control.calls_for_a_box(waiting, NOW + 10 * MINUTE - 1));
+    assert!(job.control.calls_for_a_box(waiting, NOW + 10 * MINUTE));
 }

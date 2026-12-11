@@ -63,11 +63,13 @@ pub fn command(
 
 /// The ssh that keeps box <number>'s tunnel up: its forwards give the box's
 /// worker the scheduler and the store on the box's 127.0.0.1, and it ends
-/// when the box takes no forward.
+/// when the box takes no forward. Its socket (`Files::socket`) carries the
+/// other connections to the box (`over_tunnel`).
 pub fn tunnel(system: &System, files: &Files, number: usize, ip: &str) -> Result<Command> {
     let forward = |port: u16| format!("127.0.0.1:{port}:127.0.0.1:{port}");
     let client = forward(crate::nativelink_service::CLIENT_PORT);
     let worker = forward(crate::nativelink_service::WORKER_PORT);
+    let socket = control_path(files, number);
     command(
         system,
         files,
@@ -82,7 +84,37 @@ pub fn tunnel(system: &System, files: &Files, number: usize, ip: &str) -> Result
             &worker,
             "-o",
             "ExitOnForwardFailure=yes",
+            "-o",
+            "ControlMaster=yes",
+            "-o",
+            &socket,
         ],
         None,
     )
+}
+
+/// <command> on box <number> at <ip> through the tunnel's connection. With no
+/// tunnel up it fails: `ProxyCommand=false` keeps ssh from opening a
+/// connection of its own.
+pub fn over_tunnel(
+    system: &System,
+    files: &Files,
+    number: usize,
+    ip: &str,
+    run: &str,
+) -> Result<Command> {
+    let socket = control_path(files, number);
+    command(
+        system,
+        files,
+        number,
+        ip,
+        HostKey::Recorded,
+        &["-o", &socket, "-o", "ProxyCommand=false"],
+        Some(run),
+    )
+}
+
+fn control_path(files: &Files, number: usize) -> String {
+    format!("ControlPath=\"{}\"", files.socket(number).display())
 }
