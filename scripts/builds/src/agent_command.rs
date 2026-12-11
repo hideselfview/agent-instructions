@@ -304,7 +304,7 @@ fn run_judge(
         let db = store.open_existing()?;
         let reached = judge::reach(&db, &sessions, &running, tool.now)?;
         let reaches = match &reached {
-            judge::Reached::Judge(judge::Reach::Inbox(judge)) => !sessions.gone(&judge.inbox)?,
+            judge::Reached::Judge(judge::Reach::Inbox(judge)) => !judge.inbox.socket_gone()?,
             judge::Reached::Judge(_) => true,
             judge::Reached::CannotWork(_) | judge::Reached::Nobody => false,
         };

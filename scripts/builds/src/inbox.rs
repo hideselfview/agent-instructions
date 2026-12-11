@@ -191,16 +191,6 @@ impl Sessions {
         }
     }
 
-    /// Whether a message to <to> would find it gone (`Sent::Gone`): nothing
-    /// takes a connection to the Claude Code socket, or the Codex thread
-    /// cannot be resumed. Sends nothing.
-    pub fn gone(&self, to: &Messaging) -> Result<bool> {
-        match to {
-            Messaging::Claude(inbox) => Ok(connect_claude(inbox)?.is_none()),
-            Messaging::Codex(thread) => Ok(!self.codex_can_resume(thread)?),
-        }
-    }
-
     pub fn codex_can_resume(&self, thread: &ThreadId) -> Result<bool> {
         codex::exists(thread, &self.codex()?)
     }
@@ -249,6 +239,19 @@ fn connect_claude(to: &ClaudeInbox) -> Result<Option<UnixStream>> {
             Ok(None)
         }
         Err(error) => fail!("connecting to the session's inbox: {error}"),
+    }
+}
+
+impl Messaging {
+    /// Whether <self> is a Claude Code socket that takes no connection, which
+    /// its session's running does not tell (`Sessions::reaches`). A Codex
+    /// thread has none: `reaches` asks Codex whether it resumes. Sends
+    /// nothing.
+    pub fn socket_gone(&self) -> Result<bool> {
+        match self {
+            Messaging::Claude(inbox) => Ok(connect_claude(inbox)?.is_none()),
+            Messaging::Codex(_) => Ok(false),
+        }
     }
 }
 
