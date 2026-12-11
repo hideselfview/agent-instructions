@@ -481,7 +481,6 @@ fn run_script(scratch: &Scratch, script: &str) -> std::process::Child {
 }
 
 /// Waits for the kernel to report that <pid> exited; fails after ten seconds.
-#[cfg(target_os = "macos")]
 fn exits(pid: i32) -> std::io::Result<()> {
     crate::procs::exit_after(pid, || Ok(()))
 }
@@ -515,7 +514,6 @@ fn the_wait_ends_once_the_reading_changes() {
 }
 
 /// A signal to the script ends it with exit 143 and takes its sleep with it.
-#[cfg(target_os = "macos")]
 #[test]
 fn a_signal_to_the_wait_stops_its_sleep() {
     let scratch = Scratch::new("display-wait");
@@ -530,7 +528,6 @@ fn a_signal_to_the_wait_stops_its_sleep() {
 
 /// A wait whose connection ended, so its parent is gone, ends with its sleep
 /// instead of waiting for the display for days.
-#[cfg(target_os = "macos")]
 #[test]
 fn a_wait_whose_parent_is_gone_ends_with_its_sleep() {
     let scratch = Scratch::new("display-wait");

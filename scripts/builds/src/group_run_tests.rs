@@ -54,7 +54,6 @@ wait"#,
 
 /// Sends <signal>, ignored so that no handler runs for it, to this process
 /// once a wait's kqueue counts it, and reads the wait's report of it.
-#[cfg(target_os = "macos")]
 fn report_with_no_handler(signal: libc::c_int) {
     unsafe { libc::signal(signal, libc::SIG_IGN) };
     let wake = crate::lock_wake::Wake::new().unwrap();
@@ -65,7 +64,6 @@ fn report_with_no_handler(signal: libc::c_int) {
 /// The kqueue of a wait reports a signal as soon as it is sent, which can be
 /// before the signal's handler runs on the thread the system picked for it.
 /// The wait that reads the report records the stop signal.
-#[cfg(target_os = "macos")]
 #[test]
 fn a_wait_records_a_stop_signal_before_its_handler_runs() {
     assert_eq!(stop_signal(), None);

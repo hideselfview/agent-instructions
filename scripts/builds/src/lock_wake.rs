@@ -6,24 +6,17 @@
 //! signals from `Wake::new` on, so a signal is seen whether or not the waiter
 //! is blocked at that moment.
 
-#[cfg(target_os = "macos")]
 use std::fs::File;
-#[cfg(target_os = "macos")]
 use std::path::PathBuf;
-#[cfg(target_os = "macos")]
 use std::sync::mpsc::{Receiver, Sender};
-#[cfg(target_os = "macos")]
 use std::sync::{Arc, Mutex};
 
 use crate::fail;
-#[cfg(target_os = "macos")]
 use crate::fail::Context;
 use crate::fail::Result;
-#[cfg(target_os = "macos")]
 use crate::kqueue::{Queue, event};
 
 /// What the threads blocked in `flock` and the wait agree on.
-#[cfg(target_os = "macos")]
 pub struct Shared {
     /// The waits whose results are wanted; a thread of another one lets its
     /// ticket go.
@@ -33,12 +26,10 @@ pub struct Shared {
 }
 
 /// What a thread got: the file it locked, or why it could not.
-#[cfg(target_os = "macos")]
 type Locked = std::io::Result<File>;
 
 /// A wait's kqueue: it holds a signal (counted from `new` on) and the read end
 /// of the pipe through which a thread says that it reported.
-#[cfg(target_os = "macos")]
 pub struct Wake {
     kqueue: Queue,
     read: libc::c_int,
@@ -50,12 +41,10 @@ pub struct Wake {
 
 /// What `Wake::wait` woke for. Only a report needs reading; the signal alone
 /// makes the caller read the order again.
-#[cfg(target_os = "macos")]
 pub struct Woke {
     pub ready: bool,
 }
 
-#[cfg(target_os = "macos")]
 impl Wake {
     /// Starts a wait for the stop signals, counted from now on.
     pub fn new() -> Result<Wake> {
@@ -233,7 +222,6 @@ impl Wake {
 /// descriptor, and the waiter sleeps in a kqueue that counts the stop
 /// signals, so a stop signal ends a wait whatever the signal handlers do
 /// with a blocked system call.
-#[cfg(target_os = "macos")]
 pub fn lock_until_stopped(file: &File, how: libc::c_int, path: &std::path::Path) -> Result<()> {
     wait_with(
         &[path.to_path_buf()],
@@ -246,7 +234,6 @@ pub fn lock_until_stopped(file: &File, how: libc::c_int, path: &std::path::Path)
 /// The wait of `wait_for_any_lock` for the locks on <files>, which
 /// <start> blocks on, one thread for each index, with the shared state of the
 /// wait.
-#[cfg(target_os = "macos")]
 fn wait_with(
     files: &[PathBuf],
     waiting_for: &str,
@@ -280,37 +267,12 @@ fn wait_with(
     taken
 }
 
-/// Off macOS no kqueue waits: builds places every job on a Mac.
-#[cfg(not(target_os = "macos"))]
-pub struct Change;
-
-#[cfg(not(target_os = "macos"))]
-impl Change {
-    pub fn start(_folder: &std::path::Path) -> Result<Change> {
-        fail!("builds reserves cores on a Mac, and this is not one")
-    }
-
-    pub fn wait(
-        &self,
-        _exits: &[i32],
-        _waiting_for: &str,
-        _deadline: Option<std::time::Instant>,
-    ) -> Result<()> {
-        unreachable!("Change::start fails off macOS")
-    }
-
-    pub fn watch_lock(&self, _path: &std::path::Path, _mode: libc::c_int) -> Result<()> {
-        unreachable!("Change::start fails off macOS")
-    }
-}
-
 /// A wait for a folder to change or a process to exit, which a signal ends
 /// as it ends the waits above. The watch of the folder starts with
 /// `Change::start`, before the caller reads the state the folder records,
 /// so a change made after that reading is reported whenever it came. One
 /// `Change` serves each wait of a caller that reads the state again after
 /// each one: a change made since the last wait is reported at the next.
-#[cfg(target_os = "macos")]
 pub struct Change {
     wake: Wake,
     /// The folders it watches, `start`'s first.
@@ -319,7 +281,6 @@ pub struct Change {
     watched: Arc<Mutex<std::collections::HashSet<PathBuf>>>,
 }
 
-#[cfg(target_os = "macos")]
 impl Change {
     /// Starts watching <folder>, which exists, for entries added, removed or
     /// renamed in it.
@@ -455,7 +416,6 @@ impl Change {
     }
 }
 
-#[cfg(target_os = "macos")]
 impl Drop for Wake {
     fn drop(&mut self) {
         unsafe {

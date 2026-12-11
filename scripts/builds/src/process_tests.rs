@@ -138,7 +138,6 @@ fn a_group_that_ignores_sigterm_is_killed_after_the_grace() {
 
 /// A group with no process left is stopped, whether or not its last one has
 /// been reaped.
-#[cfg(target_os = "macos")]
 #[test]
 fn a_group_that_is_gone_is_stopped() {
     let mut child = sh("exit 0").process_group(0).spawn().unwrap();

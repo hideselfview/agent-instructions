@@ -1,5 +1,3 @@
-#![cfg(target_os = "macos")]
-
 use std::fs::{self, File};
 use std::io::Read;
 use std::os::fd::OwnedFd;

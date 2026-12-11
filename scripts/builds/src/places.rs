@@ -71,10 +71,10 @@ pub struct Places {
     /// that a `.build-dirs` `installed` line names.
     pub cache_home: PathBuf,
     /// The machine's shared temporary folder, where probes and stray builds
-    /// land: /private/tmp on macOS, /tmp on Linux.
+    /// land: /private/tmp.
     pub private_tmp: PathBuf,
-    /// `getconf DARWIN_USER_TEMP_DIR`, where mktemp puts things on macOS;
-    /// None on Linux, whose mktemp uses the shared temporary folder.
+    /// `getconf DARWIN_USER_TEMP_DIR`, where mktemp puts things; None when a
+    /// stand-in replaces the temporary folders.
     pub user_temp: Option<PathBuf>,
     /// This session's TMPDIR.
     pub tmpdir: Option<PathBuf>,
@@ -123,11 +123,7 @@ impl Places {
                 (stand_in, None, tmpdir)
             }
             None => (
-                PathBuf::from(if cfg!(target_os = "macos") {
-                    "/private/tmp"
-                } else {
-                    "/tmp"
-                }),
+                PathBuf::from("/private/tmp"),
                 darwin_user_temp_dir(),
                 tmpdir,
             ),
@@ -142,7 +138,7 @@ impl Places {
             tmpdir,
             uid: unsafe { libc::getuid() },
             lists,
-            fonts: cfg!(target_os = "macos").then(|| PathBuf::from(boards::fonts::TERMINAL_FONTS)),
+            fonts: Some(PathBuf::from(boards::fonts::TERMINAL_FONTS)),
         })
     }
 
@@ -177,11 +173,7 @@ impl Places {
     /// Where the design systems generated for commits are kept, one folder
     /// per distinct design system (design_render.rs).
     pub fn design_system_cache(&self) -> PathBuf {
-        if cfg!(target_os = "macos") {
-            self.home.join("Library/Caches/builds/design-systems")
-        } else {
-            self.cache_home.join("builds/design-systems")
-        }
+        self.home.join("Library/Caches/builds/design-systems")
     }
 
     /// The folders the pages of boards are built from.
@@ -347,25 +339,11 @@ impl Places {
 }
 
 /// Where builds keeps its own data by default: macOS's Application Support
-/// folder, or Linux's XDG data folder.
+/// folder.
 fn default_lists(home: &std::path::Path) -> PathBuf {
-    if cfg!(target_os = "macos") {
-        home.join("Library/Application Support/builds/lists")
-    } else {
-        std::env::var_os("XDG_DATA_HOME")
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".local/share"))
-            .join("builds/lists")
-    }
+    home.join("Library/Application Support/builds/lists")
 }
 
-#[cfg(not(target_os = "macos"))]
-fn darwin_user_temp_dir() -> Option<PathBuf> {
-    None
-}
-
-#[cfg(target_os = "macos")]
 fn darwin_user_temp_dir() -> Option<PathBuf> {
     // _CS_DARWIN_USER_TEMP_DIR
     const NAME: libc::c_int = 65537;

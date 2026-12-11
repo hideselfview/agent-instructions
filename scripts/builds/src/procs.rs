@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 
 use crate::fail::Result;
 
-#[cfg(target_os = "macos")]
 #[path = "procs_macos.rs"]
 mod os;
 
@@ -617,7 +616,6 @@ mod tests {
 
     /// macOS gives no arguments of another user's process, and builds runs
     /// none: launchd runs as root.
-    #[cfg(target_os = "macos")]
     #[test]
     fn the_arguments_of_another_users_process_are_none() {
         assert_eq!(args(1), None);
@@ -628,7 +626,6 @@ mod tests {
     /// gives its arguments once the exec ends: the first two reads here
     /// stand in for macOS's reads during the exec, and the second starts
     /// the exec, from `bash` to `sleep`, once builds watches the process.
-    #[cfg(target_os = "macos")]
     #[test]
     fn the_arguments_of_a_process_in_an_exec_are_read_once_the_exec_ends() {
         use std::io::Write;
@@ -662,7 +659,6 @@ mod tests {
 
     /// A process of this user that exits while builds waits for its exec to
     /// end is no process of builds.
-    #[cfg(target_os = "macos")]
     #[test]
     fn a_process_that_exits_in_an_exec_has_no_arguments() {
         let mut child = std::process::Command::new("sleep")

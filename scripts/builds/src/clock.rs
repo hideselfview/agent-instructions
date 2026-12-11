@@ -12,7 +12,6 @@
 
 use std::time::Duration;
 
-#[cfg(target_os = "macos")]
 const COUNTS_SLEEP: libc::clockid_t = libc::CLOCK_MONOTONIC;
 
 /// A moment on the clock that counts through sleep.

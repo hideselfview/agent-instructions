@@ -80,7 +80,6 @@ impl<'a> DashboardLock<'a> {
 
     /// Waits for a claimant to publish its PID, then reads it. None when
     /// no daemon holds the claim when the reader acquires the publication lock.
-    #[cfg(any(test, target_os = "macos"))]
     pub fn pid(&self) -> io::Result<Option<i32>> {
         let publication = match self.publication_lock() {
             Ok(file) => file,

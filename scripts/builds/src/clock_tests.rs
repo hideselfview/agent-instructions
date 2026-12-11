@@ -3,7 +3,6 @@ use super::*;
 /// When the machine booted, in seconds since 1970, as the system records it:
 /// macOS's kern.boottime.
 fn boot_epoch() -> i64 {
-    #[cfg(target_os = "macos")]
     {
         let output = std::process::Command::new("sysctl")
             .args(["-n", "kern.boottime"])

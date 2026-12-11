@@ -434,7 +434,6 @@ fn peak_footprint(ended: mpsc::Receiver<()>) -> Option<u64> {
 }
 
 /// The processes of this process's group, itself among them.
-#[cfg(target_os = "macos")]
 fn group_processes() -> Result<Vec<i32>> {
     // `PROC_PGRP_ONLY` of <sys/proc_info.h>.
     const PROC_PGRP_ONLY: u32 = 2;
@@ -457,12 +456,6 @@ fn group_processes() -> Result<Vec<i32>> {
     }
     let count = size as usize / std::mem::size_of::<libc::pid_t>();
     Ok(pids[..count].to_vec())
-}
-
-/// Linux runs no worker.
-#[cfg(not(target_os = "macos"))]
-fn group_processes() -> Result<Vec<i32>> {
-    fail!("builds lists a process group's processes only on a Mac")
 }
 
 /// The sum, in bytes, of the physical footprints of the processes of this

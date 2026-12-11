@@ -138,7 +138,6 @@ fn put_on_path(places: &Places, builds: &Path, on_path: &Cell<bool>) -> Result<(
     require_new_build(builds, &bin.join("builds"))?;
     put_in(&bin, builds, "builds")?;
     on_path.set(true);
-    #[cfg(target_os = "macos")]
     crate::daemon::restart::run(places)?;
     Ok(())
 }

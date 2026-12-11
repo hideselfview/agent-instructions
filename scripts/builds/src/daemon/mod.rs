@@ -28,13 +28,11 @@ pub mod lists;
 pub mod live;
 pub mod model;
 pub mod pages;
-#[cfg(target_os = "macos")]
 pub mod restart;
 pub mod review_cards;
 pub mod runs;
 pub mod scratch_view;
 pub mod stage;
-#[cfg(target_os = "macos")]
 pub mod vnode;
 
 use std::io::{BufRead, BufReader, Write};
@@ -181,11 +179,6 @@ fn answer(model: &Model, stream: UnixStream) -> std::io::Result<()> {
 /// `builds dashboard [--port <port>] [--listen <address>]`, or `builds
 /// dashboard stage` (stage.rs).
 pub fn cmd_dashboard(tool: &Tool, args: &crate::args::Args) -> Result<()> {
-    if !cfg!(target_os = "macos") {
-        fail!(
-            "the dashboard follows the checkouts through macOS's FSEvents, so it runs only on a Mac"
-        );
-    }
     let port = match args.value("port")? {
         None => DASHBOARD_PORT,
         Some(value) => match value.parse() {
@@ -219,14 +212,10 @@ pub fn cmd_dashboard(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     };
     let names: std::sync::Arc<[String]> = names.into();
     let (socket, _claim) = bind(tool)?;
-    #[cfg(target_os = "macos")]
     let ready = restart::report_to_installer()?;
-    #[cfg(target_os = "macos")]
     if ready.is_none() {
         log_to_file(&tool.places.daemon_log())?;
     }
-    #[cfg(not(target_os = "macos"))]
-    log_to_file(&tool.places.daemon_log())?;
     let exe = tool.program.clone();
     let runs = Runs::start(
         tool.places.clone(),
@@ -282,7 +271,6 @@ pub fn cmd_dashboard(tool: &Tool, args: &crate::args::Args) -> Result<()> {
         at.join(" and "),
         std::process::id()
     ));
-    #[cfg(target_os = "macos")]
     if let Some(mut ready) = ready {
         ready.write_all(&[restart::READY]).context(|| {
             "Builds could not tell the installer that the dashboard is ready".to_string()

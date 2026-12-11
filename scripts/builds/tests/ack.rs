@@ -214,7 +214,6 @@ fn an_agent_without_a_current_acknowledgement_gets_a_refusal_from_bazel_and_no_o
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn dashboard_startup_children_do_not_inherit_the_installing_agents_identity() {
     use std::os::unix::fs::PermissionsExt;

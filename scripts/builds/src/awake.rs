@@ -25,11 +25,9 @@
 //! macOS releases a process's assertions when the process ends, however it
 //! ends.
 
-#[cfg(target_os = "macos")]
 use std::path::PathBuf;
 
 use crate::fail::Result;
-#[cfg(target_os = "macos")]
 use crate::held_connection::HELD;
 
 /// The command line word that makes builds hold a host's assertion for
@@ -44,7 +42,6 @@ pub enum Power {
     /// A file of a stand-in system (system.rs), with a line `take <kind>
     /// <pid> <name>` for each assertion taken and `release <kind> <pid>
     /// <name>` for each released.
-    #[cfg(target_os = "macos")]
     Record(PathBuf),
 }
 
@@ -92,7 +89,6 @@ pub fn hold_until_input_ends(
 /// Holds the assertion for <what> from now until process <pid> ends, and
 /// prints `HELD` once it holds it.
 pub fn hold_while(power: &Power, pid: i32, what: &str) -> Result<()> {
-    #[cfg(target_os = "macos")]
     {
         use std::io::Write;
 
@@ -120,9 +116,9 @@ pub fn hold_while(power: &Power, pid: i32, what: &str) -> Result<()> {
 /// One assertion this process holds; dropping it releases it.
 #[derive(Debug)]
 enum Assertion {
-    #[cfg(target_os = "macos")]
-    Powerd { _held: os::Assertion },
-    #[cfg(target_os = "macos")]
+    Powerd {
+        _held: os::Assertion,
+    },
     Recorded {
         record: PathBuf,
         /// The line that took it, past the word `take`.
@@ -134,7 +130,6 @@ impl Assertion {
     /// Takes an assertion of <kind> named for <what>.
     fn on_a_mac(power: &Power, kind: &str, what: &str) -> Result<Option<Assertion>> {
         let name = format!("builds: {what}");
-        #[cfg(target_os = "macos")]
         {
             Ok(Some(match power {
                 Power::Powerd => Assertion::Powerd {
@@ -157,7 +152,6 @@ impl Assertion {
 }
 
 /// Appends <line> to the record file <record>, in one write.
-#[cfg(target_os = "macos")]
 fn note_in(record: &std::path::Path, line: &str) -> Result<()> {
     use std::io::Write;
 
@@ -173,7 +167,6 @@ fn note_in(record: &std::path::Path, line: &str) -> Result<()> {
 
 impl Drop for Assertion {
     fn drop(&mut self) {
-        #[cfg(target_os = "macos")]
         if let Assertion::Recorded { record, taken } = self
             && let Err(error) = note_in(record, &format!("release {taken}"))
         {
@@ -182,7 +175,6 @@ impl Drop for Assertion {
     }
 }
 
-#[cfg(target_os = "macos")]
 mod os {
     use std::ffi::CString;
 
@@ -243,7 +235,7 @@ mod os {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 #[path = "awake_tests.rs"]
 mod tests;
 

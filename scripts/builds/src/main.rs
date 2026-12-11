@@ -67,7 +67,6 @@ mod command;
 mod comment_change;
 mod comments;
 mod coordinator;
-#[cfg(target_os = "macos")]
 mod core_foundation;
 mod daemon;
 mod db;
@@ -118,7 +117,6 @@ mod install_hook;
 mod install_pending;
 mod job_claim;
 mod kept;
-#[cfg(target_os = "macos")]
 mod kqueue;
 mod land;
 mod land_run;

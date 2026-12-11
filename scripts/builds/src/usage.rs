@@ -83,12 +83,6 @@ pub fn extents(path: &Path, size: u64) -> Option<Vec<(i64, u64)>> {
     if found.is_empty() { None } else { Some(found) }
 }
 
-/// Off macOS no volume reports clones.
-#[cfg(not(target_os = "macos"))]
-pub fn clones_of(_path: &Path) -> Result<Option<Clones>> {
-    Ok(None)
-}
-
 /// The sets one measurement counts each inode and extent once across.
 #[derive(Default)]
 pub struct Seen {

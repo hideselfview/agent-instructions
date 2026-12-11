@@ -191,7 +191,6 @@ fn under_the_floor_idle_cache_entries_go_but_settings_stay() {
 
 /// Under the floor, a DerivedData entry whose `info.plist` names a workspace
 /// in a main checkout stays, and one of a side worktree's workspace goes.
-#[cfg(target_os = "macos")]
 #[test]
 fn main_checkouts_derived_data_stays() {
     let scratch = Scratch::new("floor-derived");

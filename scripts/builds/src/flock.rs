@@ -86,11 +86,7 @@ pub fn lock(file: &File, how: libc::c_int, path: &Path) -> Result<()> {
     if try_lock(file, how, path)? {
         return Ok(());
     }
-    #[cfg(target_os = "macos")]
-    return crate::lock_wake::lock_until_stopped(file, how, path);
-    // Off macOS no kqueue waits, so the lock waits in `flock`.
-    #[cfg(not(target_os = "macos"))]
-    lock_io(file, how).map_err(|error| failed(path, error))
+    crate::lock_wake::lock_until_stopped(file, how, path)
 }
 
 /// Tries to take <how> (`LOCK_SH` or `LOCK_EX`) on <file>: returns false at
