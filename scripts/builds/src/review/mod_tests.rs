@@ -2553,7 +2553,7 @@ fn a_capture_file_fix_reaches_only_its_capture_rules_and_the_groups_with_open_fi
     );
     fake.answer("beta", &[("rule-b", None), ("rule-c", None)]);
     let side = demo.add_side(1, "agent", "work");
-    std::fs::write(side.join(".app-build"), "shots-declared mac shots\n").unwrap();
+    std::fs::write(side.join(".shots"), "shots-declared mac shots\n").unwrap();
     std::fs::create_dir_all(side.join("shots")).unwrap();
     demo.commit(&side, "shots/Row.rs");
     demo.commit(&side, "a.rs");
@@ -2634,7 +2634,7 @@ fn a_finding_on_a_capture_file_of_a_rule_that_judges_none_is_dropped() {
         "**Rule C.** A shot turns animation off.",
     );
     let side = demo.add_side(1, "agent", "work");
-    std::fs::write(side.join(".app-build"), "shots-declared mac shots\n").unwrap();
+    std::fs::write(side.join(".shots"), "shots-declared mac shots\n").unwrap();
     std::fs::create_dir_all(side.join("shots")).unwrap();
     demo.commit(&side, "shots/Row.rs");
     fake.answer(

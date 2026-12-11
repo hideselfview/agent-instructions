@@ -292,7 +292,7 @@ fn a_retry_that_adds_code_to_a_failed_board_review_uses_sol() {
 fn a_review_of_capture_code_uses_sol() {
     let (demo, fake) = sol_demo("codex-review-capture");
     let capture = demo.add_side(1, "agent", "capture-code");
-    std::fs::write(capture.join(".app-build"), "shots-declared mac app/shots\n").unwrap();
+    std::fs::write(capture.join(".shots"), "shots-declared mac app/shots\n").unwrap();
     std::fs::create_dir_all(capture.join("app/shots")).unwrap();
     demo.commit(&capture, "app/shots/AccessibilitySnapshot.swift");
     fakes::judging_rule_file(
