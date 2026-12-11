@@ -8,14 +8,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::cloud_worker::aws::{Cloud, Instance, Life, Volume};
+use crate::cloud_worker::sizes::types_within;
 use crate::cloud_worker::state::{BoxState, Live, Report};
 use crate::cloud_worker::{Call, Waiting, append_start_log, worker_name};
 use crate::fail::Result;
 use crate::nativelink_queue::Queued;
 use crate::nativelink_workers::Worker;
-
-/// The instance types a start asks for, in order.
-pub const KINDS: [&str; 3] = ["c8g.24xlarge", "c8g.16xlarge", "c7g.16xlarge"];
 
 /// The combined wait of the Linux steps at which the job starts a box.
 const WAIT_LIMIT_MS: u64 = 15 * 60 * 1000;
@@ -289,16 +287,21 @@ pub enum Started {
     NoBox,
 }
 
-/// Starts the first of <off>, in order, that has room: asks for each type in
-/// turn in its zone, then in the next box's.
+/// Starts the first of <off>, in order, that has room: asks for each type the
+/// spot quota covers in turn in its zone, then in the next box's. A quota
+/// that covers no type leaves no room.
 pub fn start<'a>(
     cloud: &dyn Cloud,
     off: impl Iterator<Item = &'a Volume>,
     log: &dyn Fn(usize, Call, &str) -> Result<()>,
 ) -> Result<Started> {
-    let mut outcome = Started::NoBox;
+    let mut off = off.peekable();
+    if off.peek().is_none() {
+        return Ok(Started::NoBox);
+    }
+    let kinds = types_within(cloud.spot_quota()?);
     for volume in off {
-        for kind in KINDS {
+        for kind in kinds.clone() {
             if let Some(instance) = cloud.launch(volume.number, &volume.zone, kind)? {
                 log(volume.number, Call::Start, kind)?;
                 return Ok(Started::Box {
@@ -308,10 +311,9 @@ pub fn start<'a>(
                 });
             }
             log(volume.number, Call::NoRoom, kind)?;
-            outcome = Started::NoRoom;
         }
     }
-    Ok(outcome)
+    Ok(Started::NoRoom)
 }
 
 #[cfg(test)]

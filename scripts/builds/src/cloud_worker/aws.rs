@@ -90,6 +90,8 @@ pub trait Cloud {
     fn launch(&self, number: usize, zone: &str, kind: &str) -> Result<Option<String>>;
     fn attach(&self, volume: &str, instance: &str) -> Result<()>;
     fn terminate(&self, instance: &str) -> Result<()>;
+    /// The account's spot vCPU quota.
+    fn spot_quota(&self) -> Result<u64>;
     /// The spot price at <now>, in seconds since 1970, of <kind> in <zone>,
     /// in dollars an hour.
     fn spot_price(&self, kind: &str, zone: &str, now: i64) -> Result<Option<String>>;
@@ -156,18 +158,6 @@ impl AwsCli {
 
     fn call(&self, args: &[&str]) -> Result<String> {
         self.ask(args)?.map_err(fail::Fail::Message)
-    }
-
-    /// The account's spot vCPU quota.
-    pub fn spot_quota(&self) -> Result<u64> {
-        parse_quota(&self.call(&[
-            "service-quotas",
-            "get-service-quota",
-            "--service-code",
-            "ec2",
-            "--quota-code",
-            SPOT_QUOTA_CODE,
-        ])?)
     }
 
     /// Waits until the instance <instance> runs.
@@ -248,6 +238,17 @@ impl Cloud for AwsCli {
     fn terminate(&self, instance: &str) -> Result<()> {
         self.call(&["ec2", "terminate-instances", "--instance-ids", instance])
             .map(drop)
+    }
+
+    fn spot_quota(&self) -> Result<u64> {
+        parse_quota(&self.call(&[
+            "service-quotas",
+            "get-service-quota",
+            "--service-code",
+            "ec2",
+            "--quota-code",
+            SPOT_QUOTA_CODE,
+        ])?)
     }
 
     fn spot_price(&self, kind: &str, zone: &str, now: i64) -> Result<Option<String>> {

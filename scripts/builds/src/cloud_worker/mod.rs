@@ -13,6 +13,7 @@ mod control;
 mod run;
 pub mod service;
 mod setup;
+mod sizes;
 mod state;
 
 use std::io::{BufRead, IsTerminal, Write};
@@ -467,18 +468,16 @@ fn key(tool: &Tool) -> Result<()> {
     Ok(())
 }
 
-/// The vCPUs of the boxes the quota counts one box for, and the most boxes the
-/// stack makes.
-const BOX_VCPUS: u64 = 96;
-const MOST_BOXES: u64 = 10;
-
 /// `builds cloud-worker quota`.
 fn quota(tool: &Tool) -> Result<()> {
     let files = Files::of(&tool.places);
     let quota = cloud(tool, &files)?.spot_quota()?;
-    let boxes = (quota / BOX_VCPUS).min(MOST_BOXES);
+    let allows = match sizes::boxes(quota) {
+        Some((vcpus, count)) => format!("boxes of {vcpus} vCPUs, BoxCount {count}"),
+        None => "no box".to_string(),
+    };
     crate::output::answer_line(format!(
-        "the spot quota in us-east-1 is {quota} vCPUs, which allows BoxCount {boxes}"
+        "the spot quota in us-east-1 is {quota} vCPUs, which allows {allows}"
     ));
     Ok(())
 }

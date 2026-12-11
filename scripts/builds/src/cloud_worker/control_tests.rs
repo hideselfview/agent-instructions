@@ -10,11 +10,13 @@ const NOW: i64 = 1_800_000_000;
 const MINUTE: i64 = 60;
 
 /// AWS with a volume for each box, whose launches have room only for
-/// `room`'s types.
+/// `room`'s types, in an account whose spot quota covers a 96 vCPU box.
 struct Aws {
     volumes: Vec<Volume>,
     instances: RefCell<Vec<Instance>>,
     room: Vec<(String, String)>,
+    /// The account's spot vCPU quota.
+    quota: u64,
     calls: RefCell<Vec<String>>,
 }
 
@@ -35,8 +37,9 @@ impl Aws {
                 .collect(),
             instances: RefCell::default(),
             room: (1..=boxes)
-                .map(|number| (zone(number), KINDS[0].to_string()))
+                .map(|number| (zone(number), "c8g.24xlarge".to_string()))
                 .collect(),
+            quota: 96,
             calls: RefCell::default(),
         }
     }
@@ -92,6 +95,10 @@ impl Cloud for Aws {
             }
         }
         Ok(())
+    }
+
+    fn spot_quota(&self) -> Result<u64> {
+        Ok(self.quota)
     }
 
     fn spot_price(&self, _: &str, _: &str, _: i64) -> Result<Option<String>> {
@@ -288,6 +295,7 @@ fn each_next_box_waits_for_the_last_to_connect_and_the_wait_to_grow() {
 #[test]
 fn a_start_tries_each_type_then_the_next_box_and_waits_10_minutes_for_room() {
     let mut job = Job::with(2);
+    job.aws.quota = 16;
     job.aws.room.clear();
     job.waits = vec![15 * MINUTE];
     let unavailable = BoxState::Unavailable {
@@ -297,12 +305,10 @@ fn a_start_tries_each_type_then_the_next_box_and_waits_10_minutes_for_room() {
     assert_eq!(
         job.launches(),
         [
-            "launch 1 c8g.24xlarge",
-            "launch 1 c8g.16xlarge",
-            "launch 1 c7g.16xlarge",
-            "launch 2 c8g.24xlarge",
-            "launch 2 c8g.16xlarge",
-            "launch 2 c7g.16xlarge",
+            "launch 1 c8g.4xlarge",
+            "launch 1 c7g.4xlarge",
+            "launch 2 c8g.4xlarge",
+            "launch 2 c7g.4xlarge",
         ]
     );
 
@@ -310,13 +316,16 @@ fn a_start_tries_each_type_then_the_next_box_and_waits_10_minutes_for_room() {
     assert_eq!(job.tick(), [unavailable.clone(), unavailable]);
     assert_eq!(job.launches(), [""; 0]);
 
-    job.aws.room = vec![(zone(2), KINDS[2].to_string())];
+    job.aws.room = vec![(zone(2), "c7g.4xlarge".to_string())];
     job.now += 1;
     assert_eq!(
         job.tick(),
-        [BoxState::Off, BoxState::Starting(live(KINDS[2], "i-1"))]
+        [
+            BoxState::Off,
+            BoxState::Starting(live("c7g.4xlarge", "i-1"))
+        ]
     );
-    assert_eq!(job.launches().len(), 6);
+    assert_eq!(job.launches().len(), 4);
 }
 
 #[test]
@@ -327,7 +336,7 @@ fn a_box_ends_after_30_minutes_with_no_step() {
     job.waits.clear();
     job.connected.insert(1, 1);
     job.now += 20 * MINUTE;
-    assert_eq!(job.tick(), [BoxState::Running(live(KINDS[0], "i-1"))]);
+    assert_eq!(job.tick(), [BoxState::Running(live("c8g.24xlarge", "i-1"))]);
 
     job.connected.insert(1, 0);
     job.now += 30 * MINUTE - 1;
@@ -368,7 +377,7 @@ fn an_instance_that_aws_ends_leaves_its_box_off() {
 #[test]
 fn a_type_with_no_room_has_its_line() {
     let mut job = Job::with(1);
-    job.aws.room = vec![(zone(1), KINDS[1].to_string())];
+    job.aws.room = vec![(zone(1), "c8g.16xlarge".to_string())];
     job.waits = vec![15 * MINUTE];
     job.tick();
     assert_eq!(
