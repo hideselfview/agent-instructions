@@ -12,6 +12,14 @@ fn invocation(verb: Verb, args: &[&str], priority: Priority, download: Download)
     }
 }
 
+/// The words after the startup options, which every command starts with: Bazel
+/// restarts a server whose options differ from the last command's.
+fn after_startup_options(mut words: Vec<String>) -> Vec<String> {
+    let rest = words.split_off(STARTUP_OPTIONS.len());
+    assert_eq!(words, STARTUP_OPTIONS);
+    rest
+}
+
 /// A test runs at its priority and downloads only the test reports; the
 /// caller's words come last.
 #[test]
@@ -27,7 +35,7 @@ fn a_test_gets_its_priority_and_downloads_only_the_test_reports() {
         Path::new("/v/.invocations/id-1"),
     );
     assert_eq!(
-        words,
+        after_startup_options(words),
         [
             "test",
             "--remote_execution_priority=1",
@@ -54,7 +62,7 @@ fn the_person_s_build_goes_first_and_a_download_keeps_bazel_s_default() {
         Path::new("/v/.invocations/id-2"),
     );
     assert_eq!(
-        words,
+        after_startup_options(words),
         [
             "build",
             "--remote_execution_priority=3",
@@ -97,7 +105,11 @@ fn a_query_info_or_shutdown_gets_only_the_caller_s_words() {
             "id",
             Path::new("/v/.invocations/id"),
         );
-        assert_eq!(words, [verb.word(), "deps(//a)"], "{verb:?}");
+        assert_eq!(
+            after_startup_options(words),
+            [verb.word(), "deps(//a)"],
+            "{verb:?}"
+        );
         assert!(!verb.executes());
     }
 }

@@ -342,7 +342,9 @@ tests of what you changed. A Rust test target takes its filter from
 test.
 
 Never run bazel or bazelisk yourself: builds adds the run's priority,
-waits while builds is paused, and names who runs it.
+waits while builds is paused, names who runs it, and starts the folder's
+Bazel server with a 2 GB heap and a 15-minute idle limit, so that the
+servers leave this Mac's memory free for its worker.
 
 Never run a build or test only to measure it. Measure from NativeLink's
 action logs and from the builds the work runs anyway. builds bazel refuses

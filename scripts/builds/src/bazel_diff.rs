@@ -59,6 +59,12 @@ impl BazelDiff {
         let mut command = Command::new(&self.program);
         command
             .args(args)
+            // bazel-diff starts Bazel in the workspace too, so its server
+            // gets the options of the others.
+            .arg(format!(
+                "--bazelStartupOptions={}",
+                crate::bazel::STARTUP_OPTIONS.join(" ")
+            ))
             .env("BAZELISK_HOME", &self.bazelisk_home)
             .stdin(Stdio::null());
         // A commit's hook has git's variables, which name its checkout.

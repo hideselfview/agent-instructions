@@ -2,7 +2,6 @@
 # checkout or the home folder. One output root serves every checkout: Bazel
 # names each checkout's output base by its path.
 startup --output_user_root=/Volumes/Builds/bazel/root
-startup --max_idle_secs=900
 
 common --repository_cache=/Volumes/Builds/bazel/repo-cache
 # A py_test's runfiles hold no __init__.py but the ones its sources name: a

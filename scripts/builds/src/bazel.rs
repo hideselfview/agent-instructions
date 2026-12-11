@@ -193,10 +193,26 @@ const OWNER_FILE: &str = "owner.json";
 /// The file in an invocation's folder that Bazel writes its events to.
 const EVENTS_FILE: &str = "events.json";
 
+/// The startup options of every Bazel server builds runs. NativeLink runs the
+/// actions, so a server needs memory only for analysis and a build's
+/// bookkeeping: its heap grows to 2 GB, where the most one held after a full
+/// collection was 1.1 GB, and Java would else let it grow to a quarter of the
+/// Mac's memory. The free-heap ratios make a full collection, which an idle
+/// server runs, give macOS the free heap back, and an idle server exits after
+/// 15 minutes. Every call passes the same options, because Bazel restarts a
+/// server whose options differ.
+pub const STARTUP_OPTIONS: [&str; 4] = [
+    "--host_jvm_args=-Xmx2g",
+    "--host_jvm_args=-XX:MinHeapFreeRatio=10",
+    "--host_jvm_args=-XX:MaxHeapFreeRatio=30",
+    "--max_idle_secs=900",
+];
+
 /// The words after bazelisk for <invocation>, with <id> its invocation id and
 /// <folder> its folder in `Places::invocations`.
 pub fn words(invocation: &Invocation, id: &str, folder: &Path) -> Vec<String> {
-    let mut words = vec![invocation.verb.word().to_string()];
+    let mut words: Vec<String> = STARTUP_OPTIONS.map(String::from).into();
+    words.push(invocation.verb.word().to_string());
     if invocation.verb.executes() {
         words.push(format!(
             "--remote_execution_priority={}",
