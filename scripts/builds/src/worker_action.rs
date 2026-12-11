@@ -56,7 +56,6 @@ use std::time::{Duration, Instant};
 
 use crate::fail;
 use crate::fail::{Context, Result};
-use crate::host_memory::Pressure;
 use crate::output::note;
 use crate::places::Places;
 use crate::simulator_lock::{Lease, LeaseFor};
@@ -589,16 +588,13 @@ fn run_command(command: &[OsString], environment: &Environment) -> Result<Ran> {
 }
 
 /// Runs the action <command> in <environment>, the action's own with what the
-/// worker's config adds, and returns the command's exit status. <pressure>
-/// is the reading of the Mac's memory pressure level.
+/// worker's config adds, and returns the command's exit status.
 fn act(
     places: &Places,
     system: &System,
     mut environment: Environment,
     command: &[OsString],
-    pressure: Result<Pressure>,
 ) -> Result<u8> {
-    pressure?;
     let worker = Worker::of(&environment)?;
     let developer_dir = add_xcode(&mut environment, &worker.xcodes)?;
     let (tool, what) = describe(command);
@@ -683,13 +679,9 @@ pub fn run(args: &[OsString], system: Result<System>) -> u8 {
         }
         let mut places = Places::from_env()?;
         places.root = required(&environment, "NL_BUILD_ROOT")?.into();
-        act(
-            &places,
-            &system?,
-            environment.clone(),
-            command,
-            crate::host_memory::here(),
-        )
+        // The precondition refuses nothing on a level it cannot read.
+        crate::host_memory::here()?;
+        act(&places, &system?, environment.clone(), command)
     };
     match acted() {
         Ok(status) => status,

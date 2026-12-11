@@ -440,7 +440,9 @@ The spec uses these words:
 - A worker takes no new action while its Mac's memory pressure is above normal:
   the scheduler gives the action to another Mac's worker that has room, or keeps
   it in its queue. A Mac short of memory so finishes its running actions instead
-  of compressing and swapping for more.
+  of compressing and swapping for more. When a Mac's memory pressure level
+  cannot be read, its workers take actions and each action fails with the
+  reading's error, which the build shows.
 - Each worker logs every action's tool, the cores it asked for and used, its
   wall time and its peak memory, and a script beside the worker sums the log by
   kind of action, from which the person raises the cores and requests.
