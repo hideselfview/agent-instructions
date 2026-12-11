@@ -50,7 +50,8 @@ fn program_of(text: &str) -> Option<&str> {
 /// file when its state is `spawn failed` or its last exit code is 78, or when
 /// it runs another program than the file names. Returns what it found and
 /// did, or None when the job runs as its file says, launchd has not loaded it
-/// (`builds install` loads it) or a cleanup runs, which a reload would stop.
+/// (`builds install` loads it). While a cleanup runs it loads nothing, since
+/// a reload would stop it, and says so.
 /// Fails when it cannot read the job or its file, or cannot load it again.
 pub fn repair(places: &crate::places::Places, system: &System) -> Result<Option<String>> {
     let Some(job) = MANAGER.read_job(system, places.uid)? else {
@@ -68,7 +69,10 @@ pub fn repair(places: &crate::places::Places, system: &System) -> Result<Option<
     // The lock an install holds from its wait for a running cleanup to its
     // load of the job.
     let Some(_idle) = crate::cleanup::hold(places)? else {
-        return Ok(None);
+        return Ok(Some(format!(
+            "launchd could not start the cleanup service ({}, program {loaded}); a cleanup runs, so builds did not load it again",
+            job.text()
+        )));
     };
     MANAGER.stop(system, places.uid)?;
     MANAGER.start(system, places.uid, &path)?;

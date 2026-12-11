@@ -1116,9 +1116,9 @@ The spec uses these words:
   whose program launchd cannot spawn. When launchd cannot start the cleanup
   service's job (its state is `spawn failed`, or its last exit code is 78) or
   runs another program than the job's file names, `builds fix` loads the job
-  again from its file, unless a cleanup runs, and logs it. Either way it fails
-  its run after the other fixes, so the dashboard shows what was wrong until the
-  next run succeeds.
+  again from its file and logs it, or while a cleanup runs, which a reload would
+  stop, logs that it did not. Either way it fails its run after the other fixes,
+  so the dashboard shows what was wrong until the next run succeeds.
 - On every Mac, `builds install` and `builds host setup-here`, which install
   runs on each host, unload and delete each launchd job that builds ran before
   the build system took over its builds, when the job's file exists: the jobs of
