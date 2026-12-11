@@ -142,11 +142,21 @@ struct Facts {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct BuildFolder {
     pub path: String,
-    /// None until the daemon has first measured it, which it does apart from
-    /// reading git, so a page shows the size as not known yet, not as
-    /// nothing. A measurement of the same folder again keeps this one until
-    /// it ends.
-    pub kib: Option<u64>,
+    pub size: FolderSize,
+}
+
+/// What the last measurement of a build folder found. The daemon measures
+/// apart from reading git, and a measurement of the same folder again keeps
+/// this until it ends.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FolderSize {
+    /// No measurement has ended, so a page shows the size as not known yet,
+    /// not as nothing.
+    NotMeasured,
+    Kib(u64),
+    /// Why the folder could not be measured.
+    Failed(String),
 }
 
 /// The output bases that wait to be measured, first come first, each once.
@@ -193,14 +203,26 @@ fn list_build_folders<'a>(
         let before = facts.build_folder.take();
         facts.build_folder = outputs.get(top).map(|base| {
             let path = base.display().to_string();
-            let kib = before
+            let size = before
                 .filter(|before| before.path == path)
-                .and_then(|before| before.kib);
+                .map_or(FolderSize::NotMeasured, |before| before.size);
             listed.push(base.clone());
-            BuildFolder { path, kib }
+            BuildFolder { path, size }
         });
     }
     listed
+}
+
+/// Sets <size> on each build folder of <facts> that is <base>.
+fn record_size(facts: &mut HashMap<PathBuf, Facts>, base: &Path, size: &FolderSize) {
+    let path = base.display().to_string();
+    for facts in facts.values_mut() {
+        if let Some(folder) = &mut facts.build_folder
+            && folder.path == path
+        {
+            folder.size = size.clone();
+        }
+    }
 }
 
 /// What the daemon learned the last time it listed the processes: what they
@@ -825,31 +847,20 @@ impl Model {
     }
 
     /// Measures the output bases that wait, one at a time, and publishes
-    /// each size as it knows it. One that cannot be measured keeps what the
-    /// page shows, and says why.
+    /// each size, or why there is none, as it knows it.
     fn measure_loop(self: Arc<Self>) {
         loop {
             let path = self.unmeasured.next();
-            let measured = match measure_many(std::slice::from_ref(&path)) {
-                Ok(measured) => measured,
+            let size = match measure_many(std::slice::from_ref(&path)) {
+                Ok(measured) => FolderSize::Kib(measured[0].kib),
                 Err(error) => {
-                    crate::output::note(format!(
-                        "could not measure {}: {}",
-                        path.display(),
-                        error.text()
-                    ));
-                    continue;
+                    let why = error.text();
+                    crate::output::note(format!("could not measure {}: {why}", path.display()));
+                    FolderSize::Failed(why)
                 }
             };
-            let shown = path.display().to_string();
             let mut state = self.state.lock().expect("no panic holding it");
-            for facts in state.page.facts.values_mut() {
-                if let Some(folder) = &mut facts.build_folder
-                    && folder.path == shown
-                {
-                    folder.kib = Some(measured[0].kib);
-                }
-            }
+            record_size(&mut state.page.facts, &path, &size);
             drop(state);
             self.publish();
         }

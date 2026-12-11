@@ -430,6 +430,18 @@ function programCounts(processes) {
   }
   return counts;
 }
+// A build folder's size: "…" until the daemon has measured it, and nothing
+// when it could not, which the card says instead.
+function folderSize(folder) {
+  if (!folder || folder.size.failed !== undefined) return null;
+  return h("span", {title: "Disk: this worktree's build folder, Bazel's output base " + folder.path + "."},
+    folder.size === "not_measured" ? "…" : size(folder.size.kib, " GB", " MB"));
+}
+// Why the daemon could not measure a card's build folder.
+function folderError(folder) {
+  if (!folder || folder.size.failed === undefined) return null;
+  return h("div", {class: "error"}, "builds could not measure the build folder " + folder.path + ": " + folder.size.failed);
+}
 // A card's footer: the worktree and its times; then the branch, its
 // uncommitted files and its disk.
 function cardFoot(c) {
@@ -441,7 +453,6 @@ function cardFoot(c) {
     const t = Date.parse(c.claim.since.replace(" ", "T"));
     if (!isNaN(t)) times.push(icon("claim", t / 1000));
   }
-  const folder = c.build_folder;
   const files = c.words.uncommitted;
   return h("div", {class: "foot"},
     h("div", {class: "r"}, h("span", {class: "wt", title: c.name}, h("b", {}, c.name)),
@@ -453,7 +464,7 @@ function cardFoot(c) {
           return h("span", {title: "builds land (pid " + l.pid + ") " + waits}, l.waits.For ? "landing waits" : "landing runs");
         }),
         files ? h("span", {title: files.title}, files.text) : null,
-        folder ? h("span", {title: "Disk: this worktree's build folder, Bazel's output base " + folder.path + "."}, folder.kib === null ? "…" : size(folder.kib, " GB", " MB")) : null)));
+        folderSize(c.build_folder))));
 }
 // What the card waits on, in the bar: a word or two, with the whole
 // sentence on hover.
@@ -513,6 +524,7 @@ function worktreeCard(c) {
     words.note ? h("div", {class: "note", title: words.note}, words.note) : null,
     g && g.error ? h("div", {class: "error"}, g.error) : null,
     c.errors.map(error => h("div", {class: "error"}, error)),
+    folderError(c.build_folder),
     commitBox(g && !g.error ? g.ahead : []),
     cardFoot(c));
 }

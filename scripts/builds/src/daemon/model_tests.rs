@@ -191,6 +191,33 @@ fn a_file_change_marks_one_worktrees_files_and_its_git_dir_marks_its_git() {
     assert!(own.refs.is_empty() && own.tree.is_empty());
 }
 
+/// A worktree's facts with the build folder at <path>, of <size>.
+fn folder(path: &str, size: FolderSize) -> Facts {
+    Facts {
+        build_folder: Some(BuildFolder {
+            path: path.to_string(),
+            size,
+        }),
+        ..Facts::default()
+    }
+}
+
+fn size_of(facts: &HashMap<PathBuf, Facts>, top: &Path) -> Option<FolderSize> {
+    facts[top]
+        .build_folder
+        .as_ref()
+        .map(|folder| folder.size.clone())
+}
+
+#[test]
+fn a_failed_measurement_replaces_the_earlier_size_with_why() {
+    let top = PathBuf::from("/w/a");
+    let mut facts = HashMap::from([(top.clone(), folder("/o/a", FolderSize::Kib(5)))]);
+    let failed = FolderSize::Failed("reading /o/a/x: denied".to_string());
+    record_size(&mut facts, Path::new("/o/a"), &failed);
+    assert_eq!(size_of(&facts, &top), Some(failed));
+}
+
 /// A worktree whose output base is measured again keeps its last size until
 /// the new one is known; a new or another output base has none yet, and each
 /// is queued to be measured.
@@ -201,27 +228,19 @@ fn an_output_base_measured_again_keeps_its_size_until_the_new_one_is_known() {
         PathBuf::from("/w/b"),
         PathBuf::from("/w/c"),
     ];
-    let folder = |path: &str, kib| Facts {
-        build_folder: Some(BuildFolder {
-            path: path.to_string(),
-            kib,
-        }),
-        ..Facts::default()
-    };
     let mut facts = HashMap::from([
-        (sized[0].clone(), folder("/o/a", Some(5))),
-        (sized[1].clone(), folder("/o/old", Some(7))),
-        (sized[2].clone(), folder("/o/gone", Some(9))),
+        (sized[0].clone(), folder("/o/a", FolderSize::Kib(5))),
+        (sized[1].clone(), folder("/o/old", FolderSize::Kib(7))),
+        (sized[2].clone(), folder("/o/gone", FolderSize::Kib(9))),
     ]);
     let outputs = HashMap::from([
         (sized[0].clone(), PathBuf::from("/o/a")),
         (sized[1].clone(), PathBuf::from("/o/b")),
     ]);
     let written = list_build_folders(&mut facts, sized.iter(), &outputs);
-    let shown = |top: &PathBuf| facts[top].build_folder.as_ref().map(|folder| folder.kib);
-    assert_eq!(shown(&sized[0]), Some(Some(5)));
-    assert_eq!(shown(&sized[1]), Some(None));
-    assert_eq!(shown(&sized[2]), None);
+    assert_eq!(size_of(&facts, &sized[0]), Some(FolderSize::Kib(5)));
+    assert_eq!(size_of(&facts, &sized[1]), Some(FolderSize::NotMeasured));
+    assert_eq!(size_of(&facts, &sized[2]), None);
     assert_eq!(written, [PathBuf::from("/o/a"), PathBuf::from("/o/b")]);
 }
 
