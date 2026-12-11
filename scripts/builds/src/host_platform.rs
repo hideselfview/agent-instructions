@@ -42,11 +42,8 @@ impl Platform {
     }
 }
 
-/// Prints the lines `Platform::parse` reads. The scripts after it run sysctl
-/// by name, which is in /usr/sbin, so it adds that folder behind the PATH of
-/// the caller, which may lack it, as a Bazel action's does.
-pub const SCRIPT: &str =
-    "PATH=\"$PATH:/usr/sbin\"\nos=$(uname -s)\necho \"os=$os\"\necho \"arch=$(uname -m)\"";
+/// Prints the lines `Platform::parse` reads.
+pub const SCRIPT: &str = "os=$(uname -s)\necho \"os=$os\"\necho \"arch=$(uname -m)\"";
 
 #[cfg(test)]
 mod tests {

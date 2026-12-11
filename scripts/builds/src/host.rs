@@ -385,6 +385,11 @@ impl Probe {
     }
 }
 
+/// The first line of a script that runs sysctl by name, which is in
+/// /usr/sbin: the caller's PATH may lack that folder, as a Bazel action's
+/// does, so the script adds it behind the caller's.
+const SYSCTL_PATH: &str = r#"PATH="$PATH:/usr/sbin""#;
+
 /// Runs on the host to print what `parse_probe` reads, after the lines that
 /// name its platform (`host_platform::SCRIPT`): sysctl names the cores and
 /// load.
@@ -403,7 +408,7 @@ if ! said=$(git --version 2>&1); then echo "git_fails=$(printf '%s' "$said" | tr
 /// process lines.
 fn probe_script() -> String {
     format!(
-        "{}\n{PROBE_SCRIPT}{}\n{}",
+        "{SYSCTL_PATH}\n{}\n{PROBE_SCRIPT}{}\n{}",
         crate::host_platform::SCRIPT,
         crate::host_memory::SCRIPT,
         crate::proc_limit::PROBE_LINES
@@ -517,7 +522,7 @@ pub fn read_probe(ssh: &Ssh, target: Option<&str>) -> std::result::Result<Probe,
 /// shell without the rest of the probe.
 pub fn read_memory_here(ssh: &Ssh) -> std::result::Result<Memory, String> {
     let script = format!(
-        "{}\n{}",
+        "{SYSCTL_PATH}\n{}\n{}",
         crate::host_platform::SCRIPT,
         crate::host_memory::SCRIPT
     );
