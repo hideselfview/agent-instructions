@@ -466,14 +466,14 @@ The spec uses these words:
 ## Shots
 
 - A repo's `.shots` names the apps that take shots (mac, ios, android and web)
-  and gives the checker's settings. Each app's platform has one Bazel test
-  tagged `shots-<platform>`, which takes the shots:
+  and gives the checker's settings. Each mac, ios and android app's platform has
+  one Bazel test tagged `shots-<platform>`, which takes the shots:
   `builds shots take <repo> <ref> <prefix>...` runs it on NativeLink with the
   selected scenes and their boards' sizes, and compares what it wrote with the
   boards on this Mac. A prefix starts with its app's name. Bazel keeps each
   test's result, so a take of files that did not change takes no shot again. The
   target's `timeout` limits the test, and a Mac harness gives each scene 90
-  seconds. builds takes no web shots.
+  seconds. builds takes no web shots, so a web app has no shots test.
 - The shots of a branch and of its merge base are drawn in one environment: a
   Mac's macOS and Xcode builds for mac, its Xcode and iOS simulator runtime
   builds for ios, its system and architecture for android. Each worker offers

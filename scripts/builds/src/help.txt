@@ -457,9 +457,10 @@ metadata` to read the workspace.
 SHOTS
 
 A repo's `.shots` names the apps that take shots (mac, ios, android and web)
-and gives the checker's settings. Each app's platform has one Bazel test
-tagged `shots-<platform>`, which takes the shots: `builds shots take` runs it
-on NativeLink and compares what it wrote on this Mac. A run is of one app and
+and gives the checker's settings. Each mac, ios and android app's platform has
+one Bazel test tagged `shots-<platform>`, which takes the shots: `builds shots
+take` runs it on NativeLink and compares what it wrote on this Mac. builds takes
+no web shots, so a web app has no shots test. A run is of one app and
 one prefix of the scenes' names: a prefix with a trailing dot selects the
 scene of its own name too, so mac.welcome. holds mac.welcome and every scene
 under mac.welcome.. builds takes no web shots.
