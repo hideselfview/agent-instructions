@@ -274,23 +274,26 @@ The spec uses these words:
   2 GB at most (`-Xmx2g`): NativeLink runs the actions, so a server needs memory
   only for analysis and a build's bookkeeping, the most a server held after a
   full garbage collection was 1.1 GB, and Java would else let each grow to a
-  quarter of the Mac's memory. A full collection gives macOS the free heap back
+  quarter of the Mac's memory. A collection gives macOS the free heap back
   (`-XX:MinHeapFreeRatio=10`, `-XX:MaxHeapFreeRatio=30`), since a server would
-  else keep the heap its largest build needed. A server exits after 15 idle
-  minutes (`--max_idle_secs=900`), which keeps it up between an agent's commands
-  and frees its memory once the agent stops. A build, test or run gets its
-  priority and an invocation id, and fails before Bazel starts when the
-  scheduler is not ready (`/Volumes/Builds/nativelink/READY` is missing, or the
-  scheduler gives no answer to its health check on 127.0.0.1:50051 within 2
-  seconds); nothing runs locally instead. No build output comes to this Mac
-  unless the command asks for it: builds downloads only each test's test.log and
-  test.xml, and `--download` downloads the outputs of the targets the command
-  names. Bazel prints each failed test's log and each test target's time. While
-  Bazel runs, a folder in `/Volumes/Builds/.invocations` named for the
-  invocation id holds a file that names its checkout, repo, project, claim,
-  agent and command, and the event file that builds asks Bazel to write
-  (`--build_event_json_file`); the invocation deletes the folder when Bazel
-  ends, and `builds fix` deletes one whose builds process is gone.
+  else keep the heap its largest build needed, and an idle server runs a
+  collection every minute (`-XX:G1PeriodicGCInterval=60000`), because the free
+  ratios act only when a collection runs and an idle server would run none. A
+  server exits after 15 idle minutes (`--max_idle_secs=900`), which keeps it up
+  between an agent's commands and frees its memory once the agent stops. A
+  build, test or run gets its priority and an invocation id, and fails before
+  Bazel starts when the scheduler is not ready
+  (`/Volumes/Builds/nativelink/READY` is missing, or the scheduler gives no
+  answer to its health check on 127.0.0.1:50051 within 2 seconds); nothing runs
+  locally instead. No build output comes to this Mac unless the command asks for
+  it: builds downloads only each test's test.log and test.xml, and `--download`
+  downloads the outputs of the targets the command names. Bazel prints each
+  failed test's log and each test target's time. While Bazel runs, a folder in
+  `/Volumes/Builds/.invocations` named for the invocation id holds a file that
+  names its checkout, repo, project, claim, agent and command, and the event
+  file that builds asks Bazel to write (`--build_event_json_file`); the
+  invocation deletes the folder when Bazel ends, and `builds fix` deletes one
+  whose builds process is gone.
 - A restart of the server fails no running build: the build waits for the server
   and runs again the actions the server was running. The `remote` config of each
   repo's .bazelrc has Bazel call a server that does not answer again for about

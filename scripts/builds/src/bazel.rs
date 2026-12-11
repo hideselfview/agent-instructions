@@ -205,14 +205,16 @@ const EVENTS_FILE: &str = "events.json";
 /// actions, so a server needs memory only for analysis and a build's
 /// bookkeeping: its heap grows to 2 GB, where the most one held after a full
 /// collection was 1.1 GB, and Java would else let it grow to a quarter of the
-/// Mac's memory. The free-heap ratios make a full collection, which an idle
-/// server runs, give macOS the free heap back, and an idle server exits after
-/// 15 minutes. Every call passes the same options, because Bazel restarts a
+/// Mac's memory. The free-heap ratios make a collection give macOS the free
+/// heap back, but only when one runs, and an idle server runs none: G1's
+/// periodic collection runs one every minute of idleness. An idle server exits
+/// after 15 minutes. Every call passes the same options, because Bazel restarts a
 /// server whose options differ.
-pub const STARTUP_OPTIONS: [&str; 4] = [
+pub const STARTUP_OPTIONS: [&str; 5] = [
     "--host_jvm_args=-Xmx2g",
     "--host_jvm_args=-XX:MinHeapFreeRatio=10",
     "--host_jvm_args=-XX:MaxHeapFreeRatio=30",
+    "--host_jvm_args=-XX:G1PeriodicGCInterval=60000",
     "--max_idle_secs=900",
 ];
 
