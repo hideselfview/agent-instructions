@@ -259,39 +259,38 @@ The spec uses these words:
 
 - builds runs no compile or test of a Bazel target itself. Bazel turns each
   build and test into actions, and one NativeLink scheduler runs every action on
-  a worker on a Mac, on a Mac's Linux worker or on a cloud box, an AWS spot
-  instance. The scheduler and the store run on one Mac, which
-  `builds host nativelink-server <name>` records: this Mac with no record, or a
-  Mac host. Every other Mac reaches them through a relay over the cable, and
-  every Mac's workers and Bazel clients reach them on 127.0.0.1. Agents still
-  start builds with builds' commands, which hand them to Bazel:
-  `builds bazel <verb> [<args>...]` runs Bazel in the caller's folder with the
-  verbs build, test, run, query, cquery, aquery, info and shutdown, and refuses
-  every other verb. The repo's .bazelrc sends every action of a build, test or
-  run to NativeLink. Every Bazel server builds starts, for a worktree or for the
-  trees `--affected` compares, takes the same startup options, so that idle and
-  busy servers leave this Mac's memory pressure normal and its worker keeps
-  taking actions. A server's heap grows to 2 GB at most (`-Xmx2g`): NativeLink
-  runs the actions, so a server needs memory only for analysis and a build's
-  bookkeeping, the most a server held after a full garbage collection was 1.1
-  GB, and Java would else let each grow to a quarter of the Mac's memory. A full
-  collection gives macOS the free heap back (`-XX:MinHeapFreeRatio=10`,
-  `-XX:MaxHeapFreeRatio=30`), since a server would else keep the heap its
-  largest build needed. A server exits after 15 idle minutes
-  (`--max_idle_secs=900`), which keeps it up between an agent's commands and
-  frees its memory once the agent stops. A build, test or run gets its priority
-  and an invocation id, and fails before Bazel starts when the scheduler is not
-  ready (`/Volumes/Builds/nativelink/READY` is missing, or the scheduler gives
-  no answer to its health check on 127.0.0.1:50051 within 2 seconds); nothing
-  runs locally instead. No build output comes to this Mac unless the command
-  asks for it: builds downloads only each test's test.log and test.xml, and
-  `--download` downloads the outputs of the targets the command names. Bazel
-  prints each failed test's log and each test target's time. While Bazel runs, a
-  folder in `/Volumes/Builds/.invocations` named for the invocation id holds a
-  file that names its checkout, repo, project, claim, agent and command, and the
-  event file that builds asks Bazel to write (`--build_event_json_file`); the
-  invocation deletes the folder when Bazel ends, and `builds fix` deletes one
-  whose builds process is gone.
+  a worker on a Mac or on a cloud box, an AWS spot instance. The scheduler and
+  the store run on one Mac, which `builds host nativelink-server <name>`
+  records: this Mac with no record, or a Mac host. Every other Mac reaches them
+  through a relay over the cable, and every Mac's workers and Bazel clients
+  reach them on 127.0.0.1. Agents still start builds with builds' commands,
+  which hand them to Bazel: `builds bazel <verb> [<args>...]` runs Bazel in the
+  caller's folder with the verbs build, test, run, query, cquery, aquery, info
+  and shutdown, and refuses every other verb. The repo's .bazelrc sends every
+  action of a build, test or run to NativeLink. Every Bazel server builds
+  starts, for a worktree or for the trees `--affected` compares, takes the same
+  startup options, so that idle and busy servers leave this Mac's memory
+  pressure normal and its worker keeps taking actions. A server's heap grows to
+  2 GB at most (`-Xmx2g`): NativeLink runs the actions, so a server needs memory
+  only for analysis and a build's bookkeeping, the most a server held after a
+  full garbage collection was 1.1 GB, and Java would else let each grow to a
+  quarter of the Mac's memory. A full collection gives macOS the free heap back
+  (`-XX:MinHeapFreeRatio=10`, `-XX:MaxHeapFreeRatio=30`), since a server would
+  else keep the heap its largest build needed. A server exits after 15 idle
+  minutes (`--max_idle_secs=900`), which keeps it up between an agent's commands
+  and frees its memory once the agent stops. A build, test or run gets its
+  priority and an invocation id, and fails before Bazel starts when the
+  scheduler is not ready (`/Volumes/Builds/nativelink/READY` is missing, or the
+  scheduler gives no answer to its health check on 127.0.0.1:50051 within 2
+  seconds); nothing runs locally instead. No build output comes to this Mac
+  unless the command asks for it: builds downloads only each test's test.log and
+  test.xml, and `--download` downloads the outputs of the targets the command
+  names. Bazel prints each failed test's log and each test target's time. While
+  Bazel runs, a folder in `/Volumes/Builds/.invocations` named for the
+  invocation id holds a file that names its checkout, repo, project, claim,
+  agent and command, and the event file that builds asks Bazel to write
+  (`--build_event_json_file`); the invocation deletes the folder when Bazel
+  ends, and `builds fix` deletes one whose builds process is gone.
 - A restart of the server fails no running build: the build waits for the server
   and runs again the actions the server was running. The `remote` config of each
   repo's .bazelrc has Bazel call a server that does not answer again for about
@@ -449,11 +448,11 @@ The spec uses these words:
   actions instead of compressing and swapping for more. When a Mac's memory
   pressure level cannot be read, its workers take actions and each action fails
   with the reading's error, which the build shows.
-- A Linux worker, in a Mac's Linux container or on a cloud box, takes each
-  action it is offered, and the action waits while Linux's memory is short:
-  while /proc/pressure/memory says that a task stalled on memory for more than
-  10% of the last 10 seconds (`some avg10` above 10). When that file cannot be
-  read, the action fails with the reading's error.
+- A Linux worker, on a cloud box, takes each action it is offered, and the
+  action waits while Linux's memory is short: while /proc/pressure/memory says
+  that a task stalled on memory for more than 10% of the last 10 seconds
+  (`some avg10` above 10). When that file cannot be read, the action fails with
+  the reading's error.
 - Each worker logs every action's worker (`NL_WORKER`), tool, the cores it asked
   for and used, its wall time and its peak memory. A script beside a Mac's
   workers sums by kind of action every `actions.log` below
@@ -486,9 +485,17 @@ The spec uses these words:
   worker's environment is not part of an action's cache key, so a result made
   with another Xcode would enter the shared cache. Each worker's entrypoint runs
   `builds worker-action` with the action's command.
-- A Linux worker has no Xcode. A Rust compile for macOS names one in its
-  environment and still runs on a Linux worker, since a Mac makes its link,
-  which is the step that needs Xcode.
+- A Linux worker has no Xcode. The Rust of the Apple and Android targets, and
+  every link of such a target, runs on the Macs.
+- A test, or a build with `--config=check`, runs its Rust (compiles, clippy,
+  lints, test binaries and the tests) on a cloud box while a box's worker is
+  connected to the scheduler: `builds bazel` adds the repo's `box` config, which
+  sets `--//bazel/config:rust_exec=linux`. A build with no box connected, and
+  every other build, runs its Rust on the Macs (`rust_exec=macos`, the default),
+  which is where builds' own Linux binary compiles too. `builds bazel` says on
+  its first line where the Rust runs. A compile has one cache entry whichever
+  box ran it, and the entries of app builds stay apart from it because their
+  configuration differs.
 - builds' program also builds for Linux on arm64
   (`--platforms=//bazel/platforms:linux_arm64`), for the Linux workers. On
   Linux, it runs `builds worker-action` and `builds version`. Every other
@@ -515,16 +522,17 @@ The spec uses these words:
 - The server listens on its Mac's loopback address alone, so it starts and runs
   whether or not the cable between the Macs is up. A relay on each Mac carries
   the other Macs' connections to it over the cable.
-- builds starts a cloud box when the waiting Linux actions have waited 15
-  minutes between them. It starts one more once the newest box has connected and
-  that combined wait is at least 15 minutes and higher than when the box
-  connected, up to the boxes the account's spot quota allows. It ends a box's
-  instance after 30 minutes with no action. A start asks for each type that the
-  quota's vCPUs, less those of the running boxes, cover, the largest first and
-  c8g before c7g at a size, in the zone of the box's cache volume, then in the
-  next box's zone. When no zone has room, or the running boxes leave no type's
-  vCPUs of the quota, builds tries again 10 minutes later and starts no
-  on-demand instance.
+- builds starts a cloud box when the actions waiting on the Macs, and the Linux
+  actions waiting while no box runs, have waited 15 minutes between them: the
+  Macs are full. It starts one more once the newest box has connected and the
+  combined wait of the waiting Linux actions is at least 15 minutes and higher
+  than when the box connected, up to the boxes the account's spot quota allows.
+  It ends a box's instance after 30 minutes with no action. A start asks for
+  each type that the quota's vCPUs, less those of the running boxes, cover, the
+  largest first and c8g before c7g at a size, in the zone of the box's cache
+  volume, then in the next box's zone. When no zone has room, or the running
+  boxes leave no type's vCPUs of the quota, builds tries again 10 minutes later
+  and starts no on-demand instance.
 - A box's size is the largest of 96, 64, 48, 32 and 16 vCPUs that the account's
   spot vCPU quota covers. The quota covers as many boxes as it has that many
   vCPUs, at most 10, and `builds cloud-worker quota` prints the size and that
