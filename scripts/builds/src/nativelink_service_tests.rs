@@ -188,6 +188,47 @@ fn the_action_summary_sums_by_kind() {
     );
 }
 
+/// Given a folder, the summary sums every actions.log below it: the Mac's
+/// own and each Linux worker's.
+#[test]
+fn the_action_summary_sums_every_log_below_a_folder() {
+    let scratch = crate::testing::Scratch::new("nativelink-summary-folder");
+    let logs = scratch.dir.join("logs");
+    for (folder, worker) in [("", "local"), ("cloud/1", "cloud-1")] {
+        let folder = logs.join(folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join("actions.log"),
+            format!(
+                "end=2026-12-10T13:14:54 worker={worker} tool=rustc what=a.rlib cpu_count=1 \
+                 wall_s=2.000 cpu_s=2.000 peak_in_use_mb=100 status=0\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(folder.join("worker.log"), "not an action\n").unwrap();
+    }
+    let (_, script, _) = SCRIPTS
+        .iter()
+        .find(|(name, _, _)| *name == "action-summary.py")
+        .unwrap();
+    let summary = scratch.dir.join("action-summary.py");
+    std::fs::write(&summary, script).unwrap();
+    let out = std::process::Command::new("/usr/bin/python3")
+        .arg("-I")
+        .arg(&summary)
+        .arg(&logs)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let rows: Vec<String> = String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .skip(1)
+        .map(|row| row.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect();
+    assert_eq!(rows, ["2 1 1.0 1.0 2.0 100 rustc a.rlib"]);
+}
+
 /// A new device count rewrites only the two lines of the worker's config
 /// that give it: its `simulator` count and the entrypoint's.
 #[test]

@@ -7,7 +7,9 @@
 //! it, with a match that names every command, so a new command does not
 //! compile until it answers each one.
 
+#[cfg(target_os = "macos")]
 use crate::fail;
+#[cfg(target_os = "macos")]
 use crate::fail::Result;
 
 macro_rules! declare {
@@ -44,6 +46,7 @@ macro_rules! declare {
                     $( $(#[$doc])* $variant, )+
                 }
 
+                #[cfg(target_os = "macos")]
                 pub use $sub::*;
 
                 impl $sub {
@@ -450,6 +453,7 @@ impl Command {
     /// and its `--agent` flag, names: the command whose words the most of
     /// <words> start with. Fails, naming the commands or the forms of the
     /// command, when none does.
+    #[cfg(target_os = "macos")]
     pub fn parse<S: AsRef<str>>(words: &[S]) -> Result<Parsed<'_, S>> {
         if let Some(parsed) = Command::of(words) {
             return Ok(parsed);
@@ -475,6 +479,7 @@ impl Command {
     }
 
     /// The usage lines of every command whose first word is <first>.
+    #[cfg(target_os = "macos")]
     fn forms(first: &str) -> Vec<&'static str> {
         Command::ALL
             .iter()
@@ -491,6 +496,7 @@ impl Command {
 
     /// `usage_text` for every command whose first word is <first>: what the
     /// refusals of code that several of them share say.
+    #[cfg(target_os = "macos")]
     pub fn group_usage_text(first: &str) -> String {
         usage_text(&Command::forms(first))
     }
@@ -524,6 +530,7 @@ impl Command {
     }
 
     /// The first word of each command, once each, in help's order.
+    #[cfg(target_os = "macos")]
     pub fn names() -> Vec<&'static str> {
         let mut names: Vec<&'static str> = Vec::new();
         for command in Command::ALL {

@@ -1,23 +1,36 @@
-"""Sums a worker's action log by kind of action.
+"""Sums the workers' action logs by kind of action.
 
-Usage: action-summary.py [--tools] [--top N] [LOG...]
+Usage: action-summary.py [--tools] [--top N] [LOG|FOLDER...]
 
-Reads the lines `builds worker-action` appends to a Mac's logs/actions.log
-(/Volumes/Builds/nativelink/logs/actions.log when no LOG is named) and prints
-one row for each kind of action: the tool and what it makes, with numbers and
-hashes taken out of the name. --tools sums by tool alone. Each row gives the
-actions' count, the cpu_count they asked for, the cores they used (CPU time
-over wall time, on average and at most), their longest wall time and their
-largest peak memory in use. The rows with the largest memory come first. A
-line without peak_in_use_mb gave its peak as a physical footprint, which counts
-compressed pages at their uncompressed size, so its peak counts in no row; a
-row with no peak says "-".
+Reads the lines `builds worker-action` appends to each LOG, and to every
+actions.log below each FOLDER, and prints one row for each kind of action: the
+tool and what it makes, with numbers and hashes taken out of the name. --tools
+sums by tool alone. Each row gives the actions' count, the cpu_count they asked
+for, the cores they used (CPU time over wall time, on average and at most),
+their longest wall time and their largest peak memory in use. The rows with the
+largest memory come first. A line without peak_in_use_mb gave its peak as a
+physical footprint, which counts compressed pages at their uncompressed size, so
+its peak counts in no row; a row with no peak says "-".
+
+With none named, it reads the folder /Volumes/Builds/nativelink/logs, which on
+the server's Mac has that Mac's log and the Linux workers' logs.
 """
 
+import os
 import re
 import sys
 
-LOG = "/Volumes/Builds/nativelink/logs/actions.log"
+LOGS = "/Volumes/Builds/nativelink/logs"
+
+
+def logs_in(named):
+    if not os.path.isdir(named):
+        return [named]
+    return sorted(
+        os.path.join(folder, "actions.log")
+        for folder, _, names in os.walk(named)
+        if "actions.log" in names
+    )
 
 
 def kind(fields, tools):
@@ -41,7 +54,9 @@ def main(argv):
             top = int(next(words))
         else:
             logs.append(word)
-    logs = logs or [LOG]
+    logs = [log for named in logs or [LOGS] for log in logs_in(named)]
+    if not logs:
+        sys.exit("no actions.log to sum")
     rows = {}
     for log in logs:
         with open(log) as f:

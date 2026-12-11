@@ -8,7 +8,9 @@ use std::fmt::Display;
 #[derive(Debug)]
 pub enum Fail {
     Message(String),
+    #[cfg(target_os = "macos")]
     Exit(i32),
+    #[cfg(target_os = "macos")]
     Move {
         from: std::path::PathBuf,
         to: std::path::PathBuf,
@@ -21,6 +23,7 @@ impl Fail {
     pub fn text(self) -> String {
         match self {
             Self::Message(message) => message,
+            #[cfg(target_os = "macos")]
             error => error.to_string(),
         }
     }
@@ -30,7 +33,9 @@ impl Display for Fail {
     fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Message(message) => output.write_str(message),
+            #[cfg(target_os = "macos")]
             Self::Exit(code) => write!(output, "exit {code}"),
+            #[cfg(target_os = "macos")]
             Self::Move { from, to, error } => {
                 write!(
                     output,
@@ -53,6 +58,7 @@ impl From<boards::Error> for Fail {
 
 /// The exit code a shell gives for a program that ended with <status>: its
 /// own code, or 128 plus the signal that ended it.
+#[cfg(target_os = "macos")]
 pub fn exit_code(status: std::process::ExitStatus) -> i32 {
     use std::os::unix::process::ExitStatusExt;
     status.code().unwrap_or_else(|| {
@@ -65,6 +71,7 @@ pub fn exit_code(status: std::process::ExitStatus) -> i32 {
 /// Is <error> what reading a path gives when the path does not exist: it, or
 /// a folder above it, is missing or is a file (as when it was deleted while
 /// it was being read)?
+#[cfg(target_os = "macos")]
 pub fn gone(error: &std::io::Error) -> bool {
     matches!(
         error.kind(),
@@ -94,6 +101,7 @@ impl<T, E: Display> Context<T> for std::result::Result<T, E> {
 /// The end of <first> and <second>, two steps that both ran: <first>'s value
 /// when both succeeded, the one error when one failed, and an error that
 /// says both, <first>'s first, when both failed.
+#[cfg(target_os = "macos")]
 pub fn both<T>(first: Result<T>, second: Result<()>) -> Result<T> {
     match (first, second) {
         (Ok(value), Ok(())) => Ok(value),
@@ -109,18 +117,21 @@ pub fn both<T>(first: Result<T>, second: Result<()>) -> Result<T> {
 /// The end of a step <first> and the cleanup <then> that ran after it however
 /// it ended: <first>'s error when it failed, with <then>'s error noted on
 /// stderr when that failed too; else <then>'s error; else <first>'s value.
+#[cfg(target_os = "macos")]
 pub fn with_cleanup<T>(first: Result<T>, then: Result<()>) -> Result<T> {
     finish_cleanup(first, then, |_, _| false)
 }
 
 /// Setup may continue after a refused move, but it must stop on a
 /// separate cleanup failure. Keep both diagnostics when both steps fail.
+#[cfg(target_os = "macos")]
 pub fn with_move_cleanup<T>(moved: Result<T>, cleanup: Result<()>) -> Result<T> {
     finish_cleanup(moved, cleanup, |first, then| {
         matches!(first, Fail::Move { .. }) && !matches!(then, Fail::Move { .. })
     })
 }
 
+#[cfg(target_os = "macos")]
 fn finish_cleanup<T>(
     first: Result<T>,
     then: Result<()>,

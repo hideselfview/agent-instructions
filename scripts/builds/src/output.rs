@@ -28,9 +28,11 @@ use std::collections::BTreeMap;
 use std::fmt::Display;
 use std::io::Write;
 use std::panic::Location;
+#[cfg(target_os = "macos")]
 use std::process::Stdio;
 use std::sync::{Mutex, MutexGuard};
 
+#[cfg(target_os = "macos")]
 use crate::fail::{Context, Result};
 use crate::text::counted;
 
@@ -39,6 +41,7 @@ pub const LINES_PER_KIND: usize = 30;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stream {
+    #[cfg(target_os = "macos")]
     Out,
     Err,
 }
@@ -121,6 +124,7 @@ fn ledger() -> MutexGuard<'static, Ledger> {
 
 fn print_line(stream: Stream, line: &str) {
     match stream {
+        #[cfg(target_os = "macos")]
         Stream::Out => out(format_args!("{line}\n")),
         Stream::Err => err(format_args!("{line}\n")),
     }
@@ -157,12 +161,14 @@ pub fn note(message: impl AsRef<str>) {
 }
 
 /// A message on stderr in its own words, without the `builds:` of `note`.
+#[cfg(target_os = "macos")]
 #[track_caller]
 pub fn warn(message: impl AsRef<str>) {
     capped(caller(), Stream::Err, message.as_ref());
 }
 
 /// A message on stdout.
+#[cfg(target_os = "macos")]
 #[track_caller]
 pub fn say(message: impl AsRef<str>) {
     capped(caller(), Stream::Out, message.as_ref());
@@ -171,11 +177,13 @@ pub fn say(message: impl AsRef<str>) {
 /// The messages of work that writes them to a place its caller picks, as a
 /// landing does, capped like `say`'s. A report counts its own lines, and
 /// writes its totals there as it ends.
+#[cfg(target_os = "macos")]
 pub struct Report<'a> {
     to: &'a mut dyn Write,
     ledger: Ledger,
 }
 
+#[cfg(target_os = "macos")]
 impl<'a> Report<'a> {
     pub fn to(to: &'a mut dyn Write) -> Report<'a> {
         Report {
@@ -201,6 +209,7 @@ impl<'a> Report<'a> {
     }
 }
 
+#[cfg(target_os = "macos")]
 impl Drop for Report<'_> {
     fn drop(&mut self) {
         for (_, total) in self.ledger.take_totals() {
@@ -220,11 +229,13 @@ pub fn finish() {
 
 /// Makes this process print every line: it serves until something stops it,
 /// and what it prints is its log.
+#[cfg(target_os = "macos")]
 pub fn keep_every_line() {
     ledger().keep_every_line = true;
 }
 
 /// Output the caller asked for, as it is.
+#[cfg(target_os = "macos")]
 pub fn answer(text: impl Display) {
     out(format_args!("{text}"));
 }
@@ -236,32 +247,38 @@ pub fn answer_line(line: impl Display) {
 
 /// Stdout, for a function that writes the output its caller asked for to a
 /// handle.
+#[cfg(target_os = "macos")]
 pub fn answer_handle() -> std::io::Stdout {
     std::io::stdout()
 }
 
 /// A line that a builds on a host printed, which capped its own lines there.
+#[cfg(target_os = "macos")]
 pub fn relayed(line: impl AsRef<str>) {
     err(format_args!("{}\n", line.as_ref()));
 }
 
 /// Stdout, for copying another program's output to it.
+#[cfg(target_os = "macos")]
 pub fn child_stdout() -> std::io::Stdout {
     std::io::stdout()
 }
 
 /// Stderr, for copying another program's output to it.
+#[cfg(target_os = "macos")]
 pub fn child_stderr() -> std::io::Stderr {
     std::io::stderr()
 }
 
 /// This process's stream, for a child to write to itself.
+#[cfg(target_os = "macos")]
 pub fn inherit() -> Stdio {
     Stdio::inherit()
 }
 
 /// This process's stderr, to give a child as its stdout: a command whose
 /// stdout carries an answer shows a child's output on stderr.
+#[cfg(target_os = "macos")]
 pub fn stderr_for_child() -> Result<Stdio> {
     use std::os::fd::AsFd;
     let fd = std::io::stderr()

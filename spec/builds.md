@@ -415,33 +415,48 @@ The spec uses these words:
   until it fits, for at most 10 minutes.
 - Only this Mac's keychain holds the person's signing identity, so an action
   that signs with it asks for signing, and only this Mac's worker offers it.
-- A worker takes no new action while its Mac's memory pressure is above normal:
-  the scheduler gives the action to another Mac's worker that has room, or keeps
-  it in its queue. A Mac short of memory so finishes its running actions instead
-  of compressing and swapping for more. When a Mac's memory pressure level
-  cannot be read, its workers take actions and each action fails with the
-  reading's error, which the build shows.
-- Each worker logs every action's tool, the cores it asked for and used, its
-  wall time and its peak memory, and a script beside the worker sums the log by
-  kind of action, from which the person raises the cores and requests.
+- A Mac worker takes no new action while its Mac's memory pressure is above
+  normal: the scheduler gives the action to another Mac's worker that has room,
+  or keeps it in its queue. A Mac short of memory so finishes its running
+  actions instead of compressing and swapping for more. When a Mac's memory
+  pressure level cannot be read, its workers take actions and each action fails
+  with the reading's error, which the build shows.
+- A Linux worker, in a Mac's Linux container or on a cloud box, takes each
+  action it is offered, and the action waits while Linux's memory is short:
+  while /proc/pressure/memory says that a task stalled on memory for more than
+  10% of the last 10 seconds (`some avg10` above 10). When that file cannot be
+  read, the action fails with the reading's error.
+- Each worker logs every action's worker (`NL_WORKER`), tool, the cores it asked
+  for and used, its wall time and its peak memory. A script beside a Mac's
+  workers sums by kind of action every `actions.log` below
+  /Volumes/Builds/nativelink/logs, where the server's Mac also keeps the Linux
+  workers' logs, and from that sum the person raises the cores that actions ask
+  for.
 - Every memory figure that builds measures and shows (an action's peak and a
   build process's on the dashboard) is the memory that the processes take from
-  the Mac's memory in use, so the figures add up to what the Mac uses: each
-  process's resident anonymous memory, plus its compressed memory at the share
-  of its size that the compressor occupies at that moment. builds never shows a
-  process's physical footprint, which counts compressed memory at its
-  uncompressed size. A log line says which way its peak was measured, and the
-  summary counts only the peaks of memory in use.
+  their machine's memory in use, so the figures add up to what the machine uses.
+  On a Mac that is each process's resident anonymous memory, plus its compressed
+  memory at the share of its size that the compressor occupies at that moment.
+  On a Linux worker that is each process's resident anonymous memory. builds
+  never shows a process's physical footprint, which counts compressed memory at
+  its uncompressed size. A log line says which way its peak was measured, and
+  the summary counts only the peaks of memory in use.
 - Each worker runs every action 5 nice values below its own process, so the
   agents' sessions, the dashboard and ssh keep their share of the CPU when a
   host is busy.
-- Each worker runs in the logged-in desktop session of its Mac, so its actions
-  reach the simulator and the window server, and gives each action the Xcode
-  that the action names. No worker runs an action without that step: a worker's
-  environment is not part of an action's cache key, so a result made with
-  another Xcode would enter the shared cache. That step is
-  `builds worker-action`, which each worker's entrypoint calls with the action's
-  command.
+- Each Mac worker runs in the logged-in desktop session of its Mac, so its
+  actions reach the simulator and the window server, and gives each action the
+  Xcode that the action names. A Linux worker gives no action an Xcode, even one
+  whose environment names one, as a Rust compile for macOS does. No worker runs
+  an action without that step: a worker's environment is not part of an action's
+  cache key, so a result made with another Xcode would enter the shared cache.
+  Each worker's entrypoint runs the step, `builds worker-action`, with the
+  action's command.
+- builds' program also builds for Linux on arm64
+  (`--platforms=//bazel/platforms:linux_arm64`), for the Linux workers. On
+  Linux, it runs `builds worker-action` and `builds version`. Every other
+  command needs macOS and fails, naming itself and saying that it runs on macOS
+  only.
 - A test action whose environment names a simulator device type
   (`BUILDS_SIMULATOR_TYPE`) runs in one of the simulator devices builds keeps
   booted on its Mac, of that type, which builds leases to that action alone and
@@ -452,6 +467,9 @@ The spec uses these words:
   and uninstalls each app that is not Apple's, so an action never finds the apps
   of one that the worker killed, as for its time limit; when builds cannot, the
   action fails, naming the device.
+- A Linux worker offers no simulator and no display, so the scheduler gives it
+  no action that asks for one. When an action on a Linux worker still names a
+  simulator device type, `builds worker-action` fails it, naming the action.
 - The server listens on its Mac's loopback address alone, so it starts and runs
   whether or not the cable between the Macs is up. A relay on each Mac carries
   the other Macs' connections to it over the cable.

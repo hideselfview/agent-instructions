@@ -1,3 +1,4 @@
+use super::macos::{act, developer_dir};
 use super::*;
 use crate::simulator::tests::{linked_device, matches, runtimes};
 use crate::testing::{Scratch, executable};
@@ -134,7 +135,7 @@ fn an_action_that_asks_for_no_simulator_runs_with_its_xcode_and_cores() {
     assert!(!scratch.dir.join("action/jobserver").exists());
     let log = said(&scratch, "logs/actions.log");
     assert!(
-        log.contains(" tool=command what= cpu_count=2 wall_s="),
+        log.contains(" worker=local tool=command what= cpu_count=2 wall_s="),
         "{log}"
     );
     assert!(log.ends_with(" status=3\n"), "{log}");
@@ -278,4 +279,93 @@ fn the_log_names_a_wrapped_tool_and_what_it_makes() {
         describe(&words("/bin/bash script")),
         ("bash".to_string(), "script".to_string())
     );
+}
+
+/// A Mac worker's config gives every action its Xcodes and its device count.
+#[test]
+fn a_mac_action_needs_the_xcodes_and_the_device_count() {
+    let scratch = Scratch::new("worker-action-required");
+    for name in ["NL_XCODES", "NL_SIMULATORS"] {
+        let mut environment = worker_environment(&scratch);
+        environment.remove(OsStr::new(name));
+        let error = act(
+            &scratch.places(),
+            &scratch.system(),
+            environment,
+            &command(&scratch, 0),
+        )
+        .unwrap_err()
+        .text();
+        assert!(error.contains(&format!("{name} is not set")), "{error}");
+    }
+}
+
+/// What a Linux worker gives an action, with the memory pressure file beside
+/// it reading <avg10>.
+fn linux_worker(scratch: &Scratch, avg10: &str) -> (Environment, std::path::PathBuf) {
+    let mut environment = worker_environment(scratch);
+    for name in ["NL_XCODES", "NL_SIMULATORS", "NL_BUILD_ROOT"] {
+        environment.remove(OsStr::new(name));
+    }
+    environment.insert("NL_WORKER".into(), "cloud-1".into());
+    let pressure = scratch.dir.join("pressure");
+    std::fs::write(&pressure, pressure_text(avg10)).unwrap();
+    (environment, pressure)
+}
+
+/// /proc/pressure/memory as the kernel writes it, `some` stalled <avg10>.
+fn pressure_text(avg10: &str) -> String {
+    format!(
+        "some avg10={avg10} avg60=1.00 avg300=0.50 total=1234\nfull avg10=40.00 avg60=0.00 avg300=0.00 total=0\n"
+    )
+}
+
+#[test]
+fn a_linux_action_runs_with_its_cores_and_no_mac_variables() {
+    let scratch = Scratch::new("worker-action-linux");
+    let (environment, pressure) = linux_worker(&scratch, "0.00");
+    let status = linux::act(environment, &command(&scratch, 3), &pressure).unwrap();
+    assert_eq!(status, 3);
+    let out = said(&scratch, "out");
+    assert!(out.contains("RUST_TEST_THREADS=2"), "{out}");
+    assert!(!out.contains("DEVELOPER_DIR="), "{out}");
+    let log = said(&scratch, "logs/actions.log");
+    assert!(
+        log.contains(" worker=cloud-1 tool=command what= cpu_count=2 wall_s="),
+        "{log}"
+    );
+}
+
+#[test]
+fn a_linux_action_that_asks_for_a_simulator_fails_naming_it() {
+    let scratch = Scratch::new("worker-action-linux-simulator");
+    let (mut environment, pressure) = linux_worker(&scratch, "0.00");
+    environment.insert(SIMULATOR_TYPE.into(), PHONE.into());
+    let error = linux::act(environment, &command(&scratch, 0), &pressure)
+        .unwrap_err()
+        .text();
+    assert!(error.contains("command"), "{error}");
+    assert!(error.contains(PHONE), "{error}");
+    assert!(!scratch.dir.join("out.calls").exists());
+}
+
+#[test]
+fn a_linux_action_fails_when_memory_pressure_cannot_be_read() {
+    let scratch = Scratch::new("worker-action-linux-unread");
+    let (environment, pressure) = linux_worker(&scratch, "0.00");
+    std::fs::remove_file(&pressure).unwrap();
+    let error = linux::act(environment, &command(&scratch, 0), &pressure)
+        .unwrap_err()
+        .text();
+    assert!(error.contains("pressure"), "{error}");
+    assert!(!scratch.dir.join("out.calls").exists());
+}
+
+#[test]
+fn memory_is_short_above_ten_percent_of_stalls() {
+    let short = |text: &str| linux::short_of_memory(text).map_err(|error| error.text());
+    assert!(!short(&pressure_text("0.00")).unwrap());
+    assert!(!short(&pressure_text("10.00")).unwrap());
+    assert!(short(&pressure_text("10.01")).unwrap());
+    assert!(short("full avg10=0.00\n").is_err());
 }

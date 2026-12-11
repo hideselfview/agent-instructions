@@ -2,24 +2,31 @@
 //! command written for a shell, and directory listings in the order a shell
 //! glob gives them.
 
+#[cfg(target_os = "macos")]
 use std::ffi::{CString, OsStr, OsString};
+#[cfg(target_os = "macos")]
 use std::os::unix::ffi::OsStrExt;
+#[cfg(target_os = "macos")]
 use std::path::Path;
 
+#[cfg(target_os = "macos")]
 use crate::fail::{Context, Result};
 
 /// <bytes> as lowercase hex digits, two to a byte.
+#[cfg(target_os = "macos")]
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// <count> and <word>, with an `s` unless the count is one: `1 file`,
 /// `3 files`.
+#[cfg(target_os = "macos")]
 pub fn plural(count: usize, word: &str) -> String {
     format!("{count} {word}{}", if count == 1 { "" } else { "s" })
 }
 
 /// <arg> as a shell would need it written, for a command the person reruns.
+#[cfg(target_os = "macos")]
 pub fn shell_word(arg: &str) -> String {
     let plain = !arg.is_empty()
         && arg
@@ -33,6 +40,7 @@ pub fn shell_word(arg: &str) -> String {
 }
 
 /// The local time as `19:20:05`, for a log line that must say when.
+#[cfg(target_os = "macos")]
 pub fn clock() -> String {
     let now = unsafe { libc::time(std::ptr::null_mut()) };
     let mut parts: libc::tm = unsafe { std::mem::zeroed() };
@@ -43,9 +51,11 @@ pub fn clock() -> String {
     )
 }
 
+#[cfg(target_os = "macos")]
 const GIB_IN_KIB: u64 = 1024 * 1024;
 
 /// <kib> as `9.3G` from a GiB up, else whole MiB rounded down (`769M`).
+#[cfg(target_os = "macos")]
 pub fn human(kib: u64) -> String {
     if kib >= GIB_IN_KIB {
         format!("{:.1}G", kib as f64 / GIB_IN_KIB as f64)
@@ -55,6 +65,7 @@ pub fn human(kib: u64) -> String {
 }
 
 /// <bytes> the way `human` says KiB.
+#[cfg(target_os = "macos")]
 pub fn human_bytes(bytes: u64) -> String {
     if bytes >= 1 << 30 {
         format!("{:.1}G", bytes as f64 / (1u64 << 30) as f64)
@@ -65,16 +76,19 @@ pub fn human_bytes(bytes: u64) -> String {
 
 /// The whole minutes from <then> to <now>, both in seconds since 1970; zero
 /// when <then> is later.
+#[cfg(target_os = "macos")]
 pub fn minutes_since(now: i64, then: i64) -> i64 {
     (now - then).max(0) / 60
 }
 
 /// <ms> milliseconds as seconds with one decimal, such as `12.3s`.
+#[cfg(target_os = "macos")]
 pub fn seconds(ms: u64) -> String {
     format!("{:.1}s", ms as f64 / 1000.0)
 }
 
 /// <seconds> as `6d2h`, `3h05m` or `12m`.
+#[cfg(target_os = "macos")]
 pub fn duration(seconds: i64) -> String {
     let (days, hours, mins) = (seconds / 86_400, seconds / 3600 % 24, seconds / 60 % 60);
     if days > 0 {
@@ -88,11 +102,13 @@ pub fn duration(seconds: i64) -> String {
 
 /// <text> on one line: each run of whitespace, line breaks included, as one
 /// space.
+#[cfg(target_os = "macos")]
 pub fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// <items> as a sentence lists them: "a", "a and b", "a, b and c".
+#[cfg(target_os = "macos")]
 pub fn and_list(items: &[impl AsRef<str>]) -> String {
     let items: Vec<&str> = items.iter().map(AsRef::as_ref).collect();
     match &items[..] {
@@ -108,6 +124,7 @@ pub fn counted(count: usize, one: &str, many: &str) -> String {
 }
 
 /// <epoch> as local `%Y-%m-%d %H:%M`, the form claims and status use.
+#[cfg(target_os = "macos")]
 pub fn local_minute(epoch: i64) -> String {
     strftime(epoch, c"%Y-%m-%d %H:%M")
 }
@@ -119,6 +136,7 @@ pub fn local_second(epoch: i64) -> String {
 
 /// The epoch of a local `%Y-%m-%d %H:%M` form (`local_minute`'s), or None
 /// when <text> is not one.
+#[cfg(target_os = "macos")]
 pub fn local_minute_epoch(text: &str) -> Option<i64> {
     let mut tm = parse_tm(text, c"%Y-%m-%d %H:%M")?;
     tm.tm_isdst = -1;
@@ -128,6 +146,7 @@ pub fn local_minute_epoch(text: &str) -> Option<i64> {
 
 /// <text> broken into a date and time by strptime's <format>, or None
 /// unless the format reads the whole text.
+#[cfg(target_os = "macos")]
 pub fn parse_tm(text: &str, format: &std::ffi::CStr) -> Option<libc::tm> {
     let text = std::ffi::CString::new(text).ok()?;
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
@@ -139,12 +158,14 @@ pub fn parse_tm(text: &str, format: &std::ffi::CStr) -> Option<libc::tm> {
 }
 
 /// <epoch> as local `%Y-%m-%d`.
+#[cfg(target_os = "macos")]
 pub fn local_day(epoch: i64) -> String {
     strftime(epoch, c"%Y-%m-%d")
 }
 
 /// <epoch> in UTC as ISO 8601, `2026-11-18T19:20:05Z`; fails when the C
 /// library cannot break it into a date, as for a year it cannot hold.
+#[cfg(target_os = "macos")]
 pub fn utc_second(epoch: i64) -> Result<String> {
     let time: libc::time_t = epoch;
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
@@ -176,6 +197,7 @@ fn format_tm(tm: &libc::tm, format: &std::ffi::CStr) -> String {
 
 /// Status's `last write` column: the time, or `-` for a folder with nothing
 /// written in it (an empty one).
+#[cfg(target_os = "macos")]
 pub fn last_write(epoch: Option<i64>) -> String {
     match epoch {
         Some(when) if when != 0 => local_minute(when),
@@ -184,6 +206,7 @@ pub fn last_write(epoch: Option<i64>) -> String {
 }
 
 /// Makes `strcoll` compare the way the caller's shell sorts a glob.
+#[cfg(target_os = "macos")]
 pub fn use_callers_collation() {
     unsafe {
         libc::setlocale(libc::LC_COLLATE, c"".as_ptr());
@@ -191,6 +214,7 @@ pub fn use_callers_collation() {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn collate(a: &OsStr, b: &OsStr) -> std::cmp::Ordering {
     let a = CString::new(a.as_bytes()).expect("a file name holds no NUL");
     let b = CString::new(b.as_bytes()).expect("a file name holds no NUL");
@@ -200,6 +224,7 @@ fn collate(a: &OsStr, b: &OsStr) -> std::cmp::Ordering {
 /// The names in <dir> in the order bash lists `<dir>/* <dir>/.[!.]*`: the
 /// visible ones sorted by the locale's collation, then the hidden ones the
 /// same way. A missing <dir> lists nothing.
+#[cfg(target_os = "macos")]
 pub fn glob_names(dir: &Path) -> Result<Vec<OsString>> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -228,6 +253,7 @@ pub fn glob_names(dir: &Path) -> Result<Vec<OsString>> {
 }
 
 /// <path> with $HOME written as `~`, as the tool shows links in a home.
+#[cfg(target_os = "macos")]
 pub fn tilde(path: &Path, home: &Path) -> String {
     match path.strip_prefix(home) {
         Ok(rest) if rest.as_os_str().is_empty() => "~".to_string(),
@@ -238,6 +264,7 @@ pub fn tilde(path: &Path, home: &Path) -> String {
 
 /// A suffix for a staged file's name that no other write has used: the
 /// process id (another process's writes) and a count (this process's).
+#[cfg(target_os = "macos")]
 pub fn staged_suffix() -> String {
     static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     format!(
@@ -250,6 +277,7 @@ pub fn staged_suffix() -> String {
 /// The end of the file at <path>: its last <cap> bytes as text, and whether
 /// the file holds more before them. When the file holds more, the text starts
 /// after the first line break, since the cut falls inside a line.
+#[cfg(target_os = "macos")]
 pub fn file_end(path: &Path, cap: u64) -> std::io::Result<(String, bool)> {
     use std::io::{Read, Seek, SeekFrom};
     let mut file = std::fs::File::open(path)?;
@@ -270,19 +298,23 @@ pub fn file_end(path: &Path, cap: u64) -> std::io::Result<(String, bool)> {
 
 /// The 32-bit FNV-1a hash of <text>: the version of the text agents
 /// acknowledge (ack/text.rs).
+#[cfg(target_os = "macos")]
 pub fn fnv1a(text: &str) -> u32 {
     text.bytes().fold(FNV1A_START, fnv1a_add)
 }
 
 /// The seconds in a day.
+#[cfg(target_os = "macos")]
 pub const DAY: i64 = 86_400;
 
 /// The FNV-1a hash of no bytes, which `fnv1a_add` hashes each byte into.
+#[cfg(target_os = "macos")]
 pub const FNV1A_START: u32 = 0x811c_9dc5;
 
 /// The FNV-1a hash <hash> of some bytes, with <byte> hashed in after them: a
 /// const function, so db.rs hashes the schema's shape while the program
 /// compiles.
+#[cfg(target_os = "macos")]
 pub const fn fnv1a_add(hash: u32, byte: u8) -> u32 {
     (hash ^ byte as u32).wrapping_mul(0x0100_0193)
 }

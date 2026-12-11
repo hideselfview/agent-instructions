@@ -10,203 +10,219 @@
 )]
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
-mod ack;
-mod affected;
-mod agent_command;
-mod agent_end;
-mod agent_launch;
-mod agent_list;
-mod agent_prompt;
-mod agent_prune;
-mod agent_record;
-mod agent_stream;
-mod args;
-mod awake;
-mod bazel;
-mod bazel_checks;
-mod bazel_diff;
-mod bazel_events;
-mod bazel_outputs;
-mod branch_end;
-mod brief;
-#[cfg(test)]
-#[path = "../build_source.rs"]
-mod build_source;
-#[cfg(test)]
-#[path = "build_source_tests.rs"]
-mod build_source_tests;
-mod cache_entries;
-mod capped_store;
-mod card_profile;
-mod card_state;
-mod changelog_check;
-mod checkout;
-mod child_input;
-mod claim;
-mod claimed_branch;
-mod claude_sessions;
-mod cleanup;
-mod cleanup_service;
-mod clock;
 mod command;
-mod comment_change;
-mod comments;
-mod coordinator;
-mod core_foundation;
-mod daemon;
-mod db;
-mod design_artifacts;
-mod design_canvas;
-mod design_publish;
-mod design_render;
-mod design_run;
-mod design_system_artifact;
-mod design_system_assets;
-mod discard;
-mod download;
-mod evict;
 mod fail;
-mod finding_totals;
-mod fix;
-mod fix_log;
-mod fix_ran;
-mod fix_timing;
-mod fixes;
-mod flock;
-mod floor;
-mod free_worktrees;
-mod fsevents_log;
-mod git;
-mod glob;
-mod group_run;
-mod health;
-mod held_connection;
-mod help;
-mod host;
-mod host_alerts;
-mod host_chrome;
-mod host_dialog;
-mod host_display;
-mod host_hold;
-mod host_installed;
-mod host_lock;
-mod host_memory;
-mod host_platform;
-mod host_sample;
-mod host_scan;
-mod host_setting_stack;
-mod host_setup;
-mod inbox;
-mod install;
-mod install_gate;
-mod install_hook;
-mod install_pending;
-mod job_claim;
-mod kept;
-mod kqueue;
-mod land;
-mod land_run;
-mod land_turns;
-mod lane;
-mod links;
-mod listener;
-mod lists;
-mod lock_wake;
-mod main_checkout;
-mod measuring;
-mod merged_command;
-mod migrate;
-mod model_tier;
-mod nativelink_admin;
-mod nativelink_queue;
-mod nativelink_server;
-mod nativelink_service;
-mod nativelink_workers;
-mod orphans;
 mod output;
-mod owned_tree;
-mod pause;
-mod percentile;
-mod places;
-mod priority;
-mod proc_limit;
-mod process;
-mod process_readings;
-mod procs;
-mod programs;
-mod project_flag;
-mod prune;
-mod python;
-mod readings_file;
-mod remote;
-mod repo_lanes;
-mod restart_rebase;
-mod retired_services;
-mod review;
-mod rules_on_edit;
-mod run_end;
-mod run_tmp;
-mod rust_stable;
-mod schema_adds;
-mod scratch_board;
-mod service_manager;
-mod service_program;
-mod shared_caches;
-mod shells;
-mod shot_causes;
-mod shot_findings;
-mod shot_unconfirmed;
-mod shot_warning_calls;
-mod shots_cache;
-mod shots_check_program;
-mod shots_compare_again;
-mod shots_config;
-mod shots_declared;
-mod shots_design;
-mod shots_drop;
-mod shots_environment;
-mod shots_in_use;
-mod shots_landing;
-mod shots_picture;
-mod shots_program;
-mod shots_records;
-mod shots_take;
-mod side_git;
-mod simulator;
-mod simulator_devices;
-mod simulator_lock;
-mod simulator_log;
-mod simulator_run;
-mod spotlight;
-mod sql_shape;
-mod ssh_sessions;
-mod status;
-mod store_room;
-mod system;
-#[cfg(test)]
-mod testing;
 mod text;
-mod tool;
-mod trash;
-mod ui_test_settings;
-mod units;
-mod unlanded;
-mod usage;
-mod web_picture;
-mod whole_file;
-mod whole_repo;
 mod worker_action;
-mod worker_precondition;
-mod worktree;
-mod worktree_movement;
-mod worktree_removal;
-mod xcode;
+
+/// Declares <item>s on macOS alone: on Linux the program runs only `builds
+/// worker-action` and `builds version`.
+macro_rules! macos_only {
+    ($($item:item)*) => {
+        $(#[cfg(target_os = "macos")]
+        $item)*
+    };
+}
+
+macos_only! {
+    mod ack;
+    mod affected;
+    mod agent_command;
+    mod agent_end;
+    mod agent_launch;
+    mod agent_list;
+    mod agent_prompt;
+    mod agent_prune;
+    mod agent_record;
+    mod agent_stream;
+    mod args;
+    mod awake;
+    mod bazel;
+    mod bazel_checks;
+    mod bazel_diff;
+    mod bazel_events;
+    mod bazel_outputs;
+    mod branch_end;
+    mod brief;
+    #[cfg(test)]
+    #[path = "../build_source.rs"]
+    mod build_source;
+    #[cfg(test)]
+    #[path = "build_source_tests.rs"]
+    mod build_source_tests;
+    mod cache_entries;
+    mod capped_store;
+    mod card_profile;
+    mod card_state;
+    mod changelog_check;
+    mod checkout;
+    mod child_input;
+    mod claim;
+    mod claimed_branch;
+    mod claude_sessions;
+    mod cleanup;
+    mod cleanup_service;
+    mod clock;
+    mod comment_change;
+    mod comments;
+    mod coordinator;
+    mod core_foundation;
+    mod daemon;
+    mod db;
+    mod design_artifacts;
+    mod design_canvas;
+    mod design_publish;
+    mod design_render;
+    mod design_run;
+    mod design_system_artifact;
+    mod design_system_assets;
+    mod discard;
+    mod download;
+    mod evict;
+    mod finding_totals;
+    mod fix;
+    mod fix_log;
+    mod fix_ran;
+    mod fix_timing;
+    mod fixes;
+    mod flock;
+    mod floor;
+    mod free_worktrees;
+    mod fsevents_log;
+    mod git;
+    mod glob;
+    mod group_run;
+    mod health;
+    mod held_connection;
+    mod help;
+    mod host;
+    mod host_alerts;
+    mod host_chrome;
+    mod host_dialog;
+    mod host_display;
+    mod host_hold;
+    mod host_installed;
+    mod host_lock;
+    mod host_memory;
+    mod host_platform;
+    mod host_sample;
+    mod host_scan;
+    mod host_setting_stack;
+    mod host_setup;
+    mod inbox;
+    mod install;
+    mod install_gate;
+    mod install_hook;
+    mod install_pending;
+    mod job_claim;
+    mod kept;
+    mod kqueue;
+    mod land;
+    mod land_run;
+    mod land_turns;
+    mod lane;
+    mod links;
+    mod listener;
+    mod lists;
+    mod lock_wake;
+    mod main_checkout;
+    mod measuring;
+    mod merged_command;
+    mod migrate;
+    mod model_tier;
+    mod nativelink_admin;
+    mod nativelink_queue;
+    mod nativelink_server;
+    mod nativelink_service;
+    mod nativelink_workers;
+    mod orphans;
+    mod owned_tree;
+    mod pause;
+    mod percentile;
+    mod places;
+    mod priority;
+    mod proc_limit;
+    mod process;
+    mod process_readings;
+    mod procs;
+    mod programs;
+    mod project_flag;
+    mod prune;
+    mod python;
+    mod readings_file;
+    mod remote;
+    mod repo_lanes;
+    mod restart_rebase;
+    mod retired_services;
+    mod review;
+    mod rules_on_edit;
+    mod run_end;
+    mod run_tmp;
+    mod rust_stable;
+    mod schema_adds;
+    mod scratch_board;
+    mod service_manager;
+    mod service_program;
+    mod shared_caches;
+    mod shells;
+    mod shot_causes;
+    mod shot_findings;
+    mod shot_unconfirmed;
+    mod shot_warning_calls;
+    mod shots_cache;
+    mod shots_check_program;
+    mod shots_compare_again;
+    mod shots_config;
+    mod shots_declared;
+    mod shots_design;
+    mod shots_drop;
+    mod shots_environment;
+    mod shots_in_use;
+    mod shots_landing;
+    mod shots_picture;
+    mod shots_program;
+    mod shots_records;
+    mod shots_take;
+    mod side_git;
+    mod simulator;
+    mod simulator_devices;
+    mod simulator_lock;
+    mod simulator_log;
+    mod simulator_run;
+    mod spotlight;
+    mod sql_shape;
+    mod ssh_sessions;
+    mod status;
+    mod store_room;
+    mod system;
+    #[cfg(test)]
+    mod testing;
+    mod tool;
+    mod trash;
+    mod ui_test_settings;
+    mod units;
+    mod unlanded;
+    mod usage;
+    mod web_picture;
+    mod whole_file;
+    mod whole_repo;
+    mod worker_precondition;
+    mod worktree;
+    mod worktree_movement;
+    mod worktree_removal;
+    mod xcode;
+}
 
 use std::process::ExitCode;
 
+#[cfg(target_os = "macos")]
 use command::{Command, Parsed};
+#[cfg(target_os = "macos")]
 use fail::{Fail, Result};
+#[cfg(target_os = "macos")]
 use install_gate::Stores;
+#[cfg(target_os = "macos")]
 use places::{Places, Rules};
 
 fn main() -> ExitCode {
@@ -215,6 +231,33 @@ fn main() -> ExitCode {
     code
 }
 
+/// `builds worker-action` runs the action and `builds version` names the
+/// build; any other command needs macOS and fails, naming itself.
+#[cfg(not(target_os = "macos"))]
+fn run_program() -> ExitCode {
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if let [word, rest @ ..] = args.as_slice()
+        && word == worker_action::COMMAND
+    {
+        return ExitCode::from(worker_action::run(rest));
+    }
+    if args.as_slice() == ["version"] {
+        output::answer_line(version());
+        return ExitCode::SUCCESS;
+    }
+    let words: Vec<String> = args
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    let named = command::Command::of(&words)
+        .map_or_else(|| words.join(" "), |parsed| parsed.named.join(" "));
+    output::note(format!(
+        "builds {named} runs on macOS only: on Linux, builds runs `builds worker-action` and `builds version`"
+    ));
+    ExitCode::from(1)
+}
+
+#[cfg(target_os = "macos")]
 fn run_program() -> ExitCode {
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     // A NativeLink worker starts `builds worker-action` for each action, whose
@@ -283,6 +326,7 @@ fn run_program() -> ExitCode {
     run_command(&args, session, &system)
 }
 
+#[cfg(target_os = "macos")]
 fn run_command(args: &[String], session: ack::agent::Session, system: &system::System) -> ExitCode {
     let Some(first) = args.first() else {
         output::answer(&*help::HELP);
@@ -351,6 +395,7 @@ fn run_command(args: &[String], session: ack::agent::Session, system: &system::S
 
 /// Keeps this Mac awake while <parsed> runs, when it runs work
 /// (`Command::keeps_awake`).
+#[cfg(target_os = "macos")]
 fn awake_for(
     system: &system::System,
     parsed: &Parsed<'_, String>,
@@ -372,6 +417,7 @@ fn awake_for(
 /// script runs on a host, and `builds __hold-awake stdin <what>`
 /// (`awake::hold_until_input_ends`), which a build's connection to a host
 /// runs.
+#[cfg(target_os = "macos")]
 fn hold_awake(
     system: &system::System,
     pid: &std::ffi::OsStr,
@@ -397,6 +443,7 @@ fn hold_awake(
 
 /// The command that <args> name: the first word that is not `--agent ID`, ""
 /// when there is none.
+#[cfg(target_os = "macos")]
 fn command_of(args: &[String]) -> &str {
     ack::agent::without_flag(args)
         .first()
@@ -406,6 +453,7 @@ fn command_of(args: &[String]) -> &str {
 
 /// The exit code of `builds <command>` after it failed with <fail>: the
 /// code the failure names, else `failure_code` of the command.
+#[cfg(target_os = "macos")]
 fn exit_code_after(command: &str, fail: Fail) -> ExitCode {
     match fail {
         Fail::Exit(code) => ExitCode::from(code.clamp(0, 255) as u8),
@@ -420,6 +468,7 @@ fn exit_code_after(command: &str, fail: Fail) -> ExitCode {
 /// an agent its rules exits with 2, which Claude Code answers by stopping the
 /// edit and showing the agent the message; any other code lets the edit go
 /// ahead, and the agent never learns that its rules are missing.
+#[cfg(target_os = "macos")]
 fn failure_code(command: &str) -> u8 {
     if command == "rules-on-edit" { 2 } else { 1 }
 }
@@ -440,8 +489,10 @@ fn failure_code(command: &str) -> u8 {
 /// checkout, whose post-merge hook may run an install (land.rs).
 /// The state use a command holds for its life (install_gate.rs
 /// `enter_state`), and the use it holds for its life of the stores.
+#[cfg(target_os = "macos")]
 type Held = (Option<install_gate::Use>, Option<install_gate::Use>);
 
+#[cfg(target_os = "macos")]
 fn enter_stores(command: Command, args: &[String]) -> Result<Held> {
     let stores = command.stores();
     if stores == Stores::Storeless {
@@ -501,6 +552,7 @@ fn enter_stores(command: Command, args: &[String]) -> Result<Held> {
 }
 
 /// The path of this program.
+#[cfg(target_os = "macos")]
 pub fn this_program() -> Result<std::path::PathBuf> {
     use fail::Context;
     std::env::current_exe().context(|| "finding this program".to_string())
@@ -513,6 +565,7 @@ pub fn version() -> String {
 }
 
 /// Runs the command of <args>.
+#[cfg(target_os = "macos")]
 fn run(args: &args::Args, session: ack::agent::Session, system: &system::System) -> Result<()> {
     use Command::*;
     use command::*;
