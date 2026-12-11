@@ -21,7 +21,12 @@ fn group(name: &str, enumerate: bool) -> Group {
 }
 
 fn parts_of(group: &Group, rule: &Rule, diff: &str) -> Parts {
+    parts_with(group, rule, diff, false)
+}
+
+fn parts_with(group: &Group, rule: &Rule, diff: &str, denoised: bool) -> Parts {
     build(&Input {
+        denoised,
         group,
         rules: &[rule],
         project_text: "Project facts.\n",
@@ -148,4 +153,16 @@ fn the_diff_a_message_held_reads_back_out_of_it() {
     let parts = parts_of(&group("g", true), &rule, diff);
     assert_eq!(diff_of_message(&parts.message), Some(diff.trim_end()));
     assert_eq!(diff_of_message("no diff here"), None);
+}
+
+#[test]
+fn only_a_diff_builds_filtered_says_what_it_leaves_out() {
+    let rule = Rule::parse("a", "---\npaths: ['**']\n---\nRule A body.\n");
+    let said = |denoised| {
+        let parts = parts_with(&group("one", false), &rule, "+x\n", denoised);
+        assert!(!parts.system.contains("leaves out mechanical noise"));
+        parts.message.contains("leaves out mechanical noise")
+    };
+    assert!(said(true));
+    assert!(!said(false));
 }

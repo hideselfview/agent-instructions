@@ -16,7 +16,7 @@ pub const PROJECT_FACTS: &str = "project-facts";
 pub const SYSTEM: &str = "You review one change against one group of rules. The message holds the change. When you have read-only tools, they read the repository as it is at the commit under review. Answer with the JSON the schema asks for and nothing else. Write plain, literal, active sentences.";
 
 /// What the diff a reviewer reads leaves out (`commits::written`).
-const LEFT_OUT: &str = "The diff leaves out mechanical noise: the unchanged lines of moved files, moved files with no other change, import lines, changes that only add or remove an access modifier or a `Sendable` conformance, generated files, lockfiles, and files and hunks that only delete. Open a file in the repository when a finding needs what the diff leaves out.";
+const LEFT_OUT: &str = "The diff leaves out mechanical noise: the unchanged lines of moved files, import lines, changes that only add or remove an access modifier or a `Sendable` conformance, generated files, lockfiles, and files and hunks that only delete. Open a file in the repository when a finding needs what the diff leaves out.";
 
 pub struct Input<'a> {
     pub group: &'a Group,
@@ -39,6 +39,9 @@ pub struct Input<'a> {
     /// reads only when it holds open findings; None when the diff did not
     /// come from a branch.
     pub commits: Option<&'a str>,
+    /// Whether builds left the mechanical noise out of the diff, which the
+    /// message then says; false for a patch read as it is, such as a case's.
+    pub denoised: bool,
 }
 
 /// The verdict names a group answers for: its rules, then project-facts.
@@ -154,6 +157,9 @@ fn project_part(input: &Input) -> String {
 /// open confirmed findings with their capture evidence.
 fn change_part(input: &Input) -> String {
     let mut out = format!("{DIFF_START}{}\n```\n", input.diff.trim_end());
+    if input.denoised {
+        out.push_str(&format!("\n{LEFT_OUT}\n"));
+    }
     if !input.context.is_empty() {
         out.push_str(&format!(
             "\n# The file's new text around each hunk\n\n```\n{}\n```\n",
@@ -308,11 +314,7 @@ pub fn build(input: &Input) -> Parts {
 }
 
 fn system_text(input: &Input) -> String {
-    format!(
-        "{SYSTEM}\n\n{LEFT_OUT}\n\n{}{}",
-        project_part(input),
-        group_part(input)
-    )
+    format!("{SYSTEM}\n\n{}{}", project_part(input), group_part(input))
 }
 
 /// The prompt a group is given apart from what each review brings (the
@@ -326,6 +328,7 @@ pub(super) fn setup(
     reviewer: &super::provider::Selected,
 ) -> String {
     let system = system_text(&Input {
+        denoised: false,
         group,
         rules,
         project_text: "",

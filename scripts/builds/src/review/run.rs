@@ -197,8 +197,8 @@ pub struct Diff {
     pub source: Option<Source>,
     pub patch: files::Patch,
     /// What builds left out of the diff it read from a repo
-    /// (`commits::written`).
-    pub left_out: LeftOut,
+    /// (`commits::written`); None for a patch read as it is.
+    pub left_out: Option<LeftOut>,
     /// The paths builds picks groups by: every path a commit of the change
     /// changes (`commits::paths`), or, for a diff since the net change an
     /// earlier run read (`diff_since`), every path where the two differ.
@@ -265,7 +265,7 @@ impl Diff {
         let changed = Changed::in_code(patch.paths());
         Self {
             patch,
-            left_out: LeftOut::default(),
+            left_out: None,
             messages,
             commits: None,
             source,
@@ -399,7 +399,7 @@ pub fn diff_between(worktree: &Path, base: &str, head: &str, unread: &Unread) ->
                 in_place: true,
             }),
             patch,
-            left_out,
+            left_out: Some(left_out),
             changed: Changed::in_code(changed),
         },
         base: merge_base,
@@ -507,7 +507,7 @@ pub fn diff_since(
                 in_place: true,
             }),
             patch,
-            left_out,
+            left_out: Some(left_out),
             changed: Changed::in_code(changed),
         },
         base: merge_base,
@@ -707,6 +707,7 @@ fn prompt_for(
         context,
         open: held,
         commits: view.diff.commits.as_deref(),
+        denoised: view.diff.left_out.is_some(),
         capture_evidence: &view.capture_evidence,
     })
 }

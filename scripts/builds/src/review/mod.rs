@@ -466,7 +466,13 @@ pub fn review(inputs: &Inputs) -> Result<Reported> {
                     },
                     &asked.calls,
                 )?;
-                if let Some(left_out) = ask.change.diff.left_out.report() {
+                if let Some(left_out) = ask
+                    .change
+                    .diff
+                    .left_out
+                    .as_ref()
+                    .and_then(noise::LeftOut::report)
+                {
                     record::record_left_out(db, run_id, &left_out)?;
                 }
                 for &finding in &ask.deleted {
@@ -510,7 +516,13 @@ pub fn review(inputs: &Inputs) -> Result<Reported> {
         if let Some(note) = &ask.note {
             text.push_str(note);
         }
-        if let Some(left_out) = ask.change.diff.left_out.report() {
+        if let Some(left_out) = ask
+            .change
+            .diff
+            .left_out
+            .as_ref()
+            .and_then(noise::LeftOut::report)
+        {
             text.push_str(&left_out);
         }
         for group in &asked.nothing_to_read {
