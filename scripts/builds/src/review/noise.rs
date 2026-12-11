@@ -6,6 +6,7 @@
 //! A hunk that loses lines becomes one hunk for each stretch that stays, each
 //! with its own header, so every line a reviewer reads keeps its line number.
 
+use crate::comments::{self, Language};
 use crate::review::files::hunk_ranges;
 
 /// A kind of line that builds takes out of a diff.
@@ -76,153 +77,125 @@ impl LeftOut {
     }
 }
 
-/// The languages whose imports and modifiers builds reads.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Language {
-    Swift,
-    Kotlin,
-    Rust,
+/// Whether <line>, a line of source, only imports.
+fn imports(language: Language, line: &str) -> bool {
+    let mut line = line.trim();
+    match language {
+        Language::Swift => {
+            while let Some(rest) = [
+                "@testable ",
+                "@_exported ",
+                "@_implementationOnly ",
+                "@preconcurrency ",
+                "public ",
+                "internal ",
+                "private ",
+                "fileprivate ",
+            ]
+            .iter()
+            .find_map(|before| line.strip_prefix(before))
+            {
+                line = rest;
+            }
+            line.starts_with("import ")
+        }
+        Language::Kotlin => line.starts_with("import "),
+        // `pub use` adds to what a crate offers, so it is no import alone.
+        Language::Rust => line.starts_with("use ") && line.ends_with(';'),
+        Language::CSharp => false,
+    }
 }
 
-impl Language {
-    pub fn of(path: &str) -> Option<Language> {
-        match path.rsplit_once('.')?.1 {
-            "swift" => Some(Language::Swift),
-            "kt" | "kts" => Some(Language::Kotlin),
-            "rs" => Some(Language::Rust),
-            _ => None,
-        }
+/// Whether <new> is <old> with only access modifiers or a `Sendable`
+/// conformance added or removed.
+fn differ_only_by_modifiers(language: Language, old: &str, new: &str) -> bool {
+    let indent = |line: &str| line.len() - line.trim_start().len();
+    if indent(old) != indent(new) {
+        return false;
     }
+    let (old, new) = (tokens(language, old), tokens(language, new));
+    old != new && without_modifiers(language, &old) == without_modifiers(language, &new)
+}
 
-    /// Whether <line>, a line of source, only imports.
-    fn imports(self, line: &str) -> bool {
-        let mut line = line.trim();
-        match self {
-            Language::Swift => {
-                while let Some(rest) = [
-                    "@testable ",
-                    "@_exported ",
-                    "@_implementationOnly ",
-                    "@preconcurrency ",
-                    "public ",
-                    "internal ",
-                    "private ",
-                    "fileprivate ",
-                ]
-                .iter()
-                .find_map(|before| line.strip_prefix(before))
-                {
-                    line = rest;
+/// <tokens> without the access modifiers before a name, and without
+/// `Sendable` in the conformances of a type's declaration.
+fn without_modifiers<'a>(language: Language, tokens: &[&'a str]) -> Vec<&'a str> {
+    let name = |at: usize| tokens.get(at).is_some_and(|token| is_word(token));
+    let declares_a_type = tokens
+        .iter()
+        .any(|token| ["struct", "class", "enum", "actor", "protocol", "extension"].contains(token));
+    let mut kept: Vec<&str> = Vec::new();
+    let mut at = 0;
+    while at < tokens.len() {
+        let token = tokens[at];
+        let modifier = match language {
+            Language::Swift | Language::Kotlin => ["public", "internal"].contains(&token),
+            Language::Rust => token == "pub",
+            Language::CSharp => false,
+        };
+        if modifier && name(at + 1) {
+            at += 1;
+            continue;
+        }
+        if modifier
+            && language == Language::Rust
+            && tokens[at + 1..].starts_with(&["(", "crate", ")"])
+        {
+            at += 4;
+            continue;
+        }
+        if language == Language::Swift && declares_a_type && token == "Sendable" {
+            match kept.last() {
+                Some(&",") => {
+                    kept.pop();
+                    at += 1;
+                    continue;
                 }
-                line.starts_with("import ")
-            }
-            Language::Kotlin => line.starts_with("import "),
-            // `pub use` adds to what a crate offers, so it is no import alone.
-            Language::Rust => line.starts_with("use ") && line.ends_with(';'),
-        }
-    }
-
-    /// Whether <new> is <old> with only access modifiers or a `Sendable`
-    /// conformance added or removed.
-    fn differ_only_by_modifiers(self, old: &str, new: &str) -> bool {
-        let indent = |line: &str| line.len() - line.trim_start().len();
-        if indent(old) != indent(new) {
-            return false;
-        }
-        let (old, new) = (tokens(old), tokens(new));
-        old != new && self.without_modifiers(&old) == self.without_modifiers(&new)
-    }
-
-    /// <tokens> without the access modifiers before a name, and without
-    /// `Sendable` in the conformances of a type's declaration.
-    fn without_modifiers<'a>(self, tokens: &[&'a str]) -> Vec<&'a str> {
-        let name = |at: usize| tokens.get(at).is_some_and(|token| is_word(token));
-        let declares_a_type = tokens.iter().any(|token| {
-            ["struct", "class", "enum", "actor", "protocol", "extension"].contains(token)
-        });
-        let mut kept: Vec<&str> = Vec::new();
-        let mut at = 0;
-        while at < tokens.len() {
-            let token = tokens[at];
-            let modifier = match self {
-                Language::Swift | Language::Kotlin => ["public", "internal"].contains(&token),
-                Language::Rust => token == "pub",
-            };
-            if modifier && name(at + 1) {
-                at += 1;
-                continue;
-            }
-            if modifier
-                && self == Language::Rust
-                && tokens[at + 1..].starts_with(&["(", "crate", ")"])
-            {
-                at += 4;
-                continue;
-            }
-            if self == Language::Swift && declares_a_type && token == "Sendable" {
-                match kept.last() {
-                    Some(&",") => {
+                Some(&":") => {
+                    if tokens.get(at + 1) == Some(&",") {
+                        at += 2;
+                    } else {
                         kept.pop();
                         at += 1;
-                        continue;
                     }
-                    Some(&":") => {
-                        if tokens.get(at + 1) == Some(&",") {
-                            at += 2;
-                        } else {
-                            kept.pop();
-                            at += 1;
-                        }
-                        continue;
-                    }
-                    _ => {}
+                    continue;
                 }
+                _ => {}
             }
-            kept.push(token);
-            at += 1;
         }
-        kept
+        kept.push(token);
+        at += 1;
     }
+    kept
 }
 
 fn is_word(token: &str) -> bool {
     token.starts_with(|c: char| c.is_alphanumeric() || c == '_')
 }
 
-/// <line> cut into words, string literals, a comment's whole rest and single
-/// other characters, without the space between them.
-fn tokens(line: &str) -> Vec<&str> {
+/// <line> cut into words, literals, a comment and single other characters,
+/// without the space between them.
+fn tokens(language: Language, line: &str) -> Vec<&str> {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut spans = comments::spans(language, line).into_iter().peekable();
     let mut found = Vec::new();
-    let mut chars = line.char_indices().peekable();
-    while let Some((start, c)) = chars.next() {
-        if c.is_whitespace() {
-            continue;
+    let mut at = 0;
+    while let Some(c) = line[at..].chars().next() {
+        // The spans inside a literal go with it.
+        while spans.next_if(|span| span.start < at).is_some() {}
+        let end = if let Some(span) = spans.next_if(|span| span.start == at) {
+            span.end
+        } else if word(c) {
+            line[at..]
+                .find(|c| !word(c))
+                .map_or(line.len(), |length| at + length)
+        } else {
+            at + c.len_utf8()
+        };
+        if !c.is_whitespace() {
+            found.push(line[at..end].trim_end());
         }
-        let rest = &line[start..];
-        if rest.starts_with("//") || rest.starts_with("/*") {
-            found.push(rest.trim_end());
-            break;
-        }
-        let mut end = start + c.len_utf8();
-        if c == '"' {
-            let mut escaped = false;
-            for (at, c) in chars.by_ref() {
-                end = at + c.len_utf8();
-                if c == '"' && !escaped {
-                    break;
-                }
-                escaped = c == '\\' && !escaped;
-            }
-        } else if c.is_alphanumeric() || c == '_' {
-            while let Some(&(at, c)) = chars.peek() {
-                if !c.is_alphanumeric() && c != '_' {
-                    break;
-                }
-                end = at + c.len_utf8();
-                chars.next();
-            }
-        }
-        found.push(&line[start..end]);
+        at = end;
     }
     found
 }
@@ -246,7 +219,7 @@ impl Line {
 fn noise(language: Language, lines: &[Line]) -> Vec<Option<Kind>> {
     let mut kinds: Vec<Option<Kind>> = lines
         .iter()
-        .map(|line| (line.sign != ' ' && language.imports(line.code())).then_some(Kind::Import))
+        .map(|line| (line.sign != ' ' && imports(language, line.code())).then_some(Kind::Import))
         .collect();
     let mut at = 0;
     while at < lines.len() {
@@ -264,7 +237,7 @@ fn noise(language: Language, lines: &[Line]) -> Vec<Option<Kind>> {
         let mut next = 0;
         for old in removed {
             let pair = added[next..].iter().position(|&new| {
-                language.differ_only_by_modifiers(lines[old].code(), lines[new].code())
+                differ_only_by_modifiers(language, lines[old].code(), lines[new].code())
             });
             if let Some(found) = pair {
                 kinds[old] = Some(Kind::Modifier);

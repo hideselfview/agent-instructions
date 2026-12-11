@@ -288,7 +288,7 @@ impl FileDiff {
             return None;
         }
         let had_hunks = !hunks.is_empty();
-        let language = noise::Language::of(&self.path);
+        let language = crate::comments::Language::of(&self.path);
         let kept: String = hunks
             .iter()
             .map(|hunk| noise::cut(language, hunk, left_out))

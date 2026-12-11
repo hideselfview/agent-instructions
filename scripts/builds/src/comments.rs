@@ -43,22 +43,36 @@ impl Language {
     }
 }
 
-/// <text> with its comments gone: each comment that ends its line goes with
-/// the spaces before it, and with its line when nothing else is on it; each
-/// other comment becomes one space between two pieces of code that would
-/// otherwise touch.
-pub fn without_comments(language: Language, text: &str) -> String {
+/// A comment, or a string or character literal, as byte offsets in a text.
+pub struct Span {
+    pub start: usize,
+    pub end: usize,
+    pub comment: bool,
+}
+
+/// The comments and literals of <text>, by where they start. A literal's span
+/// holds those inside its interpolations.
+pub fn spans(language: Language, text: &str) -> Vec<Span> {
     let mut lexer = Lexer {
         language,
         source: text,
         text: text.as_bytes(),
         at: 0,
-        comments: Vec::new(),
+        spans: Vec::new(),
     };
     lexer.code(None);
+    lexer.spans.sort_by_key(|span| span.start);
+    lexer.spans
+}
+
+/// <text> with its comments gone: each comment that ends its line goes with
+/// the spaces before it, and with its line when nothing else is on it; each
+/// other comment becomes one space between two pieces of code that would
+/// otherwise touch.
+pub fn without_comments(language: Language, text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut from = 0;
-    for (start, end) in lexer.comments {
+    for Span { start, end, .. } in spans(language, text).into_iter().filter(|s| s.comment) {
         out.push_str(&text[from..start]);
         let line_end = text[end..].find('\n').map_or(text.len(), |at| end + at);
         let rest = &text[end..line_end];
@@ -85,8 +99,8 @@ pub fn without_comments(language: Language, text: &str) -> String {
     out
 }
 
-/// Reads code and records where each comment starts and ends, as byte
-/// offsets. Every delimiter it reads is ASCII, so a byte of a multi-byte
+/// Reads code and records where each comment and literal starts and ends, as
+/// byte offsets. Every delimiter it reads is ASCII, so a byte of a multi-byte
 /// character never matches one.
 struct Lexer<'a> {
     language: Language,
@@ -94,7 +108,7 @@ struct Lexer<'a> {
     /// The bytes of `source`.
     text: &'a [u8],
     at: usize,
-    comments: Vec<(usize, usize)>,
+    spans: Vec<Span>,
 }
 
 impl Lexer<'_> {
@@ -139,11 +153,16 @@ impl Lexer<'_> {
                 while self.peek(0).is_some_and(|b| b != b'\n') {
                     self.at += 1;
                 }
-                self.comments.push((start, self.at));
+                self.record(start, true);
             } else if self.starts(b"/*") {
                 self.block_comment();
-            } else if !self.literal() {
-                self.at += 1;
+            } else {
+                let start = self.at;
+                if self.literal() {
+                    self.record(start, false);
+                } else {
+                    self.at += 1;
+                }
             }
         }
     }
@@ -166,7 +185,18 @@ impl Lexer<'_> {
                 self.at += 1;
             }
         }
-        self.comments.push((start, self.at));
+        self.record(start, true);
+    }
+
+    /// Records the span from <start> to here. An escape at the text's end
+    /// reads past it.
+    fn record(&mut self, start: usize, comment: bool) {
+        let end = self.at.min(self.text.len());
+        self.spans.push(Span {
+            start,
+            end,
+            comment,
+        });
     }
 
     /// Reads the string or character literal that starts here, when one
