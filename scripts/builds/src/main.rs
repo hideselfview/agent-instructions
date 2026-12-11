@@ -461,8 +461,7 @@ fn failure_code(command: &str) -> u8 {
 /// written that record, then ends it before it fast-forwards the main
 /// checkout, whose post-merge hook may run an install (land.rs).
 /// The state use a command holds for its life (install_gate.rs
-/// `enter_state`), or an app build's use (`enter_app_build`), and the use it
-/// holds for its life of the stores.
+/// `enter_state`), and the use it holds for its life of the stores.
 type Held = (Option<install_gate::Use>, Option<install_gate::Use>);
 
 fn enter_stores(command: Command, args: &[String]) -> Result<Held> {
@@ -634,7 +633,7 @@ fn run(args: &args::Args, session: ack::agent::Session, system: &system::System)
         }
         Prune => cleanup::cmd_prune(&tool(session)?, args),
         Cleanup => cleanup::cmd_cleanup(&tool(session)?, args),
-        Install => install::cmd_install(&tool(session)?, args.switch("after-app-builds")),
+        Install => install::cmd_install(&tool(session)?, args.switch("waiter")),
         Units(units::GitCheckouts) => crate::units::cmd_git_checkouts(args),
         Du => usage::cmd_du(args),
         Fix => fix::cmd_fix(&tool(session)?, args),

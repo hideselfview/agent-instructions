@@ -1607,28 +1607,25 @@ INSTALLING
       the schema it started with, puts builds on PATH, restarts
       each running dashboard, and installs the same builds on every host.
       An install that keeps every store's schema and the format of the
-      stored state (the hosts file and the app builds'
-      records) waits for none of them and moves nothing. An install
+      stored state (such as the hosts file) waits for none of them and moves nothing. An install
       whose schema only adds to the stores' (a new table, a column after the
       old ones that a write may leave out, an index that refuses no write,
       which builds reads off the schemas themselves) moves the stores at
       once and waits for no builds command: the earlier builds reads and
       writes a moved store as before, so every command goes on with it. An install that renames, drops or retypes what the earlier
-      builds reads or writes, or moves the stored state, never stops or
-      restarts an app build: it returns at once, leaves the earlier builds
-      on PATH, and starts a waiter, `builds install --after-app-builds`,
-      which waits until no app build of an earlier builds runs or waits
-      for its turn when the waiter starts; builds starts no app build of its
-      own. Hook runs, reviews, landings and every other command go on with
-      the earlier builds. Once no app build is left, the waiter moves the
-      stores and the state as above;
-      a command that waits meanwhile runs the installed builds once the
-      install ends. A later install that moves a store or the state replaces
-      the earlier one's record, and its waiter runs once the earlier waiter
-      ends. The waiter writes what it says to pending-install.log in the
-      install folder, and when it fails, `builds land` says INSTALL FAILED
-      until an install succeeds. When a host cannot take the install, builds
-      installs on every other host and fails naming that host.
+      builds reads or writes, or moves the stored state, returns at once,
+      leaves the earlier builds on PATH and starts a waiter,
+      `builds install --waiter`. Hook runs, reviews, landings and every other
+      command go on with the earlier builds. The waiter waits for the commands
+      that use the stores with their earlier schemas or state, then moves the
+      stores and the state as above; a command that starts meanwhile waits
+      and then runs the installed builds. A later install that moves a store or
+      the state replaces the earlier one's record, and its waiter runs once the
+      earlier waiter ends. The waiter writes what it says to
+      pending-install.log in the install folder, and when it fails, `builds
+      land` says INSTALL FAILED until an install succeeds. When a host cannot
+      take the install, builds installs on every other host and fails naming
+      that host.
       On this Mac and on each host, the install unloads and deletes each
       launchd job that builds ran before Bazel and NativeLink took over the
       builds, when its job file exists: the token pool

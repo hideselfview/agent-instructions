@@ -40,10 +40,7 @@ fn closing(places: &Places) -> (std::thread::JoinHandle<Closed>, Receiver<Event>
     let places = places.clone();
     let closer = std::thread::spawn(move || {
         let say = &mut |line| events.send(Event::Said(line)).unwrap();
-        let closed = begin(&places, say)
-            .unwrap()
-            .close(crate::install_gate::no_app_builds(&places), false, say)
-            .unwrap();
+        let closed = begin(&places, say).unwrap().close(false, say).unwrap();
         events.send(Event::Done(true)).unwrap();
         closed
     });
@@ -141,12 +138,7 @@ fn while_install_waits_for_a_command_use_connections_still_open_and_install_wait
     // files.
     let mut lines = Vec::new();
     let say = &mut |line| lines.push(line);
-    drop(
-        begin(&places, say)
-            .unwrap()
-            .close(crate::install_gate::no_app_builds(&places), false, say)
-            .unwrap(),
-    );
+    drop(begin(&places, say).unwrap().close(false, say).unwrap());
     assert!(lines.is_empty(), "{lines:?}");
     assert_eq!(count(&Kind::Command.uses(&places)), 0);
     assert_eq!(count(&Kind::Connection.uses(&places)), 0);
@@ -185,11 +177,7 @@ fn a_second_install_waits_for_the_first() {
     );
     drop(first);
     assert_eq!(next(&events), Event::Done(true));
-    let closed = install
-        .join()
-        .unwrap()
-        .close(crate::install_gate::no_app_builds(&places), false, quiet)
-        .unwrap();
+    let closed = install.join().unwrap().close(false, quiet).unwrap();
     let (install, events) = second(&places);
     assert_eq!(
         next(&events),
@@ -214,10 +202,7 @@ fn the_file_of_a_use_whose_process_died_holds_no_install() {
     }
     let mut said = Vec::new();
     let say = &mut |line| said.push(line);
-    let closed = begin(&places, say)
-        .unwrap()
-        .close(crate::install_gate::no_app_builds(&places), false, say)
-        .unwrap();
+    let closed = begin(&places, say).unwrap().close(false, say).unwrap();
     assert!(said.is_empty(), "{said:?}");
     assert_eq!(count(&Kind::Command.uses(&places)), 0);
     assert_eq!(count(&Kind::Connection.uses(&places)), 0);
@@ -246,11 +231,7 @@ fn a_held_use_sees_an_install_that_ran_before_it_took_it() {
     drop(
         begin(&places, &mut |_| {})
             .unwrap()
-            .close(
-                crate::install_gate::no_app_builds(&places),
-                false,
-                &mut |_| {},
-            )
+            .close(false, &mut |_| {})
             .unwrap(),
     );
     let held = waiting.hold().unwrap();

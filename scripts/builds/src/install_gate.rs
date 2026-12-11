@@ -22,21 +22,15 @@
 //!   until it has written the record of its run, then ends it before it
 //!   fast-forwards the main checkout, whose
 //!   post-merge hook in agent-instructions runs install: install would wait
-//!   forever for a use the landing still held. A landing ends its use while
-//!   it waits for its turn among the landings that change the apps, and
-//!   while it waits for an app build of its result, and takes it again
-//!   before it pushes; when install ran meanwhile, the landing runs the
-//!   installed builds in its place.
+//!   forever for a use the landing still held. When install ran while a
+//!   landing held no use, the landing runs the installed builds in its place.
 //! - Every other command takes a connection use while each store connection
 //!   it opens is open. Its writes are each one short transaction, so a
 //!   command such as `builds bazel test` holds no use while Bazel runs.
 //!
 //! A command that reads the files that builds processes write for each
-//! other (the core ledger, the hosts file and the records of the apps'
-//! builds) also holds a state use for its life (`enter_state`). An app build
-//! of an earlier builds held an app build's use instead, for its whole life,
-//! and the processes that built its apps ran under that use; this builds
-//! starts none, and an install still waits for those of an earlier one.
+//! other, such as the hosts file, also holds a state use for its life
+//! (`enter_state`).
 //!
 //! Install first takes the install lock, which it holds until its program
 //! is on PATH, so a second install waits for it, and no install moves a
@@ -44,47 +38,28 @@
 //! reads each store's schema (migrate.rs) and, when every store has its
 //! program's or one that its program only adds to, and the state its format,
 //! moves the stores and puts the program on PATH with every gate open.
-//! Otherwise the install is pending and returns, and its waiter
-//! (install_pending.rs) runs it once no app build that ran when it started is
-//! left (`wait_for_app_builds`), since an app build reads the stores and the
-//! state from its start to its end.
+//! Otherwise the install is pending and returns, so the caller, such as a
+//! landing, does not wait for it, and its waiter (install_pending.rs) runs
+//! it.
 //!
 //! Each kind of use has a gate: a file that a use holds a shared lock on
 //! while it starts and that install locks exclusively. The waiter of an
 //! install that moves a store, or that finds no store with a schema, closes
-//! the app builds gate when it starts and waits for every app build that holds a
-//! use, then closes the commands gate, waits for every command use, then closes the connections
-//! gate and waits
-//! for every connection use, then counts one more install in the generation
-//! file, moves the stores, puts its program on PATH and opens the gates. So
-//! while install waits for a long command, only a command that would hold a
-//! command use waits at the gate; the others keep working.
+//! the commands gate, waits for every command use, then, when it changes
+//! `FORMAT`, the state gate and waits for every state use, then closes the
+//! connections gate and waits for every connection use, then counts one more
+//! install in the generation file, moves the stores, puts its program on PATH
+//! and opens the gates. So while install waits for a long command, only a
+//! command that would hold a command use waits at the gate; the others keep
+//! working.
 //!
 //! The state has one stamp for all of it, `FORMAT`: the file `format` in the
 //! install folder, which names the shapes of the records and files in that
-//! state, and a folder with no such file is in format 1. An install that
-//! changes `FORMAT` or moves a store returns at once and leaves the earlier
-//! builds on PATH: a waiter of its own (install_pending.rs) closes the app
-//! builds gate alone and waits for every app build's use
-//! (`wait_for_app_builds`), since an app build can run for an hour.
-//! Meanwhile every command but an app build runs on the earlier builds,
-//! stores and format, and every app build that started before ends on them;
-//! the waiter closes the app builds gate when it starts, so an app build that
-//! starts after waits at it, says since when the install is pending, and runs
-//! the installed builds once it ends, and the waiter waits for no app build
-//! but those that ran when it started. An app build that holds
-//! a step because its host cannot show windows waits for a person, not for
-//! its own work: the waiter wakes each app build (`APPS_WAKE`) and says that
-//! it waits, and a held build then ends. Once
-//! no app build of the earlier builds is left, the waiter runs the install:
-//! it closes the commands gate as any install does, then, when it changes
-//! `FORMAT`, the state gate, before the connections gate, and waits for
-//! every state use. One that keeps every store's schema and `FORMAT` waits
-//! for no app build, so an ordinary install waits for no app build or job. A command that waited at the state gate or the app builds
-//! gate runs the installed builds in its place when the format changed
-//! meanwhile, and a command that passes an open gate fails when the stamp
-//! differs from its program's `FORMAT`, so no process reads a stored file in
-//! a shape it does not know.
+//! state, and a folder with no such file is in format 1. A command that
+//! waited at the state gate runs the installed builds in its place when the
+//! format changed meanwhile, and a command that passes an open gate fails
+//! when the stamp differs from its program's `FORMAT`, so no process reads a
+//! stored file in a shape it does not know.
 //!
 //! A command that finds a gate closed when it starts waits until the gate
 //! opens, then runs the program at its own path in its place. A connection that finds the gate closed waits too,
@@ -120,8 +95,8 @@ pub const VARIABLE: &str = "BUILDS_USE";
 pub const STATE_VARIABLE: &str = "BUILDS_STATE_USE";
 
 /// The format of the state that builds processes write for each other: the
-/// hosts file, the records of the apps' builds and the other files a running
-/// builds reads that another builds process writes. A change of any raises
+/// hosts file and the other files a running builds reads that another builds
+/// process writes. A change of any raises
 /// it, and `builds install` then waits for every state use before it moves
 /// them (install.rs `move_to_format_19`).
 pub const FORMAT: u32 = 19;
@@ -227,14 +202,6 @@ enum Kind {
     /// A command's life, for a command that reads the stored state
     /// (`FORMAT`). Install waits for it only when it changes `FORMAT`.
     State,
-    /// An app build's hold of the stored state, which only an earlier builds
-    /// takes,
-    /// from its start to its end; the processes that build its apps run
-    /// under it. An install that changes `FORMAT` waits for these
-    /// first, with only their gate closed (`wait_for_app_builds`), since an
-    /// app build can run for an hour. Its files keep the names `lanes`, which
-    /// every builds that reads the gates looks for.
-    Lane,
 }
 
 impl Kind {
@@ -243,7 +210,6 @@ impl Kind {
             Kind::Command => "commands.gate",
             Kind::Connection => "connections.gate",
             Kind::State => "state.gate",
-            Kind::Lane => "lanes.gate",
         })
     }
 
@@ -252,7 +218,6 @@ impl Kind {
             Kind::Command => "commands",
             Kind::Connection => "connections",
             Kind::State => "state",
-            Kind::Lane => "lanes",
         })
     }
 
@@ -261,7 +226,6 @@ impl Kind {
             Kind::Command => "commands-waiting",
             Kind::Connection => "connections-waiting",
             Kind::State => "state-waiting",
-            Kind::Lane => "lanes-waiting",
         })
     }
 }
@@ -446,16 +410,13 @@ pub fn enter_for_life(
     }
 }
 
-/// How a command that reads the stored state entered it: a command with a
-/// state use (`enter_state`), or an app build with an app build's use
-/// (`enter_app_build`).
+/// How a command that reads the stored state entered it (`enter_state`).
 #[derive(Debug)]
 pub enum StateEntry {
     /// It holds a use of its own.
     Use(Use),
     /// It found its gate closed while the process named here, one of its
-    /// ancestors, held a state use or an app build's use: it runs under that
-    /// use.
+    /// ancestors, held a state use: it runs under that use.
     Covered(i32),
 }
 
@@ -506,8 +467,7 @@ pub fn enter_state(
     )?)))
 }
 
-/// The first ancestor of process <pid> that holds a state use or an app
-/// build's use.
+/// The first ancestor of process <pid> that holds a state use.
 fn ancestor_state_use(places: &Places, pid: u32) -> Result<Option<i32>> {
     let processes = crate::procs::Processes::read()?;
     let ancestors: Vec<i32> = processes
@@ -519,14 +479,12 @@ fn ancestor_state_use(places: &Places, pid: u32) -> Result<Option<i32>> {
     state_use_of(places, &ancestors)
 }
 
-/// The first of <pids> that holds a state use or an app build's use.
+/// The first of <pids> that holds a state use.
 fn state_use_of(places: &Places, pids: &[i32]) -> Result<Option<i32>> {
-    let dirs = [Kind::State.uses(places), Kind::Lane.uses(places)];
+    let dir = Kind::State.uses(places);
     for pid in pids {
-        for dir in &dirs {
-            if crate::flock::is_held(&dir.join(pid.to_string()))? {
-                return Ok(Some(*pid));
-            }
+        if crate::flock::is_held(&dir.join(pid.to_string()))? {
+            return Ok(Some(*pid));
         }
     }
     Ok(None)
@@ -668,8 +626,7 @@ impl Drop for Holding<'_> {
     fn drop(&mut self) {
         self.per_connection.holding.store(false, Ordering::SeqCst);
         if self.named {
-            // SAFETY: as in `hold`: the other threads an app build's lane runs
-            // here read no environment.
+            // SAFETY: as in `hold`.
             unsafe { std::env::remove_var(VARIABLE) };
         }
     }
@@ -812,95 +769,6 @@ pub fn hand_to_installed(
     Ok(())
 }
 
-/// The file whose exclusive lock the waiter of a pending install holds from
-/// before it closes the app builds gate until it releases the gate, and that
-/// says since when it waits (`wait_for_app_builds`): one waiter at a time.
-fn app_builds_waited_for(places: &Places) -> PathBuf {
-    places.install_dir().join("lanes-awaited")
-}
-
-/// The signal an install that moves a store or the state sends each app build that
-/// holds a use once it has closed the app builds gate (`wake_app_build`).
-/// The app build passes it on to the processes that build its apps, and one
-/// that waits for a host's display reads the gate at once. Its default action is
-/// to do nothing, so a process of an earlier builds, which has no handler for
-/// it, goes on as it was.
-pub const APPS_WAKE: libc::c_int = libc::SIGURG;
-
-/// Sends <pid>, an app build of an earlier builds that holds a use,
-/// `APPS_WAKE`. A process that ended meanwhile needs no wake.
-pub fn wake_app_build(pid: i32) {
-    if unsafe { libc::kill(pid, APPS_WAKE) } != 0 {
-        let error = std::io::Error::last_os_error();
-        if error.raw_os_error() != Some(libc::ESRCH) {
-            crate::output::note(format!(
-                "could not wake app build process {pid} to read the app builds gate: {error}; an app of it whose build waits for a host's display reads the gate at its next reading of the display"
-            ));
-        }
-    }
-}
-
-/// The app builds gate, closed by the waiter of an install that moves a store
-/// or the state when it starts to wait (`wait_for_app_builds`): each app build
-/// that starts from then on waits at the gate, and the install closes the other
-/// gates (`Installing::close`) and moves the stores and the state before it
-/// opens this one.
-pub struct AppBuildsEnded {
-    gate: File,
-    // Released after the gate, so the next waiter writes its time once the
-    // gate is open (`Installing::close` keeps it in that order).
-    _waiting: File,
-}
-
-/// The app builds gate, closed with no app build to wait for, for a test of
-/// an install that moves a store while none runs.
-#[cfg(test)]
-pub fn no_app_builds(places: &Places) -> AppBuildsEnded {
-    wait_for_app_builds(places, &|pid| panic!("app build {pid} runs"), &mut |line| {
-        panic!("the install waited: {line}")
-    })
-    .unwrap()
-}
-
-/// Closes the app builds gate, writing the time since which the install
-/// waits first, so that each app build that starts from then on waits for the
-/// install and runs the installed builds; then gives <wake> the pid of each
-/// app build whose use the gate found, and tells <say> each use it waits on
-/// until every one has ended, with every other gate open: hook runs, reviews,
-/// landings and every other command start and run on the earlier builds. The
-/// app builds that held a use when the gate closed are the only ones the
-/// install waits for, so a stream of new app builds cannot hold it off. An app
-/// build under the use of an ancestor (a nested one) starts without waiting.
-/// A lane that holds a step for windows reads `waits_for_app_builds` and
-/// ends. The caller holds no install lock, so a second install meanwhile
-/// records itself as pending and returns (install_pending.rs); one waiter at a
-/// time calls this.
-pub fn wait_for_app_builds(
-    places: &Places,
-    wake: &dyn Fn(i32),
-    say: &mut dyn FnMut(String),
-) -> Result<AppBuildsEnded> {
-    let awaited = app_builds_waited_for(places);
-    let mut waiting = open(&awaited)?;
-    lock(&waiting, libc::LOCK_EX, &awaited)?;
-    waiting
-        .set_len(0)
-        .and_then(|()| waiting.write_all(format!("{}\n", crate::text::clock()).as_bytes()))
-        .context(|| format!("writing {}", awaited.display()))?;
-    // An app build that passed the gate holds a shared lock until its use
-    // exists, so every app build that started before the gate closed holds
-    // its use once this returns, and none starts after.
-    let gate = close_gate(places, Kind::Lane)?;
-    for pid in held_pids(&Kind::Lane.uses(places))? {
-        wake(pid);
-    }
-    wait_for_uses(places, Kind::Lane, say)?;
-    Ok(AppBuildsEnded {
-        gate,
-        _waiting: waiting,
-    })
-}
-
 /// Whether an install that closed the gates ran since this process started;
 /// false for a process that takes no use per connection.
 pub fn install_ran() -> Result<bool> {
@@ -958,29 +826,21 @@ impl Installing {
     /// Removes the file of each use whose process ended without removing it,
     /// with both gates open: for an install that waits for no use.
     pub fn remove_ended_uses(&self) -> Result<()> {
-        for kind in [Kind::Lane, Kind::Command, Kind::State, Kind::Connection] {
+        for kind in [Kind::Command, Kind::State, Kind::Connection] {
             remove_ended_uses(&kind.uses(&self.places))?;
             remove_ended_uses(&kind.waiters(&self.places))?;
         }
         Ok(())
     }
 
-    /// With <app_builds>, the app builds gate that the install closed once no
-    /// app build of the earlier builds was left (`wait_for_app_builds`),
-    /// closes the commands gate and waits for every command use, then, when
+    /// Closes the commands gate and waits for every command use, then, when
     /// <changes_format>, closes the state gate and waits for every state use,
     /// then closes the connections gate and waits for every connection use,
     /// telling <say> each use it waits on; then counts one more install. The
     /// state uses come before the connection uses because a command that
     /// holds a state use opens connections while it runs.
-    pub fn close(
-        self,
-        app_builds: AppBuildsEnded,
-        changes_format: bool,
-        say: &mut dyn FnMut(String),
-    ) -> Result<Closed> {
-        let mut gates = vec![app_builds.gate, app_builds._waiting];
-        gates.push(close_gate(&self.places, Kind::Command)?);
+    pub fn close(self, changes_format: bool, say: &mut dyn FnMut(String)) -> Result<Closed> {
+        let mut gates = vec![close_gate(&self.places, Kind::Command)?];
         wait_for_uses(&self.places, Kind::Command, say)?;
         if changes_format {
             gates.push(close_gate(&self.places, Kind::State)?);
@@ -1006,12 +866,10 @@ pub struct Closed {
 }
 
 /// Closes <kind>'s gate. The install lock keeps every other install out of
-/// each gate but the app builds gate, and one waiter at a time closes that
-/// one (`wait_for_app_builds`), so only a command that passes the gate holds
-/// a lock on it: a shared lock,
-/// held while the command takes its use. A child process that another thread
-/// of the command starts holds the same lock until the child calls exec,
-/// which closes the gate's file in the child.
+/// each gate, so only a command that passes the gate holds a lock on it: a
+/// shared lock, held while the command takes its use. A child process that
+/// another thread of the command starts holds the same lock until the child
+/// calls exec, which closes the gate's file in the child.
 fn close_gate(places: &Places, kind: Kind) -> Result<File> {
     let path = kind.gate(places);
     let gate = open(&path)?;
@@ -1061,22 +919,6 @@ fn wait_for_uses(places: &Places, kind: Kind, say: &mut dyn FnMut(String)) -> Re
     Ok(())
 }
 
-/// Each use of <kind> that holds its lock, read by asking for a shared lock
-/// without waiting and letting it go at once.
-fn held_pids(dir: &Path) -> Result<Vec<i32>> {
-    let mut held = Vec::new();
-    for (file, path) in use_files(dir)? {
-        if try_lock(&file, libc::LOCK_SH, &path)? {
-            continue;
-        }
-        let pid = crate::checkout::file_name(&path)
-            .parse()
-            .context(|| format!("reading the process ID from {}", path.display()))?;
-        held.push(pid);
-    }
-    Ok(held)
-}
-
 /// Removes the file of each use of <kind> whose lock is free: its process
 /// ended without removing it, so nothing reads the file. Leaves the file of
 /// each use that holds its lock.
@@ -1104,13 +946,11 @@ pub enum Stores {
 
 impl crate::command::Command {
     /// Whether the command reads the stored state (`FORMAT`) that builds
-    /// processes write for each other: the core ledger, the hosts file and the
-    /// records of the apps' builds. It holds a state use for its
+    /// processes write for each other, such as the hosts file. It holds a
+    /// state use for its
     /// life. A diagnostic that reads it (`health`, `status`, `du`) holds
     /// none, so it can show what an install waits for, and fails on a state
-    /// of another format (`require_this_format`). An app build reads it too,
-    /// though its command does not say so, and holds an app build's use in
-    /// place of a state use (main.rs `enter_stores`).
+    /// of another format (`require_this_format`).
     pub fn reads_state(self) -> bool {
         use crate::command::Command::*;
         use crate::command::*;

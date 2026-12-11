@@ -984,7 +984,7 @@ fn report_failed_install(places: &crate::places::Places, main: &Path, out: &mut 
     let waiter = match crate::install_pending::failure(places) {
         Ok(failure) => failure.map(|failure| match failure {
             crate::install_pending::Failure::EarlierOnPath(why) => format!(
-                "the pending builds install failed after it waited for the app builds ({why}), so the builds on PATH is older than origin/main until an install succeeds"
+                "the pending builds install failed ({why}), so the builds on PATH is older than origin/main until an install succeeds"
             ),
             crate::install_pending::Failure::AfterPath(why) => format!(
                 "the pending builds install put its builds on PATH, then failed at the rest of the install ({why})"

@@ -1,30 +1,27 @@
 //! An install that moves a store to another schema (migrate.rs) or changes
 //! the format of the stored state (install_gate.rs `FORMAT`), pending until
-//! no app build of the earlier builds runs or waits.
+//! its waiter runs it.
 //!
 //! `builds install` of a program whose schemas differ from the stored ones by
 //! more than additions (schema_adds.rs) or whose format differs moves
-//! nothing and returns at once: every command goes on with the earlier
-//! builds on PATH, and every app build that ran or queued when its waiter
-//! started ends on it. The install copies its program into its version's
-//! folder (programs.rs), records the version in the install folder's
-//! `pending-install` under the install lock (`record`), and starts a waiter:
-//! that version's `builds install --after-app-builds`, in a process group of
-//! its own, which outlives the landing that ran the install, holds the
-//! version's folder for its life, and writes what it says to
+//! nothing and returns at once, so a landing never waits for it: every
+//! command goes on with the earlier builds on PATH. The install copies its
+//! program into its version's folder (programs.rs), records the version in
+//! the install folder's `pending-install` under the install lock (`record`),
+//! and starts a waiter: that version's `builds install --waiter`, in a
+//! process group of its own, which outlives the landing that ran the install,
+//! holds the version's folder for its life, and writes what it says to
 //! `pending-install.log` in the install folder (`start_waiter`).
 //!
 //! One waiter runs at a time: it holds the lock of `pending-install.waiter`,
 //! and the waiters of later installs wait for it in turn (`take_waiter`).
-//! The waiter that holds it closes the app builds gate and waits for the app
-//! builds that ran when it closed it, so that a new app build waits for the
-//! install and never holds the waiter off (install_gate.rs
-//! `wait_for_app_builds`). Then it takes the install lock and reads the
-//! record: when it names this version, the waiter runs the install, which
-//! clears the record; otherwise it ends, since the record names a later
-//! install, whose waiter waits for the lock, or none, when an install that
-//! kept the schemas and format put its own program on PATH meanwhile. Every install that
-//! puts a program on PATH clears the record.
+//! The waiter that holds it takes the install lock and reads the record: when
+//! it names this version, the waiter runs the install, which closes the gates,
+//! waits for each use of the stores (install_gate.rs) and clears the record;
+//! otherwise it ends, since the record names a later install, whose waiter
+//! waits for the lock, or none, when an install that kept the schemas and
+//! format put its own program on PATH meanwhile. Every install that puts a
+//! program on PATH clears the record.
 
 use std::path::PathBuf;
 
@@ -179,7 +176,7 @@ pub fn start_waiter(places: &Places, version: &str, folder_hold: std::fs::File) 
     // `Pinned::for_exec` made the descriptor stay open across exec.
     let fd = std::os::fd::AsRawFd::as_raw_fd(&folder_hold);
     std::process::Command::new(&program)
-        .args(["install", "--after-app-builds"])
+        .args(["install", "--waiter"])
         .env(FOLDER_HOLD, fd.to_string())
         .env_remove(crate::install_gate::VARIABLE)
         .env_remove(crate::install_gate::STATE_VARIABLE)
@@ -188,9 +185,9 @@ pub fn start_waiter(places: &Places, version: &str, folder_hold: std::fs::File) 
         .stderr(err)
         .process_group(0)
         .spawn()
-        .context(|| format!("starting {} install --after-app-builds", program.display()))?;
+        .context(|| format!("starting {} install --waiter", program.display()))?;
     crate::output::note(format!(
-        "builds install of version {version} installs once no app build of the earlier builds runs or waits (moving the stores and the stored state to its schemas and format); until then every command but an app build that starts after the waiter does runs the earlier builds, and that app build waits for the install and then runs the installed builds. {} says how the wait goes",
+        "builds install of version {version} installs once the commands that use the stores with their earlier schemas and format end; until then every command runs the earlier builds. {} says how the wait goes",
         log.display()
     ));
     Ok(())

@@ -996,29 +996,21 @@ The spec uses these words:
 - An install that moves the stored state, or changes a store in another way (it
   renames, drops or retypes what the earlier builds reads or writes), returns at
   once and leaves the earlier builds on PATH, so a landing never waits for it.
-  Its waiter closes the app builds gate when it starts and waits until no app
-  build of the earlier builds that ran then is left; builds starts no app build
-  of its own. Every hook run, review, landing and other command starts and runs
-  on the earlier builds meanwhile. Once no app build is left, the waiter waits
-  for the reviews and landings that would write the lists with the earlier
-  version, and those that start meanwhile wait for the install. A later install
-  that moves a store or the state replaces the earlier one, and its waiter runs
-  once the earlier waiter ends. When the waiter fails, `builds land` says so
-  until an install succeeds.
+  Its waiter waits for the reviews and landings that would write the lists with
+  the earlier version, and those that start meanwhile wait for the install. A
+  later install that moves a store or the state replaces the earlier one, and
+  its waiter runs once the earlier waiter ends. When the waiter fails,
+  `builds land` says so until an install succeeds.
 - One format stamp covers the state that builds processes write for each other:
-  the hosts file, the records of the apps' builds, and every other file a
-  running builds reads that another builds process writes. Each process that
-  reads that state holds a use of the install gate for its whole life; an app
-  build holds one for the processes that build its apps, and a builds command
-  that an app build's step starts runs under that use and never waits for an
-  install that waits for the app build, even when a script cleared its
-  environment. When an install changes the format, its waiter also waits for
-  each other use of the state once no app build is left. A process that waited
-  for an install runs the installed builds in its place, since it did nothing
-  yet; a process that finds the state in another format with no install to wait
-  for fails and says to run the command again. The diagnostics `builds fix`,
-  `status` and `du` hold no use, so they can show what an install waits for, and
-  they fail on a state in another format. An install moves each host to the
-  format too: `builds host setup-here`, which install runs on a host, stamps the
-  host's state with the program's format before it reads any state, so a host
-  whose state has the earlier format takes the new builds.
+  the hosts file and every other file a running builds reads that another builds
+  process writes. Each process that reads that state holds a use of the install
+  gate for its whole life. When an install changes the format, its waiter also
+  waits for each use of the state. A process that waited for an install runs the
+  installed builds in its place, since it did nothing yet; a process that finds
+  the state in another format with no install to wait for fails and says to run
+  the command again. The diagnostics `builds fix`, `status` and `du` hold no
+  use, so they can show what an install waits for, and they fail on a state in
+  another format. An install moves each host to the format too:
+  `builds host setup-here`, which install runs on a host, stamps the host's
+  state with the program's format before it reads any state, so a host whose
+  state has the earlier format takes the new builds.

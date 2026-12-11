@@ -145,8 +145,7 @@ fn put_on_path(places: &Places, builds: &Path, on_path: &Cell<bool>) -> Result<(
 /// Moves a host's stored state to this program's format
 /// (`install_gate::FORMAT`), as install does on this Mac: takes the install
 /// lock, closes the gates and waits for every use of the state that the
-/// earlier program holds, then stamps the format. A host runs no app build,
-/// so the install waits for none there. A host keeps no store and none
+/// earlier program holds, then stamps the format. A host keeps no store and none
 /// of the records that a format change has moved, so nothing else moves with
 /// the stamp. <say> gets each line for the person.
 pub fn move_host_state(places: &crate::places::Places, say: &mut dyn FnMut(String)) -> Result<()> {
@@ -156,12 +155,7 @@ pub fn move_host_state(places: &crate::places::Places, say: &mut dyn FnMut(Strin
     if crate::install_gate::has_this_format(places)? {
         return Ok(());
     }
-    let ended = crate::install_gate::wait_for_app_builds(
-        places,
-        &crate::install_gate::wake_app_build,
-        say,
-    )?;
-    let closed = installing.close(ended, true, say)?;
+    let closed = installing.close(true, say)?;
     crate::install_gate::stamp_this_format(places)?;
     drop(closed);
     Ok(())
@@ -204,7 +198,7 @@ enum Replaced {
     /// It put this program on PATH.
     Put,
     /// A store has another schema than this program's, or the state another
-    /// format, and no waiter has waited for the app builds yet
+    /// format, and this is not the waiter of a pending install
     /// (install_pending.rs): the caller records this install as pending
     /// while it holds the install lock.
     Pending(Box<crate::install_gate::Installing>),
@@ -217,25 +211,18 @@ enum Replaced {
 /// format (`install_gate::FORMAT`), and puts this program on PATH with <put>,
 /// which also restarts the dashboards. A program whose schema only adds to
 /// the stores' moves them at once and waits for no command. A program that
-/// changes a store in another way, or the state, moves them only with
-/// <app_builds>, the closed app builds gate that a waiter of a pending install
-/// holds once no app build of the earlier builds is left (install_pending.rs),
-/// since an app build reads the stores and the state from its start to its
-/// end; without it, the install is pending. A waiter's install runs only
-/// while the pending install is this program's. Every install that puts its
-/// program on PATH clears the pending install. Gives <say> each line it has
-/// for the person.
+/// changes a store in another way, or the state, moves them only when it is
+/// the <waiter> of a pending install (install_pending.rs); otherwise the
+/// install is pending. A waiter's install runs only while the pending install
+/// is this program's. Every install that puts its program on PATH clears the
+/// pending install. Gives <say> each line it has for the person.
 fn replace_program(
     places: &crate::places::Places,
-    (put, app_builds): (
-        impl FnOnce() -> Result<()>,
-        Option<crate::install_gate::AppBuildsEnded>,
-    ),
+    (put, waiter): (impl FnOnce() -> Result<()>, bool),
     say: &mut dyn FnMut(String),
 ) -> Result<Replaced> {
     let installing = crate::install_gate::begin(places, say)?;
-    if app_builds.is_some()
-        && crate::install_pending::pending(places)?.as_deref() != Some(env!("BUILDS_SOURCE"))
+    if waiter && crate::install_pending::pending(places)?.as_deref() != Some(env!("BUILDS_SOURCE"))
     {
         return Ok(Replaced::NotPending);
     }
@@ -245,8 +232,7 @@ fn replace_program(
         if moves == crate::migrate::StoresMove::Adds {
             // This program's schema only adds to each store's, so the
             // earlier builds reads and writes a moved store as it did (db.rs
-            // `require_stamp`): no command, app build included, waits, and
-            // each one goes on with the earlier builds. SQLite makes each
+            // `require_stamp`): no command waits, and each one goes on with the earlier builds. SQLite makes each
             // store's move one transaction. A store that an earlier command
             // makes after the move has the earlier schema, and this program
             // moves it when it opens it (db.rs `stamp_after_move`).
@@ -269,19 +255,16 @@ fn replace_program(
         drop(installing);
         return Ok(Replaced::Put);
     }
-    let Some(app_builds) = app_builds else {
+    if !waiter {
         return Ok(Replaced::Pending(Box::new(installing)));
-    };
+    }
     // No builds command uses the stores from closing the gates until the new
     // program is on PATH, so none writes a store of another schema. Install
     // waits for each job that reads the state only when it changes the
-    // format (install_gate.rs `Installing::close`); its waiter waited for the
-    // app builds before. The waiter runs apart from every builds command, so
-    // none of them waits for it.
-    let closed = installing.close(app_builds, !keeps_format, say)?;
+    // format (install_gate.rs `Installing::close`). The waiter runs apart
+    // from every builds command, so none of them waits for it.
+    let closed = installing.close(!keeps_format, say)?;
     crate::migrate::migrate_stores(places)?;
-    // Format 17 moves nothing: the app builds that wrote the earlier records
-    // have ended.
     let format = crate::install_gate::format_of(places)?;
     if format < 19 {
         move_to_format_19(places)?;
@@ -293,28 +276,21 @@ fn replace_program(
     Ok(Replaced::Put)
 }
 
-/// `builds install [--after-app-builds]`. An install of a program that
-/// moves a store or the stored state is pending until no app build of the
-/// earlier builds is left: it records itself, starts its waiter and returns
-/// (install_pending.rs). The waiter is this command with <after_app_builds>:
-/// it waits for the app builds, then installs, and records how it failed
-/// when it fails, since no caller waits for it.
-pub fn cmd_install(tool: &Tool, after_app_builds: bool) -> Result<()> {
+/// `builds install [--waiter]`. An install of a program that moves a store or
+/// the stored state is pending: it records itself, starts its waiter and
+/// returns (install_pending.rs). The waiter is this command with <waiter>: it
+/// installs, and records how it failed when it fails, since no caller waits
+/// for it.
+pub fn cmd_install(tool: &Tool, waiter: bool) -> Result<()> {
     let places = &tool.places;
-    if !after_app_builds {
-        let replaced = replace(tool, None, &Cell::new(false))?;
+    if !waiter {
+        let replaced = replace(tool, false, &Cell::new(false))?;
         return finish(tool, replaced);
     }
     let _folder = crate::install_pending::adopt_folder_hold()?;
     let _waiter = crate::install_pending::take_waiter(places)?;
     let on_path = Cell::new(false);
-    let installed = crate::install_gate::wait_for_app_builds(
-        places,
-        &crate::install_gate::wake_app_build,
-        &mut |line| note(line),
-    )
-    .and_then(|ended| replace(tool, Some(ended), &on_path))
-    .and_then(|replaced| finish(tool, replaced));
+    let installed = replace(tool, true, &on_path).and_then(|replaced| finish(tool, replaced));
     let Err(error) = installed else {
         return Ok(());
     };
@@ -330,16 +306,12 @@ pub fn cmd_install(tool: &Tool, after_app_builds: bool) -> Result<()> {
 
 /// Puts this program on PATH, setting <on_path> once it is there
 /// (`put_on_path`), or finds it pending when it moves a store or the state
-/// with no <app_builds> (`replace_program`).
-fn replace(
-    tool: &Tool,
-    app_builds: Option<crate::install_gate::AppBuildsEnded>,
-    on_path: &Cell<bool>,
-) -> Result<Replaced> {
+/// and is not the <waiter> (`replace_program`).
+fn replace(tool: &Tool, waiter: bool, on_path: &Cell<bool>) -> Result<Replaced> {
     let places = &tool.places;
     replace_program(
         places,
-        (|| put_on_path(places, &tool.program, on_path), app_builds),
+        (|| put_on_path(places, &tool.program, on_path), waiter),
         &mut |line| note(line),
     )
 }
@@ -556,11 +528,10 @@ mod tests {
 
     /// Runs `replace_program` on a thread with no holder, and sends what it
     /// says, when it puts the program on PATH and when it returns. With
-    /// <after_app_builds>, the thread is a waiter of a pending install: it
-    /// waits for the app builds first (`install_gate::wait_for_app_builds`).
+    /// <waiter>, the thread is the waiter of a pending install.
     fn installing_as(
         places: &crate::places::Places,
-        after_app_builds: bool,
+        waiter: bool,
     ) -> (
         std::thread::JoinHandle<()>,
         std::sync::mpsc::Receiver<Event>,
@@ -570,8 +541,6 @@ mod tests {
         let install = std::thread::spawn(move || {
             let put = events.clone();
             let say = &mut |line| events.send(Event::Said(line)).unwrap();
-            let app_builds = after_app_builds
-                .then(|| crate::install_gate::wait_for_app_builds(&places, &|_| (), say).unwrap());
             let replaced = replace_program(
                 &places,
                 (
@@ -579,7 +548,7 @@ mod tests {
                         put.send(Event::Put).unwrap();
                         Ok(())
                     },
-                    app_builds,
+                    waiter,
                 ),
                 say,
             )
