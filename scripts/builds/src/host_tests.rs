@@ -282,11 +282,28 @@ fn each_host_has_the_core_share_recorded_for_it_until_it_is_removed() {
 }
 
 #[test]
-fn a_core_share_is_a_percent_from_1_to_100() {
+fn a_core_share_of_all_the_cores_reads() {
     assert_eq!(parse_core_share("100").unwrap(), 100);
-    for wrong in ["0", "101", "85%", "half"] {
-        assert!(parse_core_share(wrong).is_err(), "{wrong}");
-    }
+}
+
+#[test]
+fn a_core_share_of_zero_is_refused() {
+    assert!(parse_core_share("0").is_err());
+}
+
+#[test]
+fn a_core_share_above_all_the_cores_is_refused() {
+    assert!(parse_core_share("101").is_err());
+}
+
+#[test]
+fn a_core_share_with_a_percent_sign_is_refused() {
+    assert!(parse_core_share("85%").is_err());
+}
+
+#[test]
+fn a_core_share_in_words_is_refused() {
+    assert!(parse_core_share("half").is_err());
 }
 
 #[test]

@@ -113,14 +113,13 @@ pub fn set_up_workers(
     host: &Host,
     doing: &str,
 ) -> Result<()> {
-    let Some(target) = &host.target else {
+    if host.target.is_none() {
         return crate::nativelink_service::install(
             places,
             system,
             &crate::nativelink_service::Here::this_mac(places, system)?,
         );
-    };
-    host::read_probe(ssh, Some(target)).map_err(crate::fail::Fail::Message)?;
+    }
     let words = setup_here_words(places, system, host)?;
     run_builds_there(places, ssh, host, &words, doing).map(drop)
 }
