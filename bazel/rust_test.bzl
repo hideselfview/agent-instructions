@@ -32,7 +32,7 @@ def rust_test(name, size = "medium", tags = [], data = [], exec_properties = Non
             package,
         ] + ["$(rootpath %s)" % program for program in programs] + ["--"],
         data = data + programs + [":" + binary],
-        exec_properties = exec_properties or ({"cpu_count": "8"} if apart else None),
+        exec_properties = exec_properties,
         size = size,
         tags = tags,
         target_compatible_with = target_compatible_with,
