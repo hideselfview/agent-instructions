@@ -950,7 +950,9 @@ The spec uses these words:
 - `builds version` prints a hash of the sources the program is built from, the
   same whether cargo or Bazel built it.
 - The tests of builds run through `builds bazel test`, each test in a process of
-  its own, in a sandbox that refuses a write outside its temporary folder.
+  its own, in a sandbox that refuses a write outside its temporary folder. Each
+  test target of builds asks NativeLink for one core, so its processes run one
+  at a time. The unit tests run in 16 shards, each its own one-core action.
 - The cleanup service that the service manager runs runs a copy of builds in a
   folder named for builds' version:
   `~/.local/lib/builds-services/cleanup/<builds' version>/builds`. An install

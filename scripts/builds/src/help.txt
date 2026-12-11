@@ -33,7 +33,8 @@ your worktree with `builds bazel run --script_path=<file>
 arguments you give it. Test it with `builds bazel test
 //scripts/builds:<test target> --test_filter=<module>::`, where the target is
 `unit_tests` or `test_<file>` for a file of scripts/builds/tests. builds'
-tests run one process each.
+tests run one process each, one at a time on one core; `unit_tests` runs in
+16 shards, each a one-core action.
 
 
 OUTPUT

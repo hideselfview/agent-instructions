@@ -8,7 +8,9 @@ Usage: rust_tests.py (together|apart) BINARY CRATE_FOLDER [PROGRAM...] -- [WORD.
 (the cores the target asks of NativeLink), as builds' tests need: each in a
 sandbox that refuses a write outside its temporary folder
 (tests/no-machine-temp.sh), with 30 seconds to finish. Every test of builds
-runs in under 3 s, and the hosts run at high load.
+runs in under 3 s, and the hosts run at high load. A target with Bazel's
+shard_count runs each shard as its own action, which takes every nth of the
+tests that match.
 
 Each PROGRAM is a binary the tests start: CARGO_BIN_EXE_<its name> names it.
 Each WORD, which Bazel's --test_arg adds, and Bazel's --test_filter reach
@@ -46,6 +48,10 @@ def main():
     tests = [line.removesuffix(": test") for line in listed.splitlines() if line.endswith(": test")]
     if not tests:
         sys.exit("no test matches")
+    if "TEST_TOTAL_SHARDS" in env:
+        # The file tells Bazel that this runner splits the tests by shard.
+        open(env["TEST_SHARD_STATUS_FILE"], "a").close()
+        tests = tests[int(env["TEST_SHARD_INDEX"]) :: int(env["TEST_TOTAL_SHARDS"])]
 
     # In /private/tmp, whose path is short: a test makes sockets in the folder,
     # and a socket's path has at most 103 bytes.
