@@ -266,7 +266,8 @@ fn side_name(n: usize) -> String {
 }
 
 /// Adds a worktree of <main>'s repo at <start>, under the first name that
-/// <name_of> gives for 1 and up that no worktree has and <taken> lacks.
+/// <name_of> gives for 1 and up that no file or git worktree entry has and
+/// <taken> lacks.
 fn add_new(
     main: &Path,
     start: &Start,
@@ -275,12 +276,20 @@ fn add_new(
     taken: &[String],
 ) -> Result<std::path::PathBuf> {
     let parent = crate::checkout::worktrees_folder(main).expect("a main checkout has a folder");
+    std::fs::create_dir_all(&parent).context(|| format!("creating {}", parent.display()))?;
+    // git gives each entry's path with its links resolved.
+    let real =
+        std::fs::canonicalize(&parent).context(|| format!("resolving {}", parent.display()))?;
+    let registered = crate::checkout::worktrees_of(main)?;
     let name = (1..)
         .map(name_of)
-        .find(|name| !parent.join(name).exists() && !taken.contains(name))
+        .find(|name| {
+            !parent.join(name).exists()
+                && !registered.contains(&real.join(name))
+                && !taken.contains(name)
+        })
         .expect("some number names no worktree");
     let dir = parent.join(name);
-    std::fs::create_dir_all(&parent).context(|| format!("creating {}", parent.display()))?;
     // The hooks the common .git points at may belong to another checkout;
     // this one's own post-checkout runs in `prepare`.
     let mut add = git(main);

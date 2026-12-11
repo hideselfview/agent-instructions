@@ -124,7 +124,8 @@ fn holders(
     let here = canonical(top)?;
     let mut elsewhere = Vec::new();
     for other in listed {
-        if canonical(&other.top)? != here {
+        // A gone folder is not this one, and its branch still holds commits.
+        if other.is_gone()? || canonical(&other.top)? != here {
             elsewhere.extend(other.branch.clone());
         }
     }

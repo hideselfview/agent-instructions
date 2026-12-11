@@ -1050,11 +1050,12 @@ after a toolchain upgrade is fine.
 STATUS, FIXES AND THE DASHBOARD
 
   {status #1}                 every worktree of every project's repos, as
-                              `git worktree list` gives them, with its branch,
-                              claim, note and build folder (its Bazel output
-                              base); every entry on the volume, with size and
-                              last write; and whether Spotlight indexes the
-                              build root
+                              `git worktree list` gives them except the
+                              entries whose folders are gone, with
+                              its branch, claim, note and build folder (its
+                              Bazel output base); every entry on the volume,
+                              with size and last write; and whether Spotlight
+                              indexes the build root
   {status #2}
       The projects' repos' worktrees (path, branch, claim, note and its
       `note_state`, build folder) and the volume's free space against both

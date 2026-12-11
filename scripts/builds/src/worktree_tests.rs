@@ -313,7 +313,7 @@ fn a_repo_two_projects_hold_gets_no_worktree_or_claim_without_a_project() {
 }
 
 /// A repo `demo` under <scratch> with an origin that holds no hook yet.
-fn demo_with_failing_hook(scratch: &Scratch) -> std::path::PathBuf {
+fn demo_with_origin(scratch: &Scratch) -> std::path::PathBuf {
     let main = scratch.dir.join("demo");
     repo(&main);
     let origin = scratch.dir.join("origin.git");
@@ -344,7 +344,7 @@ fn push_failing_hook(main: &Path) {
 fn new_that_fails_after_adding_a_worktree_removes_the_worktree_and_its_branch() {
     let scratch = Scratch::new("worktree-new-undo-add");
     let tool = scratch.tool(0);
-    let main = demo_with_failing_hook(&scratch);
+    let main = demo_with_origin(&scratch);
     push_failing_hook(&main);
 
     let error = refusal(cmd_new(
@@ -375,7 +375,7 @@ fn new_that_fails_after_adding_a_worktree_removes_the_worktree_and_its_branch() 
 fn new_that_fails_in_a_free_worktree_leaves_it_unclaimed_and_without_the_new_branch() {
     let scratch = Scratch::new("worktree-new-undo-reuse");
     let tool = scratch.tool(0);
-    let main = demo_with_failing_hook(&scratch);
+    let main = demo_with_origin(&scratch);
     let arg = main.display().to_string();
     cmd_new(
         &tool,
@@ -422,4 +422,44 @@ fn new_that_fails_in_a_free_worktree_leaves_it_unclaimed_and_without_the_new_bra
         "HEAD",
         "the worktree is not detached"
     );
+}
+
+/// git lists a worktree whose folder is gone until someone prunes it, and
+/// refuses to add a worktree at its path. `builds new` reads past such an
+/// entry to a free worktree, and takes the next name when it adds one.
+#[test]
+fn new_hands_out_a_worktree_past_entries_whose_folders_are_gone() {
+    let scratch = Scratch::new("worktree-gone-entries");
+    let tool = scratch.tool(0);
+    let main = demo_with_origin(&scratch);
+    let parent = scratch.dir.join("demo-worktrees");
+    // The last is under main, whose `.git` is above it.
+    let gone = [
+        scratch.dir.join("spike"),
+        parent.join("side-1"),
+        main.join(".claude/worktrees/one"),
+    ];
+    for top in &gone {
+        let top_arg = top.display().to_string();
+        git(&main, &["worktree", "add", "-q", "--detach", &top_arg]);
+    }
+    for top in &gone {
+        std::fs::remove_dir_all(top).unwrap();
+    }
+    let free = parent.join("side-3");
+    let free_arg = free.display().to_string();
+    git(&main, &["worktree", "add", "-q", "--detach", &free_arg]);
+    let new = |who: &str| {
+        let args = [main.display().to_string(), "--for".into(), who.into()];
+        let args = crate::args::Args::of(crate::command::Command::New, &args).unwrap();
+        cmd_new(&tool, &args).unwrap();
+    };
+    new("agent A");
+    let checkout = Checkout::find(&free_arg).unwrap();
+    assert_eq!(
+        Claim::read(&checkout.claim_file()).unwrap().unwrap().who,
+        "agent A"
+    );
+    new("agent B");
+    assert!(parent.join("side-2").is_dir());
 }

@@ -172,3 +172,19 @@ fn an_audits_review_stays_open_though_its_commit_is_on_main() {
     assert_eq!(closed(&r, &[]), Vec::<String>::new());
     assert!(landing(&r).is_open());
 }
+
+/// git lists a detached worktree whose folder is gone until someone prunes
+/// it. The check for what holds the review's commits reads past it.
+#[test]
+fn a_gone_detached_worktree_does_not_stop_the_review_from_ending() {
+    let r = reviewed("ended-gone-worktree", None);
+    let gone = r.demo.main.join("gone");
+    let arg = gone.display().to_string();
+    git(
+        &r.demo.main,
+        &["worktree", "add", "-q", "--detach", &arg, "main"],
+    );
+    std::fs::remove_dir_all(&gone).unwrap();
+    delete_branch(&r);
+    assert_eq!(closed(&r, &[]).len(), 1);
+}

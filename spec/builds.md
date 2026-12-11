@@ -792,7 +792,8 @@ The spec uses these words:
   person first, on the stack.
 
 - `builds status` and the dashboard list every worktree of every repo of every
-  project, as `git worktree list` gives them for the repo's main checkout,
+  project, as `git worktree list` gives them for the repo's main checkout except
+  those whose folders are gone (git marks them prunable unless they are locked),
   whether or not the worktree has built. A worktree's build folder is its Bazel
   output base, the one whose `DO_NOT_BUILD_HERE` file names the worktree. The
   dashboard measures an output base when it first lists the worktree and after

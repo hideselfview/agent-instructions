@@ -102,10 +102,18 @@ pub fn find_free(tool: &Tool, main: &Path) -> Result<Option<Checkout>> {
     let commits = crate::procs::git_commits(&Processes::read()?);
     let occupied = occupied_folders(tool)?;
     let bases = crate::bazel_outputs::by_checkout(&tool.places)?;
-    let mut tops = crate::checkout::worktrees_of(main)?;
-    tops.sort();
+    let mut listed = crate::checkout::worktree_list(main)?;
+    listed.sort_by(|a, b| a.top.cmp(&b.top));
     let mut warmest: Option<(Option<i64>, Checkout)> = None;
-    for top in tops {
+    for listed in listed {
+        if listed.is_gone()? {
+            note(format!(
+                "git lists the worktree {}, whose folder is gone; builds hands out another",
+                listed.top.display()
+            ));
+            continue;
+        }
+        let top = listed.top;
         let Some(checkout) = Checkout::at(&top)? else {
             continue;
         };

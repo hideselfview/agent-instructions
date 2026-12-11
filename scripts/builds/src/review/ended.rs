@@ -32,6 +32,7 @@ use crate::fail::{Fail, Result};
 use crate::git::branch_exists;
 use crate::lists::Stamp;
 use crate::lists::store::Store;
+use crate::output::note;
 use crate::review::record::{self, LandingRow};
 use crate::side_git::{ask, waiting_to_land};
 use boards::{git, git_text};
@@ -204,6 +205,13 @@ fn is_held(main: &Path, commit: &str) -> Result<bool> {
         return Ok(true);
     }
     for listed in worktree_list(main)? {
+        if listed.is_gone()? {
+            note(format!(
+                "git lists the worktree {}, whose folder is gone; it holds no commit of a review",
+                listed.top.display()
+            ));
+            continue;
+        }
         if listed.branch.is_none()
             && ask(
                 &listed.top,

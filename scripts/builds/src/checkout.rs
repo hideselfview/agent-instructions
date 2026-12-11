@@ -368,6 +368,20 @@ pub struct Listed {
     pub branch: Option<String>,
 }
 
+impl Listed {
+    /// Is the worktree's folder gone? git lists such an entry until someone
+    /// prunes it, and still counts its branch as checked out, so a reader
+    /// that opens the folder skips the entry and one that asks about branches
+    /// keeps it.
+    pub fn is_gone(&self) -> Result<bool> {
+        let there = self
+            .top
+            .try_exists()
+            .context(|| format!("reading {}", self.top.display()))?;
+        Ok(!there)
+    }
+}
+
 /// The worktrees of <top>'s repo, each with the branch it checks out, as
 /// `git worktree list` gives them.
 pub fn worktree_list(top: &Path) -> Result<Vec<Listed>> {
