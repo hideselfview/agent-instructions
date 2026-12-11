@@ -50,8 +50,15 @@ impl Queued {
 
 /// Reads the endpoint's answer.
 pub fn parse(json: &str) -> Result<Vec<Queued>> {
-    serde_json::from_str(json)
-        .context(|| format!("reading the NativeLink scheduler's queue, {PATH}"))
+    let queued: Vec<Queued> = serde_json::from_str(json)
+        .context(|| format!("reading the NativeLink scheduler's queue, {PATH}"))?;
+    for step in &queued {
+        crate::nativelink_workers::require_counts(
+            &step.platform_properties,
+            &format!("the queued action {}", step.operation_id),
+        )?;
+    }
+    Ok(queued)
 }
 
 /// The actions queued at the scheduler at <address> now. Fails when it does

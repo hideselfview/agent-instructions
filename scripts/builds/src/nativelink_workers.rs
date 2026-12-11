@@ -72,9 +72,9 @@ pub fn matched(properties: &BTreeMap<String, String>) -> BTreeMap<String, String
 
 /// Whether what <offered> offers covers what <asks> asks for: the same value
 /// of each exact property, and at least the count of each counted one. A
-/// count that is no number, in the offer or the request, is a count builds
-/// cannot compare, and so is no reason to say it is not offered
-/// (`counts_that_are_no_number` finds them).
+/// count that is no number cannot come from the scheduler, which parses each
+/// counted value as a number, and `parse` of the workers and the queue refuse
+/// one (`require_counts`).
 pub fn offers(offered: &BTreeMap<String, String>, asks: &BTreeMap<String, String>) -> bool {
     asks.iter().all(|(name, value)| {
         if EXACT.contains(&name.as_str()) {
@@ -82,8 +82,8 @@ pub fn offers(offered: &BTreeMap<String, String>, asks: &BTreeMap<String, String
         } else if COUNTED.iter().any(|counted| counted.name == name.as_str()) {
             match (value.parse::<u64>(), offered.get(name)) {
                 (Ok(asked), None) => asked == 0,
-                (Ok(asked), Some(has)) => has.parse::<u64>().map_or(true, |has| asked <= has),
-                (Err(_), _) => true,
+                (Ok(asked), Some(has)) => has.parse::<u64>().is_ok_and(|has| asked <= has),
+                (Err(_), _) => false,
             }
         } else {
             true
@@ -91,17 +91,21 @@ pub fn offers(offered: &BTreeMap<String, String>, asks: &BTreeMap<String, String
     })
 }
 
-/// Each counted property of <properties> whose value is no number, as its name
-/// and value.
-pub fn counts_that_are_no_number(properties: &BTreeMap<String, String>) -> Vec<(String, String)> {
-    properties
-        .iter()
-        .filter(|(name, value)| {
-            COUNTED.iter().any(|counted| counted.name == name.as_str())
-                && value.parse::<u64>().is_err()
-        })
-        .map(|(name, value)| (name.clone(), value.clone()))
-        .collect()
+/// Fails when a counted property of <properties> has a value that is no
+/// number, naming it: the scheduler declares them `minimum`, which takes
+/// numbers only, so such a value means the answer is not what builds reads.
+pub fn require_counts(properties: &BTreeMap<String, String>, whose: &str) -> Result<()> {
+    for counted in COUNTED {
+        if let Some(value) = properties.get(counted.name)
+            && value.parse::<u64>().is_err()
+        {
+            crate::fail!(
+                "the NativeLink scheduler lists {whose} with {} {value:?}, which is no count",
+                counted.name
+            );
+        }
+    }
+    Ok(())
 }
 
 /// One worker as the endpoint lists it.
@@ -185,8 +189,15 @@ pub fn boxes(workers: &[Worker], cpu: Option<&str>) -> Vec<String> {
 
 /// Reads the endpoint's answer.
 pub fn parse(json: &str) -> Result<Vec<Worker>> {
-    serde_json::from_str(json)
-        .context(|| format!("reading the NativeLink scheduler's list of workers, {PATH}"))
+    let workers: Vec<Worker> = serde_json::from_str(json)
+        .context(|| format!("reading the NativeLink scheduler's list of workers, {PATH}"))?;
+    for worker in &workers {
+        require_counts(
+            &worker.platform_properties,
+            &format!("worker {}", worker.id),
+        )?;
+    }
+    Ok(workers)
 }
 
 /// The workers the scheduler at <address> lists now. Fails when it does not

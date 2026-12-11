@@ -260,18 +260,3 @@ fn a_run_with_an_unreadable_event_file_leaves_no_run_alone() {
     };
     assert!(!alone_waiting(&[waiting.clone(), unread], &waiting));
 }
-
-/// A count that is no number is no reason to call a step unoffered.
-#[test]
-fn a_count_that_is_no_number_is_not_called_unoffered() {
-    let garbled = [
-        ("OSFamily", "macos"),
-        ("cpu_arch", "arm64"),
-        ("pool", "main"),
-        ("cpu_count", "many"),
-    ];
-    assert_eq!(
-        unoffered(&[step(0, &garbled)], &[mac()], UNOFFERED_LIMIT),
-        []
-    );
-}

@@ -139,3 +139,12 @@ fn the_boxes_asked_for_by_cpu_are_those_that_state_it() {
     assert_eq!(boxes(&workers, Some("x86_64")), ["cloud-2"]);
     assert_eq!(boxes(&workers, Some("arm64")), ["cloud-1"]);
 }
+
+/// A counted property that is no number is not what the scheduler lists, so
+/// the answer is refused.
+#[test]
+fn refuses_a_count_that_is_no_number() {
+    let answer = r#"[{"id":"m1-1f1f4bd9-1256-65e8-9064-1ab3111e5356","running_actions":0,"max_inflight_tasks":1,"is_draining":false,"platform_properties":{"cpu_count":"many"},"available_platform_properties":{}}]"#;
+    let error = parse(answer).unwrap_err().text();
+    assert!(error.contains("cpu_count \"many\""), "{error}");
+}
