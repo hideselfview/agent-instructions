@@ -14,11 +14,13 @@
 //! 3. compares the target graph of HEAD with the staged one (affected.rs),
 //!    and picks the altered tests tagged `check`, and the rules whose own
 //!    definition or source files changed, whose lints the aspects run
-//!    (`picks`), and refuses an altered target that asks for more than 4
-//!    cores (`over_core_limit`);
-//! 4. refuses while a source file of the main repo that those targets read is
-//!    unstaged or untracked (`differing`): Bazel builds the working tree, not
-//!    the index, so this makes what it checks what the commit holds;
+//!    (`picks`);
+//! 4. refuses while a source file of the main repo that those targets read, or
+//!    a BUILD or .bzl file that defines an altered target (`read_by`), is
+//!    unstaged or untracked (`differing`): Bazel reads the working tree, not
+//!    the index, so this makes what it checks what the commit holds; then
+//!    refuses an altered target that asks for more than 4 cores
+//!    (`over_core_limit`);
 //! 5. runs `bazel test --config=check --keep_going` over them, with Bazel's
 //!    output passed through and its result the hook's.
 //!
@@ -167,6 +169,17 @@ pub fn sources_of(targets: &[String]) -> String {
         .map(|target| format!("\"{target}\""))
         .collect();
     format!(r#"kind("source file", deps(set({})))"#, quoted.join(" "))
+}
+
+/// The query of the files that the hook reads for the targets it checks,
+/// <picked>, and for the core limit of what <altered> holds: the source files
+/// of the first, and the BUILD and .bzl files that define the second. None
+/// when the hook reads neither.
+pub fn read_by(picked: &[String], altered: &Altered) -> Option<String> {
+    let sources = (!picked.is_empty()).then(|| sources_of(picked));
+    let definitions = altered.every().map(|every| format!("buildfiles({every})"));
+    let parts: Vec<String> = sources.into_iter().chain(definitions).collect();
+    (!parts.is_empty()).then(|| parts.join(" + "))
 }
 
 /// The path, relative to the repo's top, of <label>, a source file of the
@@ -366,31 +379,33 @@ fn head_tree(top: &Path) -> Result<String> {
 /// Steps 3 to 5 of the hook.
 fn check_staged(top: &Path, priority: Priority) -> Result<()> {
     let altered = crate::affected::between(top, &head_tree(top)?, &crate::affected::staged(top)?)?;
-    if let Some(refusal) = core_limit_refusal(top, &altered, None)? {
-        fail!("{refusal}");
-    }
     let picked = match picks(&altered) {
         Some(picks) => crate::affected::query(top, &picks, None)?,
         None => Vec::new(),
     };
+    if let Some(read) = read_by(&picked, &altered) {
+        let files: Vec<String> = crate::affected::query(top, &read, None)?
+            .iter()
+            .filter_map(|label| path_of(label))
+            .collect();
+        let status = git_text(
+            git(top).args(["status", "--porcelain=v1", "-z", "--untracked-files=all"]),
+            "list the files that differ from the index",
+        )?;
+        let differ = differing(&files, &unstaged_or_untracked(&status));
+        if !differ.is_empty() {
+            fail!(
+                "these files that the checks read differ from what you staged: stage them or move them out of the way:\n  {}",
+                differ.join("\n  ")
+            );
+        }
+    }
+    if let Some(refusal) = core_limit_refusal(top, &altered, None)? {
+        fail!("{refusal}");
+    }
     if picked.is_empty() {
         note("no check reads these files");
         return Ok(());
-    }
-    let sources: Vec<String> = crate::affected::query(top, &sources_of(&picked), None)?
-        .iter()
-        .filter_map(|label| path_of(label))
-        .collect();
-    let status = git_text(
-        git(top).args(["status", "--porcelain=v1", "-z", "--untracked-files=all"]),
-        "list the files that differ from the index",
-    )?;
-    let differ = differing(&sources, &unstaged_or_untracked(&status));
-    if !differ.is_empty() {
-        fail!(
-            "these files that the checks read differ from what you staged: stage them or move them out of the way:\n  {}",
-            differ.join("\n  ")
-        );
     }
     let code = crate::bazel::run(&test_invocation(top, &picked, priority, None))?;
     match code {

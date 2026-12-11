@@ -67,6 +67,26 @@ fn the_core_limit_reads_manual_targets_too() {
     assert!(!query.contains("manual[,"), "{query}");
 }
 
+/// A count that a staged BUILD file takes from a .bzl file must be the one the
+/// commit holds, so the hook reads the files that define the altered targets,
+/// those of a change it picks no check for too.
+#[test]
+fn the_hook_reads_the_files_that_define_the_altered_targets() {
+    let altered = Altered::Targets {
+        all: strings(&["//scripts/shots:manual_test"]),
+        direct: Vec::new(),
+    };
+    assert_eq!(
+        read_by(&[], &altered).unwrap(),
+        r#"buildfiles(set("//scripts/shots:manual_test"))"#
+    );
+    assert!(
+        read_by(&strings(&["//:format_rust"]), &altered)
+            .unwrap()
+            .starts_with(r#"kind("source file", deps(set("//:format_rust"))) + "#)
+    );
+}
+
 /// The hook formats with the check config, so that the check after it keeps
 /// Bazel's analysis cache; the files come after `--`.
 #[test]
