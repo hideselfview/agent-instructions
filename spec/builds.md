@@ -516,20 +516,21 @@ The spec uses these words:
   box of another `cpu_arch` takes none of the platform's actions, so the Rust
   stays on the Macs, and the first line says so. A `box` config that selects no
   platform takes any box. A `box` config whose `--extra_execution_platforms` is
-  not of that form makes `builds bazel` fail, naming the flag. A build with no box connected, and every other build,
-  runs its Rust on the Macs (`rust_exec=macos`, the default), which is where
-  builds' own Linux binary compiles too. A doc test, which runs the rustdoc of
-  the platform it runs on, always compiles and runs on the Mac. `builds bazel`
-  says on its first line where the Rust runs. A compile has one cache entry
-  whichever box ran it, and the entries of app builds stay apart from it because
-  their configuration differs.
+  not of that form makes `builds bazel` fail, naming the flag. A build with no
+  box connected, and every other build, runs its Rust on the Macs
+  (`rust_exec=macos`, the default), which is where builds' own Linux binary
+  compiles too. A doc test, which runs the rustdoc of the platform it runs on,
+  always compiles and runs on the Mac. `builds bazel` says on its first line
+  where the Rust runs. A compile has one cache entry whichever box ran it, and
+  the entries of app builds stay apart from it because their configuration
+  differs.
 - builds' program also builds for Linux on x86-64
   (`--platforms=//bazel/platforms:linux_x86_64`), for the Linux workers, which
   are x86-64 cloud boxes. A box's worker states `cpu_arch` x86_64, and the
   platform's `cpu_arch` is the same, so a box takes the actions that its
-  platform names. On Linux, it runs `builds worker-action`
-  and `builds version`. Every other command needs macOS and fails, naming itself
-  and saying that it runs on macOS only.
+  platform names. On Linux, it runs `builds worker-action` and `builds version`.
+  Every other command needs macOS and fails, naming itself and saying that it
+  runs on macOS only.
 - No build on a Mac compiles builds' Linux code, so agent-instructions declares
   a check test that builds builds for linux_x86_64. `builds land` runs it for a
   change that alters builds, and fails one that does not compile there. The
