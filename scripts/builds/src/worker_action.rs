@@ -13,7 +13,10 @@
 //!    platform and version. When the action names an Xcode or SDK that is
 //!    not installed, the action fails here instead of running against
 //!    another one.
-//! 2. Holds the action to the cores it asked for (its cpu_count, 1 when it
+//! 2. Fails the action when the Mac's memory pressure level cannot be read:
+//!    the workers' precondition, which declines actions above normal
+//!    pressure, refuses nothing then (worker_precondition.rs).
+//! 3. Holds the action to the cores it asked for (its cpu_count, 1 when it
 //!    names none): a jobserver FIFO of the action's own holds one token for
 //!    each core but the first, and MAKEFLAGS and CARGO_MAKEFLAGS name it, so
 //!    rustc's code generation threads, cargo build scripts and make take a
@@ -21,7 +24,7 @@
 //!    count. The FIFO is in the action's folder, which the worker deletes with
 //!    the action, so a killed action takes its tokens with it. swift-frontend,
 //!    clang and ld read no jobserver.
-//! 3. For an action whose environment names a simulator device type
+//! 4. For an action whose environment names a simulator device type
 //!    (`SIMULATOR_TYPE`), leases one of the devices builds keeps booted on
 //!    this Mac (simulator_lock.rs), booted and of that type (simulator.rs
 //!    `ready`), and gives the command its id as `BUILDS_SIMULATOR`. Before
@@ -29,11 +32,11 @@
 //!    uninstalls those that are not Apple's (`end_apps`), so no action sees
 //!    the apps of one the worker killed, and then lets the lease go. A failed
 //!    cleanup fails the action, naming the device.
-//! 4. Runs the command at nice 5, so the sessions on the Mac keep their
+//! 5. Runs the command at nice 5, so the sessions on the Mac keep their
 //!    cores. The person's builds go first only in the scheduler's queue
 //!    (Bazel's --remote_execution_priority); a platform property for them
 //!    would be part of every action's cache key and split the cache.
-//! 5. Appends a line for the action to NL_LOGS/actions.log: its tool and
+//! 6. Appends a line for the action to NL_LOGS/actions.log: its tool and
 //!    output, the cpu_count it asked for, its wall time, the CPU time of its
 //!    processes, its peak memory footprint (for an action that ran a second or
 //!    more) and its exit status. action-summary.py sums the log.
@@ -53,6 +56,7 @@ use std::time::{Duration, Instant};
 
 use crate::fail;
 use crate::fail::{Context, Result};
+use crate::host_memory::Pressure;
 use crate::output::note;
 use crate::places::Places;
 use crate::simulator_lock::{Lease, LeaseFor};
@@ -585,13 +589,16 @@ fn run_command(command: &[OsString], environment: &Environment) -> Result<Ran> {
 }
 
 /// Runs the action <command> in <environment>, the action's own with what the
-/// worker's config adds, and returns the command's exit status.
+/// worker's config adds, and returns the command's exit status. <pressure>
+/// is the reading of the Mac's memory pressure level.
 fn act(
     places: &Places,
     system: &System,
     mut environment: Environment,
     command: &[OsString],
+    pressure: Result<Pressure>,
 ) -> Result<u8> {
+    pressure?;
     let worker = Worker::of(&environment)?;
     let developer_dir = add_xcode(&mut environment, &worker.xcodes)?;
     let (tool, what) = describe(command);
@@ -676,7 +683,13 @@ pub fn run(args: &[OsString], system: Result<System>) -> u8 {
         }
         let mut places = Places::from_env()?;
         places.root = required(&environment, "NL_BUILD_ROOT")?.into();
-        act(&places, &system?, environment.clone(), command)
+        act(
+            &places,
+            &system?,
+            environment.clone(),
+            command,
+            crate::host_memory::here(),
+        )
     };
     match acted() {
         Ok(status) => status,

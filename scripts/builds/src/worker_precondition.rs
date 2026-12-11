@@ -1,12 +1,16 @@
 //! `builds worker-precondition [--windows]`: the precondition of every
 //! NativeLink worker (nativelink_service.rs), which NativeLink runs before a
 //! worker takes each action it is offered. It exits 0 when the Mac can take
-//! the action now: its memory pressure is normal and, with `--windows`, which
-//! the display worker passes, it can show windows (host_display.rs). Otherwise
-//! it prints why on stdout and exits 1; NativeLink logs that line in the
+//! the action now: its memory pressure is not above normal and, with
+//! `--windows`, which the display worker passes, it can show windows
+//! (host_display.rs). Otherwise it prints why on stdout and exits 1; NativeLink logs that line in the
 //! worker's log, and the scheduler queues the action again without counting a
 //! failed attempt and offers this worker nothing until its next keepalive, so
 //! another worker with room takes the action.
+//!
+//! A memory pressure level that cannot be read refuses nothing here, since a
+//! refusal reaches only the worker's log: `builds worker-action` reads the
+//! level too and fails the action with the error, which the build shows.
 //!
 //! NativeLink starts it with no PATH and no HOME, and drops its stderr: it
 //! runs before every other start-up step of builds (main.rs).
@@ -25,16 +29,19 @@ pub const COMMAND: &str = "worker-precondition";
 pub const WINDOWS: &str = "--windows";
 
 /// Why a Mac whose memory pressure reads <pressure> takes no action now, or
-/// None when it takes one. <windows> says why the Mac cannot show windows,
-/// for a worker whose actions show them; it runs only at normal pressure.
+/// None when it takes one, as it does when the level cannot be read. <windows>
+/// says why the Mac cannot show windows, for a worker whose actions show them;
+/// it does not run above normal pressure.
 fn refusal(
     pressure: Result<Pressure>,
     windows: Option<&dyn Fn() -> Option<String>>,
 ) -> Option<String> {
     match pressure {
-        Ok(Pressure::Normal) => windows.and_then(|windows| windows()),
-        Ok(pressure) => Some(format!("this Mac's memory pressure is {}", pressure.word())),
-        Err(error) => Some(error.text()),
+        Ok(above @ (Pressure::Warning | Pressure::Critical)) => {
+            Some(format!("this Mac's memory pressure is {}", above.word()))
+        }
+        // `worker-action` fails the action with a reading's error.
+        Ok(Pressure::Normal) | Err(_) => windows.and_then(|windows| windows()),
     }
 }
 

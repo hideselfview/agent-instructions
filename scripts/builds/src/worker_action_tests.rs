@@ -4,6 +4,10 @@ use crate::testing::{Scratch, executable};
 
 const PHONE: &str = "com.apple.CoreSimulator.SimDeviceType.iPhone-17";
 
+fn normal() -> Result<Pressure> {
+    Ok(Pressure::Normal)
+}
+
 /// What a worker gives an action of two cores, with the folders in <scratch>.
 fn worker_environment(scratch: &Scratch) -> Environment {
     let folder = scratch.dir.join("action");
@@ -115,6 +119,7 @@ fn an_action_that_asks_for_no_simulator_runs_with_its_xcode_and_cores() {
         &scratch.system(),
         worker_environment(&scratch),
         &command(&scratch, 3),
+        normal(),
     )
     .unwrap();
     assert_eq!(status, 3);
@@ -154,6 +159,7 @@ fn a_simulator_action_runs_in_a_leased_device_that_is_cleaned_up_after() {
         &system,
         environment,
         &command(&scratch, 0),
+        normal(),
     )
     .unwrap();
     assert_eq!(status, 0);
@@ -176,6 +182,7 @@ fn a_failed_simulator_action_cleans_up_its_device() {
         &system,
         environment,
         &command(&scratch, 4),
+        normal(),
     )
     .unwrap();
     assert_eq!(status, 4);
@@ -196,6 +203,7 @@ fn a_failed_cleanup_fails_the_action() {
         &system,
         environment,
         &command_that(&scratch, &fails),
+        normal(),
     )
     .unwrap();
     assert_eq!(status, 1);
@@ -216,6 +224,7 @@ fn a_device_that_cannot_be_cleaned_up_runs_no_command() {
         &system,
         environment,
         &command(&scratch, 0),
+        normal(),
     )
     .unwrap_err()
     .text();
@@ -236,6 +245,7 @@ fn a_variable_that_is_not_utf_8_fails_the_action() {
         &scratch.system(),
         environment,
         &command(&scratch, 0),
+        normal(),
     )
     .unwrap_err()
     .text();
@@ -243,6 +253,22 @@ fn a_variable_that_is_not_utf_8_fails_the_action() {
         error.contains("BUILDS_SIMULATOR_TYPE is not UTF-8"),
         "{error}"
     );
+}
+
+#[test]
+fn a_pressure_level_that_cannot_be_read_fails_the_action() {
+    let scratch = Scratch::new("worker-action-pressure");
+    let error = act(
+        &scratch.places(),
+        &scratch.system(),
+        worker_environment(&scratch),
+        &command(&scratch, 0),
+        Err(crate::fail::Fail::Message("no sysctl".to_string())),
+    )
+    .unwrap_err()
+    .text();
+    assert_eq!(error, "no sysctl");
+    assert!(!scratch.dir.join("out.calls").exists());
 }
 
 /// A device that another run leases is waited for.

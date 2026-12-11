@@ -1,27 +1,35 @@
 use super::*;
 
-/// A Mac at normal pressure takes the action. One above it takes none and
-/// says why, and reads nothing of its screen.
+fn unread() -> Option<String> {
+    panic!("the screen is not read above normal pressure")
+}
+
 #[test]
-fn a_mac_takes_an_action_only_at_normal_memory_pressure() {
-    let unread = || panic!("the screen is read only at normal pressure");
+fn a_mac_at_normal_pressure_takes_the_action() {
     assert_eq!(refusal(Ok(Pressure::Normal), None), None);
-    for (pressure, word) in [
-        (Pressure::Warning, "warning"),
-        (Pressure::Critical, "critical"),
-    ] {
-        assert_eq!(
-            refusal(Ok(pressure), Some(&unread)),
-            Some(format!("this Mac's memory pressure is {word}"))
-        );
-    }
+}
+
+#[test]
+fn a_mac_at_warning_pressure_takes_no_action_and_says_why() {
     assert_eq!(
-        refusal(
-            Err(crate::fail::Fail::Message("no sysctl".to_string())),
-            None
-        ),
-        Some("no sysctl".to_string())
+        refusal(Ok(Pressure::Warning), Some(&unread)),
+        Some("this Mac's memory pressure is warning".to_string())
     );
+}
+
+#[test]
+fn a_mac_at_critical_pressure_takes_no_action_and_says_why() {
+    assert_eq!(
+        refusal(Ok(Pressure::Critical), Some(&unread)),
+        Some("this Mac's memory pressure is critical".to_string())
+    );
+}
+
+/// The action runs, and `builds worker-action` fails it with the error.
+#[test]
+fn a_mac_whose_pressure_cannot_be_read_refuses_nothing() {
+    let error = crate::fail::Fail::Message("no sysctl".to_string());
+    assert_eq!(refusal(Err(error), None), None);
 }
 
 /// A worker whose actions show windows also takes one only while the Mac can

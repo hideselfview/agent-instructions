@@ -821,7 +821,8 @@ service runs as a LaunchAgent in the logged-in desktop session of its Mac:
     its Mac can also show windows now. Otherwise the scheduler queues the
     action again without counting a failed attempt and offers the worker
     nothing until its next keepalive, so the other Mac takes the action when
-    it has room. The worker's log, logs/worker.log or display/logs/worker.log,
+    it has room. A pressure level that cannot be read refuses nothing:
+    `builds worker-action` fails the action, and the build shows why. The worker's log, logs/worker.log or display/logs/worker.log,
     says why it refused.
   - Each Mac runs a relay (local.nativelink-relay) that carries the other
     Macs' connections over the cable: on the server's Mac from its cable
@@ -903,7 +904,7 @@ logs/<role>.launchd.log.
       so a lease waits only while `builds simulator run` leases one.
   {worker-precondition}
       Says whether this Mac takes an action now: every worker's precondition.
-      Exits 0 when its memory pressure is normal. With --windows, which the
+      Exits 0 unless its memory pressure is above normal. With --windows, which the
       display worker passes, this Mac must also be able to show windows: its
       screen is not locked, no system alert or loginwindow dialog covers it,
       Automation Mode asks for no password, and its lid is open or it has
