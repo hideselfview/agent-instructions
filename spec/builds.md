@@ -901,10 +901,12 @@ The spec uses these words:
   output base, the one whose `DO_NOT_BUILD_HERE` file names the worktree. The
   dashboard measures an output base when it first lists the worktree and after
   each `builds bazel` command there that builds, tests or runs. It measures one
-  output base at a time, apart from reading git, and shows each size once it
-  knows it. A worktree whose output base it measures again keeps showing the
-  last size until it knows the new one. When it cannot measure an output base,
-  the worktree's card says why and shows no size.
+  output base at a time, apart from reading git, at macOS's background priority
+  (the efficiency cores, with its disk reads slowed while other work needs the
+  machine), and shows each size once it knows it. A worktree whose output base
+  it measures again keeps showing the last size until it knows the new one. When
+  it cannot measure an output base, the worktree's card says why and shows no
+  size.
 
 - The dashboard rereads a checkout's facts only when a change can have changed
   them, 300 ms after the last change, and never on a timer.

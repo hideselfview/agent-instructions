@@ -849,6 +849,11 @@ impl Model {
     /// Measures the output bases that wait, one at a time, and publishes
     /// each size, or why there is none, as it knows it.
     fn measure_loop(self: Arc<Self>) {
+        if let Err(error) = crate::usage::run_in_background() {
+            crate::output::note(format!(
+                "the dashboard measures folders at the normal priority: {error}"
+            ));
+        }
         loop {
             let path = self.unmeasured.next();
             let size = match measure_many(std::slice::from_ref(&path)) {
