@@ -430,8 +430,7 @@ The spec uses these words:
   for and used, its wall time and its peak memory. A script beside a Mac's
   workers sums by kind of action every `actions.log` below
   /Volumes/Builds/nativelink/logs, where the server's Mac also keeps the Linux
-  workers' logs, and from that sum the person raises the cores that actions ask
-  for.
+  workers' logs, and from that sum the person raises the cores and requests.
 - Every memory figure that builds measures and shows (an action's peak and a
   build process's on the dashboard) is the memory that the processes take from
   their machine's memory in use, so the figures add up to what the machine uses.
@@ -446,12 +445,13 @@ The spec uses these words:
   host is busy.
 - Each Mac worker runs in the logged-in desktop session of its Mac, so its
   actions reach the simulator and the window server, and gives each action the
-  Xcode that the action names. A Linux worker gives no action an Xcode, even one
-  whose environment names one, as a Rust compile for macOS does. No worker runs
-  an action without that step: a worker's environment is not part of an action's
-  cache key, so a result made with another Xcode would enter the shared cache.
-  Each worker's entrypoint runs the step, `builds worker-action`, with the
-  action's command.
+  Xcode that the action names. No Mac worker runs an action without that step: a
+  worker's environment is not part of an action's cache key, so a result made
+  with another Xcode would enter the shared cache. Each worker's entrypoint runs
+  `builds worker-action` with the action's command.
+- A Linux worker has no Xcode. A Rust compile for macOS names one in its
+  environment and still runs on a Linux worker, since a Mac makes its link,
+  which is the step that needs Xcode.
 - builds' program also builds for Linux on arm64
   (`--platforms=//bazel/platforms:linux_arm64`), for the Linux workers. On
   Linux, it runs `builds worker-action` and `builds version`. Every other
