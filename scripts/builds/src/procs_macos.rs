@@ -305,19 +305,8 @@ pub fn environment(pid: i32) -> Option<Vec<OsString>> {
 /// CPU time <pid> has used so far, in seconds; None when it has ended or is
 /// not this user's to read.
 pub fn cpu(pid: i32) -> Option<f64> {
-    let mut info: libc::rusage_info_v2 = unsafe { std::mem::zeroed() };
-    let rc = unsafe {
-        libc::proc_pid_rusage(
-            pid,
-            libc::RUSAGE_INFO_V2,
-            (&mut info as *mut libc::rusage_info_v2).cast(),
-        )
-    };
-    if rc != 0 {
-        return None;
-    }
-    let ticks = info.ri_user_time + info.ri_system_time;
-    Some(ticks as f64 * timebase() / 1e9)
+    let info = rusage(pid)?;
+    Some(seconds(info.ri_user_time + info.ri_system_time))
 }
 
 /// The host's compressor: how many pages it stores and how many pages it
@@ -536,7 +525,20 @@ pub fn memory_in_use(pids: &[i32]) -> Result<HashMap<i32, u64>> {
 /// a finished child's time counts in its parent's, so the sum over a live
 /// tree is all the CPU the tree has used.
 pub fn tree_cpu(pid: i32) -> Option<f64> {
+    let info = rusage(pid)?;
+    Some(seconds(
+        info.ri_user_time
+            + info.ri_system_time
+            + info.ri_child_user_time
+            + info.ri_child_system_time,
+    ))
+}
+
+/// What the kernel counts of <pid>'s use; None when it has ended or is not
+/// this user's to read.
+fn rusage(pid: i32) -> Option<libc::rusage_info_v2> {
     let mut info: libc::rusage_info_v2 = unsafe { std::mem::zeroed() };
+    // SAFETY: RUSAGE_INFO_V2 writes a rusage_info_v2, which <info> is.
     let rc = unsafe {
         libc::proc_pid_rusage(
             pid,
@@ -544,14 +546,12 @@ pub fn tree_cpu(pid: i32) -> Option<f64> {
             (&mut info as *mut libc::rusage_info_v2).cast(),
         )
     };
-    if rc != 0 {
-        return None;
-    }
-    let ticks = info.ri_user_time
-        + info.ri_system_time
-        + info.ri_child_user_time
-        + info.ri_child_system_time;
-    Some(ticks as f64 * timebase() / 1e9)
+    (rc == 0).then_some(info)
+}
+
+/// <ticks> of Mach absolute time, in seconds.
+fn seconds(ticks: u64) -> f64 {
+    ticks as f64 * timebase() / 1e9
 }
 
 /// <mach/mach_time.h>'s struct mach_timebase_info.

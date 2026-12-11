@@ -1123,16 +1123,16 @@ impl Model {
         let mut percent = HashMap::new();
         let mut cpu = HashMap::new();
         for process in &sample.machine.builds {
+            let Some(used) = process.cpu_seconds else {
+                continue;
+            };
             if let Some((before, at)) = state.cpu.get(&process.pid) {
                 let seconds = read_at.duration_since(*at).as_secs_f64();
                 if seconds > 0.0 {
-                    percent.insert(
-                        process.pid,
-                        ((process.cpu_seconds - before) / seconds * 100.0).max(0.0),
-                    );
+                    percent.insert(process.pid, ((used - before) / seconds * 100.0).max(0.0));
                 }
             }
-            cpu.insert(process.pid, (process.cpu_seconds, read_at));
+            cpu.insert(process.pid, (used, read_at));
         }
         state.cpu = cpu;
         state.page.cpu_percent = percent;

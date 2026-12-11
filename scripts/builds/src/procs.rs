@@ -347,8 +347,9 @@ pub struct BuildProcess {
     #[serde(skip)]
     pub place: usize,
     pub started: i64,
-    /// CPU time so far, seconds.
-    pub cpu_seconds: f64,
+    /// CPU time so far, seconds; None for a process of another user, such
+    /// as one that runs under sudo, whose CPU time macOS gives only to root.
+    pub cpu_seconds: Option<f64>,
     /// Its memory in use, in bytes (`memory_in_use`).
     pub memory: u64,
 }
@@ -424,20 +425,27 @@ pub fn build_processes(
     }
     let pids: Vec<i32> = placed.iter().map(|(process, _)| process.pid).collect();
     let memory = memory_in_use(&pids)?;
+    // SAFETY: getuid reads this process's user and cannot fail.
+    let uid = unsafe { libc::getuid() };
     let mut found = Vec::new();
     for (process, place) in placed {
         // A process with no memory has ended.
         let Some(&memory) = memory.get(&process.pid) else {
             continue;
         };
-        let Some(cpu_seconds) = cpu(process.pid) else {
-            if runs(process.pid) {
-                crate::fail!(
-                    "builds cannot read the CPU time of process {}, which still runs",
-                    process.pid
-                );
-            }
-            continue;
+        let cpu_seconds = if process.uid == uid {
+            let Some(seconds) = cpu(process.pid) else {
+                if runs(process.pid) {
+                    crate::fail!(
+                        "builds cannot read the CPU time of process {}, which still runs",
+                        process.pid
+                    );
+                }
+                continue;
+            };
+            Some(seconds)
+        } else {
+            None
         };
         found.push(BuildProcess {
             pid: process.pid,
@@ -532,6 +540,41 @@ mod tests {
                 .iter()
                 .any(|p| p.pid == std::process::id() as i32)
         );
+    }
+
+    /// A build process of another user, such as one under sudo, is listed
+    /// with its memory and no CPU time.
+    #[test]
+    fn a_build_process_of_another_user_has_no_cpu_time() {
+        let top = std::env::temp_dir().canonicalize().unwrap();
+        let places = [Place {
+            label: "demo/side-1".into(),
+            repo: "demo".into(),
+            top: top.clone(),
+            output: None,
+        }];
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .current_dir(&top)
+            .spawn()
+            .unwrap();
+        let pid = child.id() as i32;
+        // The listing says another user owns this user's child.
+        let processes = Processes::of(vec![Process {
+            pid,
+            ppid: std::process::id() as i32,
+            // SAFETY: getuid reads this process's user and cannot fail.
+            uid: unsafe { libc::getuid() } + 1,
+            name: "sleep".to_string(),
+            started: 0,
+        }]);
+        let found = build_processes(&processes, &places, &["sleep"]);
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let found = found.unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].cpu_seconds, None);
+        assert!(found[0].memory > 0);
     }
 
     #[test]
