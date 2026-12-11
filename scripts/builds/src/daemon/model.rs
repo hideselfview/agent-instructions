@@ -142,10 +142,65 @@ struct Facts {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct BuildFolder {
     pub path: String,
-    /// None until the daemon has measured it, which it does after the
-    /// checkout's git, so a page asked for between the two shows the size as
-    /// not known yet, not as nothing.
+    /// None until the daemon has first measured it, which it does apart from
+    /// reading git, so a page shows the size as not known yet, not as
+    /// nothing. A measurement of the same folder again keeps this one until
+    /// it ends.
     pub kib: Option<u64>,
+}
+
+/// The output bases that wait to be measured, first come first, each once.
+#[derive(Default)]
+struct Unmeasured {
+    waiting: Mutex<VecDeque<PathBuf>>,
+    added: Condvar,
+}
+
+impl Unmeasured {
+    fn add(&self, paths: impl IntoIterator<Item = PathBuf>) {
+        let mut waiting = self.waiting.lock().expect("no panic holding it");
+        for path in paths {
+            if !waiting.contains(&path) {
+                waiting.push_back(path);
+            }
+        }
+        self.added.notify_all();
+    }
+
+    /// Takes the first, waiting while none waits.
+    fn next(&self) -> PathBuf {
+        let mut waiting = self.waiting.lock().expect("no panic holding it");
+        loop {
+            if let Some(path) = waiting.pop_front() {
+                return path;
+            }
+            waiting = self.added.wait(waiting).expect("no panic holding it");
+        }
+    }
+}
+
+/// Sets the build folder that <facts> gives each checkout of <tops>, its
+/// output base among <outputs>, keeping the size of one that is the same
+/// folder as before, and returns those output bases.
+fn list_build_folders<'a>(
+    facts: &mut HashMap<PathBuf, Facts>,
+    tops: impl IntoIterator<Item = &'a PathBuf>,
+    outputs: &HashMap<PathBuf, PathBuf>,
+) -> Vec<PathBuf> {
+    let mut listed = Vec::new();
+    for top in tops {
+        let facts = facts.entry(top.clone()).or_default();
+        let before = facts.build_folder.take();
+        facts.build_folder = outputs.get(top).map(|base| {
+            let path = base.display().to_string();
+            let kib = before
+                .filter(|before| before.path == path)
+                .and_then(|before| before.kib);
+            listed.push(base.clone());
+            BuildFolder { path, kib }
+        });
+    }
+    listed
 }
 
 /// What the daemon learned the last time it listed the processes: what they
@@ -290,6 +345,8 @@ pub struct Model {
     changes: Arc<Revision>,
     dirty: Mutex<Dirty>,
     wake: Condvar,
+    /// The output bases the measuring thread has yet to measure.
+    unmeasured: Unmeasured,
     viewers: AtomicUsize,
     viewing: Condvar,
     viewing_lock: Mutex<()>,
@@ -371,6 +428,7 @@ impl Model {
                 ..Dirty::default()
             }),
             wake: Condvar::new(),
+            unmeasured: Unmeasured::default(),
             viewers: AtomicUsize::new(0),
             viewing: Condvar::new(),
             viewing_lock: Mutex::new(()),
@@ -414,6 +472,11 @@ impl Model {
         std::thread::Builder::new()
             .name("builds-refresh".into())
             .spawn(move || refresher.refresh_loop())
+            .expect("a thread starts");
+        let measurer = model.clone();
+        std::thread::Builder::new()
+            .name("builds-measure".into())
+            .spawn(move || measurer.measure_loop())
             .expect("a thread starts");
         let sampler = model.clone();
         std::thread::Builder::new()
@@ -738,40 +801,20 @@ impl Model {
                 .loose
                 .insert(main, reading);
         }
-        // Sizes of the output bases written since the daemon last measured
-        // them; each shows as not known while it is measured.
+        // The measuring thread reads the sizes of the output bases written
+        // since the daemon last measured them, so that no walk of a folder
+        // delays reading git.
         if !dirty.sizes.is_empty() {
             let outputs = crate::bazel_outputs::by_checkout(&self.places)?;
-            let sized: Vec<&Checkout> = checkouts
+            let sized = checkouts
                 .iter()
-                .filter(|c| dirty.sizes.contains(&c.top))
-                .collect();
-            {
+                .map(|checkout| &checkout.top)
+                .filter(|top| dirty.sizes.contains(*top));
+            let written = {
                 let mut state = self.state.lock().expect("no panic holding it");
-                for checkout in &sized {
-                    let facts = state.page.facts.entry(checkout.top.clone()).or_default();
-                    facts.build_folder = outputs.get(&checkout.top).map(|path| BuildFolder {
-                        path: path.display().to_string(),
-                        kib: None,
-                    });
-                }
-            }
-            self.publish();
-            let paths: Vec<PathBuf> = sized
-                .iter()
-                .filter_map(|c| outputs.get(&c.top).cloned())
-                .collect();
-            let measured = measure_many(&paths)?;
-            let mut state = self.state.lock().expect("no panic holding it");
-            for facts in state.page.facts.values_mut() {
-                if let Some(folder) = &mut facts.build_folder
-                    && let Some(at) = paths
-                        .iter()
-                        .position(|p| p.display().to_string() == folder.path)
-                {
-                    folder.kib = Some(measured[at].kib);
-                }
-            }
+                list_build_folders(&mut state.page.facts, sized, &outputs)
+            };
+            self.unmeasured.add(written);
         }
         self.publish();
         Ok(())
@@ -779,6 +822,37 @@ impl Model {
 
     fn publish(&self) {
         self.changes.advance();
+    }
+
+    /// Measures the output bases that wait, one at a time, and publishes
+    /// each size as it knows it. One that cannot be measured keeps what the
+    /// page shows, and says why.
+    fn measure_loop(self: Arc<Self>) {
+        loop {
+            let path = self.unmeasured.next();
+            let measured = match measure_many(std::slice::from_ref(&path)) {
+                Ok(measured) => measured,
+                Err(error) => {
+                    crate::output::note(format!(
+                        "could not measure {}: {}",
+                        path.display(),
+                        error.text()
+                    ));
+                    continue;
+                }
+            };
+            let shown = path.display().to_string();
+            let mut state = self.state.lock().expect("no panic holding it");
+            for facts in state.page.facts.values_mut() {
+                if let Some(folder) = &mut facts.build_folder
+                    && folder.path == shown
+                {
+                    folder.kib = Some(measured[0].kib);
+                }
+            }
+            drop(state);
+            self.publish();
+        }
     }
 
     /// A page started or stopped watching.

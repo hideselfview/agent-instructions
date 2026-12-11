@@ -190,3 +190,51 @@ fn a_file_change_marks_one_worktrees_files_and_its_git_dir_marks_its_git() {
     assert_eq!(own.git, tops(&["/w/demo-worktrees/side-1"]));
     assert!(own.refs.is_empty() && own.tree.is_empty());
 }
+
+/// A worktree whose output base is measured again keeps its last size until
+/// the new one is known; a new or another output base has none yet, and each
+/// is queued to be measured.
+#[test]
+fn an_output_base_measured_again_keeps_its_size_until_the_new_one_is_known() {
+    let sized = [
+        PathBuf::from("/w/a"),
+        PathBuf::from("/w/b"),
+        PathBuf::from("/w/c"),
+    ];
+    let folder = |path: &str, kib| Facts {
+        build_folder: Some(BuildFolder {
+            path: path.to_string(),
+            kib,
+        }),
+        ..Facts::default()
+    };
+    let mut facts = HashMap::from([
+        (sized[0].clone(), folder("/o/a", Some(5))),
+        (sized[1].clone(), folder("/o/old", Some(7))),
+        (sized[2].clone(), folder("/o/gone", Some(9))),
+    ]);
+    let outputs = HashMap::from([
+        (sized[0].clone(), PathBuf::from("/o/a")),
+        (sized[1].clone(), PathBuf::from("/o/b")),
+    ]);
+    let written = list_build_folders(&mut facts, sized.iter(), &outputs);
+    let shown = |top: &PathBuf| facts[top].build_folder.as_ref().map(|folder| folder.kib);
+    assert_eq!(shown(&sized[0]), Some(Some(5)));
+    assert_eq!(shown(&sized[1]), Some(None));
+    assert_eq!(shown(&sized[2]), None);
+    assert_eq!(written, [PathBuf::from("/o/a"), PathBuf::from("/o/b")]);
+}
+
+/// Output bases are measured one at a time, first come first, and one that
+/// waits already is not queued twice.
+#[test]
+fn the_queue_of_output_bases_gives_each_one_once_in_order() {
+    let queue = Unmeasured::default();
+    let path = |name: &str| PathBuf::from(name);
+    queue.add([path("/o/b"), path("/o/a")]);
+    queue.add([path("/o/b"), path("/o/c")]);
+    assert_eq!(
+        [queue.next(), queue.next(), queue.next()],
+        [path("/o/b"), path("/o/a"), path("/o/c")]
+    );
+}
