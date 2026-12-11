@@ -46,14 +46,14 @@ const SCRIPTS: [(&str, &str); 3] = [
 ];
 
 /// What a box's ssh runs to tell that the box's boot script (builds-boot.service,
-/// stack.yaml) has restarted sshd with the volume's host key: the key that
-/// sshd serves on the box's loopback address is the volume's. An earlier
-/// connection reaches the sshd that the script is about to stop, which has
-/// another host key or none. It exits 0 when sshd serves the volume's key and 1
-/// when it does not yet (no volume file, no sshd or another key).
-const BOOT_PROBE: &str = "want=$(sudo ssh-keygen -y -f /var/lib/builds/ssh/ssh_host_ed25519_key 2>/dev/null | cut -d' ' -f1,2); \
-    got=$(ssh-keyscan -t ed25519 127.0.0.1 2>/dev/null | cut -d' ' -f2,3); \
-    [ -n \"$want\" ] && [ \"$want\" = \"$got\" ]";
+/// stack.yaml) has restarted sshd with the volume's host key. The image starts
+/// ssh.socket, and the script stops it and the service and starts the service
+/// alone, after it has installed the key, so the service runs and the socket
+/// does not only once the script has restarted sshd. An earlier connection
+/// reaches the sshd that the script is about to stop, which has another host
+/// key or none. It exits 0 then and 1 before; systemctl's own failure ends the
+/// wait (`wait_for_ssh`).
+const BOOT_PROBE: &str = "if systemctl is-active --quiet ssh.service && ! systemctl is-active --quiet ssh.socket; then exit 0; fi; exit 1";
 
 /// How long a box may take to boot and let ssh in.
 const BOOT_LIMIT: Duration = Duration::from_secs(10 * 60);
@@ -343,7 +343,7 @@ fn wait_for_ssh(name: &str, attempt: impl Fn() -> Result<Command>) -> Result<()>
             if output.status.code() == Some(255) {
                 fail!("{name} let no ssh in within {minutes} minutes: {said}");
             }
-            fail!("{name}'s sshd did not serve the volume's host key within {minutes} minutes");
+            fail!("{name}'s boot script had not restarted sshd within {minutes} minutes");
         }
         std::thread::sleep(Duration::from_secs(2));
     }
