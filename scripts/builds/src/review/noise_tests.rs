@@ -7,58 +7,57 @@ fn read(path: &str, hunk: &str) -> (String, LeftOut) {
     (kept, left_out)
 }
 
-#[test]
-fn a_line_that_gains_only_a_modifier_or_a_conformance_is_noise() {
-    let pairs = [
-        ("a.swift", "var x: Int", "public var x: Int"),
-        ("a.swift", "    init() {}", "    internal init() {}"),
-        ("a.swift", "struct A {", "public struct A: Sendable {"),
-        ("a.swift", "enum A: String {", "enum A: String, Sendable {"),
-        (
-            "a.kt",
-            "class A(val x: Int)",
-            "internal class A(public val x: Int)",
-        ),
-        ("a.rs", "fn f() {}", "pub fn f() {}"),
-        ("a.rs", "    x: u8,", "    pub(crate) x: u8,"),
-    ];
-    for (path, old, new) in pairs {
-        for (old, new) in [(old, new), (new, old)] {
-            let (kept, _) = read(path, &format!("@@ -1 +1 @@\n-{old}\n+{new}\n"));
-            assert_eq!(kept, "", "{path}: {old} to {new}");
+/// A test for each pair of lines that differ only by what builds leaves out:
+/// the hunk that changes one into the other goes, in both directions.
+macro_rules! noise {
+    ($($name:ident: $path:literal, $old:literal, $new:literal;)*) => {$(
+        #[test]
+        fn $name() {
+            assert_eq!(read($path, &changing($old, $new)).0, "");
+            assert_eq!(read($path, &changing($new, $old)).0, "");
         }
-    }
+    )*};
 }
 
-#[test]
-fn a_line_that_changes_more_than_a_modifier_stays() {
-    let pairs = [
-        ("a.swift", "var x = 1", "public var x = 2"),
-        (
-            "a.swift",
-            "let a = \"a public thing\"",
-            "let a = \"a thing\"",
-        ),
-        (
-            "a.swift",
-            "let a = [String]()",
-            "let a = [String: Sendable]()",
-        ),
-        (
-            "a.swift",
-            "func f(g: () -> Void)",
-            "func f(g: @Sendable () -> Void)",
-        ),
-        ("a.swift", "private var x = 1", "var x = 1"),
-        ("a.swift", "var x = 1", "    public var x = 1"),
-        ("a.rs", "fn f() {}", "pub(super) fn f() {}"),
-        ("a.py", "x = 1", "public x = 1"),
-        ("a.swift", "a(x)", "a( x )"),
-    ];
-    for (path, old, new) in pairs {
-        let hunk = format!("@@ -1 +1 @@\n-{old}\n+{new}\n");
-        assert_eq!(read(path, &hunk).0, hunk, "{path}: {old} to {new}");
-    }
+/// A test for each pair of lines whose change a reviewer reads.
+macro_rules! stays {
+    ($($name:ident: $path:literal, $old:literal, $new:literal;)*) => {$(
+        #[test]
+        fn $name() {
+            let hunk = changing($old, $new);
+            assert_eq!(read($path, &hunk).0, hunk);
+        }
+    )*};
+}
+
+/// A hunk that changes the line <old> into <new>.
+fn changing(old: &str, new: &str) -> String {
+    format!("@@ -1 +1 @@\n-{old}\n+{new}\n")
+}
+
+noise! {
+    a_property_made_public: "a.swift", "var x: Int", "public var x: Int";
+    an_initializer_made_internal: "a.swift", "    init() {}", "    internal init() {}";
+    a_struct_made_public_and_sendable: "a.swift", "struct A {", "public struct A: Sendable {";
+    an_enum_made_sendable: "a.swift", "enum A: String {", "enum A: String, Sendable {";
+    a_kotlin_class_and_property: "a.kt", "class A(val x: Int)", "internal class A(public val x: Int)";
+    a_rust_function_made_pub: "a.rs", "fn f() {}", "pub fn f() {}";
+    a_rust_field_made_pub_crate: "a.rs", "    x: u8,", "    pub(crate) x: u8,";
+}
+
+stays! {
+    a_changed_value: "a.swift", "var x = 1", "public var x = 2";
+    a_word_in_a_string: "a.swift", "let a = \"a public thing\"", "let a = \"a thing\"";
+    a_word_in_a_raw_string: "a.swift", "let a = #\"a \" public x\"#", "let a = #\"a \" x\"#";
+    a_word_in_a_comment: "a.swift", "f() // a public thing", "f() // a thing";
+    a_sendable_type_argument: "a.swift", "let a = [String]()", "let a = [String: Sendable]()";
+    a_sendable_closure: "a.swift", "func f(g: () -> Void)", "func f(g: @Sendable () -> Void)";
+    a_private_property_opened: "a.swift", "private var x = 1", "var x = 1";
+    a_line_indented_more: "a.swift", "var x = 1", "    public var x = 1";
+    a_rust_pub_super: "a.rs", "fn f() {}", "pub(super) fn f() {}";
+    a_language_with_no_lexer: "a.py", "x = 1", "public x = 1";
+    a_csharp_property: "a.cs", "int x;", "public int x;";
+    a_change_of_spacing: "a.swift", "a(x)", "a( x )";
 }
 
 #[test]
