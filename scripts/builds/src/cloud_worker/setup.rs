@@ -52,15 +52,16 @@ const SCRIPTS: [(&str, &str); 3] = [
 /// or another. The script stops sshd before it installs the key and starts it
 /// after, so an sshd that answers serves the key. It exits 0 when sshd on the
 /// box's loopback address serves that key, and 1 with the reason on stderr
-/// when it does not yet. A failure of a program ends the wait at once
-/// (`wait_for_ssh`).
+/// when it does not yet, as while sshd is stopped. A program that cannot run
+/// (status 126 or more) ends the wait at once (`wait_for_ssh`).
 const BOOT_PROBE: &str = "\
 mountpoint -q /var/lib/builds || { echo 'the volume is not mounted' >&2; exit 1; }; \
 [ -r /etc/ssh/ssh_host_ed25519_key.pub ] || { echo 'the boot script has written no host key' >&2; exit 1; }; \
 want=$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub); \
-scan=$(ssh-keyscan -t ed25519 127.0.0.1 2>&1) || { echo \"ssh-keyscan failed: $scan\" >&2; exit 2; }; \
-got=$(echo \"$scan\" | grep -v '^#' | cut -d' ' -f2,3); \
-[ \"$want\" = \"$got\" ] || { echo 'sshd serves another host key' >&2; exit 1; }";
+err=$(mktemp); trap 'rm -f \"$err\"' EXIT; scan=$(ssh-keyscan -t ed25519 127.0.0.1 2>\"$err\"); status=$?; \
+[ $status -lt 126 ] || { echo \"ssh-keyscan failed ($status): $(cat \"$err\")\" >&2; exit 2; }; \
+got=$(echo \"$scan\" | cut -d' ' -f2,3); \
+[ \"$want\" = \"$got\" ] || { echo \"sshd serves no matching host key (ssh-keyscan status $status): $(cat \"$err\")\" >&2; exit 1; }";
 
 /// How long a box may take to boot and let ssh in.
 const BOOT_LIMIT: Duration = Duration::from_secs(10 * 60);
