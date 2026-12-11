@@ -227,7 +227,7 @@ on whichever Mac has room (`builds help`, BAZEL). Run each as a background task:
 ```sh
 builds bazel build //bae-macos/bae:bae
 builds bazel test //bae-store:unit_tests --test_arg=<test name>
-builds bazel test //bae-macos/bae:baeTests
+builds bazel test //bae-macos/bae:baeAppTests --test_filter=<Class>
 builds bazel test --affected
 ```
 
@@ -245,8 +245,12 @@ The Mac shots take each window in an area of 1600 by 1200 points at two pixels
 per point, and the renderer fails a scene whose window is larger
 (agent-instructions' `scripts/shots/harness/mac/ShotDisplay.swift`).
 
-Targets tagged `ci-only` are the whole test suites that only CI runs, and
-`builds bazel test` leaves them out.
+The window tests of the Mac app run as four targets, `baeAppTests_1` to
+`baeAppTests_4`, so that both Macs share the work; `baeAppTests` itself runs the
+whole bundle with one launch, for naming a class with `--test_filter`.
+`baeAppTests` and the whole suites that only CI runs, `baeTests` and the Mac
+`baeUITests`, are `manual`: `//...` and `--affected` leave them out, and they
+run when a run names them.
 
 Notarized macOS releases come only from `main`, and `scripts/release-macos.sh`
 builds them on CI.
