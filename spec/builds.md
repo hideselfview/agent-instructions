@@ -808,6 +808,13 @@ The spec uses these words:
   approval. A plan that rests on a choice no measurement settles goes to the
   person first, on the stack.
 
+- `builds status` and the dashboard list every worktree of every repo of every
+  project, as `git worktree list` gives them for the repo's main checkout,
+  whether or not the worktree has built. A worktree's build folder is its Bazel
+  output base, the one whose `DO_NOT_BUILD_HERE` file names the worktree. The
+  dashboard measures an output base when it first lists the worktree and after
+  each `builds bazel` command there that builds, tests or runs.
+
 - The dashboard rereads a checkout's facts only when a change can have changed
   them, 300 ms after the last change, and never on a timer.
 
@@ -815,8 +822,9 @@ The spec uses these words:
     each of the repo's checkouts, and rereading them runs no `git status`. The
     file stream reports the folder a file changed in, so a change to refs/ or to
     a file directly in the common git dir (HEAD, packed-refs, FETCH_HEAD,
-    ORIG_HEAD, a lock file) marks them, and a change to logs/, objects/ or
-    worktrees/ marks nothing.
+    ORIG_HEAD, a lock file) marks them, and a change to logs/ or objects/ marks
+    nothing. A change that adds or removes a worktree under worktrees/ makes the
+    dashboard list the worktrees again.
   - A worktree's `git status` runs when a file of its own tree or a file of its
     own git dir changed, when the stream lost events, when the dashboard first
     reads the worktree, and when a read of its branch and commits has no earlier
@@ -934,7 +942,7 @@ The spec uses these words:
     build or a Bazel client runs in its checkout. NativeLink's store keeps what
     those builds made, so a later build in the worktree downloads it again.
     Bazel's repository cache and NativeLink's stores stay. `builds status` shows
-    each output base with its checkout;
+    each output base under its worktree, and any other with its checkout;
   - what no later build reads: build output in the temporary folders that
     nothing wrote to for 30 minutes, the temporary folders of tests and Swift
     tools older than a day, the scratch entries of ended Claude Code sessions,

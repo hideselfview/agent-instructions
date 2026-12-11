@@ -225,11 +225,9 @@ path is a link in the checkout to the same path under the build root (target
 always sees the same path. `.build-dirs` has one line per folder and these
 other lines:
 
-  <path> <cap>              a build folder and its size cap
+  <path> <cap>              a build folder, with a size such as 20G
   ... lane <app>,...        after the cap: the apps whose builds write the
                             folder (`lane mac,ios` for a folder both write)
-  keep <path>               a build inside a folder that never ages out in
-                            main (bae: bae-macos/bae/.build/runApp)
   installed <folder> <file> a tool a script installs once per version into
                             <folder> in ${XDG_CACHE_HOME:-~/.cache}; <file>
                             in the checkout names the version it runs
@@ -1058,8 +1056,8 @@ it, and it holds no change, scratch board or commit that origin/main lacks.
 The cleanup stops the output base's Bazel server first, and keeps the output
 base while a build or a Bazel client runs in the checkout. A later build there downloads what NativeLink keeps. The
 repository cache (/Volumes/Builds/bazel/repo-cache) and NativeLink's stores
-stay. `builds status` lists each output base with its checkout, its size and
-whether the next cleanup deletes it.
+stay. `builds status` shows each output base under its worktree, and any other
+with its checkout, with its size and whether the next cleanup deletes it.
 
 The shots runs and pictures have caps, which the cleanup holds them to. The
 review texts and the web pictures each stay under their cap as they grow:
@@ -1138,16 +1136,18 @@ after a toolchain upgrade is fine.
 
 STATUS, FIXES AND THE DASHBOARD
 
-  {status #1}                 every entry on the volume: size per folder
-                              against its cap, last write, links, and the
-                              builds inside each folder; build output in the
-                              temporary folders; and whether Spotlight
-                              indexes the build root
+  {status #1}                 every worktree of every project's repos, as
+                              `git worktree list` gives them, with its branch,
+                              claim, note and build folder (its Bazel output
+                              base); every entry on the volume, with size and
+                              last write; build output in the temporary
+                              folders; and whether Spotlight indexes the
+                              build root
   {status #2}
-      The repos' checkouts (path, branch, claim, note and its
-      `note_state`, each build folder) and the volume's free space against
-      both floors, as JSON. --no-folders leaves out the build folders, whose
-      sizes take nearly all its time.
+      The projects' repos' worktrees (path, branch, claim, note and its
+      `note_state`, build folder) and the volume's free space against both
+      floors, as JSON. --no-folders leaves out the build folders, whose sizes
+      take nearly all its time.
   {fix}
       Makes each fix that needs no judgment call and writes one line for
       each to ~/Library/Caches/builds/fixes.log. It prints nothing and

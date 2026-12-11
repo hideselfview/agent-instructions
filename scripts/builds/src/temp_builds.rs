@@ -27,13 +27,24 @@ use std::path::{Path, PathBuf};
 use crate::fail;
 use crate::fail::Result;
 use crate::places::Places;
-use crate::trees::{is_swiftpm_folder, is_xcode_tree};
 
 /// Deep enough for /private/tmp/<probe>/<crate>/target and
 /// $TMPDIR/<tool>-<id>/<package>/.build; a build folder's own contents are
 /// never walked.
 const MAX_DEPTH: usize = 4;
 const SKIPPED_PREFIXES: [&str; 4] = ["claude-", "com.apple.", "tmux-", "TemporaryDirectory."];
+
+/// Is a folder holding exactly these entries an Xcode DerivedData tree?
+fn is_xcode_tree(names: &HashSet<String>) -> bool {
+    let has = |name: &str| names.contains(name);
+    has("info.plist") && has("Logs") && (has("Build") || has("ModuleCache.noindex"))
+}
+
+/// Is a folder holding exactly these entries a SwiftPM `.build` folder?
+fn is_swiftpm_folder(names: &HashSet<String>) -> bool {
+    let has = |name: &str| names.contains(name);
+    has("workspace-state.json") && (has("checkouts") || has("repositories") || has("artifacts"))
+}
 
 /// The temporary folders build output can land in: /private/tmp, the user's
 /// temporary folder, and this session's TMPDIR when it is another, unless it

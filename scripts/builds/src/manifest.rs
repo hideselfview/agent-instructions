@@ -1,4 +1,4 @@
-//! A repo's `.build-dirs`: its build output paths and the size each may reach,
+//! A repo's `.build-dirs`: its build output paths,
 //! the tools its scripts install into the user's cache home, and the shared
 //! caches every checkout uses, with their sizes.
 
@@ -10,13 +10,12 @@ use crate::lane::Lane;
 
 pub const MANIFEST: &str = ".build-dirs";
 
-/// One build output path of a checkout and its caps.
+/// One build output path of a checkout.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BuildDir {
     /// Relative to the checkout and to its build root: `target`,
     /// `bae-macos/bae/.build`.
     pub path: String,
-    cap_kib: u64,
     /// The apps whose builds write into the folder (a `lane <lane>,...`
     /// field). None for a folder that cargo builds into
     /// (host `target`), whose own lock orders the builds that share it.
@@ -39,13 +38,6 @@ impl Lanes {
     }
 }
 
-impl BuildDir {
-    /// The folder's cap as the manifest gives it.
-    pub fn cap_kib(&self) -> u64 {
-        self.cap_kib
-    }
-}
-
 pub fn has_manifest(top: &Path) -> bool {
     top.join(MANIFEST).is_file()
 }
@@ -54,14 +46,6 @@ pub fn has_manifest(top: &Path) -> bool {
 /// a malformed line, naming it.
 pub fn build_dirs(top: &Path) -> Result<Vec<BuildDir>> {
     Ok(parse(top)?.dirs)
-}
-
-/// The paths a `keep <path>` line of <top>'s manifest names: builds inside a
-/// build folder (an Xcode tree) that the person runs or tests in a main
-/// checkout, which `status` marks as kept. A path is relative to the
-/// checkout.
-pub fn kept_builds(top: &Path) -> Result<Vec<String>> {
-    Ok(parse(top)?.kept)
 }
 
 /// A tool a repo's script installs once per version into a folder in the
@@ -86,7 +70,6 @@ pub fn installed(top: &Path) -> Result<Vec<Installed>> {
 /// What a manifest's lines say, in its order.
 struct Manifest {
     dirs: Vec<BuildDir>,
-    kept: Vec<String>,
     installed: Vec<Installed>,
 }
 
@@ -99,7 +82,6 @@ fn parse(top: &Path) -> Result<Manifest> {
     let file = top.join(MANIFEST);
     let mut manifest = Manifest {
         dirs: Vec::new(),
-        kept: Vec::new(),
         installed: Vec::new(),
     };
     let text = match std::fs::read_to_string(&file) {
@@ -111,19 +93,6 @@ fn parse(top: &Path) -> Result<Manifest> {
         let mut fields = line.split_ascii_whitespace();
         let Some(path) = fields.next() else { continue };
         if path.starts_with('#') {
-            continue;
-        }
-        if path == "keep" {
-            let (Some(kept_path), None) = (fields.next(), fields.next()) else {
-                fail!("{}: 'keep' takes one path, got '{line}'", file.display());
-            };
-            if escapes(kept_path) {
-                fail!(
-                    "{}: '{kept_path}' must be inside the checkout",
-                    file.display()
-                );
-            }
-            manifest.kept.push(kept_path.to_string());
             continue;
         }
         if path == "installed" {
@@ -170,10 +139,9 @@ fn parse(top: &Path) -> Result<Manifest> {
             fail!("{}: '{path}' must be inside the checkout", file.display());
         }
         let what = format!("{}: '{path}'", file.display());
-        let cap_kib = cap_kib(cap, &what)?;
+        cap_kib(cap, &what)?;
         manifest.dirs.push(BuildDir {
             path: path.to_string(),
-            cap_kib,
             lanes,
         });
     }
@@ -354,22 +322,18 @@ mod tests {
             vec![
                 BuildDir {
                     path: "target".into(),
-                    cap_kib: 30 * GIB,
                     lanes: None
                 },
                 BuildDir {
                     path: "bae/.build".into(),
-                    cap_kib: 2 * GIB,
                     lanes: None
                 },
                 BuildDir {
                     path: "last".into(),
-                    cap_kib: 1024,
                     lanes: None
                 },
             ]
         );
-        assert_eq!(entries[0].cap_kib(), 30 * GIB);
         for (bad, says) in [
             (
                 "target 1G extra\n",
@@ -449,30 +413,6 @@ mod tests {
                 Err(fail::Fail::Message(message)) => assert!(message.contains(says), "{message}"),
                 other => panic!("{bad}: {other:?}"),
             }
-        }
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn keep_lines() {
-        let dir = std::env::temp_dir().join(format!("builds-manifest-keep-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join(MANIFEST), "bae/.build 2G\nkeep bae/.build/run\n").unwrap();
-        assert_eq!(
-            build_dirs(&dir).unwrap(),
-            vec![BuildDir {
-                path: "bae/.build".into(),
-                cap_kib: 2 * GIB,
-                lanes: None
-            }]
-        );
-        assert_eq!(
-            kept_builds(&dir).unwrap(),
-            vec!["bae/.build/run".to_string()]
-        );
-        for bad in ["keep\n", "keep a b\n", "keep ../x\n"] {
-            std::fs::write(dir.join(MANIFEST), bad).unwrap();
-            assert!(kept_builds(&dir).is_err(), "{bad} passed");
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }

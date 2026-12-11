@@ -357,7 +357,7 @@ fn to_retire(tool: &Tool, free: Vec<FreeWorktree>) -> Result<Vec<Candidate>> {
 /// written or main's and the volume is still under the floor, it warns,
 /// naming the biggest folders. Only the cleanup service calls this
 /// (cleanup.rs). A dry <run> deletes nothing and says what it would delete.
-pub fn keep_floor(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
+pub fn keep_floor(tool: &Tool, roots: &[Root], checkouts: &[Checkout], run: Run) -> Result<()> {
     let floor = tool.rules.floor_kib;
     let target = tool.rules.floor_target_kib();
     let mut free = Free { tool, run, kib: 0 };
@@ -391,19 +391,14 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
             free.settle(measured.kib)?;
         }
     }
-    let retiring = Retiring::read(tool, roots)?;
+    let retiring = Retiring::read(tool, checkouts)?;
     let build_roots: Vec<PathBuf> = roots.iter().map(|root| root.path.clone()).collect();
     let users = Users {
         retiring: &retiring,
         roots: &build_roots,
     };
     let free_worktrees = retiring.free_worktrees(tool, roots)?;
-    let mains: Vec<PathBuf> = roots
-        .iter()
-        .filter_map(|root| root.live.as_ref())
-        .filter(|checkout| checkout.is_main())
-        .map(|checkout| checkout.top.clone())
-        .collect();
+    let mains = crate::health::mains_of(checkouts);
     if free.kib < target {
         let parts = used_parts(tool, &mains)?;
         delete_lru(tool, &users, &mut free, target, parts)?;

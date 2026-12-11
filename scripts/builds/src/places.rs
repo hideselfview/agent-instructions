@@ -284,8 +284,7 @@ impl Places {
         self.root.join(AGENTS_FOLDER)
     }
 
-    /// The daemon's own folder: its socket, its log, its run records and the
-    /// sizes that commands record (sizes.rs).
+    /// The daemon's own folder: its socket, its log and its run records.
     pub fn daemon_dir(&self) -> PathBuf {
         self.root.join(".builds-daemon")
     }

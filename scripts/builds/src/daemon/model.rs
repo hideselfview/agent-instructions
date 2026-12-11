@@ -1,10 +1,11 @@
-//! The daemon's live picture of every checkout, kept current from events:
-//! the volume's (sizes, roots), the checkouts' own (git state,
-//! claims, manifests), and, while a page watches, the processes'. Each part
+//! The daemon's live picture of every worktree of every project's repos, kept
+//! current from events: the checkouts' own (git state, claims, worktrees
+//! added and removed), the commands' word of a Bazel output base they wrote,
+//! the lists' (the projects' repos), and, while a page watches, the processes'. Each part
 //! is read again only when something it depends on changed, and every change
 //! moves `version`, which the page's streams wait on.
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -18,19 +19,18 @@ use super::cards::{CardState, ItemWait, KeptCard, ReviewWait, RunningItem};
 use super::fsevents::{Stream, flags};
 use super::lists::{Feed, compose, running_worktrees};
 use super::runs::Runs;
-use crate::checkout::{Checkout, Root, absolute_link_target, all_roots, parallel_map};
+use crate::checkout::{Checkout, parallel_map, project_checkouts};
 use crate::claim::Claim;
 use crate::claude_sessions::Running;
 use crate::fail::Context;
 use crate::health::{Claimed, Health, Machine, Unclaimed, assess, places_of, sample};
 use crate::lists::design_paths::Globs;
 use crate::lists::view::ClaimFacts;
-use crate::manifest::{BuildDir, build_dirs};
 use crate::places::{DiskSpace, Places, Rules};
 use crate::procs::Place;
 use crate::side_git::SideGit;
 use crate::tool::volume_space;
-use crate::usage::Measure;
+use crate::usage::measure_many;
 
 /// Changes wait this long for more before they are read: agents write
 /// files in bursts.
@@ -53,9 +53,9 @@ const LOAD_KEPT: usize = (600 / SAMPLE_EVERY.as_secs()) as usize;
 #[derive(Default)]
 struct Dirty {
     layout: bool,
-    /// Build roots whose sizes changed.
+    /// Checkout tops whose Bazel output base was written or removed.
     sizes: HashSet<PathBuf>,
-    /// Checkout tops whose own git dir, claim or manifest changed, or whose
+    /// Checkout tops whose own git dir or claim changed, or whose
     /// changes the daemon lost: git is asked everything about them again.
     git: HashSet<PathBuf>,
     /// Checkout tops whose repo's refs changed (the common git dir's refs
@@ -86,22 +86,34 @@ enum Part {
 }
 
 impl Dirty {
-    /// Marks what a change under <paths> can change in each live checkout of
-    /// <roots>. A worktree's own git dir marks its git facts, and its files
-    /// mark its tree. In the repo's common git dir, which every worktree
-    /// shares, only refs/ and the folder itself mark the repo's
-    /// checkouts, and only their branch and commits. The stream reports the
-    /// folder a file changed in, not the file, so a change to HEAD,
-    /// packed-refs, FETCH_HEAD, ORIG_HEAD or a lock file there arrives as the
-    /// folder, and logs/, objects/ and worktrees/ mark nothing.
-    fn mark_changed(&mut self, roots: &[Root], paths: &[PathBuf]) {
+    /// Marks what a change under <paths> can change in each of <checkouts>.
+    /// A worktree's own git dir marks its git facts, and its files mark its
+    /// tree. In the repo's common git dir, which every worktree shares, refs/
+    /// and the folder itself mark the repo's checkouts, and only their branch
+    /// and commits; a worktree added or removed marks the layout, which
+    /// worktrees/ shows. The stream reports the folder a file changed in, not
+    /// the file, so a change to HEAD, packed-refs, FETCH_HEAD, ORIG_HEAD or a
+    /// lock file there arrives as the folder, and logs/ and objects/ mark
+    /// nothing.
+    fn mark_changed(&mut self, checkouts: &[Checkout], paths: &[PathBuf]) {
         for path in paths {
-            for root in roots {
-                let Some(checkout) = &root.live else { continue };
+            for checkout in checkouts {
                 let common = checkout.main.join(".git");
+                let worktrees = common.join("worktrees");
                 let in_tree = path.starts_with(&checkout.top) && !path.starts_with(&common);
                 let in_own_git = !checkout.is_main() && path.starts_with(&checkout.git_dir);
                 let in_refs = path.starts_with(common.join("refs")) || *path == common;
+                // A git dir in worktrees/ that is no listed checkout's is a
+                // new worktree's.
+                if *path == worktrees
+                    || path.starts_with(&worktrees)
+                        && !checkouts
+                            .iter()
+                            .any(|c| !c.is_main() && path.starts_with(&c.git_dir))
+                    || in_tree && !checkout.top.is_dir()
+                {
+                    self.layout = true;
+                }
                 // Main's own working tree is the person's: only its branch
                 // shows, which moves in the common git dir.
                 if in_own_git {
@@ -111,51 +123,29 @@ impl Dirty {
                 } else if in_tree && !checkout.is_main() {
                     self.tree.insert(checkout.top.clone());
                 }
-                if in_tree && path.parent().is_some_and(|p| p == checkout.top)
-                    || *path == checkout.top
-                {
-                    // A manifest change shows here too.
-                    self.sizes.insert(root.path.clone());
-                }
             }
         }
     }
 }
 
-/// What a checkout's folders and git say.
+/// What a checkout's build folder and git say.
 #[derive(Clone, Default)]
 struct Facts {
-    manifest: Vec<BuildDir>,
     claim: Option<Claim>,
     branch: Option<String>,
     git: Option<SideGit>,
-    /// Per manifest entry, in order; None until the daemon reads the sizes,
-    /// which it does after the checkout's git, so a page asked for between
-    /// the two shows the size as not known yet, not as nothing.
-    folders: Option<Vec<FolderFacts>>,
-    /// A gone root's whole size.
-    gone_kib: Option<u64>,
+    /// None until the checkout has a Bazel output base.
+    build_folder: Option<BuildFolder>,
 }
 
-#[derive(Clone, Serialize, serde::Deserialize)]
-pub struct FolderFacts {
+/// A checkout's Bazel output base, as the page shows it.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct BuildFolder {
     pub path: String,
-    pub cap_kib: u64,
-    pub exists: bool,
-    pub kib: u64,
-    pub last_write: Option<i64>,
-    pub link: LinkState,
-}
-
-/// Where a folder's link in the checkout leads, as the page words it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum LinkState {
-    #[serde(rename = "linked")]
-    Linked,
-    #[serde(rename = "elsewhere")]
-    Elsewhere,
-    #[serde(rename = "not linked")]
-    NotLinked,
+    /// None until the daemon has measured it, which it does after the
+    /// checkout's git, so a page asked for between the two shows the size as
+    /// not known yet, not as nothing.
+    pub kib: Option<u64>,
 }
 
 /// What the daemon learned the last time it listed the processes: what they
@@ -181,6 +171,8 @@ struct State {
     /// checkout; the daemon reads them again when any checkout of the repo
     /// changes.
     loose: HashMap<PathBuf, BranchReading>,
+    /// The projects' repos when the lists were last read.
+    repos: BTreeSet<String>,
 }
 
 impl State {
@@ -234,7 +226,7 @@ enum BranchReading {
 
 /// The readings health needs after releasing the model lock.
 struct HealthInputs {
-    roots: Vec<Root>,
+    checkouts: Vec<Checkout>,
     facts: HashMap<PathBuf, Facts>,
     loose: Vec<crate::unlanded::LooseBranch>,
 }
@@ -242,7 +234,7 @@ struct HealthInputs {
 impl HealthInputs {
     fn of(state: &State) -> Self {
         let mut inputs = Self {
-            roots: state.page.roots.clone(),
+            checkouts: state.page.checkouts.clone(),
             facts: state.page.facts.clone(),
             loose: Vec::new(),
         };
@@ -259,7 +251,9 @@ impl HealthInputs {
 /// The readings the page joins with the lists and run records.
 #[derive(Clone, Default)]
 struct PageRead {
-    roots: Vec<Root>,
+    /// Every worktree of every project's repos (checkout.rs
+    /// `project_checkouts`).
+    checkouts: Vec<Checkout>,
     facts: HashMap<PathBuf, Facts>,
     sample: Option<Sample>,
     sample_error: Option<Arc<crate::fail::Fail>>,
@@ -390,10 +384,15 @@ impl Model {
             runs,
             served: Mutex::new(None),
         });
+        let weak = Arc::downgrade(&model);
         let changes = model.changes.clone();
-        model
-            .lists
-            .listen(Box::new(move |_stores_changed| changes.advance()));
+        model.lists.listen(Box::new(move |_stores_changed| {
+            if let Some(model) = weak.upgrade() {
+                model.follow_repos();
+            }
+            changes.advance();
+        }));
+        model.follow_repos();
         let changes = model.changes.clone();
         model.runs.listen(Box::new(move || changes.advance()));
         let reviews = model.clone();
@@ -435,61 +434,59 @@ impl Model {
         self.wake.notify_all();
     }
 
-    /// A command wrote <roots>, the build roots whose folders it measured
-    /// (sizes.rs), or made or removed. A root the daemon does not list, or
-    /// that no longer has its marker, changes the layout; the sizes of each
-    /// are read again.
-    pub fn wrote(&self, roots: &[PathBuf]) {
-        let known: HashSet<PathBuf> = self
-            .state
-            .lock()
-            .expect("no panic holding it")
-            .page
-            .roots
-            .iter()
-            .map(|root| root.path.clone())
-            .collect();
-        self.mark(|dirty| {
-            for root in roots {
-                if known.contains(root) != crate::checkout::Root::is_at(root) {
-                    dirty.layout = true;
-                }
-                dirty.sizes.insert(root.clone());
-            }
-        });
+    /// Marks the layout when the lists name other repos than they did.
+    fn follow_repos(&self) {
+        let (_, snapshot) = self.lists.current();
+        // A store that does not load names no repos, and the worktrees stay
+        // as last listed until it loads again.
+        let Ok(loaded) = snapshot.as_ref() else {
+            return;
+        };
+        let mut repos = BTreeSet::new();
+        for store in loaded {
+            let Ok(lists) = &store.lists else { return };
+            repos.extend(lists.repos.iter().cloned());
+        }
+        let mut state = self.state.lock().expect("no panic holding it");
+        if state.repos != repos {
+            state.repos = repos;
+            drop(state);
+            self.mark(|dirty| dirty.layout = true);
+        }
     }
 
-    /// The stream following the checkouts lost events: every checkout's git
-    /// state, claim and manifest, and every build root's size, may have
-    /// changed.
+    /// A command wrote or removed the Bazel output bases of the checkouts at
+    /// <tops>, whose sizes are read again.
+    pub fn outputs_changed(&self, tops: &[PathBuf]) {
+        self.mark(|dirty| dirty.sizes.extend(tops.iter().cloned()));
+    }
+
+    /// The stream following the checkouts lost events: the worktrees, and
+    /// every checkout's git state and claim, may have changed.
     fn checkouts_lost(&self) {
-        let roots = self
+        let checkouts = self
             .state
             .lock()
             .expect("no panic holding it")
             .page
-            .roots
+            .checkouts
             .clone();
         self.mark(|dirty| {
-            for root in &roots {
-                if let Some(checkout) = &root.live {
-                    dirty.git.insert(checkout.top.clone());
-                }
-                dirty.sizes.insert(root.path.clone());
-            }
+            dirty.layout = true;
+            dirty.git.extend(checkouts.into_iter().map(|c| c.top));
         });
     }
 
     /// The checkouts' own folders changed under <paths>.
     fn checkouts_changed(&self, paths: &[PathBuf]) {
-        let roots = self
+        let checkouts = self
             .state
             .lock()
             .expect("no panic holding it")
             .page
-            .roots
+            .checkouts
             .clone();
-        self.mark(|dirty| dirty.mark_changed(&roots, paths));
+        self.mark(|dirty| dirty.mark_changed(&checkouts, paths));
     }
 
     /// Follows the rules files the rules review reads: after each change
@@ -527,10 +524,9 @@ impl Model {
 
     /// Follows the folders holding every checkout, restarting the stream
     /// when that set changes.
-    fn follow_checkouts(self: &Arc<Self>, roots: &[Root]) {
+    fn follow_checkouts(self: &Arc<Self>, checkouts: &[Checkout]) {
         let mut folders: Vec<PathBuf> = Vec::new();
-        for root in roots {
-            let Some(checkout) = &root.live else { continue };
+        for checkout in checkouts {
             let folder = if checkout.is_main() {
                 checkout.top.clone()
             } else {
@@ -599,37 +595,33 @@ impl Model {
 
     fn refresh(self: &Arc<Self>, mut dirty: Dirty) -> crate::fail::Result<()> {
         if dirty.layout {
-            let roots = all_roots(&self.places)?;
-            self.follow_checkouts(&roots);
+            let checkouts = project_checkouts(&self.places)?;
+            self.follow_checkouts(&checkouts);
             let mut state = self.state.lock().expect("no panic holding it");
-            let known: HashSet<PathBuf> = roots.iter().map(|r| r.path.clone()).collect();
-            state.page.facts.retain(|path, _| known.contains(path));
-            for root in &roots {
-                dirty.sizes.insert(root.path.clone());
-                if let Some(checkout) = &root.live
-                    && !state.page.facts.contains_key(&root.path)
-                {
+            let known: HashSet<&PathBuf> = checkouts.iter().map(|c| &c.top).collect();
+            state.page.facts.retain(|top, _| known.contains(top));
+            for checkout in &checkouts {
+                if !state.page.facts.contains_key(&checkout.top) {
                     dirty.git.insert(checkout.top.clone());
+                    dirty.sizes.insert(checkout.top.clone());
                 }
             }
-            state.page.roots = roots;
+            state.page.checkouts = checkouts;
         }
-        let roots = self
+        let checkouts = self
             .state
             .lock()
             .expect("no panic holding it")
             .page
-            .roots
+            .checkouts
             .clone();
-        // Git, claims and manifests.
-        let tops: Vec<&Root> = roots
+        // Git and claims.
+        let tops: Vec<&Checkout> = checkouts
             .iter()
-            .filter(|r| {
-                r.live.as_ref().is_some_and(|c| {
-                    dirty.git.contains(&c.top)
-                        || dirty.refs.contains(&c.top)
-                        || dirty.tree.contains(&c.top)
-                })
+            .filter(|c| {
+                dirty.git.contains(&c.top)
+                    || dirty.refs.contains(&c.top)
+                    || dirty.tree.contains(&c.top)
             })
             .collect();
         // A checkout whose files alone changed, or whose repo's refs alone
@@ -651,22 +643,20 @@ impl Model {
         let before: HashMap<PathBuf, (Option<String>, Option<SideGit>)> = {
             let state = self.state.lock().expect("no panic holding it");
             tops.iter()
-                .filter(|r| r.live.as_ref().is_some_and(|c| part_of(c).is_some()))
-                .filter_map(|r| {
-                    let facts = state.page.facts.get(&r.path)?;
-                    Some((r.path.clone(), (facts.branch.clone(), facts.git.clone())))
+                .filter(|c| part_of(c).is_some())
+                .filter_map(|c| {
+                    let facts = state.page.facts.get(&c.top)?;
+                    Some((c.top.clone(), (facts.branch.clone(), facts.git.clone())))
                 })
                 .collect()
         };
-        let read = parallel_map(&tops, |root| {
-            let checkout = root.live.as_ref().expect("live");
-            let manifest = build_dirs(&checkout.top).unwrap_or_default();
+        let read = parallel_map(&tops, |checkout| {
             let claim = if checkout.is_main() {
                 Ok(None)
             } else {
                 Claim::read(&checkout.claim_file())
             };
-            let (branch, git) = match (part_of(checkout), before.get(&root.path)) {
+            let (branch, git) = match (part_of(checkout), before.get(&checkout.top)) {
                 (Some(Part::Files), Some((branch, Some(SideGit::Side(Ok(read)))))) => (
                     Ok(branch.clone()),
                     Some(SideGit::Side(crate::side_git::read_files(
@@ -691,16 +681,12 @@ impl Model {
                     }),
                 ),
             };
-            (root.path.clone(), manifest, claim, branch, git)
+            (checkout.top.clone(), claim, branch, git)
         });
         {
             let mut state = self.state.lock().expect("no panic holding it");
-            for (path, manifest, claim, branch, git) in read {
-                let facts = state.page.facts.entry(path.clone()).or_default();
-                if facts.manifest != manifest {
-                    dirty.sizes.insert(path.clone());
-                }
-                facts.manifest = manifest;
+            for (top, claim, branch, git) in read {
+                let facts = state.page.facts.entry(top).or_default();
                 facts.claim = claim?;
                 facts.branch = branch?;
                 facts.git = git;
@@ -710,7 +696,7 @@ impl Model {
         // the repo changed, since branches live in the repo's shared git
         // folder and the file events of every checkout include it. A repo
         // whose main checkout is gone has no branches to list.
-        let live = crate::health::mains_of(&roots);
+        let live = crate::health::mains_of(&checkouts);
         {
             let mut state = self.state.lock().expect("no panic holding it");
             state.loose.retain(|main, _| live.contains(main));
@@ -718,7 +704,7 @@ impl Model {
         let mains: Vec<PathBuf> = live
             .into_iter()
             .filter(|main| {
-                roots.iter().filter_map(|r| r.live.as_ref()).any(|other| {
+                checkouts.iter().any(|other| {
                     other.main == *main
                         && (dirty.git.contains(&other.top) || dirty.refs.contains(&other.top))
                 })
@@ -752,46 +738,40 @@ impl Model {
                 .loose
                 .insert(main, reading);
         }
-        // Sizes, from the records the commands that wrote the folders left
-        // (sizes.rs); only a folder with no record is walked, once.
-        for root in roots.iter().filter(|r| dirty.sizes.contains(&r.path)) {
-            let manifest = self
-                .state
-                .lock()
-                .expect("no panic holding it")
-                .page
-                .facts
-                .get(&root.path)
-                .map(|f| f.manifest.clone());
-            let (folders, gone_kib) = match (&root.live, manifest) {
-                (Some(checkout), Some(manifest)) => {
-                    let keys: Vec<String> = manifest.iter().map(|e| e.path.clone()).collect();
-                    let answers = crate::sizes::known(&self.places, root, &keys)?;
-                    let folders = manifest
-                        .iter()
-                        .zip(answers)
-                        .map(|(entry, answer)| {
-                            folder_facts(
-                                entry,
-                                &root.path.join(&entry.path),
-                                &checkout.top.join(&entry.path),
-                                answer,
-                            )
-                        })
-                        .collect();
-                    (folders, None)
+        // Sizes of the output bases written since the daemon last measured
+        // them; each shows as not known while it is measured.
+        if !dirty.sizes.is_empty() {
+            let outputs = crate::bazel_outputs::by_checkout(&self.places)?;
+            let sized: Vec<&Checkout> = checkouts
+                .iter()
+                .filter(|c| dirty.sizes.contains(&c.top))
+                .collect();
+            {
+                let mut state = self.state.lock().expect("no panic holding it");
+                for checkout in &sized {
+                    let facts = state.page.facts.entry(checkout.top.clone()).or_default();
+                    facts.build_folder = outputs.get(&checkout.top).map(|path| BuildFolder {
+                        path: path.display().to_string(),
+                        kib: None,
+                    });
                 }
-                (Some(_), None) => continue,
-                (None, _) => {
-                    let answer =
-                        crate::sizes::known(&self.places, root, &[String::new()])?.remove(0);
-                    (Vec::new(), Some(answer.kib))
-                }
-            };
+            }
+            self.publish();
+            let paths: Vec<PathBuf> = sized
+                .iter()
+                .filter_map(|c| outputs.get(&c.top).cloned())
+                .collect();
+            let measured = measure_many(&paths)?;
             let mut state = self.state.lock().expect("no panic holding it");
-            let facts = state.page.facts.entry(root.path.clone()).or_default();
-            facts.folders = Some(folders);
-            facts.gone_kib = gone_kib;
+            for facts in state.page.facts.values_mut() {
+                if let Some(folder) = &mut facts.build_folder
+                    && let Some(at) = paths
+                        .iter()
+                        .position(|p| p.display().to_string() == folder.path)
+                {
+                    folder.kib = Some(measured[at].kib);
+                }
+            }
         }
         self.publish();
         Ok(())
@@ -1056,19 +1036,19 @@ impl Model {
         self.judge(inputs, now_seconds(), sample).map(Some)
     }
 
-    /// Judges health at <now> from <sample>, the roots and their facts in
+    /// Judges health at <now> from <sample>, the checkouts and their facts in
     /// <inputs>, and the claims as their files say now.
     fn judge(&self, inputs: HealthInputs, now: i64, sample: Sample) -> crate::fail::Result<Health> {
         let Sample { machine, places } = sample;
-        let places = with_places_of(places, &inputs.roots);
-        let claimed = claimed_of(&inputs.roots, &inputs.facts, &places)?;
+        let places = with_places_of(places, places_of(&self.places, &inputs.checkouts)?);
+        let claimed = claimed_of(&inputs.checkouts, &inputs.facts, &places)?;
         // Read after the claims, so an item started since a claim is seen:
         // the feed's lists lag a write. Each store whose revision has not
         // moved since the feed read it is kept as read.
         let (_, kept) = self.lists.current();
         let loaded = crate::lists::store::load_all_after(&self.places, &kept);
         let unclaimed = unclaimed_of(
-            &inputs.roots,
+            &inputs.checkouts,
             &inputs.facts,
             &places,
             &crate::lists::kept_work::kept_worktrees(&loaded),
@@ -1125,14 +1105,14 @@ impl Model {
     /// Updates the process and queue data as soon as the read finishes.
     fn take_process_sample(&self) -> crate::fail::Result<(i64, Sample)> {
         let now = now_seconds();
-        let roots = self
+        let checkouts = self
             .state
             .lock()
             .expect("no panic holding it")
             .page
-            .roots
+            .checkouts
             .clone();
-        let places = places_of(&roots);
+        let places = places_of(&self.places, &checkouts)?;
         let machine = sample(&places, &self.places, now)?;
         let read_at = Moment::now();
         let sample = Sample { machine, places };
@@ -1447,19 +1427,10 @@ impl Model {
     }
 
     /// The claim and git facts of the worktree at <worktree>; no agent and no
-    /// commits for one the daemon doesn't know as a live checkout.
+    /// commits for one the daemon doesn't list.
     fn claim_facts(&self, worktree: &str) -> ClaimFacts {
         let state = self.state.lock().expect("no panic holding it");
-        let facts = state
-            .page
-            .roots
-            .iter()
-            .find(|root| {
-                root.live
-                    .as_ref()
-                    .is_some_and(|checkout| checkout.top == Path::new(worktree))
-            })
-            .and_then(|root| state.page.facts.get(&root.path));
+        let facts = state.page.facts.get(Path::new(worktree));
         let claim = facts.and_then(|f| f.claim.as_ref());
         ClaimFacts {
             agent: claim.map(|c| c.who.clone()),
@@ -1481,25 +1452,21 @@ impl Model {
         let machine = state.sample.as_ref().map(|sample| &sample.machine);
         let last_health = state.health.as_ref().and_then(HealthReading::last);
         let mut repos: Vec<RepoPage> = Vec::new();
-        for root in &state.roots {
-            let repo_name = root
-                .path
-                .parent()
-                .map(crate::checkout::file_name)
-                .unwrap_or_default();
+        for found in &state.checkouts {
+            let repo_name = found.repo();
             if !repos.iter().any(|r| r.name == repo_name) {
                 repos.push(RepoPage {
                     name: repo_name.clone(),
                     checkouts: Vec::new(),
                 });
             }
-            let facts = state.facts.get(&root.path).cloned().unwrap_or_default();
+            let facts = state.facts.get(&found.top).cloned().unwrap_or_default();
             // Each build's place is an index into the sample's list of
-            // places, so the page looks this root up in that list.
+            // places, so the page looks this checkout up in that list.
             let place = state
                 .sample
                 .as_ref()
-                .and_then(|sample| sample.places.iter().position(|p| p.root == root.path));
+                .and_then(|sample| sample.places.iter().position(|p| p.top == found.top));
             let processes: Vec<ProcessPage> = match (machine, place) {
                 (Some(machine), Some(at)) => machine
                     .builds
@@ -1515,98 +1482,57 @@ impl Model {
                     .collect(),
                 _ => Vec::new(),
             };
-            let mut checkout = match &root.live {
-                Some(live) => {
-                    let total = facts.folders.as_ref().map(|folders| {
-                        folders
-                            .iter()
-                            .filter(|f| f.exists)
-                            .map(|f| f.kib)
-                            .sum::<u64>()
-                    });
-                    CheckoutPage {
-                        name: root.name(),
-                        path: root.top.display().to_string(),
-                        root: root.path.display().to_string(),
-                        live: true,
-                        main: live.is_main(),
-                        branch: facts.branch.clone(),
-                        // The card's state, which `judge_card` gives below.
-                        state: None,
-                        claim: facts.claim.clone(),
-                        git: facts.git.clone(),
-                        folders: facts.folders.clone(),
-                        total_kib: total,
-                        activity: Activity {
-                            cpu: processes.iter().filter_map(|p| p.cpu).sum(),
-                            memory: processes.iter().map(|p| p.memory).sum(),
-                            started: processes.iter().map(|p| p.started).min(),
-                            processes,
-                        },
-                        words: Default::default(),
-                        landings: None,
-                        errors: Vec::new(),
-                    }
-                }
-                None => CheckoutPage {
-                    name: root.name(),
-                    path: root.top.display().to_string(),
-                    root: root.path.display().to_string(),
-                    live: false,
-                    main: false,
-                    branch: None,
-                    state: None,
-                    claim: None,
-                    git: None,
-                    folders: None,
-                    total_kib: facts.gone_kib,
-                    activity: Activity::default(),
-                    words: Default::default(),
-                    landings: None,
-                    errors: Vec::new(),
+            let mut checkout = CheckoutPage {
+                name: found.name(),
+                path: found.top.display().to_string(),
+                main: found.is_main(),
+                branch: facts.branch.clone(),
+                // The card's state, which `judge_card` gives below.
+                state: None,
+                claim: facts.claim.clone(),
+                git: facts.git.clone(),
+                build_folder: facts.build_folder.clone(),
+                activity: Activity {
+                    cpu: processes.iter().filter_map(|p| p.cpu).sum(),
+                    memory: processes.iter().map(|p| p.memory).sum(),
+                    started: processes.iter().map(|p| p.started).min(),
+                    processes,
                 },
+                words: Default::default(),
+                landings: None,
+                errors: Vec::new(),
             };
             let repo = repos
                 .iter_mut()
                 .find(|r| r.name == repo_name)
                 .expect("added above");
-            match &root.live {
-                Some(live) if live.is_main() => {
-                    checkout.words = super::cards::main_words(&checkout);
-                }
-                Some(live) => {
-                    let seen = Seen {
-                        live,
-                        name: &checkout.name,
-                        repo: &repo.name,
-                        claim: checkout.claim.as_ref(),
-                        git: checkout.git.as_ref(),
-                        branch: checkout.branch.as_deref(),
-                    };
-                    let worked = last_health.and_then(|health| health.worktree(&checkout.path));
-                    let judged = self.judge_card(
-                        &snapshot,
-                        &seen,
-                        worked,
-                        machine.map(|machine| &machine.shells),
-                    );
-                    checkout.landings = worked.map(|w| w.landings.clone());
-                    checkout.errors.extend(judged.errors);
-                    checkout.state = Some(judged.state.word().to_string());
-                    checkout.words = match &judged.kept {
-                        Some((item, card)) => {
-                            super::cards::kept_words(&checkout, item.clone(), card)
-                        }
-                        None => super::cards::words(
-                            &checkout,
-                            judged.state,
-                            &judged.items,
-                            &judged.waits,
-                        ),
-                    };
-                }
-                // A gone root has no card.
-                _ => {}
+            if found.is_main() {
+                checkout.words = super::cards::main_words(&checkout);
+            } else {
+                let seen = Seen {
+                    live: found,
+                    name: &checkout.name,
+                    repo: &repo.name,
+                    claim: checkout.claim.as_ref(),
+                    git: checkout.git.as_ref(),
+                    branch: checkout.branch.as_deref(),
+                };
+                let worked = last_health.and_then(|health| health.worktree(&checkout.path));
+                let judged = self.judge_card(
+                    &snapshot,
+                    &seen,
+                    worked,
+                    machine.map(|machine| &machine.shells),
+                );
+                checkout.landings = worked.map(|w| w.landings.clone());
+                checkout.errors.extend(judged.errors);
+                checkout.state = Some(judged.state.word().to_string());
+                checkout.words = match &judged.kept {
+                    Some((item, card)) => super::cards::kept_words(&checkout, item.clone(), card),
+                    None => {
+                        super::cards::words(&checkout, judged.state, &judged.items, &judged.waits)
+                    }
+                };
             }
             repo.checkouts.push(checkout);
         }
@@ -1650,20 +1576,20 @@ impl Model {
 }
 
 impl Model {
-    /// The cards of the live side worktrees, as the dashboard judges them now (`judge_card`): each with the project whose
+    /// The cards of the side worktrees, as the dashboard judges them now (`judge_card`): each with the project whose
     /// lists it shows under; None before the daemon's first reading of the
     /// processes, which says where agent shells are active and which app
     /// builds run. The recorder of the cards' states (card_recorder.rs)
     /// reads them.
     pub fn cards(&self) -> crate::fail::Result<Option<Vec<CardNow>>> {
         let (_, snapshot) = self.lists.current();
-        let (roots, facts, machine, health) = {
+        let (checkouts, facts, machine, health) = {
             let state = self.state.lock().expect("no panic holding it");
             let Some(sample) = &state.page.sample else {
                 return Ok(None);
             };
             (
-                state.page.roots.clone(),
+                state.page.checkouts.clone(),
                 state.page.facts.clone(),
                 sample.machine.clone(),
                 state
@@ -1675,12 +1601,11 @@ impl Model {
             )
         };
         let mut cards = Vec::new();
-        for root in &roots {
-            let Some(live) = &root.live else { continue };
+        for live in &checkouts {
             if live.is_main() {
                 continue;
             }
-            let Some(facts) = facts.get(&root.path) else {
+            let Some(facts) = facts.get(&live.top) else {
                 // The daemon has not read the worktree yet.
                 cards.push(CardNow {
                     worktree: live.top.display().to_string(),
@@ -1691,7 +1616,7 @@ impl Model {
                 continue;
             };
             let repo = live.repo();
-            let name = root.name();
+            let name = live.name();
             let seen = Seen {
                 live,
                 name: &name,
@@ -1716,7 +1641,7 @@ impl Model {
         Ok(Some(cards))
     }
 
-    /// Judges the card of the live side worktree <seen>, whose runs <worked>
+    /// Judges the card of the side worktree <seen>, whose runs <worked>
     /// holds as the last health reading placed them, from the lists in
     /// <snapshot> and the last process reading's <shells>. The dashboard draws its card
     /// from what this returns, and the recorder of the cards' states records
@@ -1861,7 +1786,7 @@ fn checkout_lists<'a>(
     crate::lists::store::lists_of(stores, &live.top, repo, claimed.as_deref())
 }
 
-/// What the daemon reads of a live side worktree to judge its card.
+/// What the daemon reads of a side worktree to judge its card.
 struct Seen<'a> {
     live: &'a Checkout,
     name: &'a str,
@@ -1928,49 +1853,27 @@ fn scratch_json(
     })
 }
 
-fn folder_facts(entry: &BuildDir, folder: &Path, link: &Path, answer: Measure) -> FolderFacts {
-    let exists = folder.is_dir();
-    let link_state = if link.is_symlink() {
-        if absolute_link_target(link).is_ok_and(|target| target == folder) {
-            LinkState::Linked
-        } else {
-            LinkState::Elsewhere
-        }
-    } else {
-        LinkState::NotLinked
-    };
-    FolderFacts {
-        path: entry.path.clone(),
-        cap_kib: entry.cap_kib(),
-        exists,
-        kib: if exists { answer.kib } else { 0 },
-        last_write: answer.newest,
-        link: link_state,
-    }
-}
-
-/// <places>, the places of the last reading of the processes, with a place
-/// for each live root that the reading predates, such as a worktree `builds
-/// new` made since. The reading found no process there, so it has none to miss.
-fn with_places_of(mut places: Vec<Place>, roots: &[Root]) -> Vec<Place> {
-    for place in crate::health::places_of(roots) {
-        if !places.iter().any(|known| known.root == place.root) {
+/// <places>, the places of the last reading of the processes, with each of
+/// <listed> that the reading predates, such as a worktree `builds new` made
+/// since. The reading found no process there, so it has none to miss.
+fn with_places_of(mut places: Vec<Place>, listed: Vec<Place>) -> Vec<Place> {
+    for place in listed {
+        if !places.iter().any(|known| known.top == place.top) {
             places.push(place);
         }
     }
     places
 }
 
-/// The claimed side worktrees of <roots>, with <commits>, the `git
+/// The claimed side worktrees of <checkouts>, with <commits>, the `git
 /// commit`s that ran when the daemon last read the processes.
 fn claimed_of(
-    roots: &[Root],
+    checkouts: &[Checkout],
     facts: &HashMap<PathBuf, Facts>,
     places: &[Place],
 ) -> crate::fail::Result<Vec<Claimed>> {
     let mut claimed = Vec::new();
-    for root in roots {
-        let Some(checkout) = &root.live else { continue };
+    for checkout in checkouts {
         // The claim is read now, not taken from the facts: a command that
         // just wrote one (`note --state held`) asks for health next, before
         // the change has come through FSEvents.
@@ -1985,14 +1888,14 @@ fn claimed_of(
             git: Some(SideGit::Side(git)),
             branch,
             ..
-        }) = facts.get(&root.path)
+        }) = facts.get(&checkout.top)
         else {
             crate::fail!(
                 "health could not read the claims: the daemon has not read {} yet",
                 checkout.top.display()
             )
         };
-        let Some(place) = places.iter().position(|p| p.root == root.path) else {
+        let Some(place) = places.iter().position(|p| p.top == checkout.top) else {
             crate::fail!(
                 "health could not read the claims: the last reading of the processes has no place for {}",
                 checkout.top.display()
@@ -2009,19 +1912,18 @@ fn claimed_of(
     Ok(claimed)
 }
 
-/// The unclaimed side worktrees of <roots>, leaving out the worktrees in
+/// The unclaimed side worktrees of <checkouts>, leaving out the worktrees in
 /// <kept>, which open items keep. No other worktree holds an agent's work:
 /// builds names no job worktree as a side worktree. When <kept> is why builds
 /// cannot read the stores, each worktree carries that reason.
 fn unclaimed_of(
-    roots: &[Root],
+    checkouts: &[Checkout],
     facts: &HashMap<PathBuf, Facts>,
     places: &[Place],
     kept: &std::result::Result<Vec<String>, String>,
 ) -> crate::fail::Result<Vec<Unclaimed>> {
     let mut unclaimed = Vec::new();
-    for root in roots {
-        let Some(checkout) = &root.live else { continue };
+    for checkout in checkouts {
         if !checkout.is_side()
             || kept
                 .as_ref()
@@ -2029,14 +1931,16 @@ fn unclaimed_of(
         {
             continue;
         }
-        let Some(SideGit::Side(git)) = facts.get(&root.path).and_then(|facts| facts.git.as_ref())
+        let Some(SideGit::Side(git)) = facts
+            .get(&checkout.top)
+            .and_then(|facts| facts.git.as_ref())
         else {
             continue;
         };
         if Claim::read(&checkout.claim_file())?.is_some() {
             continue;
         }
-        let Some(place) = places.iter().position(|p| p.root == root.path) else {
+        let Some(place) = places.iter().position(|p| p.top == checkout.top) else {
             continue;
         };
         unclaimed.push(Unclaimed {
@@ -2047,7 +1951,7 @@ fn unclaimed_of(
     Ok(unclaimed)
 }
 
-/// What the claim and commits of a live side worktree say of its card,
+/// What the claim and commits of a side worktree say of its card,
 /// first match wins:
 ///
 ///     WaitingOnYou  its note says so: a question or step only the person
@@ -2150,22 +2054,15 @@ pub struct RepoPage {
 pub struct CheckoutPage {
     pub name: String,
     pub path: String,
-    pub root: String,
-    pub live: bool,
     pub main: bool,
     pub branch: Option<String>,
     pub claim: Option<Claim>,
     pub git: Option<SideGit>,
     pub state: Option<String>,
-    /// None for a gone root, and for a live one until the daemon reads its
-    /// sizes.
-    pub folders: Option<Vec<FolderFacts>>,
-    /// None until the daemon reads the sizes, and while the daemon is still
-    /// walking a folder.
-    pub total_kib: Option<u64>,
+    /// Its Bazel output base; None until it has one.
+    pub build_folder: Option<BuildFolder>,
     pub activity: Activity,
-    /// The words of the worktree's card (cards.rs); empty for a gone root,
-    /// which has no card.
+    /// The words of the worktree's card (cards.rs).
     pub words: super::cards::Words,
     /// The `builds land` processes that land in it, running or waiting for
     /// another landing (health.rs); the card shows them. None until health

@@ -19,6 +19,7 @@ fn manager(scratch: &Scratch, log: &std::path::Path) {
 fn idle_side(scratch: &Scratch, tool: &Tool) -> std::path::PathBuf {
     let main = scratch.dir.join("demo");
     repo(&main, "target 1G\n");
+    crate::testing::list_repo(&tool.places, &main);
     let dir = scratch.dir.join("demo-worktrees/side-2");
     git(
         &main,

@@ -195,7 +195,6 @@ mod simulator_devices;
 mod simulator_lock;
 mod simulator_log;
 mod simulator_run;
-mod sizes;
 mod spotlight;
 mod sql_shape;
 mod ssh_sessions;
@@ -212,7 +211,6 @@ mod testing;
 mod text;
 mod tool;
 mod trash;
-mod trees;
 mod ui_test_settings;
 mod units;
 mod unlanded;
@@ -369,13 +367,7 @@ fn run_command(args: &[String], session: ack::agent::Session, system: &system::S
         Ok(held) => held,
         Err(fail) => return exit_code_after(first, fail),
     };
-    let changed = roots::Changed::default();
-    let result = run(&words, session, &changed, system);
-    // The roots the command changed are measured whether it succeeded or
-    // not: a failed build left what it wrote.
-    if let Ok(places) = Places::from_env() {
-        changed.record(&places);
-    }
+    let result = run(&words, session, system);
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(fail) => exit_code_after(first, fail),
@@ -547,12 +539,7 @@ pub fn version() -> String {
 }
 
 /// Runs the command of <args>.
-fn run(
-    args: &args::Args,
-    session: ack::agent::Session,
-    changed: &roots::Changed,
-    system: &system::System,
-) -> Result<()> {
+fn run(args: &args::Args, session: ack::agent::Session, system: &system::System) -> Result<()> {
     use Command::*;
     use command::*;
     let command = args.command();
@@ -566,7 +553,6 @@ fn run(
             Rules::from_env()?,
             this_program()?,
             session,
-            changed.clone(),
             system.clone(),
         )
     };

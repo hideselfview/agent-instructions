@@ -5,7 +5,6 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
-use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::Receiver;
@@ -28,7 +27,8 @@ const PATIENCE: Duration = Duration::from_secs(30);
 /// whose one commit landed on origin/main by cherry-pick, under another hash;
 /// side-3 on a branch whose one commit landed the same way but with a changed
 /// neighbouring line, so its patch differs and only its author time and
-/// subject match. Each checkout has the build root and link `builds setup`
+/// subject match. demo is also at ~/dev/demo, where builds finds a project's
+/// repos. Each checkout has the build root and link `builds setup`
 /// would make (setup itself also prunes the real temporary folders, so it
 /// isn't run here).
 const SETUP: &str = r#"
@@ -40,6 +40,8 @@ side="$scratch/demo-worktrees/side-1"
 side2="$scratch/demo-worktrees/side-2"
 side3="$scratch/demo-worktrees/side-3"
 git init -q -b main "$main"
+mkdir -p "$scratch/home/dev"
+ln -s "$main" "$scratch/home/dev/demo"
 git -C "$main" config user.email test@example.com
 git -C "$main" config user.name test
 echo 'target 1G' > "$main/.build-dirs"
@@ -98,10 +100,32 @@ impl Demo {
         );
         // The commands that set up worktrees read this Mac's Xcode.
         stand_in::xcode(&common::system(&dir));
-        Demo {
+        let demo = Demo {
             dir,
             started: Vec::new(),
+        };
+        // The dashboard judges a project's rules reviews from the rules here.
+        for folder in ["projects", "rules"] {
+            let rules_root = demo.dir.join("home/.codex/agent-instructions");
+            std::fs::create_dir_all(rules_root.join(folder)).unwrap();
         }
+        // status and the dashboard list the worktrees of the projects' repos.
+        demo.run(&["lists", "init", "demo", "--repos", "demo", "--by", "test"]);
+        demo
+    }
+
+    /// Gives the checkout at <top> a Bazel output base holding <kib> KiB;
+    /// its folder.
+    fn output_base(&self, top: &Path, kib: usize) -> PathBuf {
+        let base = self
+            .volume()
+            .join("bazel/root")
+            .join(top.file_name().unwrap());
+        std::fs::create_dir_all(&base).unwrap();
+        let top = std::fs::canonicalize(top).unwrap();
+        std::fs::write(base.join("DO_NOT_BUILD_HERE"), path(&top)).unwrap();
+        std::fs::write(base.join("blob"), vec![9u8; kib * 1024]).unwrap();
+        base
     }
 
     fn side(&self, n: u32) -> PathBuf {
@@ -166,14 +190,15 @@ impl Demo {
         self.ok(args);
     }
 
-    /// Makes demo a project with one item, which runs in the claimed
+    /// Gives demo's project one item, which runs in the claimed
     /// worktree <top> on <branch> and waits on a condition.
-    fn wait_on_a_condition(&self, top: &str, branch: &str) {
-        self.take_an_item(top, branch);
+    /// The item's id.
+    fn wait_on_a_condition(&self, top: &str, branch: &str) -> String {
+        let id = self.take_an_item(top, branch);
         self.run(&[
             "item",
             "wait",
-            "1",
+            &id,
             "--on",
             "condition:step 8 lands",
             "--until",
@@ -183,39 +208,44 @@ impl Demo {
             "--by",
             "test",
         ]);
+        id
     }
 
-    /// Makes demo a project with one item, which runs in the claimed
+    /// Gives demo's project one item, which runs in the claimed
     /// worktree <top> on <branch>.
-    fn take_an_item(&self, top: &str, branch: &str) {
+    fn take_an_item(&self, top: &str, branch: &str) -> String {
         let details = self.dir.join("item.md");
         std::fs::write(&details, "Keep the worktree until step 8 lands.\n").unwrap();
         let details = path(&details);
-        // `item take` reads the projects' files and the rules here.
-        for folder in ["projects", "rules"] {
-            let rules_root = self.dir.join("home/.codex/agent-instructions");
-            std::fs::create_dir_all(rules_root.join(folder)).unwrap();
-        }
-        self.run(&["lists", "init", "demo", "--repos", "demo", "--by", "test"]);
         self.run(&["area", "add", "work", "--project", "demo", "--by", "test"]);
-        self.run(&[
-            "item",
-            "add",
-            "--title",
-            "Keep the worktree until step eight",
-            "--area",
-            "work",
-            "--details-file",
-            details,
-            "--project",
-            "demo",
-            "--by",
-            "test",
-        ]);
+        // The daemon may have put questions of its own on the stack, whose ids
+        // come from the same counter, so the item's id is the one `item add`
+        // says.
+        let added = self
+            .builds()
+            .args([
+                "item",
+                "add",
+                "--title",
+                "Keep the worktree until step eight",
+            ])
+            .args(["--area", "work", "--details-file", details])
+            .args(["--project", "demo", "--by", "test"])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&added.stderr).to_string()
+            + &String::from_utf8_lossy(&added.stdout);
+        assert!(added.status.success(), "item add: {said}");
+        let id: String = said
+            .chars()
+            .skip_while(|c| *c != '#')
+            .skip(1)
+            .take_while(char::is_ascii_digit)
+            .collect();
         self.run(&[
             "item",
             "take",
-            "1",
+            &id,
             "--worktree",
             top,
             "--branch",
@@ -229,6 +259,7 @@ impl Demo {
             "--by",
             "test",
         ]);
+        id
     }
 
     /// Adds the detached worktree <name> of demo.
@@ -242,14 +273,6 @@ impl Demo {
             .status()
             .unwrap();
         assert!(added.success(), "git worktree add {name}");
-    }
-
-    /// Adds the worktree <name> and sets up its build root.
-    fn add_set_up_worktree(&self, name: &str) {
-        self.add_worktree(name);
-        let top = self.dir.join("demo-worktrees").join(name);
-        let top = path(&top).to_string();
-        self.run(&["setup", &top]);
     }
 
     fn status_json(&self, folders: bool) -> Value {
@@ -478,11 +501,13 @@ fn claims_keep_their_notes_and_a_notes_state_until_a_plain_note_clears_it() {
 }
 
 #[test]
-fn status_json_lists_checkouts_and_folders_and_a_folders_last_write_is_its_newest_write_inside() {
+fn status_json_lists_worktrees_and_their_build_folders() {
     let demo = Demo::new("json");
     let side = path(&demo.side(1)).to_string();
     demo.run(&["claim", &side, "agent A"]);
     demo.run(&["note", &side, "waiting", "on", "Linux", "CI"]);
+    let base = demo.output_base(&demo.side(1), 2048);
+    demo.add_worktree("xcode-1");
 
     let fast = demo.status_json(false);
     assert_eq!(fast["repos"][0]["name"], "demo");
@@ -492,45 +517,24 @@ fn status_json_lists_checkouts_and_folders_and_a_folders_last_write_is_its_newes
         .iter()
         .map(|c| c["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["main", "side-1", "side-2", "side-3"]);
+    assert_eq!(names, ["main", "side-1", "side-2", "side-3", "xcode-1"]);
     assert_eq!(checkout(&fast, 1)["claim"]["note"], "waiting on Linux CI");
     assert!(
-        checkout(&fast, 1)["folders"].is_null(),
+        checkout(&fast, 1)["build_folder"].is_null(),
         "--no-folders listed folders"
     );
     assert_eq!(checkout(&fast, 0)["branch"], "main");
 
     let full = demo.status_json(true);
-    assert_eq!(checkout(&full, 1)["folders"][0]["link"], "linked");
-    assert!(checkout(&full, 1)["total_kib"].as_u64().unwrap() >= 2048);
-    demo.refuses("usage: builds status", &["status", "--sizes"]);
-
-    let target = demo.volume().join("demo/side-1/target");
-    let set = |file: &Path, stamp: &str| {
-        let status = Command::new("touch")
-            .args(["-t", stamp])
-            .arg(file)
-            .status()
-            .unwrap();
-        assert!(status.success());
-    };
-    set(&target, "202001010000");
-    set(&target.join("blob"), "202101010000");
-    let expected = String::from_utf8(
-        Command::new("date")
-            .args(["-j", "-f", "%Y%m%d%H%M%S", "20210101000000", "+%s"])
-            .output()
-            .unwrap()
-            .stdout,
-    )
-    .unwrap();
     assert_eq!(
-        demo.status_json(true)["repos"][0]["checkouts"][1]["folders"][0]["last_write"]
-            .as_i64()
-            .unwrap()
-            .to_string(),
-        expected.trim()
+        checkout(&full, 1)["build_folder"]["path"].as_str().unwrap(),
+        path(&base)
     );
+    assert!(checkout(&full, 1)["build_folder"]["kib"].as_u64().unwrap() >= 2048);
+    assert!(checkout(&full, 2)["build_folder"].is_null());
+    demo.refuses("usage: builds status", &["status", "--sizes"]);
+    let block = status_block(&demo.ok(&["status"]), "demo/xcode-1");
+    assert_eq!(block[1], "    no build folder");
 }
 
 #[test]
@@ -812,51 +816,6 @@ fn a_hook_of_many_checks_prints_few_lines() {
     within_the_most_lines(run);
 }
 
-/// new copies a warm checkout's build output into the worktree it hands out;
-/// the sizes it then records and tells the dashboard of count the copy.
-#[test]
-fn new_measures_the_worktree_after_it_copies_build_output_into_it() {
-    let demo = Demo::new("new");
-    let warm = demo.volume().join("demo/side-1/target/debug");
-    std::fs::create_dir_all(warm.join(".fingerprint")).unwrap();
-    std::fs::create_dir_all(warm.join("deps")).unwrap();
-    std::fs::write(warm.join("deps/libwarm.rlib"), vec![7u8; 3 * 1024 * 1024]).unwrap();
-    let dashboard = StandInDashboard::listen(&demo.volume());
-
-    let main = path(&demo.main()).to_string();
-    let output = demo
-        .builds()
-        .current_dir(&demo.dir)
-        .args(["new", &main, "--for", "agent A"])
-        .output()
-        .unwrap();
-    let said = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "builds new: {said}");
-    assert!(said.contains("cloned "), "new copied no build: {said}");
-    let top = PathBuf::from(String::from_utf8(output.stdout).unwrap().trim());
-    let name = top.file_name().unwrap();
-
-    let root = demo.volume().join("demo").join(name);
-    assert_eq!(
-        dashboard.told().last(),
-        Some(&root),
-        "the last the dashboard was told of"
-    );
-    let record = demo
-        .volume()
-        .join(".builds-daemon/sizes/demo")
-        .join(format!("{}.json", path(Path::new(name))));
-    let sizes: Value = serde_json::from_str(
-        &std::fs::read_to_string(&record)
-            .unwrap_or_else(|error| panic!("new measured no sizes: {error}")),
-    )
-    .unwrap();
-    assert!(
-        sizes["target"]["kib"].as_u64().unwrap() >= 3072,
-        "the sizes miss the copy: {sizes}"
-    );
-}
-
 /// `agent run` keeps this Mac awake from before it starts claude until claude
 /// has ended: one power assertion, named for the command.
 #[test]
@@ -942,7 +901,7 @@ printf '%s\n' '{{"type":"result","is_error":false,"result":"Done.","modelUsage":
 /// same state as events when anything changes; it refuses a Host it doesn't
 /// serve; and it derives each side worktree's state from its claim, the
 /// note's state and the commits waiting to land. Once it is gone, status
-/// measures again.
+/// still measures.
 #[test]
 fn the_daemon_serves_the_state_and_the_events_and_derives_each_worktrees_state() {
     let mut demo = Demo::new("daemon");
@@ -950,6 +909,7 @@ fn the_daemon_serves_the_state_and_the_events_and_derives_each_worktrees_state()
     let side2 = path(&demo.side(2)).to_string();
     demo.run(&["claim", &side, "agent A"]);
     demo.run(&["note", &side, "waiting", "on", "Linux", "CI"]);
+    demo.output_base(&demo.side(1), 2048);
     let measured = demo.status_json(true);
 
     let port = free_port();
@@ -966,37 +926,10 @@ fn the_daemon_serves_the_state_and_the_events_and_derives_each_worktrees_state()
         .unwrap();
     let server_pid = server.id() as i32;
     demo.started.push(server);
-    until("the daemon to follow the volume", || {
-        std::fs::read_to_string(&log).is_ok_and(|text| text.contains("following "))
+    until("the daemon to serve", || {
+        std::net::TcpStream::connect(("127.0.0.1", port)).is_ok()
     });
 
-    let sizes = |state: &Value| -> Vec<(String, u64)> {
-        state["repos"][0]["checkouts"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|c| {
-                (
-                    c["name"].as_str().unwrap().to_string(),
-                    c["total_kib"].as_u64().unwrap(),
-                )
-            })
-            .collect()
-    };
-    assert_eq!(
-        sizes(&demo.status_json(true)),
-        sizes(&measured),
-        "the daemon's sizes differ"
-    );
-    let more = demo.volume().join("demo/side-1/target/more");
-    std::fs::write(&more, vec![9u8; 1024 * 1024]).unwrap();
-    let state_after_write = || {
-        demo.status_json(true)["repos"][0]["checkouts"][1]["total_kib"]
-            .as_u64()
-            .unwrap()
-    };
-    until("the daemon to see a write", || state_after_write() >= 3072);
-    std::fs::remove_file(&more).unwrap();
     demo.refuses(
         "a daemon already runs for",
         &["dashboard", "--port", &free_port().to_string()],
@@ -1013,7 +946,8 @@ fn the_daemon_serves_the_state_and_the_events_and_derives_each_worktrees_state()
         page.contains("<title>Builds</title>"),
         "the page has no title Builds"
     );
-    // The first state may come before the checkouts are read.
+    // The first state may come before the checkouts are read, and before
+    // the daemon has judged side-1's rules review.
     let mut state = Value::Null;
     until("the state with git and sizes", || {
         let (code, body) = get(port, "/api/state", None);
@@ -1023,8 +957,17 @@ fn the_daemon_serves_the_state_and_the_events_and_derives_each_worktrees_state()
             .as_array()
             .is_some_and(|repos| repos.len() == 1)
             && !checkout(&state, 1)["git"].is_null()
-            && !checkout(&state, 1)["total_kib"].is_null()
+            && !checkout(&state, 1)["build_folder"]["kib"].is_null()
+            && checkout(&state, 1)["state"] != "in-review"
     });
+    assert_eq!(
+        checkout(&state, 1)["build_folder"],
+        serde_json::json!({
+            "path": checkout(&measured, 1)["build_folder"]["path"],
+            "kib": checkout(&measured, 1)["build_folder"]["kib"],
+        }),
+        "the daemon's build folder differs from status'"
+    );
     let subjects: Vec<&str> = checkout(&state, 1)["git"]["ahead"]
         .as_array()
         .unwrap()
@@ -1064,7 +1007,6 @@ fn the_daemon_serves_the_state_and_the_events_and_derives_each_worktrees_state()
         serde_json::json!([]),
         "side-3's landed commit with a changed patch listed as waiting"
     );
-    assert!(checkout(&state, 1)["total_kib"].as_u64().unwrap() >= 2048);
     assert_eq!(
         get(port, "/api/state", Some("example.com")).0,
         403,
@@ -1083,11 +1025,9 @@ fn the_daemon_serves_the_state_and_the_events_and_derives_each_worktrees_state()
     demo.run(&["note", &side]);
 
     // The state the dashboard derives for each side worktree: <side-1>
-    // <side-2>, with side-3 free until health retires it. Main has no card, so
-    // no state.
-    let free_side_3 = std::cell::Cell::new(" free");
+    // <side-2>, with side-3 free. Main has no card, so no state.
     let states = |side_1: &str, side_2: &str| {
-        let wanted = format!("None {side_1} {side_2}{}", free_side_3.get());
+        let wanted = format!("None {side_1} {side_2} free");
         let deadline = Instant::now() + PATIENCE;
         loop {
             let (_, body) = get(port, "/api/state", None);
@@ -1135,25 +1075,24 @@ fn the_daemon_serves_the_state_and_the_events_and_derives_each_worktrees_state()
     states("waiting-on-you", "working");
     // A held claim shows as held, commits waiting to land or not. A hold
     // needs an item that runs in the worktree and waits on something open.
-    demo.wait_on_a_condition(&side, "work");
+    let item = demo.wait_on_a_condition(&side, "work");
     demo.run(&["note", &side, "--state", "held", "kept until step 8 lands"]);
     let block = status_block(&demo.ok(&["status"]), "demo/side-1");
     assert_eq!(block[1], "    note (held): kept until step 8 lands");
-    // The cleanup retires the free side-3, so the daemon lists side-3 no more.
-    demo.run(&["cleanup"]);
-    assert!(!demo.side(3).exists(), "the cleanup left the free side-3");
-    free_side_3.set("");
     states("held", "working");
     // Release refuses side-1, which still runs the item, so the test deletes
     // the claim file, as if something outside builds had deleted it.
-    demo.refuses("the worktree still runs #1", &["release", &side]);
+    demo.refuses(
+        &format!("the worktree still runs #{item}"),
+        &["release", &side],
+    );
     std::fs::remove_file(demo.claim_file(1)).unwrap();
     // The hold went with the claim, and the commits wait to land again.
     states("ready-to-land", "working");
 
     // A checkout added while the daemon runs shows too.
     let mut events = Events::watch(port);
-    demo.add_set_up_worktree("xcode-1");
+    demo.add_worktree("xcode-1");
     events.state_where("the added worktree", |state| {
         state["repos"][0]["checkouts"]
             .as_array()
@@ -1172,49 +1111,12 @@ fn the_daemon_serves_the_state_and_the_events_and_derives_each_worktrees_state()
         .unwrap();
     let _ = demo.started[index].wait();
     assert!(
-        demo.status_json(true)["repos"][0]["checkouts"][1]["total_kib"]
+        demo.status_json(true)["repos"][0]["checkouts"][1]["build_folder"]["kib"]
             .as_u64()
             .unwrap()
             >= 2048,
         "status after the daemon stopped"
     );
-}
-
-/// A stand-in for the dashboard on its socket: keeps the build roots each
-/// command tells it of.
-struct StandInDashboard {
-    roots: Receiver<PathBuf>,
-}
-
-impl StandInDashboard {
-    fn listen(volume: &Path) -> StandInDashboard {
-        let daemon = volume.join(".builds-daemon");
-        std::fs::create_dir_all(&daemon).unwrap();
-        let socket = UnixListener::bind(daemon.join("socket")).unwrap();
-        let (sender, roots) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            for stream in socket.incoming() {
-                let mut stream = stream.unwrap();
-                let mut question = String::new();
-                BufReader::new(&stream).read_line(&mut question).unwrap();
-                let question: Value = serde_json::from_str(&question).unwrap();
-                for root in question["wrote"]["roots"].as_array().unwrap() {
-                    // The send fails only once the test has ended.
-                    if sender.send(PathBuf::from(root.as_str().unwrap())).is_err() {
-                        return;
-                    }
-                }
-                stream.write_all(b"\"done\"\n").unwrap();
-            }
-        });
-        StandInDashboard { roots }
-    }
-
-    /// The roots it was told of since the last call. A command waits for the
-    /// answer to each message, so after it exits they are all here.
-    fn told(&self) -> Vec<PathBuf> {
-        self.roots.try_iter().collect()
-    }
 }
 
 /// The dashboard's events, as a page that watches it gets them.

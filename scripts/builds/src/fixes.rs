@@ -96,10 +96,10 @@ pub fn release_idle_claims(tool: &Tool) -> Result<(Vec<String>, Vec<String>)> {
     let commits = crate::procs::git_commits(&crate::procs::Processes::read()?);
     let mut released = Vec::new();
     let mut failed = Vec::new();
-    for root in tool.roots()? {
-        let Some(checkout) = root.live.filter(|checkout| checkout.is_side()) else {
+    for checkout in tool.checkouts()? {
+        if !checkout.is_side() {
             continue;
-        };
+        }
         let top = checkout.top.to_string_lossy();
         let attempt = (|| -> Result<Option<String>> {
             let Some(claim) = Claim::read(&checkout.claim_file())? else {

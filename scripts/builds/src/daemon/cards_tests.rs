@@ -11,8 +11,6 @@ fn card(
     CheckoutPage {
         name: "side-3".into(),
         path: "/d/bae-worktrees/side-3".into(),
-        root: "/v/bae/side-3".into(),
-        live: true,
         main: false,
         branch: Some("branch".into()),
         claim,
@@ -26,8 +24,7 @@ fn card(
             }))
         }),
         state: state.map(str::to_string),
-        folders: None,
-        total_kib: None,
+        build_folder: None,
         activity: Activity::default(),
         words: Words::default(),
         landings: None,

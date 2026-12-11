@@ -5,8 +5,8 @@
 //! `.fseventsd` folder stops the history; macOS reads it when it mounts the
 //! volume. The file does not stop live events: a program that follows a folder
 //! of the volume still gets them, and fseventsd works for each such program.
-//! Nothing in builds follows the volume (sizes.rs records the sizes that
-//! commands measure instead). Only root reads or writes `.fseventsd`, so
+//! Nothing in builds follows the volume (the commands that build tell the
+//! dashboard instead). Only root reads or writes `.fseventsd`, so
 //! builds asks FSEvents for the UUID of the volume's history, which it gives a
 //! volume that has one and not one that has none.
 //!

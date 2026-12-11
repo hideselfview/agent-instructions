@@ -1,5 +1,6 @@
 use super::*;
 use crate::checkout::Checkout;
+use crate::testing::live_checkouts;
 use crate::testing::{Scratch, age, age_all, fill};
 
 #[test]
@@ -122,13 +123,13 @@ fn pruning_deletes_an_installed_version_once_no_checkout_names_it() {
     for name in ["aaa111", "ccc333", "ddd444", ".install.x"] {
         fill(&folder.join(name), 1);
     }
-    let roots = tool.roots().unwrap();
-    prune_installed(&tool, &roots, Run::Dry).unwrap();
+    let checkouts = live_checkouts(&tool.roots().unwrap());
+    prune_installed(&tool, &checkouts, Run::Dry).unwrap();
     assert!(
         folder.join("ccc333").exists(),
         "a dry run of pruning deleted a version"
     );
-    prune_installed(&tool, &roots, Run::Real).unwrap();
+    prune_installed(&tool, &checkouts, Run::Real).unwrap();
     assert!(
         !folder.join("ccc333").exists(),
         "pruning kept a version no checkout names"
@@ -148,7 +149,7 @@ fn pruning_deletes_an_installed_version_once_no_checkout_names_it() {
     for top in [&main, &side] {
         std::fs::remove_file(top.join("scripts/checker.sh")).unwrap();
     }
-    prune_installed(&tool, &roots, Run::Real).unwrap();
+    prune_installed(&tool, &checkouts, Run::Real).unwrap();
     assert!(
         folder.join("aaa111").exists() && folder.join("ddd444").exists(),
         "with no file to read, pruning deleted a version"
@@ -174,7 +175,7 @@ fn pruning_deletes_nothing_in_a_folder_it_cannot_list() {
     let folder = tool.places.cache_home.join("checker");
     fill(&folder.join("ccc333"), 1);
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o000)).unwrap();
-    let pruned = prune_installed(&tool, &tool.roots().unwrap(), Run::Real);
+    let pruned = prune_installed(&tool, &live_checkouts(&tool.roots().unwrap()), Run::Real);
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
     pruned.unwrap();
     assert!(
@@ -212,15 +213,14 @@ echo "builds: deleted a folder" >&2"#,
 
 /// A repo `demo` whose main checkout and side worktree side-1 each commit a
 /// Cargo.lock pinning one git commit (main <main_sha>, side-1 <side_sha>),
-/// with a build root marking each, and a checkout in cargo's home for each
-/// commit. Returns the roots as `builds setup` lists them, and the side
-/// worktree.
+/// and a checkout in cargo's home for each commit. Returns both checkouts,
+/// and the side worktree.
 fn two_pinning_checkouts(
     scratch: &Scratch,
     tool: &Tool,
     main_sha: &str,
     side_sha: &str,
-) -> (Vec<Root>, Checkout) {
+) -> (Vec<Checkout>, Checkout) {
     let main = scratch.dir.join("demo");
     crate::testing::repo(&main, "target 1G\n");
     let side = scratch.dir.join("demo-worktrees/side-1");
@@ -237,17 +237,12 @@ fn two_pinning_checkouts(
     let lock = |sha: &str| {
         format!("[[package]]\nname = \"dep\"\nsource = \"git+https://example.com/dep#{sha}\"\n")
     };
+    let mut checkouts = Vec::new();
     for (top, sha) in [(&main, main_sha), (&side, side_sha)] {
         std::fs::write(top.join("Cargo.lock"), lock(sha)).unwrap();
         crate::testing::git(top, &["add", "Cargo.lock"]);
         let checkout = Checkout::find(&top.display().to_string()).unwrap();
-        let root = checkout.build_root(&tool.places);
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(
-            root.join(".checkout"),
-            format!("{}\n", checkout.top.display()),
-        )
-        .unwrap();
+        checkouts.push(checkout);
         fill(
             &tool
                 .places
@@ -258,25 +253,26 @@ fn two_pinning_checkouts(
             1,
         );
     }
-    let roots = tool.roots().unwrap();
-    assert!(roots.iter().all(|root| root.live.is_some()));
-    (roots, Checkout::find(&side.display().to_string()).unwrap())
+    (
+        checkouts,
+        Checkout::find(&side.display().to_string()).unwrap(),
+    )
 }
 
-/// Another builds process removes a worktree while `builds setup` runs (a
+/// Another builds process removes a worktree while a cleanup runs (a
 /// host's app checkout that no build used for an hour, a retired side
 /// worktree): git deletes the worktree's folder, its `.git` among the files,
-/// before the build root that names it goes. A worktree that stopped being a
-/// checkout after setup listed the live ones pins nothing, and setup goes on.
+/// among them. A worktree that stopped being a checkout after the cleanup
+/// listed it pins nothing, and the cleanup goes on.
 #[test]
 fn a_checkout_removed_after_the_listing_pins_nothing() {
     let scratch = Scratch::new("prune-cargo-git-gone");
     let tool = scratch.tool(0);
     let main_sha = "a".repeat(40);
     let side_sha = "b".repeat(40);
-    let (roots, side) = two_pinning_checkouts(&scratch, &tool, &main_sha, &side_sha);
+    let (checkouts, side) = two_pinning_checkouts(&scratch, &tool, &main_sha, &side_sha);
     std::fs::remove_file(side.top.join(".git")).unwrap();
-    prune_cargo_git(&tool, &roots, Run::Real).unwrap();
+    prune_cargo_git(&tool, &checkouts, Run::Real).unwrap();
     let checkouts = tool.places.cargo_home.join("git/checkouts/dep-1");
     assert!(
         checkouts.join(&main_sha[..7]).exists(),
@@ -296,9 +292,9 @@ fn a_live_checkout_git_cannot_list_fails_the_prune() {
     let tool = scratch.tool(0);
     let main_sha = "a".repeat(40);
     let side_sha = "b".repeat(40);
-    let (roots, side) = two_pinning_checkouts(&scratch, &tool, &main_sha, &side_sha);
+    let (checkouts, side) = two_pinning_checkouts(&scratch, &tool, &main_sha, &side_sha);
     std::fs::write(side.git_dir.join("index"), "not an index").unwrap();
-    let error = prune_cargo_git(&tool, &roots, Run::Real)
+    let error = prune_cargo_git(&tool, &checkouts, Run::Real)
         .unwrap_err()
         .text();
     assert!(error.contains("list Cargo.lock files"), "{error}");

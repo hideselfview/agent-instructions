@@ -1,15 +1,14 @@
 //! What one command runs with: where things are, the rules, the moment it
-//! started, how it learns sizes, and the build roots it changed.
+//! started, and how it learns sizes.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::ack::agent::Session;
-use crate::checkout::{Root, all_roots};
+use crate::checkout::{Checkout, Root, all_roots, project_checkouts};
 use crate::fail::Result;
 use crate::places::{Places, Rules};
 use crate::review::Reviewer;
-use crate::roots::Changed;
 use crate::system::System;
 use crate::usage::{Linked, Measure, measure_many};
 
@@ -29,9 +28,6 @@ pub struct Tool {
     /// This builds program (`crate::this_program`), which `builds install`
     /// copies.
     pub program: PathBuf,
-    /// The build roots the command changed, which main measures when the
-    /// command ends (roots.rs).
-    pub changed: Changed,
     /// Sizes measured ahead, for `status`, which reads every folder once.
     measured: HashMap<PathBuf, Measure>,
     /// How many folders the command deleted whole (`evict::Deleted`).
@@ -48,13 +44,12 @@ fn held_judge_lock() -> Result<Option<i32>> {
 
 impl Tool {
     /// A tool whose builds program is <program>, which runs <system>'s
-    /// programs and adds the build roots the command changes to <changed>.
+    /// programs.
     pub fn new(
         places: Places,
         rules: Rules,
         program: PathBuf,
         session: Session,
-        changed: Changed,
         system: System,
     ) -> Result<Tool> {
         let dir = crate::args::current_dir()?;
@@ -71,7 +66,6 @@ impl Tool {
             places,
             rules,
             now,
-            changed,
             measured: HashMap::new(),
             deleted: Default::default(),
             held_judge_lock: held_judge_lock()?,
@@ -118,25 +112,10 @@ impl Tool {
         measure_many(paths)
     }
 
-    /// Learns every one of <paths> now, for `measure` to answer from: the
-    /// sizes the last command that wrote each folder recorded (sizes.rs;
-    /// status shows them, nothing decides on them), the rest measured.
+    /// Learns every one of <paths> now, for `measure` to answer from.
     pub fn measure_ahead(&mut self, paths: Vec<PathBuf>) -> Result<()> {
-        let recorded = crate::sizes::recorded(&self.places, &paths)?;
-        let unrecorded: Vec<PathBuf> = paths
-            .iter()
-            .zip(&recorded)
-            .filter(|(_, size)| size.is_none())
-            .map(|(path, _)| path.clone())
-            .collect();
-        let mut measured = self.learn(&unrecorded)?.into_iter();
-        for (path, size) in paths.into_iter().zip(recorded) {
-            let size = match size {
-                Some(size) => size,
-                None => measured.next().expect("one measure per unrecorded path"),
-            };
-            self.measured.insert(path, size);
-        }
+        let measured = self.learn(&paths)?;
+        self.measured.extend(paths.into_iter().zip(measured));
         Ok(())
     }
 
@@ -163,6 +142,11 @@ impl Tool {
 
     pub fn roots(&self) -> Result<Vec<Root>> {
         all_roots(&self.places)
+    }
+
+    /// Every project's worktrees (checkout.rs `project_checkouts`).
+    pub fn checkouts(&self) -> Result<Vec<Checkout>> {
+        project_checkouts(&self.places)
     }
 
     /// The volume's free space in KiB, as `df -k` gives Available.

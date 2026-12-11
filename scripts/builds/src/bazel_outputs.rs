@@ -7,6 +7,7 @@
 //! stays. The cleanup stops the output base's Bazel server first, and keeps an
 //! output base that a build uses.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::checkout::Checkout;
@@ -72,6 +73,14 @@ pub fn list_in(root: &Path) -> Result<Vec<OutputBase>> {
 /// The output bases on this host's volume.
 pub fn list(places: &Places) -> Result<Vec<OutputBase>> {
     list_in(&output_root(places))
+}
+
+/// This host's output bases by the checkout each is of.
+pub fn by_checkout(places: &Places) -> Result<HashMap<PathBuf, PathBuf>> {
+    Ok(list(places)?
+        .into_iter()
+        .map(|base| (base.checkout, base.path))
+        .collect())
 }
 
 /// Why the cleanup deletes an output base.
@@ -217,7 +226,13 @@ fn remove(
         crate::process::stop_group(server, crate::process::STOP_GRACE)?;
     }
     match delete(tool, &base.path, Removal::Background)? {
-        Evicted::Deleted => note(format!("deleted Bazel's output base {path} ({why})")),
+        Evicted::Deleted => {
+            note(format!("deleted Bazel's output base {path} ({why})"));
+            crate::daemon::client::outputs_changed(
+                &tool.places,
+                std::slice::from_ref(&base.checkout),
+            );
+        }
         Evicted::InUse => note(format!("in use, kept: Bazel's output base {path} ({why})")),
         Evicted::Gone => {}
     }

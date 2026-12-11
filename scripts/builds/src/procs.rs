@@ -297,7 +297,7 @@ pub fn cores() -> usize {
         .unwrap_or(1)
 }
 
-/// A checkout processes are placed in: its working tree and its build root.
+/// A checkout processes are placed in: its working tree and its build folder.
 #[derive(Clone, Debug)]
 pub struct Place {
     /// `bae/side-3`.
@@ -305,7 +305,8 @@ pub struct Place {
     /// The repo the checkout is of: `bae`.
     pub repo: String,
     pub top: PathBuf,
-    pub root: PathBuf,
+    /// Its Bazel output base (bazel_outputs.rs); None before its first build.
+    pub output: Option<PathBuf>,
 }
 
 /// The place <dir> is in, the deepest when several hold it.
@@ -366,7 +367,7 @@ fn mentions(text: &str, path: &str) -> bool {
 
 /// The processes of <processes> named one of <names> (BUILD_NAMES) placed in
 /// <places>: by working
-/// directory, else by an argument naming a checkout or its build root (a
+/// directory, else by an argument naming a checkout or its output base (a
 /// compiler that runs in the registry's source folder with `--out-dir
 /// <checkout>/target/...`), else by the nearest ancestor placed either way.
 pub fn build_processes(
@@ -377,12 +378,12 @@ pub fn build_processes(
     let mut order: Vec<usize> = (0..places.len()).collect();
     // The longest path first: ~/dev/bae-worktrees/side-1 before ~/dev/bae.
     order.sort_by_key(|at| std::cmp::Reverse(places[*at].top.as_os_str().len()));
-    let tops: Vec<(String, String)> = places
+    let tops: Vec<(String, Option<String>)> = places
         .iter()
         .map(|place| {
             (
                 place.top.display().to_string(),
-                place.root.display().to_string(),
+                place.output.as_ref().map(|path| path.display().to_string()),
             )
         })
         .collect();
@@ -394,13 +395,11 @@ pub fn build_processes(
         let dir = cwd(pid).map(|dir| dir.display().to_string());
         let argv = args(pid).unwrap_or_default();
         let found = order.iter().copied().find(|at| {
-            let (top, root) = &tops[*at];
-            dir.as_deref()
-                .is_some_and(|dir| mentions(dir, top) || mentions(dir, root))
-                || argv
-                    .iter()
-                    .skip(1)
-                    .any(|arg| mentions(arg, top) || mentions(arg, root))
+            let (top, output) = &tops[*at];
+            let named = |text: &str| {
+                mentions(text, top) || output.as_ref().is_some_and(|out| mentions(text, out))
+            };
+            dir.as_deref().is_some_and(named) || argv.iter().skip(1).any(|arg| named(arg))
         });
         cache.insert(pid, found);
         found
@@ -526,17 +525,17 @@ mod tests {
                 label: "demo/main".into(),
                 repo: "demo".into(),
                 top: other.clone(),
-                root: base.join("volume/demo/main"),
+                output: Some(base.join("volume/demo/main")),
             },
             Place {
                 label: "demo/side-1".into(),
                 repo: "demo".into(),
                 top: top.clone(),
-                root: base.join("volume/demo/side-1"),
+                output: Some(base.join("volume/demo/side-1")),
             },
         ];
         // A `sleep` in side-1's folder; a `bash` elsewhere naming main's
-        // build root, as a rustc names its --out-dir. bash, not sh:
+        // output base, as a rustc names its --out-dir. bash, not sh:
         // macOS's /bin/sh execs the shell /private/var/select/sh names a
         // moment after it starts, which changes its name, and while it execs,
         // the kernel fails a read of its arguments.
@@ -545,7 +544,10 @@ mod tests {
             .current_dir(&top)
             .spawn()
             .unwrap();
-        let out_dir = format!("{}/target/debug", places[0].root.display());
+        let out_dir = format!(
+            "{}/target/debug",
+            places[0].output.as_ref().unwrap().display()
+        );
         let mut by_argument = std::process::Command::new("/bin/bash")
             .args(["-c", "read -r line", "rustc", &out_dir])
             .stdin(std::process::Stdio::piped())

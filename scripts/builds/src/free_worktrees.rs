@@ -144,9 +144,9 @@ pub struct Retiring {
 }
 
 impl Retiring {
-    /// Reads what retiring the free worktrees among <roots> checks.
-    pub fn read(tool: &Tool, roots: &[Root]) -> Result<Retiring> {
-        let places = places_of(roots);
+    /// Reads what retiring free worktrees among <checkouts> checks.
+    pub fn read(tool: &Tool, checkouts: &[Checkout]) -> Result<Retiring> {
+        let places = places_of(&tool.places, checkouts)?;
         let processes = Processes::read()?;
         Ok(Retiring {
             every: crate::lists::store::every_lists(&tool.places)?,
@@ -157,14 +157,14 @@ impl Retiring {
         })
     }
 
-    /// Is <checkout>, at <root>, a side worktree the floor may retire: free,
+    /// Is <checkout> a side worktree the floor may retire: free,
     /// not side-1 (each repo's long-lived side worktree), and with no build
     /// process using its build root?
-    fn retirable(&self, root: &Root, checkout: &Checkout) -> Result<bool> {
+    fn retirable(&self, checkout: &Checkout) -> Result<bool> {
         if !checkout.is_side() || checkout.name() == "side-1" {
             return Ok(false);
         }
-        let Some(place) = self.places.iter().position(|p| p.root == root.path) else {
+        let Some(place) = self.places.iter().position(|p| p.top == checkout.top) else {
             return Ok(false);
         };
         if self.builds.iter().any(|b| b.place == place) {
@@ -188,7 +188,7 @@ impl Retiring {
         let mut free = Vec::new();
         for root in roots {
             let Some(checkout) = &root.live else { continue };
-            if self.retirable(root, checkout)? {
+            if self.retirable(checkout)? {
                 free.push(FreeWorktree {
                     built: last_build(tool, checkout)?,
                     checkout: checkout.clone(),

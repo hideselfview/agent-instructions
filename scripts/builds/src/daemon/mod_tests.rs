@@ -42,14 +42,14 @@ fn health_answers_from_the_reading_the_daemon_holds() {
     assert!(matches!(ask(&model, &Question::Health), Reply::Health(_)));
 }
 
-/// A command that wrote build roots tells the daemon, which answers at once
-/// and reads those roots again without watching the volume.
+/// A command that built tells the daemon, which answers at once and measures
+/// the output base again without watching the volume.
 #[test]
-fn a_note_of_what_a_command_wrote_is_answered_with_no_work() {
+fn a_note_of_what_a_command_built_is_answered_with_no_work() {
     let scratch = Scratch::new("wrote-note");
     let model = model_in(&scratch);
-    let root = scratch.places().root.join("demo").join("side-1");
-    match ask(&model, &Question::Wrote { roots: vec![root] }) {
+    let checkouts = vec![scratch.dir.join("demo-worktrees/side-1")];
+    match ask(&model, &Question::OutputsChanged { checkouts }) {
         Reply::Done => {}
         Reply::Failed(message) => panic!("answered a failure: {message}"),
         Reply::Health(_) => panic!("answered health to a note of writes"),
@@ -77,7 +77,7 @@ fn a_health_answer_holds_a_claim_written_after_the_last_reading() {
         ],
     );
     let checkout = crate::checkout::Checkout::find(&side.display().to_string()).unwrap();
-    crate::setup::setup(&tool, &checkout).unwrap();
+    crate::testing::list_repo(&tool.places, &main);
     crate::claim::write_claim(&checkout, "agent A", tool.now, None).unwrap();
     let model = model_in(&scratch);
     // The daemon reads the worktree's git state on its own thread.
@@ -126,8 +126,8 @@ fn a_health_answer_holds_a_claim_written_after_the_last_reading() {
     );
 }
 
-/// A worktree that git no longer lists leaves the page once the daemon is
-/// told its build root is gone: a card stands for a worktree that exists.
+/// A worktree that git no longer lists leaves the page, from the repo's own
+/// file events: a card stands for a worktree that exists.
 #[test]
 fn a_worktree_that_git_no_longer_lists_leaves_the_page() {
     let scratch = Scratch::new("retired-card");
@@ -145,9 +145,7 @@ fn a_worktree_that_git_no_longer_lists_leaves_the_page() {
             &side.display().to_string(),
         ],
     );
-    let checkout = crate::checkout::Checkout::find(&side.display().to_string()).unwrap();
-    crate::setup::setup(&tool, &checkout).unwrap();
-    let build_root = checkout.build_root(&tool.places);
+    crate::testing::list_repo(&tool.places, &main);
     let model = model_in(&scratch);
     let lists_side_2 = |model: &Model| {
         model.page().unwrap().repos.iter().any(|repo| {
@@ -164,8 +162,6 @@ fn a_worktree_that_git_no_longer_lists_leaves_the_page() {
         &main,
         &["worktree", "remove", "--force", &side.display().to_string()],
     );
-    std::fs::remove_dir_all(&build_root).unwrap();
-    model.wrote(std::slice::from_ref(&build_root));
     let mut seen = model.wait_change(seen);
     let started = std::time::Instant::now();
     while lists_side_2(&model) && started.elapsed().as_secs() < 20 {

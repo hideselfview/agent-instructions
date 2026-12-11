@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::checkout::{Root, parallel_map};
+use crate::checkout::{Checkout, parallel_map};
 use crate::claim::Claim;
 use crate::design_run::{DesignCommand, DesignRun};
 use crate::fail;
@@ -16,6 +16,7 @@ use crate::host::Host;
 #[cfg(test)]
 use crate::lists::store::stores;
 use crate::lists::store::{Loaded, Store, load_stores};
+use crate::places::Places;
 use crate::procs::{
     BUILD_NAMES, BuildProcess, Place, Processes, build_processes, cores, live_args,
     live_place_of_process, load_average,
@@ -419,36 +420,36 @@ pub fn assess(
     }
 }
 
-/// The main checkout of each repo among <roots> that has a live one.
-pub fn mains_of(roots: &[Root]) -> Vec<PathBuf> {
-    roots
+/// The main checkouts among <checkouts>.
+pub fn mains_of(checkouts: &[Checkout]) -> Vec<PathBuf> {
+    checkouts
         .iter()
-        .filter_map(|root| root.live.as_ref())
         .filter(|checkout| checkout.is_main())
         .map(|checkout| checkout.top.clone())
         .collect()
 }
 
-/// The places processes are placed in: every live checkout.
-pub fn places_of(roots: &[Root]) -> Vec<Place> {
-    roots
+/// The places processes are placed in: each of <checkouts>, with its output
+/// base on this Mac's volume.
+pub fn places_of(volume: &Places, checkouts: &[Checkout]) -> Result<Vec<Place>> {
+    let outputs = crate::bazel_outputs::by_checkout(volume)?;
+    Ok(checkouts
         .iter()
-        .filter(|root| root.live.is_some())
-        .map(|root| Place {
-            label: format!("{}/{}", root_repo(root), root.name()),
-            repo: root_repo(root),
-            top: root.top.clone(),
-            root: root.path.clone(),
+        .map(|checkout| Place {
+            label: format!("{}/{}", checkout.repo(), checkout.name()),
+            repo: checkout.repo(),
+            top: checkout.top.clone(),
+            output: outputs.get(&checkout.top).cloned(),
         })
-        .collect()
+        .collect())
 }
 
 /// The agent shells that run now, read from the process list, with the junk
 /// among them that `builds fix --stop-junk` stops (`sample` leaves out idle
 /// ones).
 pub(crate) fn current_shells(tool: &Tool) -> Result<Shells> {
-    let roots = tool.roots()?;
-    let machine = sample(&places_of(&roots), &tool.places, tool.now)?;
+    let places = places_of(&tool.places, &tool.checkouts()?)?;
+    let machine = sample(&places, &tool.places, tool.now)?;
     Ok(machine.shells)
 }
 
@@ -486,17 +487,15 @@ fn read_health(
     timing: &mut crate::fix_timing::Timing,
 ) -> Result<Health> {
     let now = tool.now;
-    let roots = tool.roots()?;
-    let live: Vec<&Root> = roots.iter().filter(|root| root.live.is_some()).collect();
-    let places = places_of(&roots);
-    timing.done("read: roots");
+    let checkouts = tool.checkouts()?;
+    let places = places_of(&tool.places, &checkouts)?;
+    timing.done("read: worktrees");
     let machine = sample(&places, &tool.places, now)?;
     timing.done("read: sample hosts");
     let mut claimed = Vec::new();
     let mut unclaimed = Vec::new();
     let kept = crate::lists::kept_work::kept_worktrees(loaded);
-    for (at, root) in live.iter().enumerate() {
-        let checkout = root.live.as_ref().expect("live");
+    for (at, checkout) in checkouts.iter().enumerate() {
         if !checkout.is_side() {
             continue;
         }
@@ -536,7 +535,7 @@ fn read_health(
     }
     timing.done("read: claims and git");
     let mut loose = Vec::new();
-    for main in mains_of(&roots) {
+    for main in mains_of(&checkouts) {
         match crate::unlanded::loose_branches(&main, &mut crate::unlanded::Judged::default()) {
             Ok(found) => loose.extend(found),
             Err(error) => crate::output::note(format!(
@@ -557,13 +556,6 @@ fn read_health(
             branches: crate::unlanded::unheld(loose, loaded),
         },
     ))
-}
-
-fn root_repo(root: &Root) -> String {
-    root.path
-        .parent()
-        .map(crate::checkout::file_name)
-        .unwrap_or_default()
 }
 
 /// What the daemon and `builds fix` read of the hosts as a whole.
@@ -617,7 +609,7 @@ mod tests {
                 label: "demo/side-1".to_string(),
                 repo: "demo".to_string(),
                 top: PathBuf::from("/demo-worktrees/side-1"),
-                root: PathBuf::from("/volume/demo/side-1"),
+                output: None,
             };
             let claimed = Claimed {
                 place: 0,

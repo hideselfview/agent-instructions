@@ -385,33 +385,15 @@ function sideNumber(name) { const m = /(\d+)$/.exec(name); return m ? Number(m[1
 // Most recent activity first.
 function byActivity(a, b) { return activity(b) - activity(a) || sideNumber(a.name) - sideNumber(b.name); }
 
-// What a checkout's build folders say.
-function built(c) {
-  if (!c.folders) return null;
-  const out = {total: c.total_kib, newest: 0, chips: [], over: [], links: []};
-  for (const f of c.folders) {
-    if (!f.exists) continue;
-    if (f.last_write && f.last_write > out.newest) out.newest = f.last_write;
-    const over = f.kib > f.cap_kib;
-    if (over) out.over.push(f.path + " " + size(f.kib) + " over its " + size(f.cap_kib) + " cap");
-    if (f.link !== "linked") out.links.push(f.path + (f.link === "elsewhere" ? " links elsewhere" : " not linked"));
-    // A folder under 1M shows as 0M: no build output worth a chip.
-    if (f.kib >= 1024) out.chips.push({path: f.path, kib: f.kib, over});
-  }
-  out.chips.sort((a, b) => b.kib - a.kib);
-  return out;
-}
-
-
 function detachedAt(c) {
   if (c.branch) return c.branch;
   return c.git && c.git.head ? "detached at " + c.git.head.sha : "detached";
 }
 
-// A repo's live side worktrees, in the order the cards sort. The main
+// A repo's side worktrees, in the order the cards sort. The main
 // checkout has no card.
 function split(repo) {
-  const sides = repo.checkouts.filter(c => c.live && !c.main);
+  const sides = repo.checkouts.filter(c => !c.main);
   sides.sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || byActivity(a, b));
   return {sides};
 }
@@ -459,7 +441,7 @@ function cardFoot(c) {
     const t = Date.parse(c.claim.since.replace(" ", "T"));
     if (!isNaN(t)) times.push(icon("claim", t / 1000));
   }
-  const b = built(c);
+  const folder = c.build_folder;
   const files = c.words.uncommitted;
   return h("div", {class: "foot"},
     h("div", {class: "r"}, h("span", {class: "wt", title: c.name}, h("b", {}, c.name)),
@@ -470,10 +452,8 @@ function cardFoot(c) {
           const waits = l.waits.For ? "waits for " + l.waits.For.turn + " (" + l.waits.For.holder + ")" : l.waits === "Unread" ? "runs here, and builds could not tell whether it waits" : "runs here";
           return h("span", {title: "builds land (pid " + l.pid + ") " + waits}, l.waits.For ? "landing waits" : "landing runs");
         }),
-        b && b.over.length ? h("span", {class: "bad", title: b.over.join("; ")}, "build over cap") : null,
-        b && b.links.length ? h("span", {class: "bad", title: b.links.join("; ")}, plural(b.links.length, "build folder", "build folders") + " not linked here") : null,
         files ? h("span", {title: files.title}, files.text) : null,
-        h("span", {title: "Disk: the build output this worktree holds on the build volume."}, c.total_kib === null ? "…" : size(c.total_kib, " GB", " MB")))));
+        folder ? h("span", {title: "Disk: this worktree's build folder, Bazel's output base " + folder.path + "."}, folder.kib === null ? "…" : size(folder.kib, " GB", " MB")) : null)));
 }
 // What the card waits on, in the bar: a word or two, with the whole
 // sentence on hover.
@@ -654,7 +634,7 @@ function reposView(root) {
     head.replaceChildren(h("h2", {}, repoDisplayName(repo.name)));
     const hasCards = busy.length > 0;
     const open = hasCards && showFree.has(repo.name) && free.length > 0;
-    const cards = [...busy, ...(open ? free : [])].map(c => ({key: c.name, data: c, make: () => worktreeCard(c)}));
+    const cards = [...busy, ...(open ? free : [])].map(c => ({key: c.path, data: c, make: () => worktreeCard(c)}));
     if (hasCards && free.length) cards.push({key: "free-tile", data: [free.length, open], make: () => freeTile(repo, free.length, open)});
     patch(group.querySelector(".wts"), cards);
     return group;

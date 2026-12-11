@@ -1,6 +1,6 @@
 use super::*;
 use crate::claim::cmd_release;
-use crate::testing::{Scratch, git, repo};
+use crate::testing::{Scratch, git, live_checkouts, repo};
 use crate::worktree::cmd_new;
 
 /// A repo `demo` pushed to a bare origin, and a tool on a scratch volume.
@@ -83,7 +83,7 @@ use boards::git_text;
 /// Retires every free side worktree among <roots> that the floor may retire,
 /// as the floor does when no retirement brings the volume up to its target.
 fn retire_free(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
-    let retiring = Retiring::read(tool, roots)?;
+    let retiring = Retiring::read(tool, &live_checkouts(roots))?;
     for worktree in retiring.free_worktrees(tool, roots)? {
         retiring.retire(tool, &worktree.checkout, run)?;
     }
@@ -115,7 +115,7 @@ fn new_hands_out_the_free_worktree_that_built_most_recently() {
     built(&tool, 2, 5);
     built(&tool, 3, 1);
     built(&tool, 4, 3);
-    let retiring = Retiring::read(&tool, &tool.roots().unwrap()).unwrap();
+    let retiring = Retiring::read(&tool, &live_checkouts(&tool.roots().unwrap())).unwrap();
     let order: Vec<String> = retiring
         .free_worktrees(&tool, &tool.roots().unwrap())
         .unwrap()

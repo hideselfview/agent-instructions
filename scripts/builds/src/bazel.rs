@@ -590,6 +590,12 @@ fn start<T>(
         stderr: String::from_utf8_lossy(&finished.stderr).into_owned(),
     };
     let read = read(&owned.0.join(EVENTS_FILE))?;
+    // The command wrote the checkout's output base, whatever its exit code.
+    if invocation.verb.executes()
+        && let Some(checkout) = Checkout::at_keeping_env(&invocation.checkout)?
+    {
+        crate::daemon::client::outputs_changed(&places, std::slice::from_ref(&checkout.top));
+    }
     Ok((crate::fail::exit_code(finished.status), kept, read))
 }
 

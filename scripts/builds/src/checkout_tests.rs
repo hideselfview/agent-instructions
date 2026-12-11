@@ -58,3 +58,44 @@ fn a_nested_worktree_whose_git_dir_is_gone_is_not_a_checkout() {
     .unwrap();
     assert!(Checkout::at(&nested).unwrap().is_none());
 }
+
+/// The listing has every worktree of every repo of every project, with no
+/// build folder anywhere: each repo's main checkout first. A repo with no main
+/// checkout on this Mac and a worktree whose folder is gone are left out.
+#[test]
+fn the_projects_worktrees_are_listed_from_git() {
+    let scratch = Scratch::new("checkout-listing");
+    let places = scratch.places();
+    let dev = places.home.join("dev");
+    let add = |main: &Path, top: &Path| {
+        let top = top.display().to_string();
+        crate::testing::git(main, &["worktree", "add", "-q", "--detach", &top]);
+    };
+    let (app, tools) = (dev.join("app"), dev.join("tools"));
+    repo(&app, "target 1G\n");
+    repo(&tools, "target 1G\n");
+    let side = dev.join("app-worktrees/side-1");
+    add(&app, &side);
+    add(&app, &dev.join("elsewhere/gone"));
+    std::fs::remove_dir_all(dev.join("elsewhere/gone")).unwrap();
+    let outside = dev.join("other/scratch-tree");
+    add(&tools, &outside);
+    crate::lists::fixtures::make_store_named(&places, "one", &["app", "absent"]);
+    crate::lists::fixtures::make_store_named(&places, "two", &["tools", "app"]);
+    let listed: Vec<(String, String, PathBuf)> = project_checkouts(&places)
+        .unwrap()
+        .into_iter()
+        .map(|checkout| (checkout.repo(), checkout.name(), checkout.top))
+        .collect();
+    let real = |path: &Path| std::fs::canonicalize(path).unwrap();
+    let entry = |repo: &str, name: &str, top: &Path| (repo.into(), name.into(), real(top));
+    assert_eq!(
+        listed,
+        [
+            entry("app", "main", &app),
+            entry("app", "side-1", &side),
+            entry("tools", "main", &tools),
+            entry("tools", "scratch-tree", &outside),
+        ]
+    );
+}

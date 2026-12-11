@@ -1,4 +1,4 @@
-//! Asking the daemon for health and telling it what a command wrote. A
+//! Asking the daemon for health and telling it what a command built. A
 //! command never depends on it: with no daemon, or one that doesn't answer in
 //! time, the command does its work itself.
 
@@ -12,19 +12,18 @@ use crate::health::Health;
 use crate::output::note;
 use crate::places::Places;
 
-/// How long a command waits for the daemon to take a note of what it wrote:
-/// the daemon only marks the roots to read again.
+/// How long a command waits for the daemon to take a note of what it built:
+/// the daemon only marks the output bases to measure again.
 const PATIENCE: Duration = Duration::from_secs(2);
 
-/// Tells the daemon that <roots> were written (their folders' sizes, or the
-/// roots themselves, changed) and their records are current. No daemon, or
-/// one that doesn't answer, is no failure: the dashboard reads the records
-/// when it starts.
-pub fn wrote(places: &Places, roots: &[PathBuf]) {
+/// Tells the daemon that the Bazel output bases of <checkouts> were written or
+/// removed. No daemon, or one that doesn't answer, is no failure: the daemon
+/// measures each output base when it starts.
+pub fn outputs_changed(places: &Places, checkouts: &[PathBuf]) {
     match ask(
         places,
-        &Question::Wrote {
-            roots: roots.to_vec(),
+        &Question::OutputsChanged {
+            checkouts: checkouts.to_vec(),
         },
     ) {
         Some(Reply::Done) | None => {}

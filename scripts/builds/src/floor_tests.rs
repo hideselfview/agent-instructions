@@ -2,7 +2,7 @@ use super::*;
 use crate::checkout::{Checkout, all_roots};
 use crate::claim::write_claim;
 use crate::prune::Run;
-use crate::testing::{Scratch, age_all, fill, git, repo};
+use crate::testing::{Scratch, age_all, fill, git, live_checkouts, repo};
 
 /// A repo `demo` at <main> with <manifest> as its `.build-dirs`, pushed to a
 /// bare origin, so builds can tell which of its worktrees are free.
@@ -70,7 +70,7 @@ fn under_the_floor_free_worktrees_go_but_claimed_ones_and_main_stay() {
     three_checkouts(&scratch, &tool);
     let tool = scratch.tool(1 << 30);
     let roots = all_roots(&tool.places).unwrap();
-    keep_floor(&tool, &roots, Run::Real).unwrap();
+    keep_floor(&tool, &roots, &live_checkouts(&roots), Run::Real).unwrap();
     let root = tool.places.root.join("demo");
     for checkout in ["main", "side-1"] {
         assert!(
@@ -96,7 +96,7 @@ fn above_the_floor_nothing_goes() {
     tool.rules.floor_margin_kib = 1 << 50;
     let roots = all_roots(&tool.places).unwrap();
     let root = tool.places.root.join("demo");
-    keep_floor(&tool, &roots, Run::Real).unwrap();
+    keep_floor(&tool, &roots, &live_checkouts(&roots), Run::Real).unwrap();
     for checkout in ["main", "side-1", "side-2"] {
         assert!(
             root.join(checkout).join("target/blob").exists(),
@@ -113,7 +113,7 @@ fn a_dry_run_deletes_nothing() {
     three_checkouts(&scratch, &tool);
     let tool = scratch.tool(1 << 30);
     let roots = all_roots(&tool.places).unwrap();
-    keep_floor(&tool, &roots, Run::Dry).unwrap();
+    keep_floor(&tool, &roots, &live_checkouts(&roots), Run::Dry).unwrap();
     let root = tool.places.root.join("demo");
     for checkout in ["main", "side-1", "side-2"] {
         assert!(
@@ -180,7 +180,7 @@ fn under_the_floor_idle_cache_entries_go_but_settings_stay() {
     fill(&fresh, 64);
     let tool = scratch.tool(1 << 30);
     let roots = all_roots(&tool.places).unwrap();
-    keep_floor(&tool, &roots, Run::Real).unwrap();
+    keep_floor(&tool, &roots, &live_checkouts(&roots), Run::Real).unwrap();
     assert!(!module.exists(), "an idle cache entry was kept");
     assert!(
         caches.join("gradle/gradle.properties").exists(),
@@ -223,7 +223,7 @@ fn main_checkouts_derived_data_stays() {
     );
     let tool = scratch.tool(1 << 30);
     let roots = all_roots(&tool.places).unwrap();
-    keep_floor(&tool, &roots, Run::Real).unwrap();
+    keep_floor(&tool, &roots, &live_checkouts(&roots), Run::Real).unwrap();
     assert!(
         main.join("Build/blob").exists(),
         "the floor deleted main's DerivedData"
@@ -254,7 +254,7 @@ fn under_the_floor_idle_units_of_the_step_store_go() {
     assert!(crate::flock::try_lock(&reader, libc::LOCK_SH, &read.join("used")).unwrap());
     let tool = scratch.tool(1 << 30);
     let roots = all_roots(&tool.places).unwrap();
-    keep_floor(&tool, &roots, Run::Real).unwrap();
+    keep_floor(&tool, &roots, &live_checkouts(&roots), Run::Real).unwrap();
     assert!(
         !idle.exists(),
         "the floor kept an idle key of the step store"

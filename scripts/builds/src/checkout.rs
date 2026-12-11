@@ -401,10 +401,6 @@ impl Root {
             live,
         }))
     }
-
-    pub fn name(&self) -> String {
-        file_name(&self.path)
-    }
 }
 
 /// Every build root on the volume (<root>/*/*/.checkout), in glob order.
@@ -555,6 +551,29 @@ pub fn worktree_list(top: &Path) -> Result<Vec<Listed>> {
         }
     }
     Ok(listed)
+}
+
+/// Every worktree of every repo of every project, main checkouts included, as
+/// `git worktree list` gives them for each repo's main checkout on this Mac:
+/// in repo order, each repo's main checkout first, then by path. A worktree
+/// whose folder is gone is left out.
+pub fn project_checkouts(places: &Places) -> Result<Vec<Checkout>> {
+    let mut repos = std::collections::BTreeSet::new();
+    for store in crate::lists::store::stores(places)? {
+        repos.extend(store.repos()?);
+    }
+    let mains =
+        crate::main_checkout::main_checkouts(&places.home, repos.iter().map(String::as_str));
+    let mut tops = Vec::new();
+    for main in &mains {
+        tops.extend(worktrees_of(main)?.into_iter().filter(|top| top.is_dir()));
+    }
+    let mut checkouts = Vec::new();
+    for found in parallel_map(&tops, |top| Checkout::at(top)) {
+        checkouts.extend(found?);
+    }
+    checkouts.sort_by_key(|checkout| (checkout.repo(), !checkout.is_main(), checkout.top.clone()));
+    Ok(checkouts)
 }
 
 #[cfg(test)]

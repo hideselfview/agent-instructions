@@ -8,12 +8,12 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::checkout::Root;
+use crate::checkout::{Checkout, Root};
 use crate::evict::{Evicted, Removal};
 use crate::fail::{Context, Result};
 use crate::manifest::build_dirs;
 use crate::output::note;
-use crate::places::{FLOOR_IDLE_MINUTES, Places};
+use crate::places::FLOOR_IDLE_MINUTES;
 use crate::roots::delete;
 use crate::temp_builds::temp_build_folders;
 use crate::text::human;
@@ -144,22 +144,24 @@ pub fn prune_shared(tool: &Tool, run: Run) -> Result<()> {
 }
 
 /// Prune build tools and check free space after the other cleanup steps
-/// (floor.rs `keep_floor`). The floor reads each root but those at
-/// <unreadable>, whose manifests do not read.
+/// (floor.rs `keep_floor`). The tools are those that <checkouts> name; the
+/// floor reads each root but those at <unreadable>, whose manifests do not
+/// read.
 pub fn prune_tools_and_floor(
     tool: &Tool,
     roots: &[Root],
+    checkouts: &[Checkout],
     unreadable: &[PathBuf],
     run: Run,
 ) -> Result<()> {
-    prune_cargo_git(tool, roots, run)?;
-    prune_installed(tool, roots, run)?;
+    prune_cargo_git(tool, checkouts, run)?;
+    prune_installed(tool, checkouts, run)?;
     let readable: Vec<Root> = roots
         .iter()
         .filter(|root| !unreadable.contains(&root.path))
         .cloned()
         .collect();
-    crate::floor::keep_floor(tool, &readable, run)
+    crate::floor::keep_floor(tool, &readable, checkouts, run)
 }
 
 /// The paths of <roots> whose checkout's `.build-dirs` does not read, such
@@ -438,14 +440,13 @@ fn prune_listed_temp_builds(tool: &Tool, run: Run, folders: Vec<PathBuf>) -> Res
     Ok(())
 }
 
-/// Cargo's git checkouts: each one no Cargo.lock of a live checkout this
-/// tool knows pins goes. The git databases stay, and cargo checks a commit
-/// out of them again in seconds when a branch needs it.
-fn prune_cargo_git(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
-    let live: Vec<&Root> = roots.iter().filter(|root| root.live.is_some()).collect();
+/// Cargo's git checkouts: each one no Cargo.lock of <checkouts> pins goes.
+/// The git databases stay, and cargo checks a commit out of them again in
+/// seconds when a branch needs it.
+fn prune_cargo_git(tool: &Tool, checkouts: &[Checkout], run: Run) -> Result<()> {
     // Listed once the package cache locks are held (`prune_git_checkouts`).
     units::git_checkouts::prune_git_checkouts(&tool.places.cargo_home, run, || {
-        let listed = crate::checkout::parallel_map(&live, |root| lockfiles_of(&tool.places, root));
+        let listed = crate::checkout::parallel_map(checkouts, lockfiles_of);
         let mut lockfiles = Vec::new();
         for found in listed {
             lockfiles.extend(found?);
@@ -456,30 +457,29 @@ fn prune_cargo_git(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
     Ok(())
 }
 
-/// The Cargo.lock files git tracks in the checkout of <root>, which was live
-/// when the caller listed the roots. Another builds process may remove the
-/// checkout meanwhile (a retired side worktree or a host's idle job
-/// worktree): the worktree's files, its `.git` among them, go before the
-/// remover deletes the build root. A checkout that is no longer
-/// live pins nothing; git failing in one that still is fails.
-fn lockfiles_of(places: &Places, root: &Root) -> Result<Vec<PathBuf>> {
-    let top = &root.top;
+/// The Cargo.lock files git tracks in <checkout>, which was there when the
+/// caller listed the checkouts. Another builds process may remove it
+/// meanwhile (a retired side worktree): the worktree's files, its `.git`
+/// among them, go. A checkout that is gone pins nothing; git failing in one
+/// that is still there fails.
+fn lockfiles_of(checkout: &Checkout) -> Result<Vec<PathBuf>> {
+    let top = &checkout.top;
     match git_text(
         git(top).args(["ls-files", "--", "Cargo.lock", "*/Cargo.lock"]),
         "list Cargo.lock files",
     ) {
         Ok(text) => Ok(text.lines().map(|line| top.join(line)).collect()),
-        Err(error) => match Root::read(places, &root.path)? {
-            Some(Root { live: Some(_), .. }) => Err(error.into()),
-            _ => {
-                note(format!(
-                    "pruning skipped {top}: git could not list its Cargo.lock files ({}), and {top} is no longer a live checkout, so it pins nothing",
-                    error.text(),
-                    top = top.display()
-                ));
-                Ok(Vec::new())
+        Err(error) => {
+            if Checkout::at(top)?.is_some_and(|found| found.top == *top) {
+                return Err(error.into());
             }
-        },
+            note(format!(
+                "pruning skipped {top}: git could not list its Cargo.lock files ({}), and {top} is no longer a checkout, so it pins nothing",
+                error.text(),
+                top = top.display()
+            ));
+            Ok(Vec::new())
+        }
     }
 }
 
@@ -492,10 +492,9 @@ fn lockfiles_of(places: &Places, root: &Root) -> Result<Vec<PathBuf>> {
 /// whose name starts with a dot, since a script is still installing it. When
 /// pruning can't read a manifest, the folder or a file, it deletes nothing
 /// that the unread text could name, and notes why.
-fn prune_installed(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
-    let tops: Vec<&Path> = roots
+fn prune_installed(tool: &Tool, checkouts: &[Checkout], run: Run) -> Result<()> {
+    let tops: Vec<&Path> = checkouts
         .iter()
-        .filter_map(|root| root.live.as_ref())
         .map(|checkout| checkout.top.as_path())
         .collect();
     let mut files_of: std::collections::BTreeMap<String, Vec<String>> = Default::default();
@@ -628,14 +627,14 @@ pub fn clean(tool: &Tool, run: Run) -> Result<Cleaned> {
             Evicted::Gone => {}
         }
     }
-    let retiring = crate::free_worktrees::Retiring::read(tool, &roots)?;
+    let checkouts = tool.checkouts()?;
+    let retiring = crate::free_worktrees::Retiring::read(tool, &checkouts)?;
     crate::bazel_outputs::clean(tool, &retiring, run)?;
     prune_shared(tool, run)?;
     prune_agents(tool, run)?;
     // Read again: the roots of the checkouts that are gone were deleted above.
-    prune_tools_and_floor(tool, &tool.roots()?, &unreadable, run)?;
+    prune_tools_and_floor(tool, &tool.roots()?, &checkouts, &unreadable, run)?;
     prune_hosts(&tool.places, &tool.ssh(), run)?;
-    crate::sizes::forget_unrooted(&tool.places)?;
     Ok(Cleaned {
         folders: tool.deleted.folders() - before,
         left_alone: unreadable,

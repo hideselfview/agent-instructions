@@ -160,7 +160,6 @@ impl Scratch {
             // about drawn differently.
             self.shots_script("states-shown", "differs"),
             crate::ack::agent::Session::Terminal,
-            crate::roots::Changed::default(),
             self.system(),
         )
         .expect("the test's directory exists");
@@ -334,6 +333,21 @@ pub fn repo(dir: &Path, manifest: &str) {
     std::fs::write(dir.join(".gitignore"), ignored.join("\n") + "\n").expect("writable");
     git(dir, &["add", ".build-dirs", ".gitignore"]);
     git(dir, &["commit", "-q", "-m", "Start"]);
+}
+
+/// Names the repo at <main> in a project's lists, with <home>/dev/<repo> a
+/// link to it, which is where `project_checkouts` finds its worktrees.
+pub fn list_repo(places: &crate::places::Places, main: &Path) {
+    let repo = crate::checkout::file_name(main);
+    crate::lists::fixtures::make_store(places, &[&repo]);
+    let dev = places.home.join("dev");
+    std::fs::create_dir_all(&dev).expect("creatable");
+    std::os::unix::fs::symlink(main, dev.join(repo)).expect("linkable");
+}
+
+/// The checkouts of those of <roots> whose checkout is there.
+pub fn live_checkouts(roots: &[crate::checkout::Root]) -> Vec<crate::checkout::Checkout> {
+    roots.iter().filter_map(|root| root.live.clone()).collect()
 }
 
 /// Writes <kib> KiB of incompressible bytes to <path>.

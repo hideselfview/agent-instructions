@@ -1,7 +1,7 @@
 //! The daemon: `builds dashboard` runs it in the foreground until it is
-//! killed. It follows every checkout (model.rs), reads the sizes that commands
-//! record for the build volume's folders (sizes.rs) and never watches the
-//! volume, serves the page (http.rs) on 127.0.0.1, runs `builds fix` every 5
+//! killed. It follows every worktree of the projects' repos (model.rs), never
+//! watches the build volume, whose Bazel output bases the commands that build
+//! tell it of, serves the page (http.rs) on 127.0.0.1, runs `builds fix` every 5
 //! minutes (fixes.rs), and answers commands'
 //! questions on <root>/.builds-daemon/socket, one daemon per root.
 //!
@@ -72,9 +72,8 @@ pub fn dashboard_args<'a>(words: impl IntoIterator<Item = &'a str>) -> Option<Ve
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Question {
-    /// A command wrote these build roots: it measured each one's folders and
-    /// recorded the sizes (sizes.rs), or it made or removed the root.
-    Wrote { roots: Vec<PathBuf> },
+    /// A command wrote or removed the Bazel output bases of these checkouts.
+    OutputsChanged { checkouts: Vec<PathBuf> },
     /// Health, as the daemon's last reading of the processes judged it.
     Health,
 }
@@ -83,7 +82,7 @@ impl Question {
     /// What the question asks for, for messages naming it.
     fn about(&self) -> &'static str {
         match self {
-            Question::Wrote { .. } => "what a command wrote",
+            Question::OutputsChanged { .. } => "what a command built",
             Question::Health => "health",
         }
     }
@@ -92,7 +91,7 @@ impl Question {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Reply {
-    /// The daemon marked what the command wrote to read again.
+    /// The daemon marked the output bases to measure again.
     Done,
     Health(Box<Health>),
     Failed(String),
@@ -164,8 +163,8 @@ fn answer(model: &Model, stream: UnixStream) -> std::io::Result<()> {
     let mut line = String::new();
     reader.read_line(&mut line)?;
     let reply = match serde_json::from_str(&line)? {
-        Question::Wrote { roots } => {
-            model.wrote(&roots);
+        Question::OutputsChanged { checkouts } => {
+            model.outputs_changed(&checkouts);
             Reply::Done
         }
         Question::Health => match model.health_now() {

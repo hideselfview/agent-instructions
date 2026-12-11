@@ -22,8 +22,9 @@ fn the_last_sample_is_the_reading_or_its_error() {
 fn a_side_worktree_the_daemon_has_not_read_fails_the_judgment() {
     let scratch = crate::testing::Scratch::new("daemon-claims-whole");
     let (tool, _) = crate::testing::demo_with_a_side(&scratch);
-    let roots = tool.roots().unwrap();
-    let unread = claimed_of(&roots, &HashMap::new(), &[])
+    crate::testing::list_repo(&tool.places, &scratch.dir.join("demo"));
+    let checkouts = tool.checkouts().unwrap();
+    let unread = claimed_of(&checkouts, &HashMap::new(), &[])
         .err()
         .expect("an unread worktree fails")
         .text();
@@ -31,12 +32,12 @@ fn a_side_worktree_the_daemon_has_not_read_fails_the_judgment() {
         unread.starts_with("health could not read the claims: the daemon has not read "),
         "{unread}"
     );
-    let side = roots
+    let side = checkouts
         .iter()
-        .find(|root| root.live.as_ref().is_some_and(|live| live.is_side()))
+        .find(|checkout| checkout.is_side())
         .expect("a side worktree");
     let facts = HashMap::from([(
-        side.path.clone(),
+        side.top.clone(),
         Facts {
             git: Some(SideGit::Side(Err("a test".to_string()))),
             ..Facts::default()
@@ -44,9 +45,9 @@ fn a_side_worktree_the_daemon_has_not_read_fails_the_judgment() {
     )]);
     // The judgment adds the places that the last reading of the processes
     // predates, so a worktree made since is judged, not failed.
-    let places = with_places_of(Vec::new(), &roots);
-    assert!(claimed_of(&roots, &facts, &places).unwrap().len() == 1);
-    let placeless = claimed_of(&roots, &facts, &[])
+    let places = with_places_of(Vec::new(), places_of(&tool.places, &checkouts).unwrap());
+    assert!(claimed_of(&checkouts, &facts, &places).unwrap().len() == 1);
+    let placeless = claimed_of(&checkouts, &facts, &[])
         .err()
         .expect("a worktree with no place fails")
         .text();
@@ -76,58 +77,48 @@ fn a_job_worktree_is_no_unclaimed_work() {
             &job.display().to_string(),
         ],
     );
-    let job = crate::checkout::Checkout::find(&job.display().to_string()).unwrap();
-    crate::setup::setup(&tool, &job).unwrap();
-    let roots = tool.roots().unwrap();
-    let facts: HashMap<PathBuf, Facts> = roots
+    crate::testing::list_repo(&tool.places, &scratch.dir.join("demo"));
+    let checkouts = tool.checkouts().unwrap();
+    assert_eq!(checkouts.len(), 3, "main, side-1 and {}", job.display());
+    let facts: HashMap<PathBuf, Facts> = checkouts
         .iter()
-        .filter(|root| root.live.as_ref().is_some_and(|live| !live.is_main()))
-        .map(|root| {
+        .filter(|checkout| !checkout.is_main())
+        .map(|checkout| {
             let facts = Facts {
                 git: Some(SideGit::Side(Err("a test".to_string()))),
                 ..Facts::default()
             };
-            (root.path.clone(), facts)
+            (checkout.top.clone(), facts)
         })
         .collect();
-    let places = with_places_of(Vec::new(), &roots);
-    let unclaimed = unclaimed_of(&roots, &facts, &places, &Ok(Vec::new())).unwrap();
+    let places = places_of(&tool.places, &checkouts).unwrap();
+    let unclaimed = unclaimed_of(&checkouts, &facts, &places, &Ok(Vec::new())).unwrap();
     let tops: Vec<PathBuf> = unclaimed
         .iter()
-        .map(|unclaimed| {
-            let root = roots
-                .iter()
-                .find(|root| root.path == places[unclaimed.place].root)
-                .unwrap();
-            root.live.as_ref().unwrap().top.clone()
-        })
+        .map(|unclaimed| places[unclaimed.place].top.clone())
         .collect();
     assert_eq!(tops, [side.top]);
 }
 
-/// A side checkout and the main checkout of a repo, as roots the daemon lists.
-fn roots_of_a_repo() -> Vec<Root> {
+/// A side checkout and the main checkout of a repo, as the daemon lists them.
+fn checkouts_of_a_repo() -> Vec<Checkout> {
     let main = PathBuf::from("/w/demo");
     let side = PathBuf::from("/w/demo-worktrees/side-1");
-    let root = |top: &Path, git_dir: PathBuf| Root {
-        path: PathBuf::from("/b").join(top.file_name().unwrap()),
+    let checkout = |top: &Path, git_dir: PathBuf| Checkout {
         top: top.to_path_buf(),
-        live: Some(crate::checkout::Checkout {
-            top: top.to_path_buf(),
-            main: main.clone(),
-            git_dir,
-        }),
+        main: main.clone(),
+        git_dir,
     };
     vec![
-        root(&main, main.join(".git")),
-        root(&side, main.join(".git/worktrees/side-1")),
+        checkout(&main, main.join(".git")),
+        checkout(&side, main.join(".git/worktrees/side-1")),
     ]
 }
 
 fn marked(paths: &[&str]) -> Dirty {
     let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
     let mut dirty = Dirty::default();
-    dirty.mark_changed(&roots_of_a_repo(), &paths);
+    dirty.mark_changed(&checkouts_of_a_repo(), &paths);
     dirty
 }
 
@@ -162,8 +153,18 @@ marks_nothing! {
     a_change_in_the_logs_of_a_ref_marks_nothing: "/w/demo/.git/logs/refs/heads",
     a_change_in_the_logs_marks_nothing: "/w/demo/.git/logs",
     a_change_in_the_objects_marks_nothing: "/w/demo/.git/objects/ab",
-    a_change_in_the_worktrees_folder_marks_nothing: "/w/demo/.git/worktrees",
-    a_change_in_another_worktrees_git_dir_marks_nothing: "/w/demo/.git/worktrees/side-2",
+}
+
+/// A change in the worktrees folder, or in the git dir of a worktree the daemon
+/// does not list, marks the layout: a worktree was added or removed.
+#[test]
+fn a_worktree_added_or_removed_marks_the_layout() {
+    for path in ["/w/demo/.git/worktrees", "/w/demo/.git/worktrees/side-2"] {
+        let dirty = marked(&[path]);
+        assert!(dirty.layout, "{path}");
+        assert!(dirty.git.is_empty() && dirty.refs.is_empty() && dirty.tree.is_empty());
+    }
+    assert!(!marked(&["/w/demo/.git/worktrees/side-1"]).layout);
 }
 
 /// A change in a worktree's files marks that worktree's files alone, and a

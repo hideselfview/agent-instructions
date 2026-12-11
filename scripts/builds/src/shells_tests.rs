@@ -12,7 +12,7 @@ fn places() -> Vec<Place> {
                 label: label.to_string(),
                 repo: "demo".to_string(),
                 top: PathBuf::from(format!("{HOME}/dev/demo-worktrees/{name}")),
-                root: PathBuf::from(format!("/volume/demo/{name}")),
+                output: Some(PathBuf::from(format!("/volume/demo/{name}"))),
             }
         })
         .collect()
