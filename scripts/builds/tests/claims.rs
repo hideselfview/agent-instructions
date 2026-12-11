@@ -519,8 +519,9 @@ fn status_json_lists_worktrees_and_their_build_folders() {
         .collect();
     assert_eq!(names, ["main", "side-1", "side-2", "side-3", "xcode-1"]);
     assert_eq!(checkout(&fast, 1)["claim"]["note"], "waiting on Linux CI");
-    assert!(
-        checkout(&fast, 1)["build_folder"].is_null(),
+    assert_eq!(
+        checkout(&fast, 1).get("build_folder"),
+        None,
         "--no-folders listed folders"
     );
     assert_eq!(checkout(&fast, 0)["branch"], "main");
@@ -531,7 +532,11 @@ fn status_json_lists_worktrees_and_their_build_folders() {
         path(&base)
     );
     assert!(checkout(&full, 1)["build_folder"]["kib"].as_u64().unwrap() >= 2048);
-    assert!(checkout(&full, 2)["build_folder"].is_null());
+    assert_eq!(
+        checkout(&full, 2).get("build_folder"),
+        Some(&Value::Null),
+        "a worktree that has not built"
+    );
     demo.refuses("usage: builds status", &["status", "--sizes"]);
     let block = status_block(&demo.ok(&["status"]), "demo/xcode-1");
     assert_eq!(block[1], "    no build folder");

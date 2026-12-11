@@ -485,9 +485,10 @@ pub struct CheckoutJson {
     pub main: bool,
     pub branch: Option<String>,
     pub claim: Option<Claim>,
-    /// Its Bazel output base; None before its first build, and without the
-    /// folders.
-    pub build_folder: Option<BuildFolderJson>,
+    /// Its Bazel output base, null before its first build; left out where the
+    /// listing reads no folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub build_folder: Option<Option<BuildFolderJson>>,
 }
 
 #[derive(Serialize)]
@@ -497,16 +498,23 @@ pub struct BuildFolderJson {
     pub last_write: Option<i64>,
 }
 
-fn checkout_json(tool: &Tool, checkout: &Checkout, base: Option<&PathBuf>) -> Result<CheckoutJson> {
-    let build_folder = match base {
-        Some(base) => {
-            let measured = tool.measure(base)?;
-            Some(BuildFolderJson {
-                path: base.display().to_string(),
-                kib: measured.kib,
-                last_write: measured.newest,
-            })
-        }
+fn checkout_json(
+    tool: &Tool,
+    checkout: &Checkout,
+    bases: Option<&HashMap<PathBuf, PathBuf>>,
+) -> Result<CheckoutJson> {
+    let build_folder = match bases {
+        Some(bases) => Some(match bases.get(&checkout.top) {
+            Some(base) => {
+                let measured = tool.measure(base)?;
+                Some(BuildFolderJson {
+                    path: base.display().to_string(),
+                    kib: measured.kib,
+                    last_write: measured.newest,
+                })
+            }
+            None => None,
+        }),
         None => None,
     };
     Ok(CheckoutJson {
@@ -525,14 +533,15 @@ pub fn status_json(tool: &mut Tool, with_folders: bool) -> Result<StatusJson> {
     tool.places.require_volume()?;
     let checkouts = tool.checkouts()?;
     let bases = if with_folders {
-        crate::bazel_outputs::by_checkout(&tool.places)?
+        let bases = crate::bazel_outputs::by_checkout(&tool.places)?;
+        tool.measure_ahead(bases.values().cloned().collect())?;
+        Some(bases)
     } else {
-        HashMap::new()
+        None
     };
-    tool.measure_ahead(bases.values().cloned().collect())?;
     let space = volume_space(&tool.places.root)?;
     let json = parallel_map(&checkouts, |checkout| {
-        checkout_json(tool, checkout, bases.get(&checkout.top))
+        checkout_json(tool, checkout, bases.as_ref())
     });
     let mut repos: Vec<RepoJson> = Vec::new();
     for (checkout, json) in checkouts.iter().zip(json) {
