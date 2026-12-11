@@ -710,6 +710,10 @@ fn run(args: &args::Args, session: ack::agent::Session, system: &system::System)
             let tool = tool(session)?;
             crate::host::cmd_core_share(&tool, &tool.ssh(), args)
         }
+        Host(host::WorkerCache) => {
+            let tool = tool(session)?;
+            crate::host::cmd_worker_cache(&tool, &tool.ssh(), args)
+        }
         Host(host::NativelinkServer) => crate::nativelink_server::cmd(&tool(session)?, args),
         Host(host::AlertsEnd) => {
             with_ssh(session, &|tool, ssh| host_alerts::cmd_end(tool, ssh, args))

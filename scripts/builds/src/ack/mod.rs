@@ -716,6 +716,7 @@ impl Args {
                 | host::NativelinkServer
                 | host::Simulators
                 | host::CoreShare
+                | host::WorkerCache
                 | host::AlertsEnd,
             )
             | Units(units::GitCheckouts)

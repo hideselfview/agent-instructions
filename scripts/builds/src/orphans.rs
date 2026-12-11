@@ -281,6 +281,7 @@ impl crate::command::Command {
                 | host::NativelinkServer
                 | host::Simulators
                 | host::CoreShare
+                | host::WorkerCache
                 | host::AlertsEnd,
             )
             | Checks(checks::Changelog)

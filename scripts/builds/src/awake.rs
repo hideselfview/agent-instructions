@@ -279,6 +279,7 @@ impl crate::command::Command {
                 | host::NativelinkServer
                 | host::Simulators
                 | host::CoreShare
+                | host::WorkerCache
                 | host::AlertsEnd,
             )
             | CloudWorker(cloud_worker::Setup | cloud_worker::Start | cloud_worker::Stop) => true,

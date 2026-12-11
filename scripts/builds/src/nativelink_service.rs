@@ -104,11 +104,13 @@ pub const WORKER_PORT: u16 = 50061;
 
 const GIB: u64 = 1 << 30;
 /// The stores' caps, each evicting the least recently used first: the
-/// server's CAS and action cache, and each worker's copy of the inputs. The
-/// CAS is sized for m1, which runs the server: its 460 GiB build volume has
-/// 111 GiB free with a CAS of 177 GiB, so at 230 GiB the volume keeps about 58 GiB free, above the
-/// floor's 30 GiB and its 50 GiB target, with m1's workers' copies of the
-/// inputs already at their cap. The server keeps an
+/// server's CAS and action cache, and each worker's copy of the inputs, whose
+/// cap each Mac's worker takes from what `builds host worker-cache` records
+/// (host.rs `worker_cache_gib`). The CAS is sized for m1, which runs the
+/// server: its 460 GiB build volume had 55 GiB free with a CAS of 224 GiB,
+/// its worker's copy at 14 GiB and its display worker's at its cap, so with
+/// the CAS at 230 GiB and the worker's copy at 25 GiB the volume keeps about
+/// 38 GiB free, above the floor's 30 GiB. The server keeps an
 /// entry for each stored file in memory: on m1 it used 83 MB with the CAS's
 /// 153,000 files (about 200 KiB each), so a full CAS of about 1,200,000 files
 /// needs about 0.65 GB of m1's 16 GB, and NativeLink has no other memory cap.
@@ -116,7 +118,10 @@ const GIB: u64 = 1 << 30;
 const CAS_MAX_BYTES: u64 = 230 * GIB;
 const CAS_EVICT_BYTES: u64 = 10 * GIB;
 const AC_MAX_BYTES: u64 = 2 * GIB;
-const WORKER_CAS_MAX_BYTES: u64 = 10 * GIB;
+/// The cap of a Mac worker's copy of the inputs until `builds host
+/// worker-cache` records another for its Mac, and the cap of each display
+/// worker's.
+pub const DEFAULT_WORKER_CACHE_GIB: usize = 10;
 const WORKER_CAS_EVICT_BYTES: u64 = GIB;
 
 /// The folder of the display worker under the service's folder.
@@ -277,6 +282,8 @@ pub struct Here {
     pub cores: usize,
     /// The share of them, in percent, that the Mac's worker offers.
     pub core_share: usize,
+    /// The cap, in GiB, of the Mac's worker's copy of the actions' inputs.
+    pub worker_cache_gib: usize,
     /// The simulator devices the worker's actions may use at once.
     pub simulators: usize,
     /// Whether the Mac's keychain holds the person's signing identity, so
@@ -363,6 +370,7 @@ impl Here {
             host: crate::host::LOCAL.to_string(),
             cores: cores(),
             core_share: crate::host::core_share(places, crate::host::LOCAL)?,
+            worker_cache_gib: crate::host::worker_cache_gib(places, crate::host::LOCAL)?,
             simulators: crate::simulator_devices::kept_on(places, crate::host::LOCAL)?,
             signing: true,
             place: Place::of(places, system, crate::host::LOCAL)?,
@@ -584,6 +592,10 @@ pub fn worker_config(
     builds: &Path,
 ) -> String {
     let folder = role.folder(root);
+    let cache_gib = match role {
+        Role::DisplayWorker => DEFAULT_WORKER_CACHE_GIB,
+        _ => here.worker_cache_gib,
+    };
     let (slots, cpu_count, simulators, display, pool, precondition_args) = match role {
         Role::DisplayWorker => (
             1,
@@ -622,7 +634,7 @@ pub fn worker_config(
             display,
             pool,
             signing: here.signing,
-            store_max_bytes: WORKER_CAS_MAX_BYTES,
+            store_max_bytes: cache_gib as u64 * GIB,
             store_evict_bytes: WORKER_CAS_EVICT_BYTES,
             mac: Some(MacValues {
                 build_root: root

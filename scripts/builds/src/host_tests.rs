@@ -272,13 +272,37 @@ fn each_host_has_the_core_share_recorded_for_it_until_it_is_removed() {
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(&file, "m1 u@m1 10\n").unwrap();
     assert_eq!(core_share(&places, LOCAL).unwrap(), 70);
-    set_core_share(&places, LOCAL, 85).unwrap();
-    set_core_share(&places, "m1", 80).unwrap();
+    record(&core_share_dir(&places), LOCAL, 85).unwrap();
+    record(&core_share_dir(&places), "m1", 80).unwrap();
     assert_eq!(core_share(&places, LOCAL).unwrap(), 85);
     assert_eq!(core_share(&places, "m1").unwrap(), 80);
     remove(&places, "m1").unwrap();
     assert_eq!(core_share(&places, "m1").unwrap(), 70);
     assert_eq!(core_share(&places, LOCAL).unwrap(), 85);
+}
+
+#[test]
+fn each_host_has_the_worker_cache_recorded_for_it_until_it_is_removed() {
+    let scratch = Scratch::new("host-worker-cache");
+    let places = scratch.places();
+    let file = hosts_file(&places);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "m1 u@m1 10\n").unwrap();
+    assert_eq!(worker_cache_gib(&places, LOCAL).unwrap(), 10);
+    record(&worker_cache_dir(&places), LOCAL, 60).unwrap();
+    record(&worker_cache_dir(&places), "m1", 25).unwrap();
+    assert_eq!(worker_cache_gib(&places, LOCAL).unwrap(), 60);
+    assert_eq!(worker_cache_gib(&places, "m1").unwrap(), 25);
+    remove(&places, "m1").unwrap();
+    assert_eq!(worker_cache_gib(&places, "m1").unwrap(), 10);
+    assert_eq!(worker_cache_gib(&places, LOCAL).unwrap(), 60);
+}
+
+#[test]
+fn a_worker_cache_no_larger_than_what_it_evicts_is_refused() {
+    assert!(parse_worker_cache("1").is_err());
+    assert!(parse_worker_cache("60GiB").is_err());
+    assert_eq!(parse_worker_cache("2").unwrap(), 2);
 }
 
 #[test]

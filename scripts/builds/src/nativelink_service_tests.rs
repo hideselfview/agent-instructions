@@ -5,6 +5,7 @@ fn here(place: Place) -> Here {
         host: "m1".to_string(),
         cores: 10,
         core_share: DEFAULT_CORE_SHARE,
+        worker_cache_gib: DEFAULT_WORKER_CACHE_GIB,
         simulators: 0,
         signing: false,
         place,
@@ -698,4 +699,23 @@ fn a_cloud_box_worker_is_a_linux_worker_on_the_tunnel() {
 fn the_linux_pin_is_the_macs_release() {
     assert!(LINUX_URL.contains(VERSION), "{LINUX_URL}");
     assert_eq!(LINUX_BINARY_SHA256.len(), 64);
+}
+
+/// A Mac's worker keeps as many GiB of inputs as its Mac's record says, and
+/// its display worker the default, since it has a store of its own.
+#[test]
+fn a_worker_keeps_its_mac_s_cache_and_the_display_worker_the_default() {
+    let mut mac = here(Place::Server { relay: None });
+    mac.worker_cache_gib = 60;
+    let config = |role| {
+        worker_config(
+            role,
+            Path::new("/Volumes/Builds/nativelink"),
+            Path::new("/p"),
+            &mac,
+            Path::new(BUILDS),
+        )
+    };
+    assert!(config(Role::Worker).contains("max_bytes: 64424509440, evict_bytes: 1073741824"));
+    assert!(config(Role::DisplayWorker).contains("max_bytes: 10737418240, evict_bytes"));
 }

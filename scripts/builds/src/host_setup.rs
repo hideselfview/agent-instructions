@@ -77,7 +77,7 @@ pub fn install_on_host(
 
 /// The words of `builds host setup-here` for <host>: what its NativeLink
 /// worker needs (nativelink_service.rs): its name, the simulator devices builds
-/// keeps booted there, its core share and its place in the service
+/// keeps booted there, its core share, its worker's cache and its place in the service
 /// (`Place::of`); and the versions of the programs this Mac keeps. The host keeps the folder of each version of the programs that
 /// this Mac keeps, which a build here holds or install just installed
 /// (programs.rs), since a lane of that build may run a step there next.
@@ -88,8 +88,9 @@ pub fn setup_here_words(
 ) -> Result<String> {
     let simulators = crate::simulator_devices::kept_on(places, &host.name)?;
     let share = host::core_share(places, &host.name)?;
+    let cache = host::worker_cache_gib(places, &host.name)?;
     let mut setup = format!(
-        "host setup-here --worker {} --simulators {simulators} --core-share {share}",
+        "host setup-here --worker {} --simulators {simulators} --core-share {share} --worker-cache {cache}",
         host::sh_quote(&host.name)
     );
     setup.push_str(&crate::nativelink_service::Place::of(places, system, &host.name)?.words());

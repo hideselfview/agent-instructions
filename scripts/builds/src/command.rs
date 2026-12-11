@@ -225,11 +225,12 @@ declare! {
                 "builds host setup <name>",
                 "builds host setup local",
             ];
-            SetupHere => [["host", "setup-here"]], ["builds host setup-here [--worker <name>] [--simulators <count>] [--core-share <percent>] [--nativelink-server <address>] [--nativelink-serves] [<version>...]"];
+            SetupHere => [["host", "setup-here"]], ["builds host setup-here [--worker <name>] [--simulators <count>] [--core-share <percent>] [--worker-cache <GiB>] [--nativelink-server <address>] [--nativelink-serves] [<version>...]"];
             List => [["host", "list"]], ["builds host list"];
             Remove => [["host", "remove"]], ["builds host remove <name>"];
             Simulators => [["host", "simulators"]], ["builds host simulators <name> keep|none"];
             CoreShare => [["host", "core-share"]], ["builds host core-share <name> <percent>"];
+            WorkerCache => [["host", "worker-cache"]], ["builds host worker-cache <name> <GiB>"];
             NativelinkServer => [["host", "nativelink-server"]], [
                 "builds host nativelink-server",
                 "builds host nativelink-server <name>",

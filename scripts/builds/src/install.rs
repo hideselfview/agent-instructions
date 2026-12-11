@@ -834,7 +834,7 @@ mod tests {
         );
         assert_eq!(
             std::fs::read_to_string(home.join("ran.txt")).unwrap(),
-            "host setup-here --worker m1 --simulators 1 --core-share 70 --nativelink-server 10.77.0.2 --nativelink-serves\n"
+            "host setup-here --worker m1 --simulators 1 --core-share 70 --worker-cache 10 --nativelink-server 10.77.0.2 --nativelink-serves\n"
         );
     }
 }

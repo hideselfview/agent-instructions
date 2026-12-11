@@ -803,7 +803,8 @@ alters that asks for more. A test that needs longer on one core runs in shards
 
 The stores evict the least recently used first: the server's CAS keeps at
 most 230 GiB, its action cache 2 GiB, and each worker's copy of the actions'
-inputs 10 GiB. The stores, the workers' folders, the configs and the logs are
+inputs 10 GiB, or what `builds host worker-cache` records for the Mac of the
+Mac's worker. The stores, the workers' folders, the configs and the logs are
 in /Volumes/Builds/nativelink on each Mac, and the display worker's in its
 display folder there. Each process logs to logs/<role>.log there, and
 launchd writes what a process prints before its log opens to
@@ -976,6 +977,7 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
   {host remove}
   {host simulators}
   {host core-share}
+  {host worker-cache}
   {host nativelink-server}
   {host alerts end}
       Manage the hosts. `add` records a host, asking it over ssh for its
@@ -1001,7 +1003,10 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
       Mac's workers their new cores: each worker whose cores changed
       finishes its running actions and restarts. A host that does not
       answer fails the command before it records anything; when the command
-      fails later, run it again. `remove` forgets a host's share.
+      fails later, run it again. `worker-cache <name> <GiB>` records, in the
+      same way, the cap of the copy of the actions' inputs that the NativeLink
+      worker of the Mac <name> keeps, at least 2 GiB (10 GiB until recorded).
+      `remove` forgets a host's share and cap.
       `alerts end` ends every
       system alert on the host (UserNotificationCenter, SecurityAgent and
       CoreServicesUIAgent), first saying what each one is, and repeats until

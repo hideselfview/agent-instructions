@@ -584,13 +584,33 @@ fn core_share_dir(places: &Places) -> PathBuf {
 /// <name> offers (nativelink_service.rs `slots`): what `builds host
 /// core-share` recorded, else `DEFAULT_CORE_SHARE`.
 pub fn core_share(places: &Places, name: &str) -> Result<usize> {
-    let file = core_share_dir(places).join(name);
+    let recorded = recorded(&core_share_dir(places), name, parse_core_share)?;
+    Ok(recorded.unwrap_or(crate::nativelink_service::DEFAULT_CORE_SHARE))
+}
+
+/// The folder of the Macs' recorded worker caches, one file per Mac, this Mac
+/// included, beside the hosts file (`worker_cache_gib`).
+fn worker_cache_dir(places: &Places) -> PathBuf {
+    hosts_file(places).with_file_name("host-worker-cache")
+}
+
+/// The cap, in GiB, of the copy of the actions' inputs that the NativeLink
+/// worker of host <name> keeps: what `builds host worker-cache` recorded,
+/// else `DEFAULT_WORKER_CACHE_GIB`.
+pub fn worker_cache_gib(places: &Places, name: &str) -> Result<usize> {
+    let recorded = recorded(&worker_cache_dir(places), name, parse_worker_cache)?;
+    Ok(recorded.unwrap_or(crate::nativelink_service::DEFAULT_WORKER_CACHE_GIB))
+}
+
+/// The setting that the file of host <name> in <dir>, a folder of one
+/// setting, records, read by <parse>; None when the host has no file.
+fn recorded(dir: &Path, name: &str, parse: fn(&str) -> Result<usize>) -> Result<Option<usize>> {
+    let file = dir.join(name);
     match std::fs::read_to_string(&file) {
-        Ok(text) => parse_core_share(text.trim())
-            .context(|| format!("reading the core share in {}", file.display())),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            Ok(crate::nativelink_service::DEFAULT_CORE_SHARE)
-        }
+        Ok(text) => parse(text.trim())
+            .map(Some)
+            .context(|| format!("reading {}", file.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => fail!("reading {}: {error}", file.display()),
     }
 }
@@ -604,11 +624,19 @@ fn parse_core_share(text: &str) -> Result<usize> {
     }
 }
 
-/// Records <share> as the core share of host <name>.
-fn set_core_share(places: &Places, name: &str, share: usize) -> Result<()> {
-    let dir = core_share_dir(places);
-    std::fs::create_dir_all(&dir).context(|| format!("creating {}", dir.display()))?;
-    crate::whole_file::write(&dir.join(name), format!("{share}\n"))
+/// <text> as a worker cache's cap: a whole number of GiB, at least 2, since
+/// the worker evicts 1 GiB at a time.
+fn parse_worker_cache(text: &str) -> Result<usize> {
+    match text.parse() {
+        Ok(gib @ 2..) => Ok(gib),
+        _ => fail!("a worker cache is a whole number of GiB of at least 2, not {text:?}"),
+    }
+}
+
+/// Records <value> as the setting of host <name> in <dir>.
+fn record(dir: &Path, name: &str, value: usize) -> Result<()> {
+    std::fs::create_dir_all(dir).context(|| format!("creating {}", dir.display()))?;
+    crate::whole_file::write(&dir.join(name), format!("{value}\n"))
 }
 
 /// The file the hosts are kept in, beside the lists folder.
@@ -752,7 +780,10 @@ pub fn remove(places: &Places, name: &str) -> Result<()> {
         Ok(())
     })?;
     set_keeps_simulators(places, name, true)?;
-    crate::whole_file::remove_if_present(&core_share_dir(places).join(name)).map(drop)
+    for dir in [core_share_dir(places), worker_cache_dir(places)] {
+        crate::whole_file::remove_if_present(&dir.join(name))?;
+    }
+    Ok(())
 }
 
 /// One line of `builds host list`.
@@ -846,8 +877,8 @@ pub fn cmd_setup_here(tool: &Tool, args: &crate::args::Args) -> Result<()> {
 }
 
 /// The NativeLink jobs that `builds host setup-here --worker <name>
-/// --simulators <count> --core-share <percent> --nativelink-server <address>
-/// [--nativelink-serves]` give this host; None without `--worker`. The words
+/// --simulators <count> --core-share <percent> --worker-cache <GiB>
+/// --nativelink-server <address> [--nativelink-serves]` give this host; None without `--worker`. The words
 /// come from this Mac (host_setup.rs `setup_here_words`), which reads which
 /// Mac runs the server.
 fn nativelink_of_args(args: &crate::args::Args) -> Result<Option<crate::nativelink_service::Here>> {
@@ -855,10 +886,11 @@ fn nativelink_of_args(args: &crate::args::Args) -> Result<Option<crate::nativeli
         args.value("worker")?,
         args.value("simulators")?,
         args.value("core-share")?,
+        args.value("worker-cache")?,
     ];
-    let [Some(name), Some(simulators), Some(core_share)] = given else {
+    let [Some(name), Some(simulators), Some(core_share), Some(cache)] = given else {
         if given.iter().any(Option::is_some) {
-            fail!("--worker, --simulators and --core-share go together");
+            fail!("--worker, --simulators, --core-share and --worker-cache go together");
         }
         return Ok(None);
     };
@@ -866,6 +898,7 @@ fn nativelink_of_args(args: &crate::args::Args) -> Result<Option<crate::nativeli
         host: name.to_string(),
         cores: crate::nativelink_service::cores(),
         core_share: parse_core_share(core_share)?,
+        worker_cache_gib: parse_worker_cache(cache)?,
         simulators: simulators
             .parse()
             .context(|| format!("--simulators needs a count, not {simulators}"))?,
@@ -918,25 +951,59 @@ pub fn cmd_core_share(tool: &Tool, ssh: &Ssh, args: &crate::args::Args) -> Resul
         );
     };
     let share = parse_core_share(share)?;
+    let host = change_setting(tool, ssh, name, "core share", |host| {
+        record(&core_share_dir(&tool.places), host, share)
+    })?;
+    crate::output::say(format!(
+        "the NativeLink worker of {} offers {share}% of its cores",
+        place(&host)
+    ));
+    Ok(())
+}
+
+/// `builds host worker-cache <name> <GiB>`: records the cap and gives the
+/// Mac's NativeLink worker it at once.
+pub fn cmd_worker_cache(tool: &Tool, ssh: &Ssh, args: &crate::args::Args) -> Result<()> {
+    let [name, gib] = args.positional() else {
+        fail!(
+            "{}",
+            crate::command::Command::Host(crate::command::host::WorkerCache).usage_text()
+        );
+    };
+    let gib = parse_worker_cache(gib)?;
+    let host = change_setting(tool, ssh, name, "cache", |host| {
+        record(&worker_cache_dir(&tool.places), host, gib)
+    })?;
+    crate::output::say(format!(
+        "the NativeLink worker of {} keeps at most {gib} GiB of inputs",
+        place(&host)
+    ));
+    Ok(())
+}
+
+/// Records a setting of the worker of host <name>, which <setting> names, with
+/// <record>, and gives that Mac's workers it; returns the host's name. A host
+/// that does not answer fails before anything is recorded.
+fn change_setting(
+    tool: &Tool,
+    ssh: &Ssh,
+    name: &str,
+    setting: &str,
+    record: impl FnOnce(&str) -> Result<()>,
+) -> Result<String> {
     let host = named(&tool.places, name)?;
-    // A host that does not answer fails the command before it records
-    // anything.
     if let Some(target) = &host.target {
         read_probe(ssh, Some(target)).map_err(Fail::Message)?;
     }
-    set_core_share(&tool.places, &host.name, share)?;
+    record(&host.name)?;
     crate::host_setup::set_up_workers(
         &tool.places,
         &tool.system,
         ssh,
         &host,
-        "setting the NativeLink worker's core share",
+        &format!("setting the NativeLink worker's {setting}"),
     )?;
-    crate::output::say(format!(
-        "the NativeLink worker of {} offers {share}% of its cores",
-        place(&host.name)
-    ));
-    Ok(())
+    Ok(host.name)
 }
 
 /// `builds host remove`.
