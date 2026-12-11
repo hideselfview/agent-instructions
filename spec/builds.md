@@ -538,6 +538,9 @@ The spec uses these words:
   type with no room and end in /Volumes/Builds/nativelink/logs/cloud/starts.log.
 - `builds cloud-worker setup` puts the worker on every box's cache volume, and
   `builds cloud-worker start <n>` and `stop <n>` start or end one box by hand.
+  Setup copies files to a box only once the box's boot script has mounted the
+  volume and restarted sshd with the volume's host key, and records the host key
+  that sshd then serves.
 - builds keeps the AWS access key only in
   `~/Library/Application Support/builds/cloud-worker/aws-credentials` (mode
   0600\) on the server's Mac. `builds cloud-worker credentials` reads the key

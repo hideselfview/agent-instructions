@@ -45,6 +45,13 @@ const SCRIPTS: [(&str, &str); 3] = [
     ),
 ];
 
+/// What a box's ssh runs to tell that the box's boot script has finished with
+/// sshd: the volume is mounted and sshd serves the volume's host key (the
+/// boot script, stack.yaml, makes the file once it has restarted sshd). An
+/// earlier connection reaches the sshd that the boot script is about to stop,
+/// which has another host key or none.
+const BOOT_PROBE: &str = "mountpoint -q /var/lib/builds && [ -e /run/builds-ssh-ready ]";
+
 /// How long a box may take to boot and let ssh in.
 const BOOT_LIMIT: Duration = Duration::from_secs(10 * 60);
 
@@ -244,7 +251,8 @@ fn install(tool: &Tool, files: &Files, volume: &Volume, ip: &str, staged: &Path)
     let name = worker_name(number);
     // A volume set up before keeps its host key. Another volume, as of a stack
     // made again, serves another key and has a new action log.
-    if !files.is_set_up(volume)? {
+    let pinned = files.is_set_up(volume)?;
+    if !pinned {
         for file in [files.set_up_volume(number), files.known_hosts(number)] {
             crate::whole_file::remove_if_present(&file)?;
         }
@@ -266,7 +274,16 @@ fn install(tool: &Tool, files: &Files, volume: &Volume, ip: &str, staged: &Path)
             Some(script),
         )
     };
-    wait_for_ssh(&name, || ssh("true"))?;
+    // A box with no recorded key records the first one its probe sees, so an
+    // attempt that sees another sshd's key must not leave it: each attempt
+    // starts with no key recorded, and the one that passes records the key
+    // that the boot script gave sshd.
+    wait_for_ssh(&name, || {
+        if !pinned {
+            crate::whole_file::remove_if_present(&files.known_hosts(number))?;
+        }
+        ssh(BOOT_PROBE)
+    })?;
 
     // The lock is setup.sh's, which the box's boot script may be running.
     let unpack = format!(
@@ -301,8 +318,8 @@ fn install(tool: &Tool, files: &Files, volume: &Volume, ip: &str, staged: &Path)
     crate::whole_file::write(&files.set_up_volume(number), format!("{}\n", volume.id))
 }
 
-/// Waits until <attempt>'s ssh gets in: a box that boots answers nothing that
-/// could be waited on.
+/// Waits until <attempt>'s ssh gets in and its probe passes: a box that boots
+/// answers nothing that could be waited on.
 fn wait_for_ssh(name: &str, attempt: impl Fn() -> Result<Command>) -> Result<()> {
     let start = crate::clock::Moment::now();
     loop {
