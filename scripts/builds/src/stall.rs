@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::bazel::{Running, Verb};
 use crate::nativelink_queue::Queued;
-use crate::nativelink_workers::{COUNTED, EXACT, Properties, Worker};
+use crate::nativelink_workers::{COUNTED, Properties, Worker};
 
 const MINUTE_MS: u64 = 60_000;
 
@@ -58,16 +58,8 @@ pub struct Unoffered {
 impl Unoffered {
     /// `OSFamily=linux, cpu_arch=x86_64`.
     pub fn words(&self) -> String {
-        join(&self.asks.pairs())
+        self.asks.words()
     }
-}
-
-fn join(properties: &BTreeMap<String, String>) -> String {
-    properties
-        .iter()
-        .map(|(name, value)| format!("{name}={value}"))
-        .collect::<Vec<_>>()
-        .join(", ")
 }
 
 /// Whether a cloud box that builds would start offers what <asks> asks for:
@@ -122,18 +114,17 @@ pub fn offers_words(workers: &[Worker]) -> String {
     let mut lines: Vec<String> = workers
         .iter()
         .map(|worker| {
-            let exact = worker.platform_properties.matched().pairs();
-            let exact: BTreeMap<String, String> = exact
-                .into_iter()
-                .filter(|(name, _)| EXACT.contains(&name.as_str()))
-                .collect();
-            format!("{}: {}", worker.name().unwrap_or(&worker.id), join(&exact))
+            format!(
+                "{}: {}",
+                worker.name().unwrap_or(&worker.id),
+                worker.platform_properties.exact().words()
+            )
         })
         .collect();
     lines.sort();
     lines.push(format!(
         "a cloud box that builds starts: {}",
-        join(&box_properties().pairs())
+        box_properties().words()
     ));
     lines.join("; ")
 }

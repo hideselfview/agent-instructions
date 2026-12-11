@@ -245,12 +245,7 @@ fn waiting_row(action: &Queued, now_ms: u64) -> WaitingRow {
     }
     WaitingRow {
         asks: asks.join(", "),
-        properties: properties
-            .pairs()
-            .iter()
-            .map(|(name, value)| format!("{name}={value}"))
-            .collect::<Vec<_>>()
-            .join(", "),
+        properties: properties.words(),
         priority: priority_label(action.priority),
         count: 1,
         waited_ms: now_ms.saturating_sub(action.queued_since_ms),

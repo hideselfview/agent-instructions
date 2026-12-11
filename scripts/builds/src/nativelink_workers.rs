@@ -125,16 +125,33 @@ impl Properties {
             .collect()
     }
 
-    /// The properties that the scheduler matches (`EXACT`, `COUNTED`).
-    pub fn matched(&self) -> Properties {
+    /// Every property as `name=value`, joined with commas, in name order.
+    pub fn words(&self) -> String {
+        self.pairs()
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    /// The properties that the scheduler matches exactly (`EXACT`).
+    pub fn exact(&self) -> Properties {
         Properties {
-            counts: self.counts.clone(),
+            counts: BTreeMap::new(),
             texts: self
                 .texts
                 .iter()
                 .filter(|(name, _)| EXACT.contains(&name.as_str()))
                 .map(|(name, value)| (name.clone(), value.clone()))
                 .collect(),
+        }
+    }
+
+    /// The properties that the scheduler matches (`EXACT`, `COUNTED`).
+    pub fn matched(&self) -> Properties {
+        Properties {
+            counts: self.counts.clone(),
+            ..self.exact()
         }
     }
 
