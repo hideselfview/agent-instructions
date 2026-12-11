@@ -5,7 +5,6 @@
 //! `builds fix` counts the queued actions that ask for a display, which wait
 //! for a Mac that can show windows (host_dialog.rs).
 
-use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
 
 use crate::fail::{Context, Result};
@@ -24,7 +23,7 @@ pub struct Queued {
     /// (bazel.rs `priority_number`).
     pub priority: i64,
     /// What it asks of a worker (nativelink_workers.rs `COUNTED`).
-    pub platform_properties: BTreeMap<String, String>,
+    pub platform_properties: crate::nativelink_workers::Properties,
 }
 
 impl Queued {
@@ -42,23 +41,15 @@ impl Queued {
     /// Whether the action asks for a count above 0 of the resource <name>.
     fn asks_for(&self, name: &str) -> bool {
         self.platform_properties
-            .get(name)
-            .and_then(|count| count.parse::<u64>().ok())
+            .count(name)
             .is_some_and(|count| count > 0)
     }
 }
 
 /// Reads the endpoint's answer.
 pub fn parse(json: &str) -> Result<Vec<Queued>> {
-    let queued: Vec<Queued> = serde_json::from_str(json)
-        .context(|| format!("reading the NativeLink scheduler's queue, {PATH}"))?;
-    for step in &queued {
-        crate::nativelink_workers::require_counts(
-            &step.platform_properties,
-            &format!("the queued action {}", step.operation_id),
-        )?;
-    }
-    Ok(queued)
+    serde_json::from_str(json)
+        .context(|| format!("reading the NativeLink scheduler's queue, {PATH}"))
 }
 
 /// The actions queued at the scheduler at <address> now. Fails when it does

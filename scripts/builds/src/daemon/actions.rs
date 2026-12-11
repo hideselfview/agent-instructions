@@ -233,22 +233,20 @@ fn waiting_row(action: &Queued, now_ms: u64) -> WaitingRow {
     let mut asks: Vec<String> = COUNTED
         .iter()
         .filter_map(|counted| {
-            let count = properties.get(counted.name)?.parse::<u64>().ok()?;
+            let count = properties.count(counted.name)?;
             (count > 0).then(|| counted.words(count))
         })
         .collect();
-    if let Some(pool) = properties.get("pool") {
+    if let Some(pool) = properties.text("pool") {
         asks.push(format!("pool {pool}"));
     }
-    if properties
-        .get("signing")
-        .is_some_and(|signing| signing == "1")
-    {
+    if properties.text("signing") == Some("1") {
         asks.push("signing".to_string());
     }
     WaitingRow {
         asks: asks.join(", "),
         properties: properties
+            .pairs()
             .iter()
             .map(|(name, value)| format!("{name}={value}"))
             .collect::<Vec<_>>()

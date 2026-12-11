@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::bazel::{Running, Verb};
 use crate::nativelink_queue::Queued;
-use crate::nativelink_workers::{COUNTED, EXACT, Worker, matched};
+use crate::nativelink_workers::{COUNTED, EXACT, Properties, Worker};
 
 const MINUTE_MS: u64 = 60_000;
 
@@ -51,14 +51,14 @@ pub enum Kind {
 pub struct Unoffered {
     /// The properties the scheduler matches (`EXACT`, `COUNTED`) in the
     /// request, in name order.
-    pub asks: BTreeMap<String, String>,
+    pub asks: Properties,
     pub steps: usize,
 }
 
 impl Unoffered {
     /// `OSFamily=linux, cpu_arch=x86_64`.
     pub fn words(&self) -> String {
-        join(&self.asks)
+        join(&self.asks.pairs())
     }
 }
 
@@ -73,15 +73,22 @@ fn join(properties: &BTreeMap<String, String>) -> String {
 /// Whether a cloud box that builds would start offers what <asks> asks for:
 /// its exact properties (`cloud_worker::OFFERS`) and as many of each counted
 /// one as it asks.
-fn box_offers(asks: &BTreeMap<String, String>) -> bool {
-    let mut offered: BTreeMap<String, String> = crate::cloud_worker::OFFERS
+fn box_offers(asks: &Properties) -> bool {
+    COUNTED
         .iter()
-        .map(|(name, value)| (name.to_string(), value.to_string()))
-        .collect();
-    for counted in COUNTED {
-        offered.insert(counted.name.to_string(), u64::MAX.to_string());
-    }
-    crate::nativelink_workers::offers(&offered, asks)
+        .fold(box_properties(), |offered, counted| {
+            offered.with_count(counted.name, u64::MAX)
+        })
+        .offers(asks)
+}
+
+/// The exact properties a cloud box offers (`cloud_worker::OFFERS`).
+fn box_properties() -> Properties {
+    crate::cloud_worker::OFFERS
+        .iter()
+        .fold(Properties::default(), |properties, (name, value)| {
+            properties.with_text(name, value)
+        })
 }
 
 /// The requests of the steps that have waited `UNOFFERED_LIMIT` at <now_ms>
@@ -97,7 +104,7 @@ pub fn unoffered(queued: &[Queued], workers: &[Worker], now_ms: u64) -> Vec<Unof
         if now_ms.saturating_sub(step.queued_since_ms) < UNOFFERED_LIMIT {
             continue;
         }
-        let asks = matched(&step.platform_properties);
+        let asks = step.platform_properties.matched();
         if workers.iter().any(|worker| worker.offers(&asks)) || box_offers(&asks) {
             continue;
         }
@@ -115,7 +122,8 @@ pub fn offers_words(workers: &[Worker]) -> String {
     let mut lines: Vec<String> = workers
         .iter()
         .map(|worker| {
-            let exact: BTreeMap<String, String> = matched(&worker.platform_properties)
+            let exact = worker.platform_properties.matched().pairs();
+            let exact: BTreeMap<String, String> = exact
                 .into_iter()
                 .filter(|(name, _)| EXACT.contains(&name.as_str()))
                 .collect();
@@ -123,11 +131,10 @@ pub fn offers_words(workers: &[Worker]) -> String {
         })
         .collect();
     lines.sort();
-    let boxes: BTreeMap<String, String> = crate::cloud_worker::OFFERS
-        .iter()
-        .map(|(name, value)| (name.to_string(), value.to_string()))
-        .collect();
-    lines.push(format!("a cloud box that builds starts: {}", join(&boxes)));
+    lines.push(format!(
+        "a cloud box that builds starts: {}",
+        join(&box_properties().pairs())
+    ));
     lines.join("; ")
 }
 

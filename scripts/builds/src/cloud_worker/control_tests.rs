@@ -212,7 +212,7 @@ fn step(os: &str, queued_at: i64) -> Queued {
         operation_id: "step".to_string(),
         queued_since_ms: queued_at as u64 * 1000,
         priority: 0,
-        platform_properties: BTreeMap::from([("OSFamily".to_string(), os.to_string())]),
+        platform_properties: crate::nativelink_workers::Properties::of(&[("OSFamily", os)]),
     }
 }
 
@@ -222,8 +222,8 @@ fn worker(number: usize, running_actions: u64) -> Worker {
         running_actions,
         max_inflight_tasks: 92,
         is_draining: false,
-        platform_properties: BTreeMap::new(),
-        available_platform_properties: BTreeMap::new(),
+        platform_properties: Default::default(),
+        available_platform_properties: Default::default(),
     }
 }
 

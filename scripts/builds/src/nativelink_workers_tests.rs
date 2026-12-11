@@ -15,7 +15,7 @@ fn reads_the_recorded_answer() {
     assert_eq!(m1.max_inflight_tasks, 9);
     assert_eq!(m1.running_actions, 0);
     assert!(!m1.is_draining);
-    assert_eq!(m1.platform_properties["simulator"], "0");
+    assert_eq!(m1.platform_properties.count("simulator"), Some(0));
     assert_eq!(
         line(Role::Worker, "m1", &workers),
         "worker m1: connected, 0 of 9 slots running, cpu_count 9, simulator 0, display 0"
@@ -40,8 +40,8 @@ fn a_worker_belongs_to_the_host_its_id_names() {
         running_actions: 0,
         max_inflight_tasks: 1,
         is_draining: false,
-        platform_properties: BTreeMap::new(),
-        available_platform_properties: BTreeMap::new(),
+        platform_properties: Properties::default(),
+        available_platform_properties: Properties::default(),
     };
     assert!(worker("m1-1f1f4bd9-1256-65e8-9064-1ab3111e5356").is_of("m1"));
     assert!(!worker("m1-mini-1f1f4bd9-1256-65e8-9064-1ab3111e5356").is_of("m1"));
@@ -55,7 +55,7 @@ fn a_draining_worker_says_so() {
     let mut worker = parse(ANSWER).unwrap().remove(0);
     worker.is_draining = true;
     worker.running_actions = 3;
-    worker.platform_properties.remove("display");
+    worker.platform_properties = Properties::of(&[("cpu_count", "9"), ("simulator", "0")]);
     assert_eq!(
         line(Role::Worker, "m1", &[worker]),
         "worker m1: connected, 3 of 9 slots running, draining, cpu_count 9, simulator 0, display none"
@@ -71,12 +71,12 @@ fn the_display_worker_has_a_line_of_its_own() {
         running_actions: 0,
         max_inflight_tasks: 1,
         is_draining: false,
-        platform_properties: BTreeMap::from([
-            ("cpu_count".to_string(), "4".to_string()),
-            ("simulator".to_string(), "0".to_string()),
-            ("display".to_string(), display.to_string()),
+        platform_properties: Properties::of(&[
+            ("cpu_count", "4"),
+            ("simulator", "0"),
+            ("display", display),
         ]),
-        available_platform_properties: BTreeMap::new(),
+        available_platform_properties: Properties::default(),
     };
     let display = worker("m1-display-1f1f4bd9-1256-65e8-9064-1ab3111e5356", "1");
     assert!(!display.is_of("m1"));
@@ -105,8 +105,8 @@ fn worker(id: &str, is_draining: bool) -> Worker {
         running_actions: 0,
         max_inflight_tasks: 1,
         is_draining,
-        platform_properties: BTreeMap::new(),
-        available_platform_properties: BTreeMap::new(),
+        platform_properties: Properties::default(),
+        available_platform_properties: Properties::default(),
     }
 }
 
@@ -146,5 +146,8 @@ fn the_boxes_asked_for_by_cpu_are_those_that_state_it() {
 fn refuses_a_count_that_is_no_number() {
     let answer = r#"[{"id":"m1-1f1f4bd9-1256-65e8-9064-1ab3111e5356","running_actions":0,"max_inflight_tasks":1,"is_draining":false,"platform_properties":{"cpu_count":"many"},"available_platform_properties":{}}]"#;
     let error = parse(answer).unwrap_err().text();
-    assert!(error.contains("cpu_count \"many\""), "{error}");
+    assert!(
+        error.contains("cpu_count has the value \"many\""),
+        "{error}"
+    );
 }

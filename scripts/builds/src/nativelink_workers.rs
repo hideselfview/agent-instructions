@@ -57,55 +57,112 @@ pub const COUNTED: [Counted; 3] = [
 /// `signing` and `host`.
 pub const EXACT: [&str; 4] = ["OSFamily", "cpu_arch", "xcode_build", "pool"];
 
-/// The properties of <properties> that the scheduler matches (`EXACT`,
-/// `COUNTED`).
-pub fn matched(properties: &BTreeMap<String, String>) -> BTreeMap<String, String> {
-    properties
-        .iter()
-        .filter(|(name, _)| {
-            EXACT.contains(&name.as_str())
-                || COUNTED.iter().any(|counted| counted.name == name.as_str())
-        })
-        .map(|(name, value)| (name.clone(), value.clone()))
-        .collect()
+/// The properties of a worker or of a step: what it offers or asks for. Each
+/// counted property (`COUNTED`) is a number, which the scheduler requires of
+/// the values it declares `minimum`, so reading one that is no number fails
+/// and nothing that holds `Properties` meets one.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(try_from = "BTreeMap<String, String>")]
+pub struct Properties {
+    counts: BTreeMap<String, u64>,
+    texts: BTreeMap<String, String>,
 }
 
-/// Whether what <offered> offers covers what <asks> asks for: the same value
-/// of each exact property, and at least the count of each counted one. A
-/// count that is no number cannot come from the scheduler, which parses each
-/// counted value as a number, and `parse` of the workers and the queue refuse
-/// one (`require_counts`).
-pub fn offers(offered: &BTreeMap<String, String>, asks: &BTreeMap<String, String>) -> bool {
-    asks.iter().all(|(name, value)| {
-        if EXACT.contains(&name.as_str()) {
-            offered.get(name) == Some(value)
-        } else if COUNTED.iter().any(|counted| counted.name == name.as_str()) {
-            match (value.parse::<u64>(), offered.get(name)) {
-                (Ok(asked), None) => asked == 0,
-                (Ok(asked), Some(has)) => has.parse::<u64>().is_ok_and(|has| asked <= has),
-                (Err(_), _) => false,
+impl TryFrom<BTreeMap<String, String>> for Properties {
+    type Error = String;
+
+    fn try_from(map: BTreeMap<String, String>) -> std::result::Result<Self, String> {
+        let mut properties = Properties::default();
+        for (name, value) in map {
+            if COUNTED.iter().any(|counted| counted.name == name) {
+                let Ok(count) = value.parse::<u64>() else {
+                    return Err(format!(
+                        "the property {name} has the value {value:?}, which is no count"
+                    ));
+                };
+                properties.counts.insert(name, count);
+            } else {
+                properties.texts.insert(name, value);
             }
-        } else {
-            true
         }
-    })
+        Ok(properties)
+    }
 }
 
-/// Fails when a counted property of <properties> has a value that is no
-/// number, naming it: the scheduler declares them `minimum`, which takes
-/// numbers only, so such a value means the answer is not what builds reads.
-pub fn require_counts(properties: &BTreeMap<String, String>, whose: &str) -> Result<()> {
-    for counted in COUNTED {
-        if let Some(value) = properties.get(counted.name)
-            && value.parse::<u64>().is_err()
-        {
-            crate::fail!(
-                "the NativeLink scheduler lists {whose} with {} {value:?}, which is no count",
-                counted.name
-            );
+impl Properties {
+    /// The count of the counted property <name>.
+    pub fn count(&self, name: &str) -> Option<u64> {
+        self.counts.get(name).copied()
+    }
+
+    /// The value of the property <name> that is no count.
+    pub fn text(&self, name: &str) -> Option<&str> {
+        self.texts.get(name).map(String::as_str)
+    }
+
+    /// These properties and the count <count> of the counted property <name>.
+    pub fn with_count(mut self, name: &str, count: u64) -> Properties {
+        self.counts.insert(name.to_string(), count);
+        self
+    }
+
+    /// These properties and the value <value> of <name>.
+    pub fn with_text(mut self, name: &str, value: &str) -> Properties {
+        self.texts.insert(name.to_string(), value.to_string());
+        self
+    }
+
+    /// Every property as `name` and its value in words, in name order.
+    pub fn pairs(&self) -> BTreeMap<String, String> {
+        self.texts
+            .clone()
+            .into_iter()
+            .chain(
+                self.counts
+                    .iter()
+                    .map(|(name, count)| (name.clone(), count.to_string())),
+            )
+            .collect()
+    }
+
+    /// The properties that the scheduler matches (`EXACT`, `COUNTED`).
+    pub fn matched(&self) -> Properties {
+        Properties {
+            counts: self.counts.clone(),
+            texts: self
+                .texts
+                .iter()
+                .filter(|(name, _)| EXACT.contains(&name.as_str()))
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect(),
         }
     }
-    Ok(())
+
+    /// Whether what these properties offer covers what <asks> asks for: the
+    /// same value of each exact property, and at least the count of each
+    /// counted one.
+    pub fn offers(&self, asks: &Properties) -> bool {
+        asks.texts
+            .iter()
+            .filter(|(name, _)| EXACT.contains(&name.as_str()))
+            .all(|(name, value)| self.texts.get(name) == Some(value))
+            && asks
+                .counts
+                .iter()
+                .all(|(name, asked)| *asked <= self.count(name).unwrap_or(0))
+    }
+
+    /// Properties built from <pairs> in a test: each counted one a number.
+    #[cfg(test)]
+    pub fn of(pairs: &[(&str, &str)]) -> Properties {
+        Properties::try_from(
+            pairs
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .collect::<BTreeMap<_, _>>(),
+        )
+        .expect("a test's counts are numbers")
+    }
 }
 
 /// One worker as the endpoint lists it.
@@ -120,10 +177,10 @@ pub struct Worker {
     /// Whether it takes no new action, as after a SIGINT, until it exits.
     pub is_draining: bool,
     /// What it offers in all.
-    pub platform_properties: BTreeMap<String, String>,
+    pub platform_properties: Properties,
     /// What it has left: a counted property's count less what its running
     /// actions take.
-    pub available_platform_properties: BTreeMap<String, String>,
+    pub available_platform_properties: Properties,
 }
 
 impl Worker {
@@ -144,22 +201,20 @@ impl Worker {
         self.name() == Some(host)
     }
 
-    /// Whether the worker offers what <asks> asks for (`offers`).
-    pub fn offers(&self, asks: &BTreeMap<String, String>) -> bool {
-        offers(&self.platform_properties, asks)
+    /// Whether the worker offers what <asks> asks for (`Properties::offers`).
+    pub fn offers(&self, asks: &Properties) -> bool {
+        self.platform_properties.offers(asks)
     }
 
     /// How much of the counted property <name> its running actions take, of
     /// how much it offers; None when it offers none, or the answer says
     /// nothing of what it has left.
     pub fn held(&self, name: &str) -> Option<(u64, u64)> {
-        let count = |properties: &BTreeMap<String, String>| {
-            properties
-                .get(name)
-                .and_then(|count| count.parse::<u64>().ok())
-        };
-        let offered = count(&self.platform_properties).filter(|offered| *offered > 0)?;
-        let left = count(&self.available_platform_properties)?;
+        let offered = self
+            .platform_properties
+            .count(name)
+            .filter(|offered| *offered > 0)?;
+        let left = self.available_platform_properties.count(name)?;
         Some((offered.saturating_sub(left), offered))
     }
 }
@@ -189,15 +244,8 @@ pub fn boxes(workers: &[Worker], cpu: Option<&str>) -> Vec<String> {
 
 /// Reads the endpoint's answer.
 pub fn parse(json: &str) -> Result<Vec<Worker>> {
-    let workers: Vec<Worker> = serde_json::from_str(json)
-        .context(|| format!("reading the NativeLink scheduler's list of workers, {PATH}"))?;
-    for worker in &workers {
-        require_counts(
-            &worker.platform_properties,
-            &format!("worker {}", worker.id),
-        )?;
-    }
-    Ok(workers)
+    serde_json::from_str(json)
+        .context(|| format!("reading the NativeLink scheduler's list of workers, {PATH}"))
 }
 
 /// The workers the scheduler at <address> lists now. Fails when it does not
@@ -233,8 +281,8 @@ pub fn line(role: crate::nativelink_service::Role, host: &str, workers: &[Worker
                 counted.name,
                 worker
                     .platform_properties
-                    .get(counted.name)
-                    .map_or("none", String::as_str)
+                    .count(counted.name)
+                    .map_or("none".to_string(), |count| count.to_string())
             )
         })
         .collect();

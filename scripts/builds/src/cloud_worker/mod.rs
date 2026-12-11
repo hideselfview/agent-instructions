@@ -171,8 +171,8 @@ impl Waiting {
             .iter()
             .filter(|step| {
                 step.platform_properties
-                    .get("OSFamily")
-                    .is_some_and(|family| systems.contains(&family.as_str()))
+                    .text("OSFamily")
+                    .is_some_and(|family| systems.contains(&family))
             })
             .map(|step| now_ms.saturating_sub(step.queued_since_ms));
         waits.fold(

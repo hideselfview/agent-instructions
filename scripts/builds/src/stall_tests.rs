@@ -3,11 +3,8 @@ use crate::bazel_events::Progress;
 
 const MINUTE: u64 = MINUTE_MS;
 
-fn properties(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
-    pairs
-        .iter()
-        .map(|(name, value)| (name.to_string(), value.to_string()))
-        .collect()
+fn properties(pairs: &[(&str, &str)]) -> Properties {
+    Properties::of(pairs)
 }
 
 /// A Mac's worker, as the scheduler lists it.
@@ -25,7 +22,7 @@ fn mac() -> Worker {
             ("simulator", "0"),
             ("display", "0"),
         ]),
-        available_platform_properties: BTreeMap::new(),
+        available_platform_properties: Properties::default(),
     }
 }
 
@@ -116,7 +113,7 @@ fn a_box_offers_linux_arm64_and_a_count_above_every_workers_is_unoffered() {
     let queued = [step(0, &linux), step(0, &many)];
     let found = unoffered(&queued, &workers, UNOFFERED_LIMIT);
     assert_eq!(found.len(), 1);
-    assert_eq!(found[0].asks["cpu_count"], "10");
+    assert_eq!(found[0].asks.count("cpu_count"), Some(10));
 }
 
 /// With no worker connected nothing is unoffered, and a property that the
