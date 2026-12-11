@@ -55,8 +55,9 @@ states what each kind may use, and reviews check code against it.
     same work call the domain that does it.
 - **Composition root.** The composition root makes, opens and closes a library:
   it opens the library's store, builds each domain's owner, starts each
-  long-lived service once, hands the interfaces the open library, starts them,
-  and closes everything in order.
+  long-lived service once, hands the apps' interface the open library and each
+  other interface the parts of it that the interface uses, starts the
+  interfaces, and closes everything in order.
   - Its entry is in bae-bridge, because the apps reach Rust only through the
     bridge: `BridgeHost` opens and closes a library, and `AppHandle::start`
     starts the desktop servers over it. Its other code is the bootstrap in
