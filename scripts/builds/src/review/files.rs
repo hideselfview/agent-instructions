@@ -263,6 +263,37 @@ impl FileDiff {
     pub fn paths(&self) -> Vec<String> {
         self.path_names().iter().map(str::to_string).collect()
     }
+
+    /// The file's diff without what it only deletes: each hunk that only
+    /// removes lines goes, and a hunk that adds or changes lines stays whole,
+    /// with its removed lines. None for a deleted file, and for a file that
+    /// loses every hunk, unless the diff also renames it or changes its mode.
+    fn without_deletions(&self) -> Option<FileDiff> {
+        let mut header = String::new();
+        let mut hunks: Vec<String> = Vec::new();
+        for line in self.text.split_inclusive('\n') {
+            if line.starts_with("@@") {
+                hunks.push(line.to_string());
+            } else if let Some(hunk) = hunks.last_mut() {
+                hunk.push_str(line);
+            } else {
+                header.push_str(line);
+            }
+        }
+        let says = |start: &str| header.lines().any(|line| line.starts_with(start));
+        if says("deleted file mode ") {
+            return None;
+        }
+        let had_hunks = !hunks.is_empty();
+        hunks.retain(|hunk| hunk.lines().skip(1).any(|line| line.starts_with('+')));
+        if had_hunks && hunks.is_empty() && !says("rename from ") && !says("old mode ") {
+            return None;
+        }
+        Some(FileDiff {
+            text: std::iter::once(header).chain(hunks).collect(),
+            ..self.clone()
+        })
+    }
 }
 
 pub(super) struct FilePaths<'a> {
@@ -331,13 +362,32 @@ impl Patch {
         paths
     }
 
+    /// The patch without the files that <left_out> names and without what it
+    /// only deletes (`FileDiff::without_deletions`).
+    pub(super) fn added_or_changed(&self, left_out: impl Fn(&str) -> bool) -> Self {
+        Self::of_parts(
+            self.parts
+                .iter()
+                .filter_map(|part| match part {
+                    ParsedPart::Text(_) => Some(part.clone()),
+                    ParsedPart::File(file) if left_out(&file.path) => None,
+                    ParsedPart::File(file) => file.without_deletions().map(ParsedPart::File),
+                })
+                .collect(),
+        )
+    }
+
     fn filtered(&self, keep: impl Fn(&ParsedPart) -> bool) -> Self {
-        let parts: Vec<_> = self
-            .parts
-            .iter()
-            .filter(|part| keep(part))
-            .cloned()
-            .collect();
+        Self::of_parts(
+            self.parts
+                .iter()
+                .filter(|part| keep(part))
+                .cloned()
+                .collect(),
+        )
+    }
+
+    fn of_parts(parts: Vec<ParsedPart>) -> Self {
         let text = parts
             .iter()
             .map(|part| match part {

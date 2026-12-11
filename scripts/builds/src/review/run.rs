@@ -214,6 +214,11 @@ pub struct NetChange {
     pub base: String,
     pub head: String,
     pub diff: Diff,
+    /// Every path the change touches, those where it only deletes lines and
+    /// those of generated files and lockfiles included, which the diff leaves
+    /// out: a closed finding goes back to its group when one of them changes
+    /// the finding's fix again.
+    pub touched: Vec<String>,
     before: BeforeDiff,
 }
 
@@ -333,9 +338,14 @@ pub fn diff_of(worktree: &Path, base: &str, unread: &Unread) -> Result<NetChange
     diff_between(worktree, base, "HEAD", unread)
 }
 
-/// The change of <head> past <base> (from their common ancestor), in
-/// <worktree>'s repo, without the files of the <unread> folders.
-pub fn diff_between(worktree: &Path, base: &str, head: &str, unread: &Unread) -> Result<NetChange> {
+/// The common ancestor of <base> and <head> in <worktree>'s repo, and git's
+/// whole diff from it to <head>, without the files of the <unread> folders.
+pub fn net_diff(
+    worktree: &Path,
+    base: &str,
+    head: &str,
+    unread: &Unread,
+) -> Result<(String, String)> {
     let text_of = |args: &[&str]| crate::git::text(worktree, args);
     let merge_base = text_of(&["merge-base", base, head])?.trim().to_string();
     let range = format!("{merge_base}...{head}");
@@ -352,6 +362,15 @@ pub fn diff_between(worktree: &Path, base: &str, head: &str, unread: &Unread) ->
     ];
     args.extend(rest.iter().map(String::as_str));
     let text = text_of(&args)?;
+    Ok((merge_base, text))
+}
+
+/// The change of <head> past <base> (from their common ancestor), in
+/// <worktree>'s repo, as a reviewer reads it: the lines people wrote
+/// (`commits::written`), without the files of the <unread> folders.
+pub fn diff_between(worktree: &Path, base: &str, head: &str, unread: &Unread) -> Result<NetChange> {
+    let text_of = |args: &[&str]| crate::git::text(worktree, args);
+    let (merge_base, text) = net_diff(worktree, base, head, unread)?;
     let messages = text_of(&[
         "log",
         "--reverse",
@@ -359,11 +378,9 @@ pub fn diff_between(worktree: &Path, base: &str, head: &str, unread: &Unread) ->
         &format!("{merge_base}..{head}"),
     ])?;
     let head = text_of(&["rev-parse", head])?.trim().to_string();
-    let changed = commits::paths(
-        worktree,
-        &crate::git::commits_in_range(worktree, &merge_base, &head)?,
-        unread,
-    )?;
+    let shas = crate::git::commits_in_range(worktree, &merge_base, &head)?;
+    let changed = commits::written_paths(worktree, &shas, &head, unread)?;
+    let touched = commits::paths(worktree, &shas, unread)?;
     let commit_summary = commits::summary(worktree, &merge_base, &head, unread)?;
     NetChange {
         diff: Diff {
@@ -374,11 +391,12 @@ pub fn diff_between(worktree: &Path, base: &str, head: &str, unread: &Unread) ->
                 rev: head.clone(),
                 in_place: true,
             }),
-            patch: files::Patch::parse(text)?,
+            patch: commits::written(worktree, &head, &files::Patch::parse(text)?)?,
             changed: Changed::in_code(changed),
         },
         base: merge_base,
         head,
+        touched,
         before: BeforeDiff::Base,
     }
     .with_only_comments(worktree)
@@ -440,13 +458,13 @@ pub fn diff_since(
     };
     let names = ["--name-only", "--no-renames"];
     let mut text = diff(&tree, &[], &rest)?;
-    let mut changed: Vec<String> = diff(&tree, &names, &rest)?
+    let mut touched: Vec<String> = diff(&tree, &names, &rest)?
         .lines()
         .map(str::to_string)
         .collect();
     if !whole.is_empty() {
         text.push_str(&diff(&merge_base, &[], &only)?);
-        changed.extend(
+        touched.extend(
             diff(&merge_base, &names, &only)?
                 .lines()
                 .map(str::to_string),
@@ -469,6 +487,8 @@ pub fn diff_since(
         .filter(|message| !earlier.contains(message))
         .collect();
     let commit_summary = commits::summary(worktree, &merge_base, &head, unread)?;
+    let patch = commits::written(worktree, &head, &files::Patch::parse(text)?)?;
+    let changed = patch.paths();
     NetChange {
         diff: Diff {
             messages: messages.join("\n"),
@@ -478,11 +498,12 @@ pub fn diff_since(
                 rev: head.clone(),
                 in_place: true,
             }),
-            patch: files::Patch::parse(text)?,
+            patch,
             changed: Changed::in_code(changed),
         },
         base: merge_base,
         head,
+        touched,
         before: BeforeDiff::Merged {
             tree,
             at_base: whole,
@@ -649,7 +670,9 @@ fn units_of<'a>(
     if let Some(messages) = view.diff.commit_messages_for(group) {
         units.push(unit(Some(messages.file())));
     }
-    if units.is_empty() && !view.capture_evidence.is_empty() {
+    // A group judges its findings even when the change leaves it no file to
+    // read, as a fix that only deletes lines does.
+    if units.is_empty() && (!view.capture_evidence.is_empty() || !view.held.is_empty()) {
         units.push(unit(None));
     }
     units
@@ -681,7 +704,6 @@ fn prompt_for(
 
 struct GroupView<'a> {
     diff: Diff,
-    excludes_files: bool,
     held: Vec<&'a Finding>,
     capture_evidence: String,
     /// The path and size of each file in `capture_evidence`.
@@ -730,7 +752,6 @@ fn view_of<'a>(
     }
     GroupView {
         diff: diff.without(&excluded),
-        excludes_files: !excluded.is_empty(),
         held,
         capture_evidence,
         capture_files,
@@ -882,9 +903,9 @@ fn plan<'p, 'o>(
                     Some(file) => !not_read[unit.diff].contains(&file.path),
                     None => {
                         let view = &views[unit.diff];
-                        (not_read[unit.diff].is_empty() && !view.excludes_files)
-                            || !diffs[unit.diff].text_for(unit.group).trim().is_empty()
+                        !diffs[unit.diff].text_for(unit.group).trim().is_empty()
                             || !view.capture_evidence.is_empty()
+                            || !view.held.is_empty()
                     }
                 })
                 .collect()
@@ -1318,9 +1339,9 @@ pub fn ask_groups(
             call.follow_up.clear();
         }
     }
-    // A group that reads one file per call and covers a path some commit
-    // changed has no file to read when a later commit changed that path back:
-    // the range diff holds none of its files. Nor has a group whose view of a
+    // A group that covers a path some commit changed has nothing to read when
+    // a later commit changed that path back or deleted it: the range diff
+    // holds none of its files. Nor has a group whose view of a
     // diff of design files alone is empty, since it judges none of them. Such
     // a group has nothing to find, so its answer is no findings. When other
     // groups hold the open findings in every file a group would read, builds

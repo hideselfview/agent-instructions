@@ -101,7 +101,7 @@ fn a_rule_covers_a_design_file_only_when_its_front_matter_says_it_judges_design_
 }
 
 #[test]
-fn no_rule_covers_a_lockfile_or_a_generated_file() {
+fn no_rule_covers_a_lockfile() {
     let every_path = Rule::parse("r", "---\npaths:\n  - '**/*'\n---\nbody\n");
     let no_paths = Rule::parse("r", "body\n");
     for rule in [&every_path, &no_paths] {
@@ -110,9 +110,11 @@ fn no_rule_covers_a_lockfile_or_a_generated_file() {
         assert!(covers("src/gen/a.rs"));
         assert!(!covers("Cargo.lock"));
         assert!(!covers("scripts/builds/Cargo.lock"));
-        assert!(!covers("app/generated/a.rs"));
-        assert!(!covers("a/b.generated.swift"));
-        assert!(!covers("scripts/boards/runtime/x.js"));
+        assert!(!covers("MODULE.bazel.lock"));
+        assert!(!covers("bazel/bridge-crates/cargo-bazel-lock.json"));
+        // A repo's `.gitattributes` marks its generated files, whatever
+        // folder holds them.
+        assert!(covers("app/generated/a.rs"));
     }
 }
 

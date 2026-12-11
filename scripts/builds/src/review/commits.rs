@@ -1,11 +1,17 @@
 //! The git commands a review runs on a branch's commits: they summarize the
-//! commits of a range and list the paths those commits change, leaving out
-//! the folders no review reads (`Unread`).
+//! commits of a range, list the paths those commits change, leaving out the
+//! folders no review reads (`Unread`), and cut a diff down to the lines a
+//! person wrote (`written`).
 
+use std::collections::HashSet;
 use std::path::Path;
+use std::process::Command;
 
-use crate::fail::Result;
+use crate::fail;
+use crate::fail::{Context, Result};
+use crate::review::files::{self, Patch};
 use crate::review::groups::Changed;
+use crate::review::rules;
 
 /// The full SHA of each of <revs>, in order; a rev that names no commit fails.
 fn full_shas(repo: &Path, revs: &[String]) -> Result<Vec<String>> {
@@ -124,13 +130,100 @@ pub fn paths(repo: &Path, revs: &[String], unread: &Unread) -> Result<Vec<String
     Ok(all)
 }
 
-/// The paths each of <shas> adds, changes or deletes, in the order given,
-/// each against the commit's parent. A commit with no parent adds each of
-/// its files, so it changes none only in comments.
+/// <patch> as a reviewer reads it, the lines people wrote: without the
+/// lockfiles (`rules::is_lockfile`), without the files that the
+/// `.gitattributes` of <head> marks `linguist-generated`, and without what
+/// the patch only deletes.
+pub fn written(repo: &Path, head: &str, patch: &Patch) -> Result<Patch> {
+    let paths: Vec<&str> = patch.files().map(|file| file.path.as_str()).collect();
+    let generated = generated(repo, head, &paths)?;
+    Ok(patch.added_or_changed(|path| rules::is_lockfile(path) || generated.contains(path)))
+}
+
+/// Those of <paths> that the `.gitattributes` files of <head> mark
+/// `linguist-generated`.
+fn generated(repo: &Path, head: &str, paths: &[&str]) -> Result<HashSet<String>> {
+    if paths.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let source = format!("--source={head}");
+    let args = ["check-attr", &source, "-z", "--stdin", "linguist-generated"];
+    let named = || format!("git {} in {}", args.join(" "), repo.display());
+    let input: String = paths.iter().map(|path| format!("{path}\0")).collect();
+    let mut command: Command = boards::git(repo);
+    let (output, written) = crate::child_input::run(command.args(args), input.as_bytes())
+        .context(|| format!("running {}", named()))?;
+    if !output.status.success() {
+        fail!(
+            "{} failed: {}",
+            named(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    written.context(|| format!("writing the paths to {}", named()))?;
+    // git prints each path, the attribute's name and its value.
+    let text = String::from_utf8_lossy(&output.stdout);
+    let fields: Vec<&str> = text.split_terminator('\0').collect();
+    Ok(fields
+        .chunks(3)
+        .filter(|chunk| matches!(chunk, [_, _, "set" | "true"]))
+        .map(|chunk| chunk[0].to_string())
+        .collect())
+}
+
+/// Every path where a commit of <revs> has lines a reviewer reads (`written`,
+/// as the `.gitattributes` of <head> says), both paths of a rename, except
+/// those in the <unread> folders, each once, in the order first touched.
+pub fn written_paths(
+    repo: &Path,
+    revs: &[String],
+    head: &str,
+    unread: &Unread,
+) -> Result<Vec<String>> {
+    if revs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let shas = full_shas(repo, revs)?;
+    let [old_prefix, new_prefix] = files::git_prefix_args();
+    let mut args: Vec<&str> = vec![
+        "log",
+        "--no-walk=unsorted",
+        "--no-color",
+        "--no-ext-diff",
+        &old_prefix,
+        &new_prefix,
+        "-M",
+        "-p",
+        "--format=",
+    ];
+    args.extend(shas.iter().map(String::as_str));
+    let patch = Patch::parse(crate::git::text(repo, &args)?)?;
+    Ok(written(repo, head, &patch)?
+        .paths()
+        .into_iter()
+        .filter(|path| !unread.covers(path))
+        .collect())
+}
+
+/// The paths where each of <shas> has lines a reviewer reads
+/// (`written_paths`, as the `.gitattributes` of the newest one says), in the
+/// order given, each against the commit's parent. A commit with no parent
+/// adds each of its files, so it changes none only in comments.
 pub fn paths_of_each(repo: &Path, shas: &[String], unread: &Unread) -> Result<Vec<Changed>> {
+    if shas.is_empty() {
+        return Ok(Vec::new());
+    }
+    // The commits no other of <shas> descends from: the branch's head, for
+    // the commits of one branch, in whatever order <shas> names them.
+    let mut args = vec!["merge-base", "--independent"];
+    args.extend(shas.iter().map(String::as_str));
+    let tips = crate::git::text(repo, &args)?;
+    let Some(head) = tips.lines().next() else {
+        fail!("git {} printed no commit", args.join(" "));
+    };
     shas.iter()
         .map(|sha| {
-            let paths = paths(repo, std::slice::from_ref(sha), unread)?;
+            let paths = written_paths(repo, std::slice::from_ref(sha), head, unread)?;
             let only_comments = match crate::git::resolve_revision(repo, &format!("{sha}^"))? {
                 Some(parent) => {
                     crate::comment_change::paths_only_in_comments(repo, &parent, sha, &paths)?

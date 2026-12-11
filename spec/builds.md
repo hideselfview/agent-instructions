@@ -673,6 +673,14 @@ The spec uses these words:
   contract.
 - A review checks code and whether text is accurate, never word choice, grammar
   or style. The person reviews copy by hand.
+- A reviewer reads only the lines people wrote. No review reads a lockfile, or a
+  file that the `.gitattributes` at the branch's head marks
+  `linguist-generated`: each repo marks there the files a generator writes
+  whole. A file the branch deletes, and a hunk that only removes lines, go to no
+  reviewer. A hunk that adds or changes lines goes whole, with its removed
+  lines. A branch that only deletes needs no review (decision #1455).
+- A group that holds an open finding still judges it after a fix that only
+  deletes lines, from the code in its checkout.
 - A review reads design files only under the rules about how a screen, board or
   component looks (decision #364), and capture files only under the rules about
   shots (decision #397).

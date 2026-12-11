@@ -183,3 +183,30 @@ fn a_rename_destination_uses_the_filename_git_escaped_in_the_patch() {
     assert_eq!(file.paths(), ["newé.rs", "old\t.rs"]);
     assert_eq!(patch.only_files(&["newé.rs".into()]).text(), diff);
 }
+
+#[test]
+fn a_reviewer_reads_no_file_left_out_and_nothing_a_patch_only_deletes() {
+    let section = |name: &str, header: &str, hunks: &str| {
+        format!("diff --git a/{name} b/{name}\n{header}--- a/{name}\n+++ b/{name}\n{hunks}")
+    };
+    let removes = "@@ -1,2 +1 @@\n one\n-two\n";
+    let changes = "@@ -9 +8 @@\n-nine\n+NINE\n";
+    let patch = [
+        "diff --git a/gone.rs b/gone.rs\ndeleted file mode 100644\n--- a/gone.rs\n+++ /dev/null\n@@ -1 +0,0 @@\n-one\n"
+            .to_string(),
+        section("shorter.rs", "", removes),
+        section("mixed.rs", "", &format!("{removes}{changes}")),
+        section("Cargo.lock", "", changes),
+        "diff --git a/old.rs b/new.rs\nrename from old.rs\nrename to new.rs\n--- a/old.rs\n+++ b/new.rs\n@@ -1,2 +1 @@\n one\n-two\n"
+            .to_string(),
+        "diff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\n".to_string(),
+    ]
+    .concat();
+    let read = Patch::parse(patch)
+        .unwrap()
+        .added_or_changed(|path| path == "Cargo.lock");
+    assert_eq!(read.paths(), ["mixed.rs", "new.rs", "old.rs", "run.sh"]);
+    let text = read.text();
+    assert!(text.contains(changes), "{text}");
+    assert!(!text.contains("-two"), "{text}");
+}

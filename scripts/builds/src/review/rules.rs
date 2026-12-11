@@ -118,9 +118,9 @@ impl Rule {
     }
 
     /// Whether the rule covers <path>, in a repo whose design and capture
-    /// files <files> names. No rule covers a path of `LEFT_OUT_OF_REVIEW`.
+    /// files <files> names. No rule covers a lockfile (`is_lockfile`).
     fn covers(&self, path: &str, files: &Globs) -> bool {
-        !left_out_of_review(path)
+        !is_lockfile(path)
             && self.matches_path(path)
             && files.kind_of(path).is_none_or(|kind| self.judges(kind))
     }
@@ -133,9 +133,10 @@ impl Rule {
     }
 }
 
-/// The files no review group reads, in any repo: lockfiles and generated
-/// files, which no sentence of a rule is about (decision #746).
-const LEFT_OUT_OF_REVIEW: &[&str] = &[
+/// The lockfiles, which no review reads in any repo (decision #1455). A repo
+/// marks every other file a generator writes whole `linguist-generated` in
+/// its `.gitattributes` (`commits::written`).
+const LOCKFILES: &[&str] = &[
     "**/Cargo.lock",
     "**/package-lock.json",
     "**/pnpm-lock.yaml",
@@ -143,16 +144,12 @@ const LEFT_OUT_OF_REVIEW: &[&str] = &[
     "**/Package.resolved",
     "**/Podfile.lock",
     "**/*.lockfile",
-    "**/generated/**",
-    "**/Generated/**",
-    "**/*.generated.*",
-    "scripts/boards/runtime/**",
+    "**/MODULE.bazel.lock",
+    "**/cargo-bazel-lock.json",
 ];
 
-fn left_out_of_review(path: &str) -> bool {
-    LEFT_OUT_OF_REVIEW
-        .iter()
-        .any(|glob| glob_matches(glob, path))
+pub(super) fn is_lockfile(path: &str) -> bool {
+    LOCKFILES.iter().any(|glob| glob_matches(glob, path))
 }
 
 /// The front matter block between the first two `---` lines.

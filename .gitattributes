@@ -1,0 +1,2 @@
+# Files a generator writes whole, which `builds review` gives no reviewer.
+/scripts/boards/runtime/** linguist-generated

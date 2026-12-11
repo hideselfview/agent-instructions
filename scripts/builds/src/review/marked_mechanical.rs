@@ -66,11 +66,10 @@ pub fn net_of(
     head: &str,
     unread: &Unread,
 ) -> Result<(i64, String)> {
-    let net = crate::review::run::diff_between(dir, base, head, unread)?;
-    Ok((
-        crate::review::check::added_lines(net.diff.patch.text()),
-        patch_id(net.diff.patch.text())?,
-    ))
+    // The call covers the whole net change, which builds land takes, the
+    // lines no reviewer reads included.
+    let (_, diff) = crate::review::run::net_diff(dir, base, head, unread)?;
+    Ok((crate::review::check::added_lines(&diff), patch_id(&diff)?))
 }
 
 /// The patch id git gives <diff>, the same for a rebase that keeps its lines.

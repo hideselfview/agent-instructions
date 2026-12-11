@@ -216,8 +216,8 @@ fn a_change_gets_one_review_and_a_second_run_is_refused() {
     );
 }
 
-/// A branch with a finding in a.rs and a commit that deletes a.rs: the
-/// review of it, and the finding's id.
+/// A branch with a finding in a.rs and a commit that deletes a.rs and changes
+/// b.swift: the review of it, and the finding's id.
 fn finding_in_a_deleted_file(name: &str, settle_first: bool) -> (Demo, Fake, PathBuf, i64, i64) {
     let demo = demo(name);
     let fake = fake(&demo.scratch.dir);
@@ -232,7 +232,8 @@ fn finding_in_a_deleted_file(name: &str, settle_first: bool) -> (Demo, Fake, Pat
         settle_as(&demo, finding, "confirmed", "a real break");
     }
     crate::testing::git(&side, &["rm", "-q", "a.rs"]);
-    crate::testing::git(&side, &["commit", "-q", "-m", "delete a.rs"]);
+    std::fs::write(side.join("b.swift"), "changed").unwrap();
+    crate::testing::git(&side, &["commit", "-qam", "delete a.rs"]);
     (demo, fake, side, landing, finding)
 }
 
@@ -1768,11 +1769,11 @@ fn a_removal_in_a_renamed_file_tracks_edits_above_it_in_the_old_file() {
     crate::testing::git(&demo.main, &["commit", "-qm", "Add the original file"]);
     let side = demo.add_side(1, "agent", "work");
     crate::testing::git(&side, &["mv", "old.rs", "new.rs"]);
-    std::fs::write(side.join("new.rs"), format!("{before}{after}")).unwrap();
+    std::fs::write(side.join("new.rs"), format!("{before}added code\n{after}")).unwrap();
     crate::testing::git(&side, &["add", "new.rs"]);
     crate::testing::git(
         &side,
-        &["commit", "-qm", "Rename the file and remove the quote"],
+        &["commit", "-qm", "Rename the file and replace the quote"],
     );
     let quote = (BAD.0, "new.rs", 13, "removed code", BAD.4);
     fake.answer("alpha", &[("rule-a", Some(quote))]);
@@ -3344,4 +3345,111 @@ fn a_dropped_question_leaves_the_branch_unreviewed_until_it_changes() {
             .unwrap()
             .contains(&format!("Question {}", rows[1].1))
     );
+}
+
+/// A demo whose main holds long.rs, twenty numbered lines, and gone.rs, with
+/// a side worktree on branch work.
+fn with_lines_to_delete(name: &str) -> (Demo, Fake, PathBuf) {
+    let demo = demo(name);
+    let fake = fake(&demo.scratch.dir);
+    std::fs::write(demo.main.join("long.rs"), numbered(&[])).unwrap();
+    std::fs::write(demo.main.join("gone.rs"), "gone\n").unwrap();
+    crate::testing::git(&demo.main, &["add", "long.rs", "gone.rs"]);
+    crate::testing::git(&demo.main, &["commit", "-q", "-m", "Add the files"]);
+    let side = demo.add_side(1, "agent", "work");
+    (demo, fake, side)
+}
+
+/// Lines "line 1" to "line 20", with <changes> made: the text of each line
+/// number, or none to delete the line.
+fn numbered(changes: &[(usize, Option<&str>)]) -> String {
+    (1..=20)
+        .filter_map(
+            |at| match changes.iter().find(|(changed, _)| *changed == at) {
+                Some((_, text)) => text.map(|text| format!("{text}\n")),
+                None => Some(format!("line {at}\n")),
+            },
+        )
+        .collect()
+}
+
+#[test]
+fn a_reviewer_reads_no_lockfile_no_generated_file_and_no_line_a_branch_only_deletes() {
+    let (demo, fake, side) = with_lines_to_delete("review-written");
+    std::fs::write(
+        side.join(".gitattributes"),
+        "gen.rs linguist-generated\ngen.swift linguist-generated=true\n",
+    )
+    .unwrap();
+    for file in ["gen.rs", "gen.swift", "Cargo.lock"] {
+        std::fs::write(side.join(file), "written by a generator\n").unwrap();
+    }
+    std::fs::write(
+        side.join("long.rs"),
+        numbered(&[(2, None), (18, Some("eighteen"))]),
+    )
+    .unwrap();
+    crate::testing::git(&side, &["rm", "-q", "gone.rs"]);
+    crate::testing::git(&side, &["add", "."]);
+    crate::testing::git(&side, &["commit", "-q", "-m", "Change the files"]);
+    run_review(&demo, &fake, &side, "k");
+    let prompts = fake.prompts();
+    // Group beta covers only the generated Swift file, so it is not asked.
+    assert_eq!(prompts.len(), 1, "{prompts:?}");
+    let prompt = &prompts[0].1;
+    assert!(prompt.contains("+eighteen"), "{prompt}");
+    for unread in ["-line 2\n", "a/gone.rs", "a/gen.rs", "a/Cargo.lock"] {
+        assert!(!prompt.contains(unread), "{unread}: {prompt}");
+    }
+}
+
+#[test]
+fn a_branch_that_only_deletes_needs_no_review() {
+    let (demo, fake, side) = with_lines_to_delete("review-only-deletes");
+    std::fs::write(side.join("long.rs"), numbered(&[(2, None)])).unwrap();
+    crate::testing::git(&side, &["rm", "-q", "gone.rs"]);
+    crate::testing::git(&side, &["commit", "-q", "-am", "Delete"]);
+    let reported = run_review(&demo, &fake, &side, "k");
+    assert!(
+        reported.text.contains("nothing to review"),
+        "{}",
+        reported.text
+    );
+    assert!(fake.prompts().is_empty());
+    // builds land asks about the same paths, so it needs no review either.
+    let shas = [crate::testing::git_out(&side, &["rev-parse", "HEAD"])];
+    let read = commits::paths_of_each(&side, &shas, &commits::Unread::default()).unwrap();
+    assert!(read[0].paths.is_empty(), "{read:?}");
+}
+
+/// The group reads no file and no commit message of the fix, and still judges
+/// the finding it holds.
+#[test]
+fn a_fix_that_only_deletes_lines_still_asks_the_group_that_holds_the_finding() {
+    let demo = demo("review-deleting-fix");
+    let fake = fake(&demo.scratch.dir);
+    style_group(&fake, serde_json::json!([style_site("a.rs", "bad")]));
+    let side = demo.add_side(1, "agent", "work");
+    let write = |text: &str, message: &str| {
+        std::fs::write(side.join("a.rs"), text).unwrap();
+        crate::testing::git(&side, &["add", "a.rs"]);
+        crate::testing::git(&side, &["commit", "-q", "-m", message]);
+    };
+    write("bad\nkeep\n", "Add a");
+    let landing = run_review(&demo, &fake, &side, "k").landing.unwrap();
+    let finding = findings_of(&demo, landing)[0].id;
+    settle_as(&demo, finding, "confirmed", "real");
+    fake.prompts();
+    write("keep\n", "Remove the line");
+    fake.answer_task(
+        "style",
+        serde_json::json!({"summary": "s", "sites": [], "follow_up": [{"id": finding, "verdict": "fixed"}]}),
+    );
+    let read = run_review(&demo, &fake, &side, "k");
+    let prompts = fake.prompts();
+    assert_eq!(prompts.len(), 1, "{}", read.text);
+    assert_eq!(prompts[0].0, "style");
+    assert!(!prompts[0].1.contains("\n-bad\n"), "{}", prompts[0].1);
+    assert!(findings_of(&demo, landing)[0].closed_by.is_some());
+    assert!(read.refusal.is_none(), "{:?}", read.refusal);
 }

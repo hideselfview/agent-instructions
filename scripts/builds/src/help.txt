@@ -1344,6 +1344,17 @@ COMMIT_MESSAGE for a group that reads no messages, it is on comment lines for
 a group that judges no comments, or it is on a design or capture file for a
 rule that does not judge such files.
 
+A reviewer reads only the lines people wrote. No review reads a lockfile
+(Cargo.lock, package-lock.json, MODULE.bazel.lock, cargo-bazel-lock.json and
+the like), or a file that the `.gitattributes` at the branch's head marks
+`linguist-generated`: each repo marks there the files a generator writes
+whole, and a file that a generator edits in place among hand-written lines
+stays reviewed. A file the branch deletes, and a hunk that only removes lines,
+go to no reviewer, and a hunk that adds or changes lines goes whole, with its
+removed lines. A branch that only deletes needs no review. A group that holds
+an open finding is still asked after a fix that only deletes lines, and reads
+the code in its checkout.
+
 `builds review` checks code and whether text is accurate, never word choice,
 grammar or style: it never asks a copy group. The person reviews copy by
 hand, and may run `builds review copy`. No landing waits on it.

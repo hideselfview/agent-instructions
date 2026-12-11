@@ -316,11 +316,18 @@ pub fn review(inputs: &Inputs) -> Result<Reported> {
         }
         None => run::diff_of(inputs.worktree, inputs.base, &unread)?,
     };
-    if change.diff.patch.text().trim().is_empty() {
+    let under_review = record::Change {
+        repo: inputs.repo,
+        key: inputs.key,
+    };
+    let open = record::open_landing(&conn, under_review)?;
+    // A change under review goes on to its later asks even with no line left
+    // to read: its findings still wait for their groups.
+    if open.is_none() && change.diff.changed.paths.is_empty() {
         return Ok(Reported {
             landing: None,
             text: format!(
-                "nothing to review: no changes past {} outside the folders no review reads\n",
+                "nothing to review: no changes past {} that a review reads\n",
                 inputs.base
             ),
             refusal: None,
@@ -336,18 +343,13 @@ pub fn review(inputs: &Inputs) -> Result<Reported> {
         files: &design,
         unread: &unread,
     };
-    if scope.group_names(&change.diff.changed).is_empty() {
+    if open.is_none() && scope.group_names(&change.diff.changed).is_empty() {
         return Ok(Reported {
             landing: None,
             text: "no group's rules cover the changed paths: nothing to review, and builds land needs no review\n".to_string(),
             refusal: None,
         });
     }
-    let under_review = record::Change {
-        repo: inputs.repo,
-        key: inputs.key,
-    };
-    let open = record::open_landing(&conn, under_review)?;
     // The confirmed findings no review closed, and the closed ones that go
     // back to their group (`landing::Coverage::rechecks`), which each reviewer
     // checks against the code as it is now.
@@ -506,7 +508,7 @@ pub fn review(inputs: &Inputs) -> Result<Reported> {
         }
         for group in &asked.nothing_to_read {
             text.push_str(&format!(
-                "{group}: the diff holds none of the files its rules cover (a commit changed one and a later commit changed it back, or the diff changes only design files, which its rules do not judge), so it had nothing to read: its answer is no findings\n"
+                "{group}: the diff holds none of the files its rules cover (a commit changed one and a later commit changed it back or deleted it, or the diff changes only design files, which its rules do not judge), so it had nothing to read: its answer is no findings\n"
             ));
         }
         for (group, paths) in &asked.not_read {
@@ -1103,8 +1105,8 @@ fn known_answer(tool: &Tool, args: &Args, checkout: &Checkout, base: &str) -> Re
         Some(project) => unread_of(args, project, &checkout.repo())?,
         None => Unread::default(),
     };
-    let net = run::diff_between(&checkout.top, base, "HEAD", &unread)?;
-    if mechanical::only_renames(net.diff.patch.text()) {
+    let (merge_base, diff) = run::net_diff(&checkout.top, base, "HEAD", &unread)?;
+    if mechanical::only_renames(&diff) {
         return Ok(true);
     }
     let Some(project) = project else {
@@ -1113,17 +1115,15 @@ fn known_answer(tool: &Tool, args: &Args, checkout: &Checkout, base: &str) -> Re
     let store = Store::named(&tool.places, &project)?;
     let globs = Globs::read(&*store.open_existing()?, &checkout.repo())?
         .with_capture_folders(&checkout.top)?;
-    if !net.diff.changed.paths.is_empty()
-        && net
-            .diff
-            .changed
-            .paths
+    let shas = crate::git::commits_in_range(&checkout.top, &merge_base, "HEAD")?;
+    let paths = commits::paths(&checkout.top, &shas, &unread)?;
+    if !paths.is_empty()
+        && paths
             .iter()
             .all(|path| globs.kind_of(path) == Some(crate::lists::design_paths::FileKind::Capture))
     {
         return Ok(true);
     }
-    let shas = crate::git::commits_in_range(&checkout.top, &net.base, &net.head)?;
     crate::lists::change_is_design_only(&store, &checkout.top, &checkout.repo(), &shas)
 }
 

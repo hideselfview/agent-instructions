@@ -726,6 +726,7 @@ fn land_refuses_while_a_confirmed_finding_is_open() {
 
 #[test]
 fn a_review_of_a_dropped_commit_closes_its_finding_and_the_branch_lands() {
+    // Dropping the commit only deletes, which leaves no line to review.
     let (demo, fake, side, first, _, finding) = confirmed_on_the_second_commit("landing-dropped");
     // The agent drops the commit that added the code.
     crate::testing::git(&side, &["reset", "-q", "--hard", &first]);
@@ -734,7 +735,7 @@ fn a_review_of_a_dropped_commit_closes_its_finding_and_the_branch_lands() {
     let Verdict::Unfinished(_, unfinished) = &said.0 else {
         panic!("{said:?}")
     };
-    assert_eq!(unfinished.unreviewed, ["a.rs"]);
+    assert!(unfinished.unreviewed.is_empty(), "{said:?}");
     assert_eq!(unfinished.open[0].id, finding);
     fake.closes("alpha", "rule-a", &[finding]);
     review_of(&demo, &fake, &side);

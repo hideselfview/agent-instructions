@@ -342,7 +342,7 @@ impl Coverage {
                     let net = run::diff_of_run(worktree, &read, closing, scope.unread, |run| {
                         Ok((run.base.clone(), run.head.clone()))
                     })?;
-                    held.insert(net.diff.changed.paths);
+                    held.insert(net.touched);
                 }
                 if let Entry::Vacant(held) = changes.entry(check.id) {
                     let net = run::diff_since(
@@ -378,10 +378,10 @@ impl Coverage {
     }
 }
 
-/// The paths <net> changes, and `files::COMMIT_MESSAGE` when it holds commit
+/// The paths <net> touches, and `files::COMMIT_MESSAGE` when it holds commit
 /// messages.
 fn changed_paths(net: &run::NetChange) -> Vec<String> {
-    let mut paths = net.diff.changed.paths.clone();
+    let mut paths = net.touched.clone();
     if files::CommitMessages::from_text(&net.diff.messages).is_some() {
         paths.push(files::COMMIT_MESSAGE.to_string());
     }
@@ -423,9 +423,10 @@ fn assess(
     }
     if let CodeCheck::Branch(head) = check {
         let since = run::diff_since(dir, &last.base, &last.head, BRANCH_BASE, head, scope.unread)?;
-        let branch = commits::paths(
+        let branch = commits::written_paths(
             dir,
             &crate::git::commits_in_range(dir, &since.base, &since.head)?,
+            &since.head,
             scope.unread,
         )?;
         let branch = Changed {
