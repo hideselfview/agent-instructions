@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::bazel::{Running, Verb};
 use crate::nativelink_queue::Queued;
-use crate::nativelink_workers::{COUNTED, EXACT, Worker, matched};
+use crate::nativelink_workers::{COUNTED, EXACT, Worker, counts_that_are_no_number, matched};
 
 const MINUTE_MS: u64 = 60_000;
 
@@ -270,6 +270,8 @@ struct Seen {
 pub struct Watch {
     seen: BTreeMap<String, Seen>,
     told: BTreeSet<(String, Kind)>,
+    /// The counts that are no number that builds has said so of.
+    said: BTreeSet<(String, String)>,
 }
 
 impl Watch {
@@ -293,6 +295,25 @@ impl Watch {
         let runs_now = |run: &String| runs.iter().any(|running| running.owner.run == *run);
         self.seen.retain(|run, _| runs_now(run));
         self.told.retain(|(run, _)| runs_now(run));
+        for properties in workers
+            .unwrap_or_default()
+            .iter()
+            .map(|worker| &worker.platform_properties)
+            .chain(
+                queued
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|step| &step.platform_properties),
+            )
+        {
+            for (name, value) in counts_that_are_no_number(properties) {
+                if self.said.insert((name.clone(), value.clone())) {
+                    crate::output::note(format!(
+                        "NativeLink's property {name} has the value {value:?}, which is no count, so builds takes it as offered"
+                    ));
+                }
+            }
+        }
         let unoffered = match (workers, queued) {
             (Some(workers), Some(queued)) => unoffered(queued, workers, now_ms),
             _ => Vec::new(),

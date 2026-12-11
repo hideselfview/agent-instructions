@@ -73,7 +73,8 @@ pub fn matched(properties: &BTreeMap<String, String>) -> BTreeMap<String, String
 /// Whether what <offered> offers covers what <asks> asks for: the same value
 /// of each exact property, and at least the count of each counted one. A
 /// count that is no number, in the offer or the request, is a count builds
-/// cannot compare, and so is no reason to say it is not offered.
+/// cannot compare, and so is no reason to say it is not offered
+/// (`counts_that_are_no_number` finds them).
 pub fn offers(offered: &BTreeMap<String, String>, asks: &BTreeMap<String, String>) -> bool {
     asks.iter().all(|(name, value)| {
         if EXACT.contains(&name.as_str()) {
@@ -81,11 +82,8 @@ pub fn offers(offered: &BTreeMap<String, String>, asks: &BTreeMap<String, String
         } else if COUNTED.iter().any(|counted| counted.name == name.as_str()) {
             match (value.parse::<u64>(), offered.get(name)) {
                 (Ok(asked), None) => asked == 0,
-                (Ok(asked), Some(has)) => match has.parse::<u64>() {
-                    Ok(has) => asked <= has,
-                    Err(_) => unreadable(name, has),
-                },
-                (Err(_), _) => unreadable(name, value),
+                (Ok(asked), Some(has)) => has.parse::<u64>().map_or(true, |has| asked <= has),
+                (Err(_), _) => true,
             }
         } else {
             true
@@ -93,13 +91,17 @@ pub fn offers(offered: &BTreeMap<String, String>, asks: &BTreeMap<String, String
     })
 }
 
-/// Says that the count <value> of <name> is no number, and answers that the
-/// property is offered, since builds cannot compare it.
-fn unreadable(name: &str, value: &str) -> bool {
-    crate::output::note(format!(
-        "NativeLink's property {name} has the value {value:?}, which is no count, so builds takes it as offered"
-    ));
-    true
+/// Each counted property of <properties> whose value is no number, as its name
+/// and value.
+pub fn counts_that_are_no_number(properties: &BTreeMap<String, String>) -> Vec<(String, String)> {
+    properties
+        .iter()
+        .filter(|(name, value)| {
+            COUNTED.iter().any(|counted| counted.name == name.as_str())
+                && value.parse::<u64>().is_err()
+        })
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect()
 }
 
 /// One worker as the endpoint lists it.
