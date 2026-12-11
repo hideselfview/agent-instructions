@@ -13,6 +13,7 @@ bazel_dep(name = "rules_shell", version = "0.6.1")
 bazel_dep(name = "toolchains_llvm", version = "1.14.0")
 bazel_dep(name = "rules_java", version = "9.3.0")
 bazel_dep(name = "aspect_rules_lint", version = "2.9.1")
+bazel_dep(name = "aspect_bazel_lib", version = "2.22.0")
 
 # rules_lint's dependencies ask for a rules_go that uses CcInfo, which Bazel 9
 # removed; this version no longer does.

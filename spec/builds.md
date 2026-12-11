@@ -464,6 +464,10 @@ The spec uses these words:
   Linux, it runs `builds worker-action` and `builds version`. Every other
   command needs macOS and fails, naming itself and saying that it runs on macOS
   only.
+- No build on a Mac compiles builds' Linux code, so agent-instructions declares
+  a check test that builds builds for linux_arm64. The commit hook and
+  `builds land` run it for a change that alters builds, and fail one that does
+  not compile there.
 - A test action whose environment names a simulator device type
   (`BUILDS_SIMULATOR_TYPE`) runs in one of the simulator devices builds keeps
   booted on its Mac, of that type, which builds leases to that action alone and

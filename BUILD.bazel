@@ -1,4 +1,6 @@
+load("@aspect_bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
 load("@aspect_rules_lint//format:defs.bzl", "format_test")
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_python//python:py_test.bzl", "py_test")
 load("@rules_shell//shell:sh_library.bzl", "sh_library")
 load("//bazel:check_srcs.bzl", "check_srcs", "source_aggregates")
@@ -69,6 +71,21 @@ py_test(
     ],
     main = "//bazel:shellcheck_boot.py",
     tags = ["check"],
+)
+
+# builds also runs on the Linux workers, and no build on a Mac compiles its
+# Linux code, so this check builds it for them.
+platform_transition_filegroup(
+    name = "builds_linux_arm64",
+    srcs = ["//scripts/builds:builds"],
+    tags = ["manual"],
+    target_platform = "//bazel/platforms:linux_arm64",
+)
+
+build_test(
+    name = "builds_compiles_for_linux",
+    tags = ["check"],
+    targets = [":builds_linux_arm64"],
 )
 
 # The checks of formatting.
