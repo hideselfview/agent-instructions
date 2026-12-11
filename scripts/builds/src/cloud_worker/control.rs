@@ -133,9 +133,6 @@ impl Control {
             }
         }
 
-        if self.hold.as_ref().is_some_and(|(until, _)| *until <= now) {
-            self.hold = None;
-        }
         let mut started = None;
         if self.calls_for_a_box(waiting, now) && self.wants_another(&live, waiting.wait_ms) {
             let off = inputs.volumes.iter().filter(|volume| {
@@ -223,10 +220,11 @@ impl Control {
     }
 
     /// Whether the combined wait of <waiting> is long enough to start a box,
-    /// and no hold keeps one from starting at <now>.
-    pub fn calls_for_a_box(&self, waiting: Waiting, now: i64) -> bool {
-        self.hold.as_ref().is_none_or(|(until, _)| *until <= now)
-            && waiting.wait_ms >= WAIT_LIMIT_MS
+    /// and no hold keeps one from starting at <now>. Ends a hold that has run
+    /// out.
+    pub fn calls_for_a_box(&mut self, waiting: Waiting, now: i64) -> bool {
+        self.hold.take_if(|(until, _)| *until <= now);
+        self.hold.is_none() && waiting.wait_ms >= WAIT_LIMIT_MS
     }
 
     /// Logs each instance the control saw live that AWS took back, and forgets
