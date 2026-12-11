@@ -143,15 +143,18 @@ fn parse(record: &[u8]) -> std::io::Result<Option<(&OsStr, Entry)>> {
         let allocated = u64_at(record, at + 4);
         let size = u64_at(record, at + 12);
         let kind = if objtype == VREG {
-            Kind::File { size, nlink }
+            Kind::File {
+                size,
+                nlink,
+                allocated,
+            }
         } else {
-            Kind::Other { nlink }
+            Kind::Other { nlink, allocated }
         };
         return Ok(Some((
             name,
             Entry {
                 kind,
-                allocated,
                 mtime,
                 dev,
                 ino,
@@ -162,7 +165,6 @@ fn parse(record: &[u8]) -> std::io::Result<Option<(&OsStr, Entry)>> {
         name,
         Entry {
             kind,
-            allocated: 0,
             mtime,
             dev,
             ino,

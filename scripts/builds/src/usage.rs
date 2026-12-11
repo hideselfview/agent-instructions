@@ -93,10 +93,13 @@ pub enum Kind {
         /// The length of the data.
         size: u64,
         nlink: u64,
+        /// The bytes of disk blocks the file takes, shared or not.
+        allocated: u64,
     },
     /// A symlink, device, socket or pipe.
     Other {
         nlink: u64,
+        allocated: u64,
     },
 }
 
@@ -105,8 +108,6 @@ pub enum Kind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Entry {
     pub kind: Kind,
-    /// The bytes of disk blocks the entry takes, shared or not.
-    pub allocated: u64,
     /// Seconds since 1970.
     pub mtime: i64,
     pub dev: u64,
@@ -122,13 +123,14 @@ impl Entry {
                 Kind::File {
                     size: meta.size(),
                     nlink: meta.nlink(),
+                    allocated: meta.blocks() * 512,
                 }
             } else {
                 Kind::Other {
                     nlink: meta.nlink(),
+                    allocated: meta.blocks() * 512,
                 }
             },
-            allocated: meta.blocks() * 512,
             mtime: meta.mtime(),
             dev: meta.dev(),
             ino: meta.ino(),
@@ -143,7 +145,17 @@ impl Entry {
     pub fn nlink(&self) -> Option<u64> {
         match self.kind {
             Kind::Dir => None,
-            Kind::File { nlink, .. } | Kind::Other { nlink } => Some(nlink),
+            Kind::File { nlink, .. } | Kind::Other { nlink, .. } => Some(nlink),
+        }
+    }
+
+    /// The bytes of disk blocks the entry takes, shared or not; None for a
+    /// folder, whose own blocks a measurement does not count (APFS gives a
+    /// folder none).
+    pub fn allocated(&self) -> Option<u64> {
+        match self.kind {
+            Kind::Dir => None,
+            Kind::File { allocated, .. } | Kind::Other { allocated, .. } => Some(allocated),
         }
     }
 }
@@ -190,7 +202,9 @@ impl Seen {
                 return 0;
             }
         }
-        let allocated = entry.allocated;
+        let Some(allocated) = entry.allocated() else {
+            return 0;
+        };
         if let Kind::File { size, .. } = entry.kind
             && allocated >= CLONE_MIN
             && let Some(found) = extents(path, size)
@@ -388,7 +402,9 @@ pub fn linked_files(path: &Path) -> Result<Vec<Linked>> {
     };
     let found: Mutex<std::collections::HashMap<(u64, u64), Linked>> = Mutex::default();
     let note = |entry: &Entry| {
-        let Some(links) = entry.nlink().filter(|links| *links > 1) else {
+        let (Some(links), Some(allocated)) =
+            (entry.nlink().filter(|links| *links > 1), entry.allocated())
+        else {
             return;
         };
         let inode = (entry.dev, entry.ino);
@@ -399,7 +415,7 @@ pub fn linked_files(path: &Path) -> Result<Vec<Linked>> {
             .and_modify(|linked| linked.here += 1)
             .or_insert(Linked {
                 inode,
-                kib: entry.allocated / 1024,
+                kib: allocated / 1024,
                 links,
                 here: 1,
             });
