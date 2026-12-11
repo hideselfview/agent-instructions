@@ -321,6 +321,12 @@ pub fn cut(language: Option<Language>, hunk: &str, left_out: &mut LeftOut) -> St
     for part in parts {
         match (part.chars().next(), lines.last_mut()) {
             (Some('\\'), Some(line)) => line.text.push_str(part),
+            // git writes a blank context line with no sign under
+            // `diff.suppressBlankEmpty`.
+            (Some('\n' | '\r'), _) => lines.push(Line {
+                sign: ' ',
+                text: part.to_string(),
+            }),
             (Some(sign), _) => lines.push(Line {
                 sign,
                 text: part.to_string(),

@@ -81,3 +81,9 @@ fn a_hunk_that_only_deletes_once_its_noise_is_gone_goes_whole() {
     let report = left_out.report().unwrap();
     assert!(report.contains("only delete (2 lines"), "{report}");
 }
+
+#[test]
+fn a_blank_context_line_with_no_sign_stays_in_the_hunk() {
+    let (kept, _) = read("a.swift", "@@ -1,2 +1,3 @@\n+import A\n\n-old()\n+new()\n");
+    assert_eq!(kept, "@@ -1,2 +2,2 @@\n\n-old()\n+new()\n");
+}
