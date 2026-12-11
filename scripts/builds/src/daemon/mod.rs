@@ -55,7 +55,7 @@ use runs::Runs;
 /// `dashboard stage` is no dashboard: it serves one page for a shot and ends
 /// with it (stage.rs).
 pub fn dashboard_args<'a>(words: impl IntoIterator<Item = &'a str>) -> Option<Vec<&'a str>> {
-    let words = crate::ack::agent::without_flag_of(words);
+    let words = crate::command::without_flag_of(words);
     let (program, words) = words.split_first()?;
     match Command::of(words)? {
         Parsed {

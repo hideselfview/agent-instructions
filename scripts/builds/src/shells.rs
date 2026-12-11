@@ -578,7 +578,7 @@ fn runs_a_build(argv: &[String]) -> bool {
     match basename(first) {
         "builds" => {
             use crate::command::Command::{self, Bazel, Checks, Land};
-            let words = crate::ack::agent::without_flag(argv);
+            let words = crate::command::without_flag(argv);
             words
                 .get(1..)
                 .and_then(Command::of)

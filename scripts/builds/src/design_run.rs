@@ -17,7 +17,7 @@ impl DesignCommand {
     /// The design command that the command line <argv> of a running builds
     /// process is; None for any other command.
     pub fn of(argv: &[String]) -> Option<Self> {
-        Self::of_words(crate::ack::agent::without_flag(argv).get(1..)?)
+        Self::of_words(crate::command::without_flag(argv).get(1..)?)
     }
 
     /// `of` for the words after the program.

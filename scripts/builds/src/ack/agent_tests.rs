@@ -156,23 +156,6 @@ fn help_and_version_work_with_a_malformed_claude_session_id() {
 }
 
 #[test]
-fn a_running_command_line_loses_its_agent_option_wherever_it_stands() {
-    let words = |line: &str| line.split(' ').map(str::to_string).collect::<Vec<_>>();
-    assert_eq!(
-        without_flag(&words("builds --agent a1 land . --part 3")),
-        ["builds", "land", ".", "--part", "3"]
-    );
-    assert_eq!(
-        without_flag(&words("builds land . --agent a1")),
-        ["builds", "land", "."]
-    );
-    assert_eq!(
-        without_flag(&words("builds cargo test -- --agent a1")),
-        ["builds", "cargo", "test", "--", "--agent", "a1"]
-    );
-}
-
-#[test]
 fn codex_workers_identify_themselves_by_thread_and_cannot_claim_the_coordinator() {
     let session = "00000000-0000-4000-8000-000000000001";
     let worker = "00000000-0000-4000-8000-000000000002";

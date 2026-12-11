@@ -241,14 +241,15 @@ fn run_program() -> ExitCode {
     {
         return ExitCode::from(worker_action::run(rest));
     }
-    if args.as_slice() == ["version"] {
-        output::answer_line(version());
-        return ExitCode::SUCCESS;
-    }
-    let words: Vec<String> = args
+    let args: Vec<String> = args
         .iter()
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
+    let words = command::without_flag(&args);
+    if words == ["version"] {
+        output::answer_line(version());
+        return ExitCode::SUCCESS;
+    }
     let named = command::Command::of(&words)
         .map_or_else(|| words.join(" "), |parsed| parsed.named.join(" "));
     output::note(format!(
@@ -445,10 +446,7 @@ fn hold_awake(
 /// when there is none.
 #[cfg(target_os = "macos")]
 fn command_of(args: &[String]) -> &str {
-    ack::agent::without_flag(args)
-        .first()
-        .copied()
-        .unwrap_or("")
+    command::without_flag(args).first().copied().unwrap_or("")
 }
 
 /// The exit code of `builds <command>` after it failed with <fail>: the

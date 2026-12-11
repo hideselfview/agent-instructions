@@ -104,7 +104,7 @@ impl Args {
     /// the command, as a builds of another version may have written them;
     /// None for any other command.
     pub fn of_process(command: Command, argv: &[String]) -> Option<Result<Args>> {
-        let words = crate::ack::agent::without_flag(argv);
+        let words = crate::command::without_flag(argv);
         let parsed = Command::of(words.get(1..)?)?;
         if parsed.command != command {
             return None;
