@@ -723,7 +723,8 @@ The spec uses these words:
   since its merge base, unless someone recorded why the branch drops that prefix
   (`builds shots take --drop`). A drop never removes a board's own shots. The
   shots a take makes of the merge base, to compare with, and those
-  `builds shots picture` takes add no prefix.
+  `builds shots picture` takes add no prefix. A web app has no shots test, so a
+  web board needs no take.
 - A board edit that draws a component state that no row of the component's
   preview shows adds that row to the preview (decision #391).
 - Nothing publishes the designs to claude.ai until the person asks.

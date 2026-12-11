@@ -301,3 +301,27 @@ fn a_branch_that_edits_no_board_needs_no_take() {
         super::landing(&landing.scratch.places(), &landing.dir, &head, "work", &[]).unwrap();
     assert_eq!(lines, Ok(Vec::new()));
 }
+
+/// builds takes no web shots, so a web app has no shots test, and a landing
+/// that edits a web board asks for no take.
+#[test]
+fn a_web_board_edit_needs_no_take() {
+    let landing = ShotsLanding::new("shots-landing-web");
+    let dir = &landing.dir;
+    std::fs::write(dir.join(".shots"), "shots-declared web web-shots\n").unwrap();
+    std::fs::create_dir(dir.join("web-shots")).unwrap();
+    std::fs::write(dir.join("web-shots/web.demo.page.json"), "{}\n").unwrap();
+    std::fs::write(
+        dir.join("design/mocks/web.demo.page.dc.html"),
+        "<html></html>\n",
+    )
+    .unwrap();
+    crate::testing::git(dir, &["rm", "-q", BOARD]);
+    crate::testing::git(dir, &["add", ".shots", "web-shots", "design/mocks"]);
+    crate::testing::git(dir, &["commit", "-q", "-m", "web"]);
+    let head = crate::testing::git_out(dir, &["rev-parse", "HEAD"]);
+    assert_eq!(
+        super::landing(&landing.scratch.places(), dir, &head, "work", &[]).unwrap(),
+        Ok(Vec::new())
+    );
+}
