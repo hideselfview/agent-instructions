@@ -59,8 +59,6 @@ pub struct Asked {
     pub design: bool,
     /// The app to take every shot of.
     pub all: Option<String>,
-    /// Whether to run each test again where Bazel has its result.
-    pub fresh: bool,
     /// Whether the take makes pictures for `builds shots picture`, whose
     /// answer is a path: the checker's findings then go to stderr.
     pub for_picture: bool,
@@ -109,7 +107,6 @@ struct Taking<'a> {
     repo: &'a str,
     /// The repo's checkout that its commits are read from.
     source: PathBuf,
-    fresh: bool,
     for_picture: bool,
 }
 
@@ -133,7 +130,6 @@ pub fn take(tool: &Tool, repo: &str, git_ref: &str, asked: &Asked) -> Result<Tak
         tool,
         repo,
         source: source.clone(),
-        fresh: asked.fresh,
         for_picture: asked.for_picture,
     };
     let mut outcomes = Vec::new();
@@ -472,9 +468,6 @@ impl Taking<'_> {
         if lane.platform() == Platform::Mac {
             args.push(format!("--test_env={WINDOWS}=1"));
         }
-        if self.fresh {
-            args.push("--nocache_test_results".to_string());
-        }
         let invocation = self.invocation(dir, Verb::Test, args)?;
         let (code, folders) = crate::bazel::test(&invocation)?;
         match code {
@@ -685,7 +678,6 @@ pub fn cmd(tool: &Tool, args: &crate::args::Args) -> Result<()> {
         prefixes: prefixes.to_vec(),
         design: args.switch("design"),
         all: args.value("all")?.map(str::to_string),
-        fresh: args.switch("fresh"),
         for_picture: false,
     };
     let store = Store::of_repo(&tool.places, repo, args, &tool.dir)?;

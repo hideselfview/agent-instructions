@@ -495,11 +495,10 @@ installed program and says so.
       <ref> for `builds land`. --design adds the shots of the boards and
       components the commit's branch changes, and --all <app> every shot of
       an app. Bazel keeps each test's result, so a take of files that did not
-      change takes no shot again; --fresh runs the tests again. A Mac or iOS
-      test runs on the Mac whose cached run of the merge base it compares
-      with, else on this Mac. Run it as a background task. The test's time
-      limit is its target's `timeout`, and a Mac harness gives each scene 90
-      seconds.
+      change takes no shot again. A Mac or iOS test runs on the Mac whose cached
+      run of the merge base it compares with, else on this Mac. Run it as a
+      background task. The test's time limit is its target's `timeout`, and a
+      Mac harness gives each scene 90 seconds.
   {shots take #2}
       Records that the landing of <branch> needs no passing take of the shots
       prefix <prefix>, which the branch's takes ran, for the reason in --why.

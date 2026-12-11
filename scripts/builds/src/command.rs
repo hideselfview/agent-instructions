@@ -177,7 +177,7 @@ declare! {
         }
         Shots(shots::Shots) {
             Take => [["shots", "take"]], [
-                "builds shots take <repo> <ref> <prefix>... [--design] [--all <app>] [--fresh] \
+                "builds shots take <repo> <ref> <prefix>... [--design] [--all <app>] \
                  [--by WHO] [--project P]",
                 "builds shots take <repo> <branch> --drop <prefix> --why TEXT [--by WHO] \
                  [--project P]",
