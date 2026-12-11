@@ -593,6 +593,14 @@ The spec uses these words:
   covers a Mac's apps, `builds fix` notifies the person on this Mac every 5
   minutes and puts a your-step question first on the stack of each project,
   which closes when the dialog ends.
+- macOS's fseventsd never grows to gigabytes because of builds' file churn.
+  `builds host setup` stops fseventsd's history of the build volume's file
+  events with a `no_log` file in the volume's `.fseventsd` folder (macOS reads
+  it when it mounts the volume), and writes `/etc/sudoers.d/fseventsd`, which
+  lets the Mac's user run `killall fseventsd` through sudo with no password and
+  nothing else. `builds fix` restarts fseventsd on each host where its resident
+  memory passes 1 GiB, using that rule, and logs the restart. The history of
+  every other volume stays on, so the restart covers what the file leaves.
 - When a host lacks a setting that UI tests need (Automation Mode without a
   password, developer mode, or its user in the \_developer group), `builds fix`
   puts a your-step question first on the stack of each project, with the effect
@@ -863,19 +871,20 @@ The spec uses these words:
 - builds runs `builds fix` every 5 minutes, and a dashboard that restarts runs
   it 5 minutes after the last run. It makes each fix that needs no judgment call
   and writes one line for each to `fixes.log` in builds' caches folder; it
-  prints nothing and never runs sudo. The fixes are: releasing a claim that
-  nothing holds (no item runs there, no commit origin/main lacks waits, no file
-  is uncommitted and no `git commit` runs), releasing the claim of a worktree
-  that holds nothing origin/main lacks and that nothing has moved for 2 hours
-  and stopping the item marked running there, fast-forwarding each project's
-  main checkout, ending the reviews whose change landed or whose branch is gone,
-  telling each judge of the findings that wait and starting a judge for a
-  project that has none, asking a host under the free-disk floor for a cleanup,
-  deleting the run folders of ended runs, stopping the processes whose caller is
-  gone and whose only work is what they print, loading again each NativeLink
-  server or worker job that launchd has loaded with no process, and putting a
-  your-step question on the stack for each Mac that lacks a setting that UI
-  tests need.
+  prints nothing and runs sudo only to restart fseventsd. The fixes are:
+  releasing a claim that nothing holds (no item runs there, no commit
+  origin/main lacks waits, no file is uncommitted and no `git commit` runs),
+  releasing the claim of a worktree that holds nothing origin/main lacks and
+  that nothing has moved for 2 hours and stopping the item marked running there,
+  fast-forwarding each project's main checkout, ending the reviews whose change
+  landed or whose branch is gone, telling each judge of the findings that wait
+  and starting a judge for a project that has none, asking a host under the
+  free-disk floor for a cleanup, deleting the run folders of ended runs,
+  restarting fseventsd on a Mac where it holds over 1 GiB of memory, stopping
+  the processes whose caller is gone and whose only work is what they print,
+  loading again each NativeLink server or worker job that launchd has loaded
+  with no process, and putting a your-step question on the stack for each Mac
+  that lacks a setting that UI tests need.
 
 - `builds fix` reads every claim whole. When it cannot read one, it releases no
   claim that depends on the claims and says why in its log. The dashboard says

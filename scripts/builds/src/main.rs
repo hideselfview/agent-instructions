@@ -91,6 +91,7 @@ macos_only! {
     mod floor;
     mod free_worktrees;
     mod fsevents_log;
+    mod fseventsd;
     mod git;
     mod glob;
     mod group_run;

@@ -318,6 +318,15 @@ pub fn answer_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
         .map(str::trim)
 }
 
+/// Is <user> a user name that is safe in a shell word and a sudoers line:
+/// non-empty, with only ASCII letters, digits, `.`, `_` and `-`?
+pub fn plain_user_name(user: &str) -> bool {
+    !user.is_empty()
+        && user
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+}
+
 /// <text> as one word for a POSIX shell.
 pub fn sh_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))

@@ -136,14 +136,7 @@ echo "ui_developer_group=$(/usr/sbin/dseditgroup -o checkmember -m "$(id -un)" _
 pub fn parse(text: &str) -> Result<UiTestSettings> {
     let value = |key: &str| crate::host::answer_value(text, key);
     let user = match value("ui_user") {
-        Some(user)
-            if !user.is_empty()
-                && user
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) =>
-        {
-            user.to_string()
-        }
+        Some(user) if host::plain_user_name(user) => user.to_string(),
         _ => fail!("the host's answer has no user name builds can use: {text:?}"),
     };
     let mut missing = Vec::new();

@@ -4,7 +4,8 @@
 //! forward, closes review landings with nothing left to land, tells the judges
 //! of findings that wait, starts a prune on a host under the free-disk floor,
 //! deletes the run folders and the Bazel invocations' files of ended runs,
-//! stops processes whose caller is gone, releases claims on worktrees that
+//! restarts an fseventsd that holds over 1 GiB (fseventsd.rs), stops processes
+//! whose caller is gone, releases claims on worktrees that
 //! stood still, loads again each NativeLink server or worker job that launchd
 //! has loaded with no process (nativelink_service.rs `revive`), tells the
 //! person of a system dialog that keeps a Mac's display worker from the
@@ -192,6 +193,24 @@ fn fix_pass(tool: &Tool, timing: &mut crate::fix_timing::Timing) -> Result<()> {
         ),
     );
     timing.done("fix hosts");
+    let answering: Vec<_> = hosts
+        .iter()
+        .zip(&probes)
+        .filter(|(_, probe)| probe.is_ok())
+        .map(|(host, _)| host.clone())
+        .collect();
+    log(
+        tool,
+        &crate::fseventsd::fix_hosts(&answering, &|host, script| {
+            crate::host::output_at(
+                &ssh,
+                host,
+                script,
+                &format!("the fseventsd script on {}", crate::host::place(&host.name)),
+            )
+        }),
+    );
+    timing.done("restart a big fseventsd");
     log(
         tool,
         &crate::nativelink_service::revive(&ssh, &hosts, &probes),

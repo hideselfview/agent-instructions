@@ -974,7 +974,9 @@ terminal to type the password, and otherwise fails and names the commands.
 slows-agents) that names the host and the command for each setting that is off;
 the question closes when a reading shows the setting on. In the same way, setup turns off Spotlight's indexing of a Mac's build volume (`sudo
 mdutil -i off /Volumes/Builds`), stops macOS's history of the build volume's
-file changes (a no_log file in /Volumes/Builds/.fseventsd), and leaves the Mac with the one iOS
+file changes (a no_log file in /Volumes/Builds/.fseventsd), lets the Mac's user
+restart fseventsd through sudo with no password (the one command `builds fix`
+runs with sudo), and leaves the Mac with the one iOS
 simulator runtime its Xcode builds for, so every host draws ios shots alike.
 
   {host add}
@@ -1133,7 +1135,7 @@ STATUS, FIXES AND THE DASHBOARD
   {fix}
       Makes each fix that needs no judgment call and writes one line for
       each to ~/Library/Caches/builds/fixes.log. It prints nothing and
-      never runs sudo. The dashboard runs it every 5 minutes, and a
+      runs sudo only to restart fseventsd. The dashboard runs it every 5 minutes, and a
       dashboard that restarts runs it 5 minutes after the last run. The
       fixes, in order:
         - releases the claim of a worktree whose items closed and that has
@@ -1143,6 +1145,9 @@ STATUS, FIXES AND THE DASHBOARD
           tells each judge of findings that wait;
         - asks each host for a cleanup when its volume is under the floor;
         - deletes the run folders of runs that ended;
+        - restarts fseventsd on a Mac where it holds over 1 GiB of memory,
+          through `sudo -n killall fseventsd`, which `builds host setup`
+          allows in /etc/sudoers.d/fseventsd;
         - stops processes whose caller is gone;
         - while an action that asks for a display waits in NativeLink's
           queue and a system alert or a loginwindow dialog covers a Mac's

@@ -6,8 +6,8 @@
 //! process whose caller is gone and whose only work is what it prints is
 //! stopped (orphans.rs), and a main checkout that lacks commits of origin/main
 //! is fast-forwarded unless it holds the person's own work, which goes on the
-//! stack. Each fix says in one line what it did. The fix pass never runs sudo,
-//! and stops no other process without `--stop-junk`.
+//! stack. Each fix says in one line what it did. The fix pass runs sudo only for the restart of
+//! fseventsd (fseventsd.rs), and stops no other process without `--stop-junk`.
 
 use crate::claim::Claim;
 use crate::fail::Result;

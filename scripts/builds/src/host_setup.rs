@@ -183,7 +183,8 @@ pub fn send(ssh: &Ssh, host: &Host, name: &str, bytes: &[u8], script: &str) -> R
 /// (`install_on_host`), then turns on the settings that UI tests need
 /// (`ui_test_settings::set_up`), turns off Spotlight's indexing of the build
 /// volume (`spotlight::set_up`) and of its file events
-/// (`fsevents_log::set_up`), and leaves it with the one iOS simulator runtime
+/// (`fsevents_log::set_up`), lets the user restart fseventsd through sudo with
+/// no password (`fseventsd::set_up`), and leaves it with the one iOS simulator runtime
 /// its Xcode builds for (`simulator::set_up`). A sudo command runs only when
 /// a person is at this terminal. For this Mac (`local`), the command only
 /// does the sudo steps, because `builds install` sets up everything else.
@@ -213,6 +214,8 @@ pub fn cmd_setup(tool: &Tool, ssh: &Ssh, name: &str) -> Result<()> {
     let said = crate::spotlight::set_up(&tool.places, ssh, &host, at_terminal)?;
     crate::output::say(format!("host {name}: {said}"));
     let said = crate::fsevents_log::set_up(&tool.places, ssh, &host, at_terminal)?;
+    crate::output::say(format!("host {name}: {said}"));
+    let said = crate::fseventsd::set_up(ssh, &host, at_terminal)?;
     crate::output::say(format!("host {name}: {said}"));
     let transport = crate::remote::Transport {
         places: &tool.places,
