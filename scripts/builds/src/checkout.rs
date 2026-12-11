@@ -13,6 +13,7 @@ use boards::{git, git_text};
 
 use crate::fail;
 use crate::fail::{Context, Result};
+use crate::output::note;
 use crate::places::Places;
 use crate::text::sort_collated;
 
@@ -555,8 +556,8 @@ pub fn worktree_list(top: &Path) -> Result<Vec<Listed>> {
 
 /// Every worktree of every repo of every project, main checkouts included, as
 /// `git worktree list` gives them for each repo's main checkout on this Mac:
-/// in repo order, each repo's main checkout first, then by path. A worktree
-/// whose folder is gone is left out.
+/// in repo order, each repo's main checkout first, then by path. A path git
+/// lists that is no checkout of its own is left out and named on stderr.
 pub fn project_checkouts(places: &Places) -> Result<Vec<Checkout>> {
     let mut repos = std::collections::BTreeSet::new();
     for store in crate::lists::store::stores(places)? {
@@ -566,11 +567,23 @@ pub fn project_checkouts(places: &Places) -> Result<Vec<Checkout>> {
         crate::main_checkout::main_checkouts(&places.home, repos.iter().map(String::as_str));
     let mut tops = Vec::new();
     for main in &mains {
-        tops.extend(worktrees_of(main)?.into_iter().filter(|top| top.is_dir()));
+        tops.extend(worktrees_of(main)?);
     }
+    let found = parallel_map(&tops, |top| match top.is_dir() {
+        true => Checkout::at(top),
+        false => Ok(None),
+    });
     let mut checkouts = Vec::new();
-    for found in parallel_map(&tops, |top| Checkout::at(top)) {
-        checkouts.extend(found?);
+    for (top, found) in tops.iter().zip(found) {
+        // A worktree whose `.git` file is gone, nested in another checkout,
+        // reads as that checkout.
+        match found?.filter(|checkout| checkout.top == *top) {
+            Some(checkout) => checkouts.push(checkout),
+            None => note(format!(
+                "git lists the worktree {}, which is gone or no checkout of its own; builds leaves it out (`git worktree prune` removes it)",
+                top.display()
+            )),
+        }
     }
     checkouts.sort_by_key(|checkout| (checkout.repo(), !checkout.is_main(), checkout.top.clone()));
     Ok(checkouts)

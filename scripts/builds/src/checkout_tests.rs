@@ -61,7 +61,8 @@ fn a_nested_worktree_whose_git_dir_is_gone_is_not_a_checkout() {
 
 /// The listing has every worktree of every repo of every project, with no
 /// build folder anywhere: each repo's main checkout first. A repo with no main
-/// checkout on this Mac and a worktree whose folder is gone are left out.
+/// checkout on this Mac, a worktree whose folder is gone and a folder in main
+/// whose `.git` file is gone are left out.
 #[test]
 fn the_projects_worktrees_are_listed_from_git() {
     let scratch = Scratch::new("checkout-listing");
@@ -78,6 +79,10 @@ fn the_projects_worktrees_are_listed_from_git() {
     add(&app, &side);
     add(&app, &dev.join("elsewhere/gone"));
     std::fs::remove_dir_all(dev.join("elsewhere/gone")).unwrap();
+    // Its folder reads as main once its `.git` file is gone.
+    let nested = app.join("nested");
+    add(&app, &nested);
+    std::fs::remove_file(nested.join(".git")).unwrap();
     let outside = dev.join("other/scratch-tree");
     add(&tools, &outside);
     crate::lists::fixtures::make_store_named(&places, "one", &["app", "absent"]);
