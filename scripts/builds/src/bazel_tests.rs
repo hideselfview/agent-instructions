@@ -284,10 +284,10 @@ fn an_app_test_runs_its_rust_on_the_macs_whatever_box_is_connected() {
         Download::Reports,
     );
     shots.app = true;
-    assert!(matches!(
-        route(&shots, true, boxes(&["cloud-1"])),
-        Route::Macs(_)
-    ));
+    assert_eq!(
+        route(&shots, true, boxes(&["cloud-1"])).line(),
+        "builds bazel: Rust runs on the Macs (an app's tests or shots)"
+    );
 }
 
 #[test]

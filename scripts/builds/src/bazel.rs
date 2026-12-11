@@ -266,7 +266,10 @@ pub fn route(
     declares: bool,
     boxes: impl FnOnce() -> Result<Vec<String>>,
 ) -> Route {
-    if invocation.app || !(invocation.verb == Verb::Test || asks_for_checks(&invocation.args)) {
+    if invocation.app {
+        return Route::Macs("an app's tests or shots".into());
+    }
+    if !(invocation.verb == Verb::Test || asks_for_checks(&invocation.args)) {
         return Route::Macs("not a test or a check".into());
     }
     if !declares {
