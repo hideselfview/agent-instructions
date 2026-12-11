@@ -1136,9 +1136,8 @@ impl crate::command::Command {
         use crate::command::Command::*;
         use crate::command::*;
         // `host setup-here` is how a host moves to the format: it stamps the
-        // format before it reads any state. `host can-show-windows` reads
-        // only the screen.
-        if matches!(self, Host(host::SetupHere | host::CanShowWindows)) {
+        // format before it reads any state.
+        if matches!(self, Host(host::SetupHere)) {
             return false;
         }
         matches!(
@@ -1167,10 +1166,11 @@ impl crate::command::Command {
             | Brief
             | Version
             | WorkerAction
+            | WorkerPrecondition
             | Install
             | Simulator
             | Agent(agent::Start)
-            | Host(host::SetupHere | host::CanShowWindows)
+            | Host(host::SetupHere)
             | Dashboard(dashboard::Serve | dashboard::Stage)
             | Shots(shots::Checker)
             | Web(web::Picture) => Stores::Storeless,

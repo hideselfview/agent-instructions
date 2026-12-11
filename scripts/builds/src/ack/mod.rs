@@ -687,6 +687,7 @@ impl Args {
             | Install
             | Version
             | WorkerAction
+            | WorkerPrecondition
             | Next
             | Agent(
                 agent::Start
@@ -713,8 +714,7 @@ impl Args {
                 | host::Remove
                 | host::NativelinkServer
                 | host::Simulators
-                | host::AlertsEnd
-                | host::CanShowWindows,
+                | host::AlertsEnd,
             )
             | Units(units::GitCheckouts)
             | Dashboard(dashboard::Stage | dashboard::Serve)

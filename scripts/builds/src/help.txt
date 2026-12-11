@@ -804,22 +804,25 @@ service runs as a LaunchAgent in the logged-in desktop session of its Mac:
     unless a host is recorded.
   - Every Mac runs one worker (local.nativelink-worker), which runs each
     action at nice 5 through `builds worker-action` (below), which gives the
-    action the Xcode its request names; no worker starts without it. It waits
-    to start the action while the Mac's memory pressure is above normal
-    (`sysctl kern.memorystatus_vm_pressure_level`), and holds the action to
-    the cores it asked for: a jobserver FIFO of the action's own, which
-    MAKEFLAGS and CARGO_MAKEFLAGS name, gives rustc, cargo build scripts and
-    make one token for each core beyond the first, and RUST_TEST_THREADS is
+    action the Xcode its request names; no worker starts without it. It holds
+    the action to the cores it asked for: a jobserver FIFO of the action's own,
+    which MAKEFLAGS and CARGO_MAKEFLAGS name, gives rustc, cargo build scripts
+    and make one token for each core beyond the first, and RUST_TEST_THREADS is
     the same count.
   - Every Mac also runs a display worker (local.nativelink-display-worker),
     which runs the actions that ask for a display, one at a time, through
-    the same command. Before it takes an action, NativeLink runs
-    its precondition, can-show-windows.sh, and the worker takes the action
-    only when `builds host can-show-windows` (HOSTS) says the Mac can show
-    windows now. Otherwise the scheduler queues the action again, and the
-    worker's log, display/logs/worker.log, says why the Mac cannot show
-    windows. While no Mac can show windows, the action waits in the queue,
-    and for a system dialog `builds fix` tells you (DISK).
+    the same command. While no Mac can show windows, such an action waits in
+    the scheduler's queue, and for a system dialog `builds fix` tells you
+    (DISK).
+  - Before either worker takes an action, NativeLink runs its precondition,
+    `builds worker-precondition` (below). The worker takes the action only
+    while its Mac's memory pressure is normal (`sysctl
+    kern.memorystatus_vm_pressure_level`), and the display worker only while
+    its Mac can also show windows now. Otherwise the scheduler queues the
+    action again without counting a failed attempt and offers the worker
+    nothing until its next keepalive, so the other Mac takes the action when
+    it has room. The worker's log, logs/worker.log or display/logs/worker.log,
+    says why it refused.
   - Each Mac runs a relay (local.nativelink-relay) that carries the other
     Macs' connections over the cable: on the server's Mac from its cable
     address to 127.0.0.1, on every other Mac from 127.0.0.1 to the server's
@@ -898,14 +901,19 @@ logs/<role>.launchd.log.
       limit. A failed cleanup fails the action, naming the device. The
       scheduler runs no more simulator actions on a Mac than it keeps devices,
       so a lease waits only while `builds simulator run` leases one.
+  {worker-precondition}
+      Says whether this Mac takes an action now: every worker's precondition.
+      Exits 0 when its memory pressure is normal. With --windows, which the
+      display worker passes, this Mac must also be able to show windows: its
+      screen is not locked, no system alert or loginwindow dialog covers it,
+      Automation Mode asks for no password, and its lid is open or it has
+      another display. Otherwise it prints why and exits 1.
 
 `builds worker-action` appends a line for each action to logs/actions.log: its tool
-and what it makes, the cpu_count it asked for, the memory pressure at its
-start and the seconds it waited, its wall time, the CPU time of its
-processes, its peak memory footprint (for an action that ran a second or
-more) and its exit status, and logs each wait for memory pressure to
-logs/pressure.log. To sum the log by kind of action, with the cores each
-kind used and its largest footprint, run
+and what it makes, the cpu_count it asked for, its wall time, the CPU time of
+its processes, its peak memory footprint (for an action that ran a second or
+more) and its exit status. To sum the log by kind of action, with the cores
+each kind used and its largest footprint, run
 
   python3 ~/.local/lib/builds-services/nativelink/current/action-summary.py
 
@@ -1006,13 +1014,6 @@ simulator runtime its Xcode builds for, so every host draws ios shots alike.
       stores its Mac's /Volumes/Builds/nativelink/server holds, and the
       install on the old server's Mac removes the stores there, so copy
       them first to keep the cache.
-  {host can-show-windows}
-      Exits 0 when this Mac can show windows now: its screen is not locked,
-      no system alert or loginwindow dialog covers it, Automation Mode asks
-      for no password, and its lid is open or it has another display.
-      Otherwise it names why on stderr and exits 1, or 2 when it cannot read
-      the screen. Each Mac's NativeLink display worker runs it before it
-      takes an action (NATIVELINK).
 
 
 DISK

@@ -1,6 +1,7 @@
 // A NativeLink worker of one Mac: the Mac's worker, or its display worker,
 // which takes one action at a time that shows windows, and only while the Mac
-// can show them. builds writes it to @ROOT@/conf/worker.json5, the worker's
+// can show them. Neither takes an action while its Mac's memory pressure is
+// above normal. builds writes it to @ROOT@/conf/worker.json5, the worker's
 // own folder (nativelink_service.rs), and run.sh starts it with these
 // variables, which it reads at start:
 //   NL_XCODE_BUILD the build of the Xcode that xcode-select names
@@ -54,7 +55,10 @@
         // Gives each action its Xcode, cores, nice level and, when it asks for
         // one, a simulator device; see builds' worker_action.rs.
         entrypoint: "@PROGRAMS@/action-entry.sh",
-@PRECONDITION@        platform_properties: {
+        // Run before the worker takes each action it is offered: the worker
+        // takes it only while its Mac can (worker_precondition.rs).
+        experimental_precondition_script: "@BUILDS@ worker-precondition@PRECONDITION_ARGS@",
+        platform_properties: {
           OSFamily: { values: ["macos"] },
           cpu_arch: { values: ["arm64"] },
           xcode_build: { values: ["${NL_XCODE_BUILD}"] },

@@ -305,7 +305,7 @@ impl crate::command::Command {
             | Brief
             | Version
             | WorkerAction
-            | Host(host::CanShowWindows)
+            | WorkerPrecondition
             | Next
             | Pause
             | Resume

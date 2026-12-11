@@ -222,6 +222,7 @@ mod whole_file;
 mod whole_repo;
 mod window_lock;
 mod worker_action;
+mod worker_precondition;
 mod worktree;
 mod worktree_movement;
 mod worktree_removal;
@@ -249,27 +250,16 @@ fn run_program() -> ExitCode {
     {
         return ExitCode::from(worker_action::run(rest, system::System::from_env()));
     }
-    let system = system::System::from_env();
-    // NativeLink runs `builds host can-show-windows` before every action a
-    // display worker is offered, with no environment, so it reads the
-    // screen and nothing else (host_display.rs).
-    let can_show_windows = command::Command::Host(command::host::CanShowWindows).words()[0];
-    if args.len() == can_show_windows.len()
-        && args
-            .iter()
-            .zip(can_show_windows)
-            .all(|(arg, word)| *arg == *word)
+    // NativeLink runs `builds worker-precondition` before every action a
+    // worker is offered, with no environment (worker_precondition.rs).
+    if let [word, rest @ ..] = args.as_slice()
+        && word == worker_precondition::COMMAND
     {
-        let code = match &system {
-            Ok(system) => host_display::cmd_can_show_windows(system),
-            Err(error) => {
-                output::note(error.to_string());
-                2
-            }
-        };
+        let code = worker_precondition::run(rest, system::System::from_env());
         output::finish();
         return ExitCode::from(code);
     }
+    let system = system::System::from_env();
     if let [word, pid, what] = args.as_slice()
         && word == awake::HOLD_COMMAND
     {
@@ -601,6 +591,9 @@ fn run(
         WorkerAction => {
             unreachable!("main runs `builds worker-action` before any other start-up")
         }
+        WorkerPrecondition => {
+            unreachable!("main runs `builds worker-precondition` before any other start-up")
+        }
         Version => {
             output::answer_line(version());
             Ok(())
@@ -696,9 +689,6 @@ fn run(
         Host(host::NativelinkServer) => crate::nativelink_server::cmd(&tool(session)?, args),
         Host(host::AlertsEnd) => {
             with_ssh(session, &|tool, ssh| host_alerts::cmd_end(tool, ssh, args))
-        }
-        Host(host::CanShowWindows) => {
-            unreachable!("main runs `builds host can-show-windows` before any other start-up")
         }
     }
 }

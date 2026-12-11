@@ -437,13 +437,13 @@ The spec uses these words:
   at most 10 minutes.
 - Only this Mac's keychain holds the person's signing identity, so an action
   that signs with it asks for signing, and only this Mac's worker offers it.
-- A worker starts no action while its Mac's memory pressure is above normal, so
-  a Mac short of memory finishes its running actions instead of compressing and
-  swapping for more.
+- A worker takes no new action while its Mac's memory pressure is above normal:
+  the scheduler gives the action to another Mac's worker that has room, or keeps
+  it in its queue. A Mac short of memory so finishes its running actions instead
+  of compressing and swapping for more.
 - Each worker logs every action's tool, the cores it asked for and used, its
-  wall time, its peak memory and its wait for memory, and a script beside the
-  worker sums the log by kind of action, from which the person raises the cores
-  and requests.
+  wall time and its peak memory, and a script beside the worker sums the log by
+  kind of action, from which the person raises the cores and requests.
 - Each worker runs every action 5 nice values below its own process, so the
   agents' sessions, the dashboard and ssh keep their share of the CPU when a
   host is busy.
@@ -969,11 +969,12 @@ The spec uses these words:
   installed builds, so a job's file never changes with the folder. An install
   restarts a job only when its job file, its config, the files of the folder
   that its process runs (the release and run.sh for the server; run.sh and the
-  relay script for a relay; the release, run.sh and the action scripts for a
-  worker) or, for a worker, the Mac's installed Xcodes changed, and an install
-  that changes none of them reloads nothing. A change to the worker's scripts
-  drains and restarts the workers alone, so the server and the actions it tracks
-  keep running. An install removes each other folder once no job runs from it.
+  relay script for a relay; the release, run.sh and the action's entry script
+  for a worker) or, for a worker, the Mac's installed Xcodes changed, and an
+  install that changes none of them reloads nothing. A change to the worker's
+  scripts drains and restarts the workers alone, so the server and the actions
+  it tracks keep running. An install removes each other folder once no job runs
+  from it.
 - An install never stops a worker that runs an action. It tells the worker to
   take no new action, says that it waits for the worker's running actions, and
   loads the new worker once they end; no other worker starts on that Mac

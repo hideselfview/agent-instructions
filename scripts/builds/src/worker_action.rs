@@ -13,10 +13,7 @@
 //!    platform and version. When the action names an Xcode or SDK that is
 //!    not installed, the action fails here instead of running against
 //!    another one.
-//! 2. Waits while the Mac's memory pressure is above normal, checking every
-//!    second, so a Mac that is short of memory finishes the actions it runs
-//!    instead of compressing and swapping for more of them.
-//! 3. Holds the action to the cores it asked for (its cpu_count, 1 when it
+//! 2. Holds the action to the cores it asked for (its cpu_count, 1 when it
 //!    names none): a jobserver FIFO of the action's own holds one token for
 //!    each core but the first, and MAKEFLAGS and CARGO_MAKEFLAGS name it, so
 //!    rustc's code generation threads, cargo build scripts and make take a
@@ -24,7 +21,7 @@
 //!    count. The FIFO is in the action's folder, which the worker deletes with
 //!    the action, so a killed action takes its tokens with it. swift-frontend,
 //!    clang and ld read no jobserver.
-//! 4. For an action whose environment names a simulator device type
+//! 3. For an action whose environment names a simulator device type
 //!    (`SIMULATOR_TYPE`), leases one of the devices builds keeps booted on
 //!    this Mac (simulator_lock.rs), booted and of that type (simulator.rs
 //!    `ready`), and gives the command its id as `BUILDS_SIMULATOR`. Before
@@ -32,15 +29,14 @@
 //!    uninstalls those that are not Apple's (`end_apps`), so no action sees
 //!    the apps of one the worker killed, and then lets the lease go. A failed
 //!    cleanup fails the action, naming the device.
-//! 5. Runs the command at nice 5, so the sessions on the Mac keep their
+//! 4. Runs the command at nice 5, so the sessions on the Mac keep their
 //!    cores. The person's builds go first only in the scheduler's queue
 //!    (Bazel's --remote_execution_priority); a platform property for them
 //!    would be part of every action's cache key and split the cache.
-//! 6. Appends a line for the action to NL_LOGS/actions.log: its tool and
-//!    output, the cpu_count it asked for, the memory pressure at its start and
-//!    how long it waited, its wall time, the CPU time of its processes, its
-//!    peak memory footprint (for an action that ran a second or more) and its
-//!    exit status. action-summary.py sums the log.
+//! 5. Appends a line for the action to NL_LOGS/actions.log: its tool and
+//!    output, the cpu_count it asked for, its wall time, the CPU time of its
+//!    processes, its peak memory footprint (for an action that ran a second or
+//!    more) and its exit status. action-summary.py sums the log.
 //!
 //! The worker starts it with no HOME and no store, and it reads no list: it
 //! runs before every other start-up step of builds (main.rs).
@@ -57,7 +53,6 @@ use std::time::{Duration, Instant};
 
 use crate::fail;
 use crate::fail::{Context, Result};
-use crate::host_memory::Pressure;
 use crate::output::note;
 use crate::places::Places;
 use crate::simulator_lock::{Lease, LeaseFor};
@@ -70,8 +65,7 @@ pub const COMMAND: &str = "worker-action";
 /// of the type it names.
 pub const SIMULATOR_TYPE: &str = "BUILDS_SIMULATOR_TYPE";
 
-/// How often it reads the memory pressure while it waits, and the memory of
-/// the command's processes while they run.
+/// How often it reads the memory of the command's processes while they run.
 const SECOND: Duration = Duration::from_secs(1);
 
 /// The variables of the worker's config (worker.json5.in) that are this
@@ -284,42 +278,6 @@ fn log(logs: &Path, name: &str, line: &str) -> Result<()> {
         // One write, so the lines of actions that end at once stay whole.
         .and_then(|mut log| log.write_all(format!("{line}\n").as_bytes()))
         .context(|| format!("writing {}", file.display()))
-}
-
-/// Waits while <pressure>, read once <every> so often, reads above normal.
-/// Returns the level it read first and how long it waited.
-fn wait_for_memory(
-    pressure: &dyn Fn() -> Result<Pressure>,
-    every: Duration,
-    logs: &Path,
-    action: &str,
-) -> Result<(Pressure, Duration)> {
-    let first = pressure()?;
-    let mut level = first;
-    let started = Instant::now();
-    if level == Pressure::Normal {
-        return Ok((first, Duration::ZERO));
-    }
-    log(
-        logs,
-        "pressure.log",
-        &format!(
-            "{} waiting: memory pressure {}, {action}",
-            now(),
-            level as u8
-        ),
-    )?;
-    while level != Pressure::Normal {
-        std::thread::sleep(every);
-        level = pressure()?;
-    }
-    let waited = started.elapsed();
-    log(
-        logs,
-        "pressure.log",
-        &format!("{} waited {}s: {action}", now(), waited.as_secs()),
-    )?;
-    Ok((first, waited))
 }
 
 /// The jobserver of an action of <cores> cores: the FIFO in the action's
@@ -627,24 +585,16 @@ fn run_command(command: &[OsString], environment: &Environment) -> Result<Ran> {
 }
 
 /// Runs the action <command> in <environment>, the action's own with what the
-/// worker's config adds, and returns the command's exit status. <pressure>
-/// reads the Mac's memory pressure.
+/// worker's config adds, and returns the command's exit status.
 fn act(
     places: &Places,
     system: &System,
     mut environment: Environment,
     command: &[OsString],
-    pressure: &dyn Fn() -> Result<Pressure>,
 ) -> Result<u8> {
     let worker = Worker::of(&environment)?;
     let developer_dir = add_xcode(&mut environment, &worker.xcodes)?;
     let (tool, what) = describe(command);
-    let (level, waited) = wait_for_memory(
-        pressure,
-        SECOND,
-        &worker.logs,
-        &format!("tool={tool} what={what}"),
-    )?;
     let jobserver = Jobserver::new(&worker.action_dir, worker.cores)?;
     jobserver.add_to(&mut environment, worker.cores);
     for name in OWN_VARIABLES {
@@ -690,11 +640,9 @@ fn act(
         &worker.logs,
         "actions.log",
         &format!(
-            "end={} tool={tool} what={what} cpu_count={} pressure={} waited_s={} wall_s={:.3} cpu_s={:.3} peak_mb={} status={status}",
+            "end={} tool={tool} what={what} cpu_count={} wall_s={:.3} cpu_s={:.3} peak_mb={} status={status}",
             now(),
             worker.cores,
-            level as u8,
-            waited.as_secs(),
             ran.wall.as_secs_f64(),
             ran.cpu,
             ran.peak_kib
@@ -728,13 +676,7 @@ pub fn run(args: &[OsString], system: Result<System>) -> u8 {
         }
         let mut places = Places::from_env()?;
         places.root = required(&environment, "NL_BUILD_ROOT")?.into();
-        act(
-            &places,
-            &system?,
-            environment.clone(),
-            command,
-            &crate::host_memory::here,
-        )
+        act(&places, &system?, environment.clone(), command)
     };
     match acted() {
         Ok(status) => status,

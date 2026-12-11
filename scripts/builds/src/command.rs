@@ -125,6 +125,7 @@ declare! {
             "builds bazel [--person] [--download] <verb> [--affected] [<args>...]",
         ];
         WorkerAction => [["worker-action"]], ["builds worker-action -- <command> [<args>...]"];
+        WorkerPrecondition => [["worker-precondition"]], ["builds worker-precondition [--windows]"];
         Simulator => [["simulator"]], [
             "builds simulator run -- <command> [<args>...]",
             "builds simulator devices [<count>]",
@@ -223,8 +224,6 @@ declare! {
                 "builds host nativelink-server <name>",
             ];
             AlertsEnd => [["host", "alerts", "end"]], ["builds host alerts end <name>"];
-            /// The display worker's precondition (host_display.rs).
-            CanShowWindows => [["host", "can-show-windows"]], ["builds host can-show-windows"];
         }
         Units(units::Units) {
             GitCheckouts => [["units", "git-checkouts"]], [

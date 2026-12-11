@@ -4,10 +4,6 @@ use crate::testing::{Scratch, executable};
 
 const PHONE: &str = "com.apple.CoreSimulator.SimDeviceType.iPhone-17";
 
-fn normal() -> Result<Pressure> {
-    Ok(Pressure::Normal)
-}
-
 /// What a worker gives an action of two cores, with the folders in <scratch>.
 fn worker_environment(scratch: &Scratch) -> Environment {
     let folder = scratch.dir.join("action");
@@ -119,7 +115,6 @@ fn an_action_that_asks_for_no_simulator_runs_with_its_xcode_and_cores() {
         &scratch.system(),
         worker_environment(&scratch),
         &command(&scratch, 3),
-        &normal,
     )
     .unwrap();
     assert_eq!(status, 3);
@@ -139,7 +134,7 @@ fn an_action_that_asks_for_no_simulator_runs_with_its_xcode_and_cores() {
     assert!(!scratch.dir.join("action/jobserver").exists());
     let log = said(&scratch, "logs/actions.log");
     assert!(
-        log.contains(" tool=command what= cpu_count=2 pressure=1 waited_s=0 wall_s="),
+        log.contains(" tool=command what= cpu_count=2 wall_s="),
         "{log}"
     );
     assert!(log.ends_with(" status=3\n"), "{log}");
@@ -159,7 +154,6 @@ fn a_simulator_action_runs_in_a_leased_device_that_is_cleaned_up_after() {
         &system,
         environment,
         &command(&scratch, 0),
-        &normal,
     )
     .unwrap();
     assert_eq!(status, 0);
@@ -182,7 +176,6 @@ fn a_failed_simulator_action_cleans_up_its_device() {
         &system,
         environment,
         &command(&scratch, 4),
-        &normal,
     )
     .unwrap();
     assert_eq!(status, 4);
@@ -203,7 +196,6 @@ fn a_failed_cleanup_fails_the_action() {
         &system,
         environment,
         &command_that(&scratch, &fails),
-        &normal,
     )
     .unwrap();
     assert_eq!(status, 1);
@@ -224,7 +216,6 @@ fn a_device_that_cannot_be_cleaned_up_runs_no_command() {
         &system,
         environment,
         &command(&scratch, 0),
-        &normal,
     )
     .unwrap_err()
     .text();
@@ -245,7 +236,6 @@ fn a_variable_that_is_not_utf_8_fails_the_action() {
         &scratch.system(),
         environment,
         &command(&scratch, 0),
-        &normal,
     )
     .unwrap_err()
     .text();
@@ -282,27 +272,6 @@ fn a_worker_with_no_device_refuses_a_simulator_action() {
     let scratch = Scratch::new("worker-action-none");
     let error = lease(&scratch.places(), 0).err().unwrap().text();
     assert!(error.contains("keeps no simulator devices"), "{error}");
-}
-
-/// The wait for memory lasts until the pressure reads normal, and logs it.
-#[test]
-fn an_action_waits_while_memory_pressure_is_above_normal() {
-    let scratch = Scratch::new("worker-action-pressure");
-    let reads = std::cell::Cell::new(0);
-    let pressure = || {
-        reads.set(reads.get() + 1);
-        Ok(if reads.get() < 3 {
-            Pressure::Warning
-        } else {
-            Pressure::Normal
-        })
-    };
-    let (level, _) =
-        wait_for_memory(&pressure, Duration::ZERO, &scratch.dir, "tool=x what=y").unwrap();
-    assert_eq!((level, reads.get()), (Pressure::Warning, 3));
-    let log = said(&scratch, "pressure.log");
-    assert!(log.contains(" waiting: memory pressure 2, tool=x what=y\n"));
-    assert!(log.contains(" waited 0s: tool=x what=y\n"));
 }
 
 #[test]

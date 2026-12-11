@@ -217,6 +217,7 @@ impl crate::command::Command {
             | Install
             | Version
             | WorkerAction
+            | WorkerPrecondition
             | Next
             | Pause
             | Resume
@@ -244,8 +245,7 @@ impl crate::command::Command {
                 | host::Remove
                 | host::NativelinkServer
                 | host::Simulators
-                | host::AlertsEnd
-                | host::CanShowWindows,
+                | host::AlertsEnd,
             )
             | Units(units::GitCheckouts)
             | Dashboard(dashboard::Stage | dashboard::Serve)

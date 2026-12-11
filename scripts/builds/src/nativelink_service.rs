@@ -3,10 +3,11 @@
 //! workers, each a LaunchAgent in the logged-in desktop session (gui/<uid>),
 //! so a worker's actions reach the window server and the simulators: the
 //! Mac's worker, and its display worker, which runs one action at a time
-//! that asks for `display` and takes one only while the Mac can show windows
-//! (`builds host can-show-windows`, host_display.rs, which NativeLink runs as
-//! the worker's precondition through can-show-windows.sh). While no display
-//! worker takes it, such an action waits in the scheduler's queue.
+//! that asks for `display` and takes one only while the Mac can show windows.
+//! Neither takes an action while its Mac's memory pressure is above normal:
+//! NativeLink runs `builds worker-precondition` (worker_precondition.rs) before
+//! a worker takes each action. While no worker takes an action, it waits in the
+//! scheduler's queue.
 //!
 //! `builds host nativelink-server <name>` records which Mac runs the server
 //! (nativelink_server.rs): this Mac (`local`), which runs it with no record, or a
@@ -128,14 +129,9 @@ const ACTION_ENTRY: &str = include_str!("../nativelink/action-entry.sh");
 
 /// The scripts of the program folder: each one's name, text and whether it
 /// is executable.
-const SCRIPTS: [(&str, &str, bool); 5] = [
+const SCRIPTS: [(&str, &str, bool); 4] = [
     ("run.sh", RUN, true),
     ("action-entry.sh", ACTION_ENTRY, true),
-    (
-        "can-show-windows.sh",
-        include_str!("../nativelink/can-show-windows.sh"),
-        true,
-    ),
     (
         "action-summary.py",
         include_str!("../nativelink/action-summary.py"),
@@ -256,13 +252,7 @@ impl Role {
         match self {
             Role::Server => &["nativelink", "run.sh"],
             Role::Relay => &["run.sh", "relay.py"],
-            Role::Worker => &["nativelink", "run.sh", "action-entry.sh"],
-            Role::DisplayWorker => &[
-                "nativelink",
-                "run.sh",
-                "action-entry.sh",
-                "can-show-windows.sh",
-            ],
+            Role::Worker | Role::DisplayWorker => &["nativelink", "run.sh", "action-entry.sh"],
         }
     }
 }
@@ -490,8 +480,8 @@ pub const DISPLAY_POOL: &str = "display";
 /// The config of <here>'s worker of <role>, its folders in its folder in the
 /// service's folder <root> (`Role::folder`), its log of actions in <root>,
 /// and its entrypoint in the program folder <programs>. The entrypoint runs
-/// each action with <builds> (`builds worker-action`), and the display
-/// worker's precondition runs it too (`builds host can-show-windows`).
+/// each action with <builds> (`builds worker-action`), and the precondition
+/// runs it too (`builds worker-precondition`).
 pub fn worker_config(
     role: Role,
     root: &Path,
@@ -500,19 +490,14 @@ pub fn worker_config(
     builds: &Path,
 ) -> String {
     let folder = role.folder(root);
-    let (slots, cpu_count, simulators, display, pool, precondition) = match role {
+    let (slots, cpu_count, simulators, display, pool, precondition_args) = match role {
         Role::DisplayWorker => (
             1,
             display_cores(here.cores),
             0,
             1,
             DISPLAY_POOL,
-            format!(
-                "        // Takes an action only while the Mac can show windows.\n        experimental_precondition_script: \"{} {} {}\",\n",
-                programs.join("can-show-windows.sh").display(),
-                builds.display(),
-                role.log(root).display()
-            ),
+            format!(" {}", crate::worker_precondition::WINDOWS),
         ),
         _ => (
             slots(here.cores),
@@ -527,7 +512,7 @@ pub fn worker_config(
         .replace("@ROOT@", &folder.display().to_string())
         .replace("@LOGS@", &root.join("logs").display().to_string())
         .replace("@PROGRAMS@", &programs.display().to_string())
-        .replace("@PRECONDITION@", &precondition)
+        .replace("@PRECONDITION_ARGS@", &precondition_args)
         .replace("@NAME@", &role.worker_name(&here.host))
         .replace("@HOST@", &here.host)
         .replace("@SLOTS@", &slots.to_string())

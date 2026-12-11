@@ -523,49 +523,44 @@ pub const DISPLAY_WORKER: Windows = Windows {
     drives_ui: true,
 };
 
-/// The answer of `builds host can-show-windows`, which the display worker of
-/// a Mac runs as NativeLink's precondition before it takes each action: the
-/// exit status, 0 when the Mac can show windows now, 1 when its reading
-/// gives a reason it cannot and 2 when it could not be read, and the line
-/// it prints on stderr, which says why.
-pub fn can_show_windows(reading: std::result::Result<&Display, &str>) -> (u8, Option<String>) {
+/// Why the display worker of a Mac takes no action now, from its reading of
+/// the screen: the reasons it cannot show windows, or that it could not be
+/// read. None when it can show them.
+pub fn windows_refusal(reading: std::result::Result<&Display, &str>) -> Option<String> {
     match reading {
         Ok(display) => {
             let reasons = display.reasons(DISPLAY_WORKER);
-            if reasons.is_empty() {
-                (0, None)
-            } else {
-                (
-                    1,
-                    Some(format!(
-                        "this Mac cannot show windows: {}",
-                        WaitReason::join_words(&reasons)
-                    )),
+            (!reasons.is_empty()).then(|| {
+                format!(
+                    "this Mac cannot show windows: {}",
+                    WaitReason::join_words(&reasons)
                 )
-            }
+            })
         }
-        Err(why) => (2, Some(format!("this Mac's screen cannot be read: {why}"))),
+        Err(why) => Some(format!("this Mac's screen cannot be read: {why}")),
     }
 }
 
-/// `builds host can-show-windows`: reads this Mac's display with <system>'s
-/// programs and answers as `can_show_windows` says. main.rs runs it before
-/// the rest of builds' start-up: NativeLink runs it before every action the
-/// display worker is offered, with no environment.
-pub fn cmd_can_show_windows(system: &crate::system::System) -> u8 {
+/// Reads this Mac's display with <system>'s programs and answers as
+/// `windows_refusal` says. NativeLink gives the precondition that calls it no
+/// PATH and no HOME (worker_precondition.rs), so the script gets both here.
+pub fn windows_refusal_here(system: &crate::system::System) -> Option<String> {
     let what = "reading this Mac's display";
-    let reading = crate::host::output_of(system.sh(SCRIPT), what)
-        .and_then(|printed| reading_of(printed, what));
-    let (status, said) = can_show_windows(
+    let Some(home) = std::env::home_dir() else {
+        return Some("this account has no home folder".to_string());
+    };
+    let mut script = system.sh(SCRIPT);
+    script
+        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+        .env("HOME", home);
+    let reading =
+        crate::host::output_of(script, what).and_then(|printed| reading_of(printed, what));
+    windows_refusal(
         reading
             .as_ref()
             .map(|reading| &reading.display)
             .map_err(String::as_str),
-    );
-    if let Some(said) = said {
-        crate::output::note(said);
-    }
-    status
+    )
 }
 
 /// The exit status of a waiter that a signal ended: 128 and SIGTERM.

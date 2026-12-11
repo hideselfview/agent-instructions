@@ -670,22 +670,18 @@ fn a_hold_ends_when_another_host_can_run_the_step() {
     );
 }
 
-/// The display worker's precondition exits 0 only for a Mac that can show
-/// windows now, 1 with the reasons for one that cannot, a closed lid with no
-/// other display and a password for Automation Mode among them, and 2 for a
-/// screen it could not read.
+/// The display worker takes an action only while the Mac can show windows:
+/// a closed lid with no other display and a password for Automation Mode are
+/// among the reasons it cannot, and a screen that could not be read is one.
 #[test]
-fn can_show_windows_maps_the_reading_to_an_exit_status() {
-    assert_eq!(can_show_windows(Ok(&display(&[]))), (0, None));
+fn a_mac_that_cannot_show_windows_says_why() {
+    assert_eq!(windows_refusal(Ok(&display(&[]))), None);
     assert_eq!(
-        can_show_windows(Ok(&display(&[("lid", "closed"), ("screens", "1")]))),
-        (0, None)
+        windows_refusal(Ok(&display(&[("lid", "closed"), ("screens", "1")]))),
+        None
     );
-    assert_eq!(
-        can_show_windows(Ok(&display(&[("lid", "none")]))),
-        (0, None)
-    );
-    let (status, said) = can_show_windows(Ok(&display(&[
+    assert_eq!(windows_refusal(Ok(&display(&[("lid", "none")]))), None);
+    let said = windows_refusal(Ok(&display(&[
         ("screen_locked", r#""IOConsoleLocked" = Yes "#),
         ("lid", "closed"),
         ("screens", "0"),
@@ -694,25 +690,19 @@ fn can_show_windows_maps_the_reading_to_an_exit_status() {
             "This device REQUIRES user authentication to enable Automation Mode. ",
         ),
     ])));
-    assert_eq!(status, 1);
     assert_eq!(
         said.unwrap(),
         "this Mac cannot show windows: its screen is locked, and its lid is closed and it lists no other display, and Automation Mode asks it for a password"
     );
-    let (status, said) = can_show_windows(Ok(&display(&[("front_app", ALERT)])));
-    assert_eq!(status, 1);
+    let said = windows_refusal(Ok(&display(&[("front_app", ALERT)])));
     assert_eq!(
         said.unwrap(),
         "this Mac cannot show windows: the system alert UserNotificationCenter (pid 812) is in front of every app"
     );
-    let (status, said) = can_show_windows(Ok(&display(&[("login_dialogs", "392x458+261+433")])));
-    assert_eq!(status, 1);
+    let said = windows_refusal(Ok(&display(&[("login_dialogs", "392x458+261+433")])));
     assert!(said.unwrap().contains("a dialog of loginwindow"));
     assert_eq!(
-        can_show_windows(Err("ioreg failed")),
-        (
-            2,
-            Some("this Mac's screen cannot be read: ioreg failed".to_string())
-        )
+        windows_refusal(Err("ioreg failed")),
+        Some("this Mac's screen cannot be read: ioreg failed".to_string())
     );
 }

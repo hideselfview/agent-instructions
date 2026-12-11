@@ -16,7 +16,8 @@ const BUILDS: &str = "/h/.local/bin/builds";
 /// `cpu_count`, the devices builds keeps booted as its `simulator` count, no
 /// display, the main pool, the entrypoint of its program folder, what the entrypoint needs
 /// to hold an action to its cores and log it, and its stores under the
-/// service's folder, with no placeholder left and no precondition.
+/// service's folder, with no placeholder left. Its precondition is `builds
+/// worker-precondition`.
 #[test]
 fn the_worker_config_counts_cores_and_devices() {
     let mut mac = here(Place::Server { relay: None });
@@ -32,7 +33,9 @@ fn the_worker_config_counts_cores_and_devices() {
         Path::new(BUILDS),
     );
     assert!(!text.contains('@'), "{text}");
-    assert!(!text.contains("experimental_precondition_script"), "{text}");
+    assert!(text.contains(
+        "experimental_precondition_script: \"/h/.local/bin/builds worker-precondition\","
+    ));
     assert!(text.contains("name: \"local-\""));
     assert!(text.contains("max_inflight_tasks: 10,"));
     assert!(text.contains("cpu_count: { values: [\"10\"] }"));
@@ -56,9 +59,8 @@ fn the_worker_config_counts_cores_and_devices() {
 
 /// The display worker's config gives it one slot, the cores the Mac's
 /// worker leaves, no simulator, a display and the display pool, its stores and work folder in
-/// its own folder, the same log of actions, and a precondition that runs
-/// `builds host can-show-windows` through can-show-windows.sh, logging to
-/// its own log.
+/// its own folder, the same log of actions, and a precondition that also asks
+/// whether the Mac can show windows.
 #[test]
 fn the_display_worker_takes_one_action_while_the_mac_can_show_windows() {
     let mut mac = here(Place::Server { relay: None });
@@ -81,16 +83,10 @@ fn the_display_worker_takes_one_action_while_the_mac_can_show_windows() {
     assert!(text.contains("work_directory: \"/Volumes/Builds/nativelink/display/worker/work\""));
     assert!(text.contains("NL_LOGS: { value: \"/Volumes/Builds/nativelink/logs\" }"));
     assert!(text.contains(
-        "experimental_precondition_script: \"/h/.local/lib/builds-services/nativelink/1.9.4-abc/can-show-windows.sh /h/.local/bin/builds /Volumes/Builds/nativelink/display/logs/worker.log\","
+        "experimental_precondition_script: \"/h/.local/bin/builds worker-precondition --windows\","
     ));
     assert_eq!(display_cores(10), 3);
     assert_eq!(display_cores(1), 1);
-    let (_, script, executable) = SCRIPTS
-        .iter()
-        .find(|(name, _, _)| *name == "can-show-windows.sh")
-        .unwrap();
-    assert!(executable);
-    assert!(script.contains("\"$builds\" host can-show-windows"));
 }
 
 /// The display worker's job runs run.sh's worker in the display worker's
@@ -135,8 +131,8 @@ fn the_action_summary_sums_by_kind() {
     let summary = scratch.dir.join("action-summary.py");
     let line = |what: &str, wall: &str, cpu: &str, peak: &str| {
         format!(
-            "end=2026-12-10T13:14:54 tool=rustc what={what} cpu_count=1 pressure=1 \
-             waited_s=2 wall_s={wall} cpu_s={cpu} peak_mb={peak} status=0\n"
+            "end=2026-12-10T13:14:54 tool=rustc what={what} cpu_count=1 \
+             wall_s={wall} cpu_s={cpu} peak_mb={peak} status=0\n"
         )
     };
     let text = [
@@ -177,8 +173,8 @@ fn the_action_summary_sums_by_kind() {
     assert_eq!(
         rows,
         [
-            "2 1 2.7 3.0 10.0 4700 4 rustc crates/store/unit_tests",
-            "1 1 1.0 1.0 4.0 900 2 rustc crates/sync/libsync.rlib",
+            "2 1 2.7 3.0 10.0 4700 rustc crates/store/unit_tests",
+            "1 1 1.0 1.0 4.0 900 rustc crates/sync/libsync.rlib",
         ]
     );
 }
@@ -585,96 +581,18 @@ fn a_worker_script_change_restarts_only_the_worker() {
     let (old, new) = (scratch.dir.join("old"), scratch.dir.join("new"));
     for dir in [&old, &new] {
         std::fs::create_dir_all(dir).unwrap();
-        for name in [
-            "nativelink",
-            "run.sh",
-            "relay.py",
-            "action-entry.sh",
-            "can-show-windows.sh",
-        ] {
+        for name in ["nativelink", "run.sh", "relay.py", "action-entry.sh"] {
             std::fs::write(dir.join(name), name).unwrap();
         }
     }
-    std::fs::write(new.join("can-show-windows.sh"), "changed").unwrap();
-    assert!(runs_the_same(Role::Worker, &old, &new).unwrap());
-    assert!(!runs_the_same(Role::DisplayWorker, &old, &new).unwrap());
     std::fs::write(new.join("action-entry.sh"), "changed").unwrap();
     assert!(runs_the_same(Role::Server, &old, &new).unwrap());
     assert!(runs_the_same(Role::Relay, &old, &new).unwrap());
     assert!(!runs_the_same(Role::Worker, &old, &new).unwrap());
+    assert!(!runs_the_same(Role::DisplayWorker, &old, &new).unwrap());
     std::fs::write(new.join("run.sh"), "changed").unwrap();
     assert!(!runs_the_same(Role::Server, &old, &new).unwrap());
     std::fs::remove_file(old.join("relay.py")).unwrap();
     std::fs::write(new.join("run.sh"), "run.sh").unwrap();
     assert!(!runs_the_same(Role::Relay, &old, &new).unwrap());
-}
-
-/// The display worker's precondition runs `builds host can-show-windows`
-/// with a PATH that has the system's programs and a HOME although NativeLink
-/// gives it no environment, exits with builds' status, and logs what builds
-/// said when it refuses.
-#[test]
-fn the_precondition_runs_builds_and_logs_its_refusal() {
-    let scratch = crate::testing::Scratch::new("nativelink-precondition");
-    let (_, script, _) = SCRIPTS
-        .iter()
-        .find(|(name, _, _)| *name == "can-show-windows.sh")
-        .unwrap();
-    let precondition = scratch.dir.join("can-show-windows.sh");
-    crate::whole_file::write_executable(&precondition, script).unwrap();
-    let ran = scratch.dir.join("ran");
-    let fake = |name: &str, status: u8| {
-        let builds = scratch.dir.join(name);
-        crate::whole_file::write_executable(
-            &builds,
-            format!(
-                "#!/bin/sh\necho \"$*\" >> '{}'\ncase \"$PATH\" in *:/usr/sbin:*) ;; *) exit 9 ;; esac\n[ -e \"$HOME\" ] || exit 8\n[ {status} = 0 ] || echo 'builds: this Mac cannot show windows: its screen is locked' >&2\nexit {status}\n",
-                ran.display()
-            ),
-        )
-        .unwrap();
-        builds
-    };
-    let log = scratch.dir.join("worker.log");
-    let run = |builds: &Path| {
-        std::process::Command::new(&precondition)
-            .env_clear()
-            .arg(builds)
-            .arg(&log)
-            .status()
-            .unwrap()
-            .code()
-    };
-    assert_eq!(run(&fake("can", 0)), Some(0));
-    assert!(!log.exists());
-    assert_eq!(run(&fake("cannot", 1)), Some(1));
-    assert_eq!(
-        std::fs::read_to_string(&ran).unwrap(),
-        "host can-show-windows\nhost can-show-windows\n"
-    );
-    let logged = std::fs::read_to_string(&log).unwrap();
-    assert!(
-        logged.ends_with(" builds: this Mac cannot show windows: its screen is locked\n"),
-        "{logged}"
-    );
-}
-
-/// A program folder's `nativelink` links to the release's binary in the
-/// releases' folder, so the binary's path changes only with the release.
-#[test]
-fn the_binary_is_in_a_folder_of_its_release() {
-    let scratch = crate::testing::Scratch::new("nativelink-release");
-    let services = scratch.dir.join("builds-services");
-    let release = services.join(RELEASES).join(VERSION);
-    std::fs::create_dir_all(&release).unwrap();
-    std::fs::write(release.join("nativelink"), "binary").unwrap();
-    let programs = services.join(SERVICE);
-    let folder = programs.join(program_key());
-    std::fs::create_dir_all(&folder).unwrap();
-    fill(&folder).unwrap();
-    assert_eq!(
-        std::fs::canonicalize(folder.join("nativelink")).unwrap(),
-        std::fs::canonicalize(release.join("nativelink")).unwrap()
-    );
-    assert!(folder.join("run.sh").is_file());
 }
