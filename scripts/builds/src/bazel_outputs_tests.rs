@@ -39,13 +39,8 @@ fn lists_the_folders_that_name_a_checkout() {
     assert!(list_in(&scratch.dir.join("none")).unwrap().is_empty());
 }
 
-/// The cleanup deletes the output base of a checkout that is gone and of a
-/// free worktree, and keeps that of a main checkout, of a folder inside one,
-/// and of a worktree with a claim or work origin/main lacks.
-#[test]
-fn picks_the_output_bases_of_gone_checkouts_and_free_worktrees() {
-    let scratch = crate::testing::Scratch::new("bazel-outputs-finished");
-    let tool = scratch.tool(0);
+/// A repo `demo` pushed to a bare origin, whose main checkout it returns.
+fn pushed(scratch: &crate::testing::Scratch) -> PathBuf {
     let main = scratch.dir.join("demo");
     crate::testing::repo(&main, "");
     let origin = scratch.dir.join("origin.git");
@@ -58,36 +53,94 @@ fn picks_the_output_bases_of_gone_checkouts_and_free_worktrees() {
         &["remote", "add", "origin", &origin.display().to_string()],
     );
     git(&main, &["push", "-q", "origin", "main"]);
-    let worktree = |name: &str| {
-        let top = scratch.dir.join("demo-worktrees").join(name);
-        git(
-            &main,
-            &[
-                "worktree",
-                "add",
-                "-q",
-                "--detach",
-                &top.display().to_string(),
-                "origin/main",
-            ],
-        );
-        top
-    };
-    let free = worktree("side-1");
-    let claimed = worktree("side-2");
-    let ahead = worktree("side-3");
-    let dirty = worktree("side-4");
-    let checkout = crate::checkout::Checkout::at(&claimed).unwrap().unwrap();
-    std::fs::write(checkout.claim_file(), "agent\t2026-01-01 10:00\n").unwrap();
-    git(&ahead, &["commit", "-q", "--allow-empty", "-m", "unlanded"]);
-    std::fs::write(dirty.join("new"), "work").unwrap();
-    std::fs::create_dir_all(main.join("target/head")).unwrap();
+    main
+}
 
-    let retiring = Retiring::read(&tool, &[]).unwrap();
-    let picked = |top: &Path| finished(&retiring, top).unwrap();
-    assert_eq!(picked(&scratch.dir.join("gone")), Some(Finished::Gone));
-    assert!(matches!(picked(&free), Some(Finished::Free(_))));
-    for kept in [&claimed, &ahead, &dirty, &main, &main.join("target/head")] {
-        assert_eq!(picked(kept), None, "{}", kept.display());
-    }
+/// A worktree of <main> at <top>, detached at origin/main.
+fn worktree(main: &Path, top: PathBuf) -> PathBuf {
+    git(
+        main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            &top.display().to_string(),
+            "origin/main",
+        ],
+    );
+    top
+}
+
+/// A side worktree of <main>.
+fn side(scratch: &crate::testing::Scratch, main: &Path) -> PathBuf {
+    worktree(main, scratch.dir.join("demo-worktrees/side-1"))
+}
+
+/// What the cleanup picks of the checkout at <top>.
+fn picked(scratch: &crate::testing::Scratch, top: &Path) -> Option<Finished> {
+    let retiring = Retiring::read(&scratch.tool(0), &[]).unwrap();
+    finished(&retiring, top).unwrap()
+}
+
+#[test]
+fn picks_the_output_base_of_a_gone_checkout() {
+    let scratch = crate::testing::Scratch::new("bazel-outputs-gone");
+    let gone = scratch.dir.join("gone");
+    assert_eq!(picked(&scratch, &gone), Some(Finished::Gone));
+}
+
+#[test]
+fn picks_the_output_base_of_a_free_side_worktree() {
+    let scratch = crate::testing::Scratch::new("bazel-outputs-free");
+    let top = side(&scratch, &pushed(&scratch));
+    assert!(matches!(picked(&scratch, &top), Some(Finished::Free(_))));
+}
+
+#[test]
+fn keeps_the_output_base_of_a_claimed_worktree() {
+    let scratch = crate::testing::Scratch::new("bazel-outputs-claimed");
+    let top = side(&scratch, &pushed(&scratch));
+    let checkout = crate::checkout::Checkout::at(&top).unwrap().unwrap();
+    std::fs::write(checkout.claim_file(), "agent\t2026-01-01 10:00\n").unwrap();
+    assert_eq!(picked(&scratch, &top), None);
+}
+
+#[test]
+fn keeps_the_output_base_of_a_worktree_with_an_unlanded_commit() {
+    let scratch = crate::testing::Scratch::new("bazel-outputs-ahead");
+    let top = side(&scratch, &pushed(&scratch));
+    git(&top, &["commit", "-q", "--allow-empty", "-m", "unlanded"]);
+    assert_eq!(picked(&scratch, &top), None);
+}
+
+#[test]
+fn keeps_the_output_base_of_a_dirty_worktree() {
+    let scratch = crate::testing::Scratch::new("bazel-outputs-dirty");
+    let top = side(&scratch, &pushed(&scratch));
+    std::fs::write(top.join("new"), "work").unwrap();
+    assert_eq!(picked(&scratch, &top), None);
+}
+
+#[test]
+fn keeps_the_output_base_of_a_worktree_builds_does_not_manage() {
+    let scratch = crate::testing::Scratch::new("bazel-outputs-other");
+    let main = pushed(&scratch);
+    let top = worktree(&main, scratch.dir.join("demo-worktrees/mac-1"));
+    assert_eq!(picked(&scratch, &top), None);
+}
+
+#[test]
+fn keeps_the_output_base_of_a_main_checkout() {
+    let scratch = crate::testing::Scratch::new("bazel-outputs-main");
+    let main = pushed(&scratch);
+    assert_eq!(picked(&scratch, &main), None);
+}
+
+#[test]
+fn keeps_the_output_base_of_a_folder_inside_a_checkout() {
+    let scratch = crate::testing::Scratch::new("bazel-outputs-inside");
+    let top = side(&scratch, &pushed(&scratch));
+    std::fs::create_dir_all(top.join("target/head")).unwrap();
+    assert_eq!(picked(&scratch, &top.join("target/head")), None);
 }

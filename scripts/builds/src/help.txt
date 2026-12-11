@@ -1029,12 +1029,11 @@ cap.
 
 Bazel keeps one output base for each checkout, in /Volumes/Builds/bazel/root.
 Whatever the free space, the cleanup deletes the output bases of gone
-checkouts and of free worktrees, never a main checkout's: a worktree is free
-when it has no claim, no agent or job runs in it, no item runs in it or keeps
+checkouts and of free side and job worktrees, never those of a main checkout
+or of a worktree builds did not make: a worktree is free when it has no claim, no agent or job runs in it, no item runs in it or keeps
 it, and it holds no change, scratch board or commit that origin/main lacks.
 The cleanup stops the output base's Bazel server first, and keeps the output
-base while a build or a Bazel client runs in the checkout or a shots take uses
-the worktree. A later build there downloads what NativeLink keeps. The
+base while a build or a Bazel client runs in the checkout. A later build there downloads what NativeLink keeps. The
 repository cache (/Volumes/Builds/bazel/repo-cache) and NativeLink's stores
 stay. `builds status` lists each output base with its checkout, its size and
 whether the next cleanup deletes it.

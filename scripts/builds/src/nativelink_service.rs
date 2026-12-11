@@ -93,9 +93,8 @@ pub const WORKER_PORT: u16 = 50061;
 const GIB: u64 = 1 << 30;
 /// The stores' caps, each evicting the least recently used first: the
 /// server's CAS and action cache, and each worker's copy of the inputs. The
-/// CAS is sized for m1, which runs the server: with the old build machinery's
-/// folders gone, its 460 GiB build volume had 111 GiB free with a CAS of
-/// 177 GiB, so at 230 GiB the volume keeps about 58 GiB free, above the
+/// CAS is sized for m1, which runs the server: its 460 GiB build volume has
+/// 111 GiB free with a CAS of 177 GiB, so at 230 GiB the volume keeps about 58 GiB free, above the
 /// floor's 30 GiB and its 50 GiB target, with m1's workers' copies of the
 /// inputs already at their cap. The server keeps an
 /// entry for each stored file in memory: on m1 it used 83 MB with the CAS's

@@ -2,10 +2,10 @@
 //! keeps its outputs in one output base, `<volume>/bazel/root/<hash of the
 //! checkout's path>`, whose `DO_NOT_BUILD_HERE` file names the checkout.
 //! Each cleanup (`clean`) deletes an output base once nothing will read it:
-//! its checkout is gone, or the checkout is a worktree that is free
-//! (free_worktrees.rs), whatever the free space. A main checkout's stays. The
-//! cleanup stops the output base's Bazel server first, and keeps an output
-//! base that a build uses.
+//! its checkout is gone, or the checkout is a side or job worktree that is
+//! free (free_worktrees.rs), whatever the free space. Every other checkout's
+//! stays. The cleanup stops the output base's Bazel server first, and keeps an
+//! output base that a build uses.
 
 use std::path::{Path, PathBuf};
 
@@ -99,9 +99,9 @@ impl Finished {
 }
 
 /// Why the cleanup deletes the output base of the checkout at <top>; None
-/// when it keeps it. It keeps a main checkout's, which the person builds in,
-/// and that of a folder that is no worktree's top, such as one inside a main
-/// checkout.
+/// when it keeps it. Of the checkouts that exist, it deletes only those of
+/// side and job worktrees: builds cannot tell whether a session works in any
+/// other, and the person builds in a main checkout.
 pub fn finished(retiring: &Retiring, top: &Path) -> Result<Option<Finished>> {
     if !top
         .try_exists()
@@ -112,7 +112,10 @@ pub fn finished(retiring: &Retiring, top: &Path) -> Result<Option<Finished>> {
     let Some(checkout) = Checkout::at(top)? else {
         return Ok(None);
     };
-    if checkout.is_main() || checkout.top != top || !retiring.is_free(&checkout)? {
+    if !(checkout.is_side() || checkout.is_job())
+        || checkout.top != top
+        || !retiring.is_free(&checkout)?
+    {
         return Ok(None);
     }
     Ok(Some(Finished::Free(checkout)))
@@ -138,16 +141,10 @@ fn server(base: &Path) -> Result<Option<i32>> {
         .then_some(pid))
 }
 
-/// What uses the output base at <base> of the checkout at <top>, whose
-/// server is <server>: a build that `builds bazel` runs there, a Bazel client
-/// the person or a script runs there, or a take that holds the worktree
-/// builds keeps for it. None when nothing does. The returned lock keeps a
-/// take out until it is dropped.
-fn used_by(
-    places: &Places,
-    top: &Path,
-    server: Option<i32>,
-) -> Result<std::result::Result<Option<std::fs::File>, String>> {
+/// What uses the output base of the checkout at <top>, whose server is
+/// <server>: a build that `builds bazel` runs there, or a Bazel client the
+/// person or a script runs there. None when nothing does.
+fn used_by(places: &Places, top: &Path, server: Option<i32>) -> Result<Option<&'static str>> {
     let (running, unread) = crate::bazel::running(places)?;
     if let Some(why) = unread.into_iter().next() {
         fail!("{why}");
@@ -156,32 +153,18 @@ fn used_by(
         .iter()
         .any(|running| Path::new(&running.owner.checkout).starts_with(top))
     {
-        return Ok(Err("a build runs there".to_string()));
+        return Ok(Some("a build runs there"));
     }
     let clients = Processes::read()?;
-    if clients.list.iter().any(|process| {
-        process.name.starts_with("bazel")
-            && Some(process.pid) != server
-            && crate::procs::cwd(process.pid).is_some_and(|dir| dir.starts_with(top))
-    }) {
-        return Ok(Err("Bazel runs there".to_string()));
-    }
-    // A shots take locks <worktrees>/.<name>.lock while it reads the
-    // worktree's outputs (shots_take.rs `kept_tree`).
-    let (Some(folder), Some(name)) = (top.parent(), top.file_name()) else {
-        return Ok(Ok(None));
-    };
-    let path = folder.join(format!(".{}.lock", name.to_string_lossy()));
-    if !path
-        .try_exists()
-        .context(|| format!("reading {}", path.display()))?
-    {
-        return Ok(Ok(None));
-    }
-    Ok(match crate::evict::try_lock(&path)? {
-        Some(lock) => Ok(Some(lock)),
-        None => Err("a shots take uses the worktree".to_string()),
-    })
+    Ok(clients
+        .list
+        .iter()
+        .any(|process| {
+            process.name.starts_with("bazel")
+                && Some(process.pid) != server
+                && crate::procs::cwd(process.pid).is_some_and(|dir| dir.starts_with(top))
+        })
+        .then_some("Bazel runs there"))
 }
 
 /// Deletes each output base of <retiring>'s host that `finished` names,
@@ -212,19 +195,20 @@ fn remove(
         Finished::Free(checkout) => {
             let picking = crate::worktree::lock_picking(&checkout.main)?;
             if !retiring.is_free(checkout)? {
+                note(format!(
+                    "kept Bazel's output base {path}: {} stopped being free",
+                    checkout.top.display()
+                ));
                 return Ok(());
             }
             Some(picking)
         }
     };
     let server = server(&base.path)?;
-    let _take = match used_by(&tool.places, &base.checkout, server)? {
-        Ok(lock) => lock,
-        Err(user) => {
-            note(format!("kept Bazel's output base {path}: {user}"));
-            return Ok(());
-        }
-    };
+    if let Some(user) = used_by(&tool.places, &base.checkout, server)? {
+        note(format!("kept Bazel's output base {path}: {user}"));
+        return Ok(());
+    }
     if run.dry() {
         note(format!("would delete Bazel's output base {path} ({why})"));
         return Ok(());

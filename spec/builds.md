@@ -908,16 +908,16 @@ The spec uses these words:
   - what nothing references: the build roots of worktrees that are gone, cargo's
     git checkouts that no `Cargo.lock` pins, the installed tool versions that no
     checkout names, and what a writer left half made;
-  - the Bazel output bases of checkouts that are gone and of free worktrees, but
-    never a main checkout's. A worktree is free when it has no claim, no agent
-    or job runs in it, no item runs in it or keeps it, and it holds no change,
-    scratch board or commit that origin/main lacks. The cleanup stops an output
-    base's Bazel server before it deletes the output base, and keeps the output
-    base while a build or a Bazel client runs in its checkout or a shots take
-    uses the worktree. NativeLink's store keeps what those builds made, so a
-    later build in the worktree downloads it again. Bazel's repository cache and
-    NativeLink's stores stay. `builds status` shows each output base with its
-    checkout;
+  - the Bazel output bases of checkouts that are gone and of free side and job
+    worktrees, never those of a main checkout or of a worktree builds did not
+    make. A worktree is free when it has no claim, no agent or job runs in it,
+    no item runs in it or keeps it, and it holds no change, scratch board or
+    commit that origin/main lacks. The cleanup stops an output base's Bazel
+    server before it deletes the output base, and keeps the output base while a
+    build or a Bazel client runs in its checkout. NativeLink's store keeps what
+    those builds made, so a later build in the worktree downloads it again.
+    Bazel's repository cache and NativeLink's stores stay. `builds status` shows
+    each output base with its checkout;
   - what no later build reads: build output in the temporary folders that
     nothing wrote to for 30 minutes, the temporary folders of tests and Swift
     tools older than a day, the scratch entries of ended Claude Code sessions,
