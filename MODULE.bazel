@@ -48,15 +48,17 @@ use_repo(apple_cc_configure, "local_config_apple_cc", "local_config_apple_cc_too
 
 register_toolchains("@local_config_apple_cc_toolchains//:all")
 
-# The Mac is the only registered platform. The Linux worker's platform
-# (//bazel/platforms:linux_x86_64) comes from the `box` config's
-# --extra_execution_platforms, which goes before the Mac: a step runs on the
-# first platform that has its toolchains, so Linux takes only the steps whose
-# Rust toolchain runs nowhere else, which is every compile under
-# //bazel/config:rust_exec=linux. The host platform goes by the label Bazel
-# itself appends it under: by another, Bazel lists it twice and crashes.
+# The Mac first, since a step runs on the first platform that has its toolchains:
+# Linux then takes only the steps whose Rust toolchain runs nowhere else, which
+# is every compile under //bazel/config:rust_exec=linux. The Linux platform is
+# the one the `box` config selects with --extra_execution_platforms (.bazelrc),
+# and is registered here too, because the tools a build runs (the exec
+# configuration) see only the registered platforms: change the two together when
+# the boxes' CPU changes. The host platform goes by the label Bazel itself
+# appends it under: by another, Bazel lists it twice and crashes.
 register_execution_platforms(
     "@bazel_tools//tools:host_platform",
+    "//bazel/platforms:linux_arm64",
 )
 
 # The C toolchain for Linux targets, which Xcode's is not for: clang and lld
@@ -293,7 +295,7 @@ rust.toolchain(
 ]
 
 # The cloud boxes' x86-64 Linux, a target of the Mac's compiler too (builds'
-# Linux binary) and of the box's own.
+# Linux binary), of the box's own and of the arm64 box's.
 [
     rust.repository_set(
         name = name,
@@ -304,6 +306,7 @@ rust.toolchain(
         target_triple = "x86_64-unknown-linux-gnu",
     )
     for name in [
+        "rust_linux_aarch64",
         "rust_linux_x86_64",
         "rust_macos_aarch64",
     ]

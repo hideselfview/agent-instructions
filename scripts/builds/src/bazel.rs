@@ -287,7 +287,7 @@ pub fn box_config(bazelrc: &str) -> Result<BoxConfig> {
             continue;
         }
         found = BoxConfig::Any;
-        for word in words.filter(|word| word.starts_with("--extra_execution_platforms")) {
+        if let Some(word) = words.find(|word| word.starts_with("--extra_execution_platforms")) {
             let cpu = word
                 .strip_prefix("--extra_execution_platforms=")
                 .and_then(|label| label.rsplit_once(':'))

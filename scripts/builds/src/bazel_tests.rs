@@ -350,7 +350,9 @@ fn the_box_config_names_the_cpu_of_the_platform_it_selects() {
 
 /// What `box_config` says of a `box` line with <flag>.
 fn said_of_platform_flag(flag: &str) -> String {
-    let said = box_config(&format!("build:box {flag}\n")).unwrap_err().text();
+    let said = box_config(&format!("build:box {flag}\n"))
+        .unwrap_err()
+        .text();
     assert!(said.contains(flag), "{said}");
     said
 }
