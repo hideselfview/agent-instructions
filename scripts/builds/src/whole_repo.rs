@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::ack::agent::{Caller, Session};
+use crate::affected::PACKAGE_FILES;
 use crate::bazel::Verb;
 use crate::command::Command;
 use crate::fail;
@@ -146,7 +147,7 @@ fn packages(top: &Path) -> Result<Vec<String>> {
         .map(Path::new)
         .filter(|file| {
             file.file_name()
-                .is_some_and(|name| name == "BUILD.bazel" || name == "BUILD")
+                .is_some_and(|name| PACKAGE_FILES.iter().any(|known| name == *known))
                 // A deleted BUILD file that git still tracks is no package.
                 && top.join(file).is_file()
                 && !ignored.iter().any(|folder| file.starts_with(folder))

@@ -34,10 +34,13 @@ pub(crate) fn ignored(top: &Path) -> Result<Vec<String>> {
         .collect())
 }
 
+/// The names of the file that makes its folder a package.
+pub(crate) const PACKAGE_FILES: [&str; 2] = ["BUILD.bazel", "BUILD"];
+
 /// Whether <folder>, relative to the workspace's top, is a package: it holds
 /// a BUILD.bazel or BUILD file.
 fn is_package(top: &Path, folder: &str) -> bool {
-    ["BUILD.bazel", "BUILD"]
+    PACKAGE_FILES
         .iter()
         .any(|name| top.join(folder).join(name).is_file())
 }
