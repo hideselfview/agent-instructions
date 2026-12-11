@@ -12,6 +12,7 @@ exports_files([
     "Cargo.toml",
     "cargo-bazel-lock.json",
     "clippy.toml",
+    "install.sh",
 ])
 
 check_srcs()

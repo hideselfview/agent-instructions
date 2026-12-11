@@ -99,6 +99,10 @@ git -C "$repo" archive HEAD | tar -x -C "$head/export"
 rsync -rlpc --delete "$head/export/" "$head/src/"
 rm -rf "$head/export"
 step="building builds with Bazel"
+# The install needs no acknowledgement (`builds help workflow`), and neither
+# does the build it runs: an agent runs this script to retry a failed install.
+# A landing's own run inherits the mark from `builds land`.
+export BUILDS_ACKNOWLEDGED=1
 # The installed builds runs Bazel, so the build waits its turn like any other.
 # A new Mac has no builds and no NativeLink service yet, so bazelisk builds on
 # this Mac alone (.bazelrc, `bootstrap`).

@@ -268,3 +268,40 @@ fn main_sync_needs_a_writer_only_to_ask_the_person() {
     // The question is on the stack, so a later run has nothing to write.
     sync(&held, "--project second").unwrap();
 }
+
+/// An agent runs the retry command of an INSTALL FAILED line, install.sh, in
+/// a repo two projects hold, with no landing around it. The builds commands
+/// the script runs carry the mark that passes the acknowledgement check, as
+/// those a landing runs do.
+#[test]
+fn install_sh_runs_builds_past_the_acknowledgement_check() {
+    let scratch = Scratch::new("install-sh-gate");
+    let main = scratch.dir.join("agent-instructions");
+    crate::testing::repo(&main);
+    let script = main.join("install.sh");
+    crate::testing::executable(&script, include_str!("../../../install.sh"));
+    let bin = scratch.dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let said = scratch.dir.join("said");
+    // Fails the build, so that the script stops there.
+    crate::testing::executable(
+        &bin.join("builds"),
+        format!(
+            "#!/bin/sh\necho \"$1 ${{BUILDS_ACKNOWLEDGED-unset}}\" > '{}'\nexit 1\n",
+            said.display()
+        ),
+    );
+    let home = scratch.dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let mut path = bin.into_os_string();
+    path.push(":");
+    path.push(std::env::var_os("PATH").expect("the test run sets it"));
+    let out = std::process::Command::new(&script)
+        .env("HOME", &home)
+        .env("PATH", path)
+        .env_remove(crate::ack::PASSED)
+        .output()
+        .unwrap();
+    let said = std::fs::read_to_string(&said).unwrap_or_else(|_| panic!("{out:?}"));
+    assert_eq!(said, "bazel 1\n");
+}

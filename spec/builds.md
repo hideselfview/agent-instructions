@@ -923,6 +923,9 @@ The spec uses these words:
   committed HEAD, on this Mac and every host. The installed builds builds it
   with `builds bazel`. On a Mac with no builds, which has no NativeLink service
   yet, bazelisk builds it on that Mac alone.
+- An agent that runs `install.sh` to retry a failed install passes the
+  acknowledgement check as a landing's run does: the script marks the builds
+  commands it runs, as `builds land` marks those it runs.
 - `builds version` prints a hash of the sources the program is built from, the
   same whether cargo or Bazel built it.
 - The tests of builds run through `builds bazel test`, each test in a process of
