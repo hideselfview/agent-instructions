@@ -12,6 +12,7 @@ exports_files([
     "crates.MODULE.bazel",
     "lint_check.py",
     "rust_tests.py",
+    "shellcheck_boot.py",
 ])
 
 py_binary(

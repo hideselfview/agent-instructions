@@ -50,6 +50,26 @@ sh_library(
     srcs = [":srcs_sh"],
 )
 
+# The boot script of the cloud boxes is in their stack template, where the
+# shell library above does not see it.
+py_test(
+    name = "shellcheck_boot",
+    size = "small",
+    srcs = ["//bazel:shellcheck_boot.py"],
+    args = [
+        "$(rootpath //bazel:shellcheck)",
+        "$(rootpath .shellcheckrc)",
+        "$(rootpath //scripts/builds:cloud-worker/stack.yaml)",
+    ],
+    data = [
+        ".shellcheckrc",
+        "//bazel:shellcheck",
+        "//scripts/builds:cloud-worker/stack.yaml",
+    ],
+    main = "//bazel:shellcheck_boot.py",
+    tags = ["check"],
+)
+
 # The checks of formatting.
 format_test(
     name = "format_rust",

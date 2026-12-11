@@ -1,0 +1,428 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  builds' cloud boxes, in us-east-1: one cache volume per box, the launch
+  template of a box's spot instance, its security group, and the IAM user
+  builds calls AWS as.
+
+Parameters:
+  BoxCount:
+    Description: The number of boxes, each with its own cache volume.
+    Type: Number
+    MinValue: 1
+    MaxValue: 10
+  TunnelPublicKey:
+    Description: The ed25519 public key a box's sshd accepts.
+    Type: String
+    AllowedPattern: "ssh-ed25519 [A-Za-z0-9+/=]+( [A-Za-z0-9@._-]+)?"
+  VolumeSize:
+    Description: The size of each cache volume, in GiB.
+    Type: Number
+    Default: 400
+  VolumeIops:
+    Description: The IOPS of each cache volume.
+    Type: Number
+    Default: 6000
+  VolumeThroughput:
+    Description: The throughput of each cache volume, in MiB per second.
+    Type: Number
+    Default: 400
+
+Conditions:
+  HasBox2: !Not [!Equals [!Ref BoxCount, "1"]]
+  HasBox3: !And [!Condition HasBox2, !Not [!Equals [!Ref BoxCount, "2"]]]
+  HasBox4: !And [!Condition HasBox3, !Not [!Equals [!Ref BoxCount, "3"]]]
+  HasBox5: !And [!Condition HasBox4, !Not [!Equals [!Ref BoxCount, "4"]]]
+  HasBox6: !And [!Condition HasBox5, !Not [!Equals [!Ref BoxCount, "5"]]]
+  HasBox7: !And [!Condition HasBox6, !Not [!Equals [!Ref BoxCount, "6"]]]
+  HasBox8: !And [!Condition HasBox7, !Not [!Equals [!Ref BoxCount, "7"]]]
+  HasBox9: !And [!Condition HasBox8, !Not [!Equals [!Ref BoxCount, "8"]]]
+  HasBox10: !And [!Condition HasBox9, !Not [!Equals [!Ref BoxCount, "9"]]]
+
+Resources:
+  # Box n's cache volume is in the n-th of the zones, in turn, that offer
+  # c8g.24xlarge, c8g.16xlarge and c7g.16xlarge: use1-az1, az2, az4, az5 and
+  # az6, as EC2's DescribeInstanceTypeOfferings lists them by zone ID (an
+  # account's zone names are its own).
+  Volume1:
+    Type: AWS::EC2::Volume
+    Properties:
+      AvailabilityZoneId: use1-az1
+      VolumeType: gp3
+      Size: !Ref VolumeSize
+      Iops: !Ref VolumeIops
+      Throughput: !Ref VolumeThroughput
+      Tags:
+        - { Key: builds, Value: cloud-worker }
+        - { Key: builds-box, Value: "1" }
+
+  Volume2:
+    Type: AWS::EC2::Volume
+    Condition: HasBox2
+    Properties:
+      AvailabilityZoneId: use1-az2
+      VolumeType: gp3
+      Size: !Ref VolumeSize
+      Iops: !Ref VolumeIops
+      Throughput: !Ref VolumeThroughput
+      Tags:
+        - { Key: builds, Value: cloud-worker }
+        - { Key: builds-box, Value: "2" }
+
+  Volume3:
+    Type: AWS::EC2::Volume
+    Condition: HasBox3
+    Properties:
+      AvailabilityZoneId: use1-az4
+      VolumeType: gp3
+      Size: !Ref VolumeSize
+      Iops: !Ref VolumeIops
+      Throughput: !Ref VolumeThroughput
+      Tags:
+        - { Key: builds, Value: cloud-worker }
+        - { Key: builds-box, Value: "3" }
+
+  Volume4:
+    Type: AWS::EC2::Volume
+    Condition: HasBox4
+    Properties:
+      AvailabilityZoneId: use1-az5
+      VolumeType: gp3
+      Size: !Ref VolumeSize
+      Iops: !Ref VolumeIops
+      Throughput: !Ref VolumeThroughput
+      Tags:
+        - { Key: builds, Value: cloud-worker }
+        - { Key: builds-box, Value: "4" }
+
+  Volume5:
+    Type: AWS::EC2::Volume
+    Condition: HasBox5
+    Properties:
+      AvailabilityZoneId: use1-az6
+      VolumeType: gp3
+      Size: !Ref VolumeSize
+      Iops: !Ref VolumeIops
+      Throughput: !Ref VolumeThroughput
+      Tags:
+        - { Key: builds, Value: cloud-worker }
+        - { Key: builds-box, Value: "5" }
+
+  Volume6:
+    Type: AWS::EC2::Volume
+    Condition: HasBox6
+    Properties:
+      AvailabilityZoneId: use1-az1
+      VolumeType: gp3
+      Size: !Ref VolumeSize
+      Iops: !Ref VolumeIops
+      Throughput: !Ref VolumeThroughput
+      Tags:
+        - { Key: builds, Value: cloud-worker }
+        - { Key: builds-box, Value: "6" }
+
+  Volume7:
+    Type: AWS::EC2::Volume
+    Condition: HasBox7
+    Properties:
+      AvailabilityZoneId: use1-az2
+      VolumeType: gp3
+      Size: !Ref VolumeSize
+      Iops: !Ref VolumeIops
+      Throughput: !Ref VolumeThroughput
+      Tags:
+        - { Key: builds, Value: cloud-worker }
+        - { Key: builds-box, Value: "7" }
+
+  Volume8:
+    Type: AWS::EC2::Volume
+    Condition: HasBox8
+    Properties:
+      AvailabilityZoneId: use1-az4
+      VolumeType: gp3
+      Size: !Ref VolumeSize
+      Iops: !Ref VolumeIops
+      Throughput: !Ref VolumeThroughput
+      Tags:
+        - { Key: builds, Value: cloud-worker }
+        - { Key: builds-box, Value: "8" }
+
+  Volume9:
+    Type: AWS::EC2::Volume
+    Condition: HasBox9
+    Properties:
+      AvailabilityZoneId: use1-az5
+      VolumeType: gp3
+      Size: !Ref VolumeSize
+      Iops: !Ref VolumeIops
+      Throughput: !Ref VolumeThroughput
+      Tags:
+        - { Key: builds, Value: cloud-worker }
+        - { Key: builds-box, Value: "9" }
+
+  Volume10:
+    Type: AWS::EC2::Volume
+    Condition: HasBox10
+    Properties:
+      AvailabilityZoneId: use1-az6
+      VolumeType: gp3
+      Size: !Ref VolumeSize
+      Iops: !Ref VolumeIops
+      Throughput: !Ref VolumeThroughput
+      Tags:
+        - { Key: builds, Value: cloud-worker }
+        - { Key: builds-box, Value: "10" }
+
+  SecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      # No VpcId: the default VPC.
+      GroupDescription: ssh to builds cloud boxes in, every port out.
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 22, ToPort: 22, CidrIp: 0.0.0.0/0 }
+
+  LaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        # Ubuntu 24.04 LTS arm64, the release Canonical publishes when the
+        # stack is made or updated.
+        ImageId: "{{resolve:ssm:/aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id}}"
+        InstanceMarketOptions:
+          MarketType: spot
+          SpotOptions:
+            InstanceInterruptionBehavior: terminate
+        MetadataOptions:
+          HttpTokens: required
+        BlockDeviceMappings:
+          - DeviceName: /dev/sda1
+            Ebs: { VolumeSize: 30, VolumeType: gp3, DeleteOnTermination: true }
+        SecurityGroupIds:
+          - !GetAtt SecurityGroup.GroupId
+        TagSpecifications:
+          - ResourceType: instance
+            Tags:
+              - { Key: builds, Value: cloud-worker }
+        # The key may only forward the box's two ports to builds
+        # (permitlisten). The instance makes no host key of its own, so sshd
+        # answers only once the boot script has installed the box's.
+        UserData:
+          Fn::Base64: !Join
+            - " "
+            - - !Sub |-
+                #cloud-config
+                ssh_authorized_keys:
+                  - 'permitlisten="127.0.0.1:50051",permitlisten="127.0.0.1:50061" ${TunnelPublicKey}'
+                ssh_genkeytypes: []
+                runcmd:
+                  - [systemctl, daemon-reload]
+                  - [systemctl, enable, --now, --no-block, builds-boot.service]
+                write_files:
+                  - path: /etc/systemd/system/builds-boot.service
+                    content: |
+                      [Unit]
+                      Description=builds boot of a cloud box
+                      [Service]
+                      Type=oneshot
+                      ExecStart=/usr/local/sbin/builds-boot
+                      TimeoutStartSec=infinity
+                      [Install]
+                      WantedBy=multi-user.target
+                  - path: /usr/local/sbin/builds-boot
+                    permissions: "0755"
+                    encoding: b64
+                    content:
+              # The boot script.
+              - !Base64 |
+                #!/bin/bash
+                # Runs at every boot of a cloud box, as root (builds-boot.service). Mounts the
+                # box's cache volume at /var/lib/builds, gives sshd the box's host key from it
+                # and runs the setup on it, which starts the worker.
+                set -euo pipefail
+                ROOT=/var/lib/builds
+                KEY=$ROOT/ssh/ssh_host_ed25519_key
+
+                # The cache volume is the one EBS disk with no partitions: the root disk has
+                # them, and the volume's file system is on the whole disk.
+                cache_volume() {
+                  local disk
+                  for disk in /dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_vol*; do
+                    case $disk in *-part*) continue ;; esac
+                    if [ -b "$disk" ] && [ "$(lsblk -n -o NAME "$disk" | wc -l)" -eq 1 ]; then
+                      echo "$disk"
+                      return
+                    fi
+                  done
+                  return 1
+                }
+
+                # builds attaches the volume once the instance runs. Wait on udev's events,
+                # subscribed before the first look so that none is missed: udevadm prints an
+                # empty line once it listens.
+                coproc EVENTS { exec stdbuf -oL udevadm monitor --udev --subsystem-match=block; }
+                while read -r line <&"${EVENTS[0]}" && [ -n "$line" ]; do :; done
+                until disk=$(cache_volume); do read -r _ <&"${EVENTS[0]}"; done
+                kill "$EVENTS_PID"
+
+                # blkid exits 2 on a disk with no file system, such as a new volume.
+                found=0
+                blkid -p "$disk" >/dev/null || found=$?
+                case $found in
+                  0) ;;
+                  2) mkfs.ext4 -q -m 0 "$disk" ;;
+                  *)
+                    echo "blkid $disk exited $found" >&2
+                    exit 1
+                    ;;
+                esac
+                mkdir -p "$ROOT"
+                mountpoint -q "$ROOT" || mount -o noatime "$disk" "$ROOT"
+
+                # One host key per box, on its volume, so that builds can pin it across
+                # instances. sshd serves no other.
+                install -d -m 700 "$ROOT/ssh"
+                if [ ! -e "$KEY" ]; then
+                  rm -f "$KEY.new" "$KEY.new.pub"
+                  ssh-keygen -q -t ed25519 -N '' -f "$KEY.new"
+                  mv "$KEY.new" "$KEY"
+                  rm "$KEY.new.pub"
+                fi
+                install -m 600 "$KEY" /etc/ssh/ssh_host_ed25519_key
+                ssh-keygen -y -f /etc/ssh/ssh_host_ed25519_key >/etc/ssh/ssh_host_ed25519_key.pub
+                echo 'HostKey /etc/ssh/ssh_host_ed25519_key' >/etc/ssh/sshd_config.d/10-builds-host-key.conf
+                systemctl stop ssh.socket ssh.service
+                systemctl reset-failed
+                systemctl start ssh.service
+
+                # The worker's slots: the instance's cores less 4.
+                echo "NL_SLOTS=$(($(nproc) - 4))" >/etc/builds-worker.env
+                if [ -f "$ROOT/setup/setup.sh" ]; then
+                  bash "$ROOT/setup/setup.sh"
+                fi
+
+  # builds' calls: it reads the boxes, launches instances from the template,
+  # attaches their volumes and ends them. builds' access key for it is made by
+  # hand.
+  User:
+    Type: AWS::IAM::User
+    Properties:
+      UserName: builds-cloud-worker
+      Policies:
+        - PolicyName: builds-cloud-worker
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: Read
+                Effect: Allow
+                Action:
+                  - ec2:DescribeInstances
+                  - ec2:DescribeVolumes
+                  - ec2:DescribeInstanceStatus
+                  - ec2:DescribeSpotPriceHistory
+                  - servicequotas:GetServiceQuota
+                Resource: "*"
+                Condition:
+                  StringEquals: { "aws:RequestedRegion": us-east-1 }
+              - Sid: LaunchTheTemplate
+                Effect: Allow
+                Action: ec2:RunInstances
+                Resource: !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:launch-template/${LaunchTemplate}
+                Condition:
+                  StringEquals: { "aws:RequestedRegion": us-east-1 }
+              # The image and the security group come from the template: a
+              # call can't name others.
+              - Sid: LaunchWithTheTemplatesImageAndGroup
+                Effect: Allow
+                Action: ec2:RunInstances
+                Resource:
+                  - arn:aws:ec2:us-east-1::image/*
+                  - !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:security-group/*
+                Condition:
+                  ArnEquals:
+                    "ec2:LaunchTemplate": !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:launch-template/${LaunchTemplate}
+                  Bool: { "ec2:IsLaunchTemplateResource": "true" }
+                  StringEquals: { "aws:RequestedRegion": us-east-1 }
+              - Sid: LaunchFromTheTemplate
+                Effect: Allow
+                Action: ec2:RunInstances
+                Resource:
+                  - !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:instance/*
+                  - !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:volume/*
+                  - !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:network-interface/*
+                  - !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:subnet/*
+                  - !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:spot-instances-request/*
+                Condition:
+                  ArnEquals:
+                    "ec2:LaunchTemplate": !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:launch-template/${LaunchTemplate}
+                  StringEquals: { "aws:RequestedRegion": us-east-1 }
+              - Sid: TagAtLaunch
+                Effect: Allow
+                Action: ec2:CreateTags
+                Resource: !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:instance/*
+                Condition:
+                  StringEquals:
+                    "ec2:CreateAction": RunInstances
+                    "aws:RequestedRegion": us-east-1
+              # AttachVolume checks the volume and the instance.
+              - Sid: AttachTheBoxesVolumes
+                Effect: Allow
+                Action: ec2:AttachVolume
+                Resource:
+                  - !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:volume/*
+                  - !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:instance/*
+                Condition:
+                  StringEquals:
+                    "aws:ResourceTag/builds": cloud-worker
+                    "aws:RequestedRegion": us-east-1
+              - Sid: EndTheBoxes
+                Effect: Allow
+                Action: ec2:TerminateInstances
+                Resource: !Sub arn:aws:ec2:us-east-1:${AWS::AccountId}:instance/*
+                Condition:
+                  StringEquals:
+                    "aws:ResourceTag/builds": cloud-worker
+                    "aws:RequestedRegion": us-east-1
+
+Outputs:
+  LaunchTemplateId:
+    Value: !Ref LaunchTemplate
+  UserName:
+    Value: !Ref User
+  Volume1:
+    Description: Box 1's cache volume, in use1-az1.
+    Value: !Ref Volume1
+  Volume2:
+    Condition: HasBox2
+    Description: Box 2's cache volume, in use1-az2.
+    Value: !Ref Volume2
+  Volume3:
+    Condition: HasBox3
+    Description: Box 3's cache volume, in use1-az4.
+    Value: !Ref Volume3
+  Volume4:
+    Condition: HasBox4
+    Description: Box 4's cache volume, in use1-az5.
+    Value: !Ref Volume4
+  Volume5:
+    Condition: HasBox5
+    Description: Box 5's cache volume, in use1-az6.
+    Value: !Ref Volume5
+  Volume6:
+    Condition: HasBox6
+    Description: Box 6's cache volume, in use1-az1.
+    Value: !Ref Volume6
+  Volume7:
+    Condition: HasBox7
+    Description: Box 7's cache volume, in use1-az2.
+    Value: !Ref Volume7
+  Volume8:
+    Condition: HasBox8
+    Description: Box 8's cache volume, in use1-az4.
+    Value: !Ref Volume8
+  Volume9:
+    Condition: HasBox9
+    Description: Box 9's cache volume, in use1-az5.
+    Value: !Ref Volume9
+  Volume10:
+    Condition: HasBox10
+    Description: Box 10's cache volume, in use1-az6.
+    Value: !Ref Volume10
