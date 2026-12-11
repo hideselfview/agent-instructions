@@ -15,7 +15,11 @@ fn a_host_row_says_the_hosts_load_and_a_host_that_does_not_answer_says_why() {
     let rows = read(&places, &ssh).unwrap();
     let names: Vec<&str> = rows.iter().map(|row| row.name.as_str()).collect();
     assert_eq!(names, ["m1", "gone"], "this Mac has its own card");
-    assert!(rows[0].load.is_some() && rows[0].unreachable.is_none());
+    assert!(
+        rows[0].load.is_some() && rows[0].unreachable.is_none(),
+        "{:?}",
+        rows[0]
+    );
     assert!(rows[1].load.is_none());
     assert!(
         rows[1]
