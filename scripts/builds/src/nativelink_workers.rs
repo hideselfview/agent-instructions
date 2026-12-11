@@ -51,6 +51,57 @@ pub const COUNTED: [Counted; 3] = [
     },
 ];
 
+/// The properties the scheduler matches exactly: an action runs only on a
+/// worker that offers the same value (nativelink/server.json5.in). The
+/// scheduler matches no other property that an action asks for, such as
+/// `signing` and `host`.
+pub const EXACT: [&str; 4] = ["OSFamily", "cpu_arch", "xcode_build", "pool"];
+
+/// The properties of <properties> that the scheduler matches (`EXACT`,
+/// `COUNTED`).
+pub fn matched(properties: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    properties
+        .iter()
+        .filter(|(name, _)| {
+            EXACT.contains(&name.as_str())
+                || COUNTED.iter().any(|counted| counted.name == name.as_str())
+        })
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect()
+}
+
+/// Whether what <offered> offers covers what <asks> asks for: the same value
+/// of each exact property, and at least the count of each counted one. A
+/// count that is no number, in the offer or the request, is a count builds
+/// cannot compare, and so is no reason to say it is not offered.
+pub fn offers(offered: &BTreeMap<String, String>, asks: &BTreeMap<String, String>) -> bool {
+    asks.iter().all(|(name, value)| {
+        if EXACT.contains(&name.as_str()) {
+            offered.get(name) == Some(value)
+        } else if COUNTED.iter().any(|counted| counted.name == name.as_str()) {
+            match (value.parse::<u64>(), offered.get(name)) {
+                (Ok(asked), None) => asked == 0,
+                (Ok(asked), Some(has)) => match has.parse::<u64>() {
+                    Ok(has) => asked <= has,
+                    Err(_) => unreadable(name, has),
+                },
+                (Err(_), _) => unreadable(name, value),
+            }
+        } else {
+            true
+        }
+    })
+}
+
+/// Says that the count <value> of <name> is no number, and answers that the
+/// property is offered, since builds cannot compare it.
+fn unreadable(name: &str, value: &str) -> bool {
+    crate::output::note(format!(
+        "NativeLink's property {name} has the value {value:?}, which is no count, so builds takes it as offered"
+    ));
+    true
+}
+
 /// One worker as the endpoint lists it.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
 pub struct Worker {
@@ -85,6 +136,11 @@ impl Worker {
     /// host named `m1` does not take the worker of a host named `m1-mini`.
     pub fn is_of(&self, host: &str) -> bool {
         self.name() == Some(host)
+    }
+
+    /// Whether the worker offers what <asks> asks for (`offers`).
+    pub fn offers(&self, asks: &BTreeMap<String, String>) -> bool {
+        offers(&self.platform_properties, asks)
     }
 
     /// How much of the counted property <name> its running actions take, of

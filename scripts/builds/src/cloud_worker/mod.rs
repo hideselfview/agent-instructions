@@ -45,6 +45,17 @@ pub fn is_box(name: &str) -> bool {
         .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// The exact properties a box's worker offers, which the scheduler matches
+/// (nativelink_workers.rs `EXACT`): the box runs the Linux build of the
+/// worker on an arm64 instance (setup.rs, `--platforms=//bazel/platforms:linux_arm64`),
+/// in the pool of the Macs' main workers. A box offers no other exact
+/// property, so a step that asks for an Xcode build waits for a Mac.
+pub const OFFERS: [(&str, &str); 3] = [
+    ("OSFamily", "linux"),
+    ("cpu_arch", "arm64"),
+    ("pool", crate::nativelink_service::MAIN_POOL),
+];
+
 /// The files on the server's Mac that the cloud boxes are run with.
 struct Files {
     /// builds' folder of the boxes' keys, in the person's Application Support.

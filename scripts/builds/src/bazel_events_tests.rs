@@ -22,6 +22,7 @@ fn a_running_builds_file_reads_as_its_progress_so_far() {
             open: vec!["//:slow".to_string()],
             actions: Some((4, 9)),
             waiting: 4,
+            running: 1,
             failures: vec![
                 "//:broken: Genrule returned a non-zero exit code when running remotely"
                     .to_string()
@@ -160,4 +161,35 @@ fn a_line_of_only_running_actions_leaves_none_waiting() {
 #[test]
 fn a_line_with_no_action_count_leaves_none_waiting() {
     assert_eq!(waits("Loading: 0 packages loaded\n"), 0);
+}
+
+/// How many actions run by a progress line.
+fn runs(stderr: &str) -> u64 {
+    let event =
+        serde_json::json!({"id": {"progress": {"opaqueCount": 1}}, "progress": {"stderr": stderr}});
+    parse(&format!("{event}\n")).unwrap().running
+}
+
+#[test]
+fn a_line_counts_the_actions_that_run() {
+    assert_eq!(
+        runs("[4 / 9] Executing genrule //:a; 0s remote ... (5 actions, 2 running)\n"),
+        2
+    );
+    assert_eq!(
+        runs("[5 / 9] Testing //a; 2s remote ... (8 actions running)\n"),
+        8
+    );
+    assert_eq!(
+        runs("[4 / 9] [Sched] Executing genrule //:a; 11s ... (5 actions, 0 running)\n"),
+        0
+    );
+}
+
+/// A line that counts no actions shows one, which runs unless it says
+/// `[Sched]`.
+#[test]
+fn a_line_of_one_action_runs_unless_it_says_sched() {
+    assert_eq!(runs("[1 / 2] Compiling x; 3s remote\n"), 1);
+    assert_eq!(runs("[1 / 2] [Sched] Compiling x; 3s\n"), 0);
 }

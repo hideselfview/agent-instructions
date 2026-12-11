@@ -448,6 +448,11 @@ Each time an agent ends:
     `builds next` (what is ready).
   - For each queued item that is not running, start it or remove what holds
     it, in the same turn.
+  - When builds sends a message that a Bazel run stalled (ENDED AGENTS),
+    end the run: signal its `builds bazel` process, which cancels the
+    server's command, and tell the agent what stalled it. A run that waited
+    for steps no worker offers has a platform fault to fix before the work
+    runs again.
 
 Starting agents:
   - Give each agent one task, or several to do one after another, one commit
@@ -778,8 +783,14 @@ builds sends the coordinator of each project, the session that last ran
 of the project that ends with items that did not land, however the agent was
 started: the agent's session, the items builds stopped, its worktree and its
 last message. While a project has work for a coordinator and no coordinator
-listens, the dashboard's Waiting on you says so. The coordinator acts on each
-message as DISPATCH says. A message that needs nothing from the person needs
+listens, the dashboard's Waiting on you says so. builds also sends one message
+for each Bazel run that stalls, with its agent, worktree, command and reason:
+none of its steps ran and its finished count stayed the same for 10 minutes;
+steps that wait for properties that no connected worker and no cloud box would
+offer (`builds bazel` cancels such a run itself when the steps are its own);
+or its client has waited for 2 minutes for its Bazel server's other command.
+The coordinator acts on each message as DISPATCH says: it stops or ends the
+stalled run, and finds why it stalled. A message that needs nothing from the person needs
 no message to them.
 
 When an agent ends, the coordinator keeps work moving: it starts ready work,

@@ -25,6 +25,12 @@
 //! where the Rust runs. Every other invocation, and every one with no box
 //! connected, runs its Rust on the Macs.
 //!
+//! While Bazel runs, builds waits for the client with bazel_client.rs: a stop
+//! signal that this process gets cancels the server's command through the
+//! client, and so does a step that waits in NativeLink's queue for properties
+//! that no worker offers (stall.rs), which fails the run with a message
+//! naming the properties and what the workers offer.
+//!
 //! While Bazel runs, a folder in `Places::invocations` named for the
 //! invocation id holds a file that names who runs it (`Owner`) and Bazel's
 //! event file (`--build_event_json_file`), so the dashboard can show whose
@@ -193,6 +199,35 @@ pub(crate) fn bazelisk(places: &Places) -> (PathBuf, PathBuf) {
 /// The file the NativeLink installer writes once the service runs.
 fn ready_file(places: &Places) -> PathBuf {
     places.root.join("nativelink/READY")
+}
+
+/// How often a run of `builds bazel` asks whether its steps can run.
+const WATCH_EVERY: Duration = Duration::from_secs(30);
+
+/// Why the run <me> cannot go on: steps that no worker of the scheduler
+/// offers and no cloud box would offer wait in its queue (stall.rs). None when
+/// they do not, or when the scheduler's answers cannot be read.
+fn unoffered_steps_of(places: &Places, me: &str) -> Option<String> {
+    let read = || -> Result<Option<String>> {
+        let port = crate::nativelink_service::WORKER_PORT;
+        let workers = crate::nativelink_workers::read(std::net::Ipv4Addr::LOCALHOST, port)?;
+        let queued = crate::nativelink_queue::read(std::net::Ipv4Addr::LOCALHOST, port)?;
+        let (runs, _) = running(places)?;
+        let now_ms = (crate::job_claim::now_nanos() / 1_000_000) as u64;
+        Ok(crate::stall::no_worker_cause(
+            now_ms, &runs, me, &workers, &queued,
+        ))
+    };
+    match read() {
+        Ok(cause) => cause,
+        Err(error) => {
+            crate::output::note(format!(
+                "builds bazel: could not check that workers offer what its steps ask for: {}",
+                error.text()
+            ));
+            None
+        }
+    }
 }
 
 /// The file in an invocation's folder that names its owner.
@@ -713,9 +748,36 @@ fn start<T>(
     let child = command
         .spawn()
         .context(|| format!("running {}", program.display()))?;
-    let finished = child
-        .wait_with_output()
-        .context(|| format!("waiting for {}", program.display()))?;
+    let watch_for_workers = invocation.verb.executes();
+    let me = owner.run.clone();
+    let (finished, ended) = crate::bazel_client::wait(child, WATCH_EVERY, || {
+        if watch_for_workers {
+            unoffered_steps_of(&places, &me)
+        } else {
+            None
+        }
+    })
+    .context(|| format!("waiting for {}", program.display()))?;
+    if let Some(signal) = ended.signal {
+        // Bazel's client has cancelled its server's command on the SIGINT it
+        // got. The signal ends this process too, as it would without the wait.
+        crate::output::note(format!(
+            "builds bazel: got signal {signal}; Bazel's client cancelled its server's command"
+        ));
+        drop(owned);
+        // SAFETY: the wait put back the handlers that were in place.
+        unsafe { libc::raise(signal) };
+        // A landing's handler ends the process from its own thread, after it
+        // has put the worktree back: this call must not return into the
+        // landing before then.
+        while crate::land_stop::ends_process_on_signal() {
+            std::thread::park();
+        }
+        return Err(Fail::Exit(128 + signal));
+    }
+    if let Some(why) = ended.cancelled {
+        fail!("builds bazel cancelled the run, since its steps would wait for ever: {why}");
+    }
     let kept = Kept {
         stdout: String::from_utf8_lossy(&finished.stdout).into_owned(),
         stderr: String::from_utf8_lossy(&finished.stderr).into_owned(),

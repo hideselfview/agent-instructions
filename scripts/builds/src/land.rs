@@ -166,6 +166,7 @@ const ATTEMPTS: usize = 5;
 
 pub fn cmd_land(tool: &crate::tool::Tool, args: &crate::args::Args) -> Result<()> {
     let stores = hold_stores()?;
+    crate::land_stop::install().context(|| "installing the handlers of the stop signals".into())?;
     let mut stdout = crate::output::answer_handle().lock();
     land_recorded(
         Machine {
@@ -392,6 +393,7 @@ impl Request {
 /// Where the worktree's HEAD was when the landing began: on its branch, or
 /// detached at a commit. Land checks it out again after a refusal, and after a
 /// landing that leaves commits there to land later.
+#[derive(Clone)]
 enum Start {
     Branch(String),
     Detached(String),
@@ -1085,7 +1087,15 @@ fn land_profiled(
         }
     }
     landing.steps.borrow_mut().push(lock_step);
+    let way_back = (landing.workdir.clone(), landing.start.clone());
+    // The worktree was clean when the landing began, so the reset drops only
+    // the landing's own files (as `go_back` does), which a checkout would
+    // carry onto the branch or fail on.
+    crate::land_stop::arm(move || {
+        git_ok(&way_back.0, &["reset", "-q", "--hard"]) && way_back.1.check_out(&way_back.0)
+    });
     let result = landing.proceed(out);
+    crate::land_stop::disarm();
     let run = match landing.run_record(started_at, began) {
         Ok(run) => run.map(Box::new),
         Err(error) => {
@@ -1194,6 +1204,7 @@ impl Landing<'_> {
         }
         let on_main = self.put_on_main(out)?;
         self.pushed.set(true);
+        crate::land_stop::disarm();
         self.finish(&on_main, out)
     }
 }

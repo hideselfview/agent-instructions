@@ -150,7 +150,7 @@ pub fn signal_reported(signal: libc::c_int) {
 }
 
 /// Whether stdin is a terminal this process is the foreground process of.
-fn is_terminal_foreground() -> bool {
+pub fn is_terminal_foreground() -> bool {
     unsafe { libc::isatty(0) == 1 && libc::tcgetpgrp(0) == libc::getpgrp() }
 }
 

@@ -40,6 +40,7 @@ macos_only! {
     mod awake;
     mod bazel;
     mod bazel_checks;
+    mod bazel_client;
     mod bazel_diff;
     mod bazel_events;
     mod bazel_outputs;
@@ -122,6 +123,7 @@ macos_only! {
     mod kqueue;
     mod land;
     mod land_run;
+    mod land_stop;
     mod land_turns;
     mod lane;
     mod links;
@@ -196,6 +198,7 @@ macos_only! {
     mod spotlight;
     mod sql_shape;
     mod ssh_sessions;
+    mod stall;
     mod status;
     mod store_room;
     mod system;

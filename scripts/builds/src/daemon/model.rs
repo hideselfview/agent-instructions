@@ -952,8 +952,54 @@ impl Model {
         }
     }
 
+    /// Tells each project's coordinator of the Bazel runs that stalled by
+    /// <reading> (stall.rs). A run whose invocations, workers or queue could
+    /// not be read is not judged on what is unread.
+    fn tell_stalls(
+        &self,
+        watch: &mut crate::stall::Watch,
+        reading: &super::actions::Reading,
+        now_ms: u64,
+    ) {
+        let Ok((runs, _)) = &reading.invocations else {
+            return;
+        };
+        let found = watch.read(
+            now_ms,
+            runs,
+            reading.workers.as_deref().ok(),
+            reading.queued.as_deref().ok(),
+        );
+        let sessions = self.sessions();
+        for stall in found {
+            match crate::stall::tell(&self.places, &sessions, &stall) {
+                Ok(told) if told.done() => {
+                    watch.told(&stall);
+                    crate::output::note(format!(
+                        "a Bazel run in {} stalled ({}): {}",
+                        stall.run.checkout,
+                        match told {
+                            crate::stall::Told::Coordinator(crate::coordinator::Told::Sent(_)) =>
+                                "builds told the coordinator",
+                            _ => "it belongs to no project, so builds told nobody",
+                        },
+                        stall.why
+                    ));
+                }
+                // No coordinator listens: builds tells the next one that does.
+                Ok(_) => {}
+                Err(error) => crate::output::note(format!(
+                    "a Bazel run in {} stalled, and builds could not tell its coordinator: {}",
+                    stall.run.checkout,
+                    error.text()
+                )),
+            }
+        }
+    }
+
     fn hosts_loop(self: Arc<Self>) {
         let ssh = self.system.ssh(&self.places.root);
+        let mut stalls = crate::stall::Watch::default();
         loop {
             if self.stopped.load(Ordering::SeqCst) {
                 return;
@@ -1002,11 +1048,9 @@ impl Model {
                 .page
                 .actions
                 .clone();
-            let actions = super::actions::read(
-                &self.places,
-                before.as_ref(),
-                (crate::job_claim::now_nanos() / 1_000_000) as u64,
-            );
+            let now_ms = (crate::job_claim::now_nanos() / 1_000_000) as u64;
+            let actions = super::actions::read(&self.places, before.as_ref(), now_ms);
+            self.tell_stalls(&mut stalls, &actions, now_ms);
             {
                 let mut state = self.state.lock().expect("no panic holding it");
                 if state.page.actions.as_ref() != Some(&actions) {

@@ -405,6 +405,16 @@ project, claim, agent and command, and Bazel's event file
 (--build_event_json_file), so the dashboard can show whose Bazel runs go on
 and how far each has come.
 
+builds waits for Bazel's client so that no command outlives it: a SIGTERM,
+SIGINT or SIGHUP sent to `builds bazel` ends the client with a SIGINT, which
+makes Bazel cancel its server's command (the client gets the SIGINT again
+after 15 seconds and SIGKILL after 60), and `builds bazel` then ends with the
+signal. When steps that have waited 2 minutes ask for properties that no
+connected worker offers and no cloud box would offer, and no other run on this
+Mac has steps that wait for the scheduler, `builds bazel` cancels the run the
+same way and fails with a message that names the properties the steps ask for
+and the properties the workers offer.
+
   {bazel}
       Runs Bazel's build, test, run, query, cquery, aquery, info or shutdown
       with these arguments and passes its output through; exits with Bazel's
@@ -1209,7 +1219,9 @@ STATUS, FIXES AND THE DASHBOARD
       Bazel's event file its targets and actions done, the targets still
       open, its failures, how many of its steps wait for the scheduler (the
       last progress line's actions less those that run) and since when the
-      dashboard first read it waiting, without a break. NativeLink does not
+      dashboard first read it waiting, without a break. The daemon also tells the
+      coordinator of a run's project when the run stalls (ENDED AGENTS in
+      `builds help workflow`). NativeLink does not
       say which invocation an action is part of, so a waiting row names its priority,
       not a project or worktree. The daemon
       reads NativeLink every 5 seconds while a page is open and every minute

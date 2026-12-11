@@ -45,6 +45,11 @@ pub struct Progress {
     /// `(N actions, M running)` gives N - M, and a line with no such count
     /// that starts its action with `[Sched]` gives 1. 0 before the first line.
     pub waiting: u64,
+    /// How many of those actions run: the line's M of `(N actions, M running)`,
+    /// and for a line with no such count, 0 when it starts its action with
+    /// `[Sched]` and 1 otherwise, since the line then shows one action that
+    /// runs alone. 0 before the first line.
+    pub running: u64,
     /// Each failed action and test: its label and what failed.
     pub failures: Vec<String>,
 }
@@ -133,6 +138,7 @@ pub fn parse(text: &str) -> Result<Progress> {
     {
         progress.actions = counts(line);
         progress.waiting = waiting(line);
+        progress.running = running(line);
     }
     Ok(progress)
 }
@@ -211,12 +217,34 @@ fn label(id: &Value) -> &str {
 /// counts no actions shows one action, which waits when the line says
 /// `[Sched]`.
 fn waiting(line: &str) -> u64 {
-    let counted = line.rsplit_once('(').and_then(|(_, tail)| {
-        let (actions, tail) = tail.split_once(" actions, ")?;
-        let (running, _) = tail.split_once(" running)")?;
-        Some(number(actions)?.saturating_sub(number(running)?))
-    });
-    counted.unwrap_or_else(|| u64::from(line.contains("[Sched]")))
+    match action_counts(line) {
+        Some((started, running)) => started.saturating_sub(running),
+        None => u64::from(line.contains("[Sched]")),
+    }
+}
+
+/// The actions started and those that run by the progress line <line>'s tail:
+/// (5, 1) for `(5 actions, 1 running)`, and (8, 8) for `(8 actions
+/// running)`, which Bazel writes when every action runs.
+fn action_counts(line: &str) -> Option<(u64, u64)> {
+    let (_, tail) = line.rsplit_once('(')?;
+    if let Some((actions, _)) = tail.split_once(" actions running)") {
+        let all = number(actions)?;
+        return Some((all, all));
+    }
+    let (actions, tail) = tail.split_once(" actions, ")?;
+    let (running, _) = tail.split_once(" running)")?;
+    Some((number(actions)?, number(running)?))
+}
+
+/// How many actions run by the progress line <line>: the 1 of `(5 actions, 1
+/// running)`, or the 8 of `(8 actions running)`. A line that counts no actions shows one action, which runs
+/// unless the line says `[Sched]`.
+fn running(line: &str) -> u64 {
+    match action_counts(line) {
+        Some((_, running)) => running,
+        None => u64::from(!line.contains("[Sched]")),
+    }
 }
 
 /// The counts of `[771 / 1,391] Compiling X; 33s remote ... (64 actions, 20

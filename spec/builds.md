@@ -334,6 +334,24 @@ The spec uses these words:
   and a change to .bazelrc reaches none. builds skips each target this Mac's
   platform cannot build, as `//...` does, and runs no Bazel when the changes
   alter no target.
+- No Bazel command outlives its client. While it waits for Bazel's client,
+  `builds bazel` ends the client with a SIGINT when SIGTERM, SIGINT or SIGHUP
+  reaches it (not for a SIGINT from the terminal it runs in the foreground of,
+  which reaches the client itself), which makes Bazel cancel its server's
+  command, and then ends with the signal. A client that is still there 15
+  seconds later gets the SIGINT again, and one still there after 60 seconds gets
+  SIGKILL. A server whose command ended with its client takes the checkout's
+  next command at once.
+- `builds bazel build|test|run` asks the scheduler every 30 seconds whether the
+  steps of its run can run. When steps that have waited 2 minutes ask for
+  properties (OSFamily, cpu_arch, xcode_build, pool, and counts of cpu_count,
+  simulator and display) that no connected worker offers and that no cloud box
+  that builds starts would offer, and its run is the only run on this Mac whose
+  steps wait for the scheduler, it cancels the run as above and fails with a
+  message that names the properties the steps ask for and the properties the
+  workers offer. The scheduler's queue names no run, so with another run
+  waiting, builds cannot tell whose steps they are and cancels nothing. With no
+  worker connected, builds cancels nothing.
 - An agent builds, tests and installs with `builds bazel`, which adds the run's
   priority and the pause to Bazel and passes the rest to it. builds runs no
   cargo or other heavy command for an agent: cargo's update of Cargo.lock and
@@ -859,6 +877,9 @@ The spec uses these words:
 
 - `builds land` is the only way an agent puts work on main. It lands from the
   claimed worktree whose branch has the commits.
+- A SIGTERM, SIGINT or SIGHUP that ends `builds land` before it pushed puts the
+  worktree back on the branch, or the commit, where the landing began. After the
+  push the signal ends the process as it is.
 - Land takes the project the worktree's claim names, else the one `--project`
   names, else the one project that has the repo. When two projects have the
   repo, land refuses unless the claim or `--project` names one. Land also
@@ -945,10 +966,28 @@ The spec uses these words:
 - A session becomes a project's coordinator with `builds coordinator listen`, in
   place of any earlier one. builds sends each coordinator whose session runs a
   message for each implementing agent of the project that ends with items that
-  did not land. When a run of `builds fix` fails, the dashboard shows why at its
-  top until a later run succeeds. While a project has open work for the
-  coordinator outside the backlog and no coordinator session runs, the
-  dashboard's Waiting on you says the project has no coordinator.
+  did not land, and one message for each Bazel run that stalls (below). When a
+  run of `builds fix` fails, the dashboard shows why at its top until a later
+  run succeeds. While a project has open work for the coordinator outside the
+  backlog and no coordinator session runs, the dashboard's Waiting on you says
+  the project has no coordinator.
+
+- A Bazel run stalls when any of these holds, and the dashboard's daemon, which
+  reads the runs, the workers and the queue every 5 seconds while a page is open
+  and every minute otherwise, sends the coordinator of the run's project one
+  message for each stalled run and each reason, through the path that carries a
+  message about an ended agent. The message names the agent, the worktree, the
+  command and the reason: (a) the count of its finished steps in Bazel's last
+  progress line has stayed the same for 10 minutes and none of its steps runs
+  (`M` of `(N actions, M running)`, 1 for a line with no such count unless it
+  starts its action with `[Sched]`); (b) steps that have waited 2 minutes in the
+  queue ask for properties that no connected worker and no cloud box would
+  offer, while the run has steps that wait for the scheduler (each such run gets
+  its message, since the queue names no run; with no worker connected, builds
+  sends none); (c) the run's client has been up for 2 minutes with no event file
+  of its command, which means it waits for its server's other command. A message
+  that no listening coordinator received is sent again when one listens. A run
+  that belongs to no project sends nothing.
 
 - The coordinator proposes an improvement only when the records show the same
   waste more than once, how much time it cost, and its cause, confirmed in the
@@ -1032,19 +1071,21 @@ The spec uses these words:
   invocation an action is part of, so a waiting row names its priority instead
   of a project and an agent. Each Bazel run's row also shows how many of its
   steps wait for the scheduler now and how long it has had steps waiting, and
-  its dialog shows both. The count is the last progress line's
-  `(N actions, M running)` in Bazel's event file, N less M, or 1 for a line with
-  no such count that starts its action with `[Sched]`: the event file has no
-  event for an action's scheduling, so the count stays at its last value until
-  Bazel writes another progress line. The event file has no times for it either,
-  so the time runs from when the dashboard first read the run waiting, without a
-  break: it starts again when a reading finds the run waiting no step, and when
-  the dashboard restarts. A reading that cannot read a run's event file shows
-  the run's count as unknown and keeps its time. The dashboard reads the
-  scheduler every 5 seconds while a page is open and every minute otherwise. The
-  action's text wraps within its column, so the table keeps the width of its
-  panel at any text length. The dashboard's buttons that change state work only
-  from this Mac.
+  its dialog shows both. Bazel's event file also gives how many steps run, the
+  last progress line's M of `(N actions, M running)`, 1 for a line with no such
+  count unless it starts its action with `[Sched]`, which builds uses to tell a
+  stalled run. The count is the last progress line's `(N actions, M running)` in
+  Bazel's event file, N less M, or 1 for a line with no such count that starts
+  its action with `[Sched]`: the event file has no event for an action's
+  scheduling, so the count stays at its last value until Bazel writes another
+  progress line. The event file has no times for it either, so the time runs
+  from when the dashboard first read the run waiting, without a break: it starts
+  again when a reading finds the run waiting no step, and when the dashboard
+  restarts. A reading that cannot read a run's event file shows the run's count
+  as unknown and keeps its time. The dashboard reads the scheduler every 5
+  seconds while a page is open and every minute otherwise. The action's text
+  wraps within its column, so the table keeps the width of its panel at any text
+  length. The dashboard's buttons that change state work only from this Mac.
 
 ## Disk
 
