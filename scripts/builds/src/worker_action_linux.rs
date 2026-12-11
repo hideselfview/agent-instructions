@@ -17,7 +17,7 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::time::Duration;
 
-use super::{Environment, SIMULATOR_TYPE, Worker, describe, record, run_held, value};
+use super::{Environment, Process, SIMULATOR_TYPE, Worker, describe, record, run_held, value};
 use crate::fail;
 use crate::fail::{Context, Result};
 
@@ -88,12 +88,10 @@ pub(super) fn start(environment: Environment, command: &[OsString]) -> Result<u8
     act(environment, command, Path::new(PRESSURE))
 }
 
-/// The processes of this process's group, itself among them.
+/// Every process, from /proc/<pid>/stat.
 #[cfg(target_os = "linux")]
-fn group_processes() -> Result<Vec<i32>> {
-    // SAFETY: getpgrp takes nothing and always succeeds.
-    let group = unsafe { libc::getpgrp() };
-    let mut pids = Vec::new();
+pub(super) fn processes() -> Result<Vec<Process>> {
+    let mut processes = Vec::new();
     for entry in std::fs::read_dir("/proc").context(|| "listing /proc".to_string())? {
         let entry = entry.context(|| "listing /proc".to_string())?;
         let Some(pid) = entry
@@ -106,19 +104,25 @@ fn group_processes() -> Result<Vec<i32>> {
         let Some(stat) = process_file(pid, "stat")? else {
             continue;
         };
-        // The name, in parentheses, may hold spaces; the state, the parent
-        // and the group follow it.
-        let of = stat
-            .rsplit_once(')')
-            .and_then(|(_, rest)| rest.split_whitespace().nth(2));
-        let Some(of) = of.and_then(|of| of.parse::<i32>().ok()) else {
-            fail!("/proc/{pid}/stat names no process group: {stat:?}");
+        let Some(process) = process_of(pid, &stat) else {
+            fail!("/proc/{pid}/stat names no parent, group and start time: {stat:?}");
         };
-        if of == group {
-            pids.push(pid);
-        }
+        processes.push(process);
     }
-    Ok(pids)
+    Ok(processes)
+}
+
+/// The process <pid> as <stat>, its /proc/<pid>/stat, gives it. The name, in
+/// parentheses, may hold spaces; the state, the parent and the group follow
+/// it, and the start time is the 22nd field of the line.
+pub(super) fn process_of(pid: i32, stat: &str) -> Option<Process> {
+    let mut fields = stat.rsplit_once(')')?.1.split_whitespace().skip(1);
+    Some(Process {
+        pid,
+        ppid: fields.next()?.parse().ok()?,
+        group: fields.next()?.parse().ok()?,
+        started: fields.nth(16)?.parse().ok()?,
+    })
 }
 
 /// What /proc/<pid>/<file> holds; None when the process has ended.
@@ -137,18 +141,14 @@ fn process_file(pid: i32, file: &str) -> Result<Option<String>> {
     }
 }
 
-/// The sum, in bytes, of the memory in use of the processes of this process's
-/// group but itself: each one's resident anonymous memory (`RssAnon`), which
-/// leaves out what it has swapped out. A process with no memory of its own, as
-/// one that has exited, names none.
+/// The sum, in bytes, of the memory in use of the processes <pids>: each
+/// one's resident anonymous memory (`RssAnon`), which leaves out what it has
+/// swapped out. A process with no memory of its own, as one that has exited,
+/// names none.
 #[cfg(target_os = "linux")]
-pub(super) fn group_memory() -> Result<u64> {
-    let me = std::process::id() as i32;
+pub(super) fn memory_of(pids: &[i32]) -> Result<u64> {
     let mut sum = 0;
-    for pid in group_processes()? {
-        if pid == me {
-            continue;
-        }
+    for &pid in pids {
         let Some(status) = process_file(pid, "status")? else {
             continue;
         };

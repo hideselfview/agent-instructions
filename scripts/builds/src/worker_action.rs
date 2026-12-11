@@ -20,13 +20,14 @@
 //! 3. Append a line for the action to NL_LOGS/actions.log: the worker
 //!    (NL_WORKER), its tool and output, the cpu_count it asked for, its wall
 //!    time, the CPU time of its processes, the most memory in use they had at
-//!    once (`peak_in_use_mb`, for an action that ran a second or more) and its
-//!    exit status. action-summary.py sums the logs.
+//!    once (`peak_in_use_mb`, for an action that ran a second or more; every
+//!    process the action starts counts, as `action_processes` finds them) and
+//!    its exit status. action-summary.py sums the logs.
 //!
 //! The worker starts it with no HOME and no store, and it reads no list: it
 //! runs before every other start-up step of builds (main.rs).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
@@ -48,9 +49,9 @@ mod linux;
 mod macos;
 
 #[cfg(target_os = "linux")]
-use linux::group_memory;
+use linux::{memory_of, processes};
 #[cfg(target_os = "macos")]
-use macos::group_memory;
+use macos::{memory_of, processes};
 
 /// The command's word after `builds`.
 pub const COMMAND: &str = "worker-action";
@@ -245,15 +246,26 @@ impl Drop for Jobserver {
     }
 }
 
-/// The largest sum, in KiB, of the memory in use of the processes of this
-/// process's group but itself, read every second until <ended> closes.
-/// None when it read none, as for a command that ended within a second, or
-/// when it could not list the group, which it says. A process that starts and
-/// ends between two reads is missed.
-fn peak_footprint(ended: mpsc::Receiver<()>) -> Option<u64> {
+/// One process of the machine, with what tells whose action it is.
+struct Process {
+    pid: i32,
+    ppid: i32,
+    group: i32,
+    /// When it started, in the platform's own unit: a later process with the
+    /// same pid started at another time.
+    started: u64,
+}
+
+/// The largest sum, in KiB, of the memory in use of the action's processes
+/// (`action_processes`), read every second until <ended> closes. None when it
+/// read none, as for a command that ended within a second, or when it could
+/// not read them, which it says. A process that starts and ends between two
+/// reads is missed.
+fn peak_memory(ended: mpsc::Receiver<()>) -> Option<u64> {
     let mut peak = None;
+    let mut found = HashSet::new();
     while ended.recv_timeout(SECOND) == Err(RecvTimeoutError::Timeout) {
-        let sum = match group_memory() {
+        let sum = match action_memory(&mut found) {
             Ok(sum) => sum,
             Err(error) => {
                 note(error.text());
@@ -265,6 +277,51 @@ fn peak_footprint(ended: mpsc::Receiver<()>) -> Option<u64> {
         }
     }
     peak
+}
+
+/// The sum, in bytes, of the memory in use of the action's processes.
+fn action_memory(found: &mut HashSet<(i32, u64)>) -> Result<u64> {
+    // SAFETY: getpgrp takes nothing and always succeeds.
+    let group = unsafe { libc::getpgrp() };
+    let me = std::process::id() as i32;
+    memory_of(&action_processes(&processes()?, me, group, found))
+}
+
+/// The action's processes among <processes>: each one that <me>, the process
+/// of process group <group>, started, and each one those started. A process is
+/// the action's when its parent is <me> or one of the action's, when it is in
+/// <group> or in the group of one of the action's, or when it is in <found>,
+/// what earlier reads found, which this one adds to. Neither parents nor
+/// groups are enough: Bazel's test-setup.sh puts the test in a group of its
+/// own (`set -m`), and a process whose parent exits gets another parent.
+fn action_processes(
+    processes: &[Process],
+    me: i32,
+    group: i32,
+    found: &mut HashSet<(i32, u64)>,
+) -> Vec<i32> {
+    let mut groups = HashSet::from([group]);
+    let mut members = HashSet::new();
+    loop {
+        let before = members.len();
+        for process in processes.iter().filter(|process| process.pid != me) {
+            if process.ppid == me
+                || members.contains(&process.ppid)
+                || groups.contains(&process.group)
+                || found.contains(&(process.pid, process.started))
+            {
+                members.insert(process.pid);
+                found.insert((process.pid, process.started));
+                // 0 and -1 name no group.
+                if process.group > 0 {
+                    groups.insert(process.group);
+                }
+            }
+        }
+        if members.len() == before {
+            return members.into_iter().collect();
+        }
+    }
 }
 
 /// The CPU time of the processes this one has waited for, in seconds.
@@ -290,7 +347,7 @@ struct Ran {
 /// Runs <command> at nice 5 with <environment> alone.
 fn run_command(command: &[OsString], environment: &Environment) -> Result<Ran> {
     let (ending, ended) = mpsc::channel();
-    let sampler = std::thread::spawn(move || peak_footprint(ended));
+    let sampler = std::thread::spawn(move || peak_memory(ended));
     let cpu_before = children_cpu();
     let started = Instant::now();
     let status = Command::new("/usr/bin/nice")

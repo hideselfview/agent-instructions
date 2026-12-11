@@ -27,7 +27,9 @@
 use std::ffi::OsString;
 use std::path::Path;
 
-use super::{Environment, SIMULATOR_TYPE, Worker, record, required, run_held, value, whole};
+use super::{
+    Environment, Process, SIMULATOR_TYPE, Worker, record, required, run_held, value, whole,
+};
 use crate::fail;
 use crate::fail::{Context, Result};
 use crate::output::note;
@@ -184,40 +186,26 @@ impl<'a> Simulator<'a> {
     }
 }
 
-/// The processes of this process's group, itself among them.
-fn group_processes() -> Result<Vec<i32>> {
-    // `PROC_PGRP_ONLY` of <sys/proc_info.h>.
-    const PROC_PGRP_ONLY: u32 = 2;
-    let mut pids = [0 as libc::pid_t; 4096];
-    // SAFETY: <pids> is writable for the size given.
-    let size = unsafe {
-        libc::proc_listpids(
-            PROC_PGRP_ONLY,
-            libc::getpgrp() as u32,
-            pids.as_mut_ptr().cast(),
-            std::mem::size_of_val(&pids) as libc::c_int,
-        )
-    };
-    // The group holds this process, so an empty list is a failure too.
-    if size <= 0 {
-        fail!(
-            "could not list the action's processes: {}",
-            std::io::Error::last_os_error()
-        );
-    }
-    let count = size as usize / std::mem::size_of::<libc::pid_t>();
-    Ok(pids[..count].to_vec())
+/// Every process this user can read. getpgid gives -1 for one that has ended
+/// since the listing, which is no group.
+pub(super) fn processes() -> Result<Vec<Process>> {
+    Ok(crate::procs::Processes::read()?
+        .list
+        .iter()
+        .map(|process| Process {
+            pid: process.pid,
+            ppid: process.ppid,
+            // SAFETY: getpgid touches no caller memory.
+            group: unsafe { libc::getpgid(process.pid) },
+            started: process.started as u64,
+        })
+        .collect())
 }
 
 /// The sum, in bytes, of the memory in use (procs.rs `memory_in_use`) of the
-/// processes of this process's group but itself.
-pub(super) fn group_memory() -> Result<u64> {
-    let me = std::process::id() as i32;
-    let others: Vec<i32> = group_processes()?
-        .into_iter()
-        .filter(|pid| *pid != 0 && *pid != me)
-        .collect();
-    Ok(crate::procs::memory_in_use(&others)?.values().sum())
+/// processes <pids>.
+pub(super) fn memory_of(pids: &[i32]) -> Result<u64> {
+    Ok(crate::procs::memory_in_use(pids)?.values().sum())
 }
 
 /// Runs the action <command> in <environment>, the action's own with what the

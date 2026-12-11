@@ -378,3 +378,35 @@ fn memory_is_short_above_ten_percent_of_stalls() {
     assert!(short(&pressure_text("10.01")).unwrap());
     assert!(short("full avg10=0.00\n").is_err());
 }
+
+/// A Linux worker reads each process's parent, group and start time from
+/// /proc/<pid>/stat, past a name that holds spaces and parentheses.
+#[test]
+fn a_linux_process_is_read_from_its_stat_line() {
+    let stat = "7 (a ) b) S 3 5 5 0 -1 4194560 1 0 0 0 0 0 0 0 20 0 1 0 8123 100 2\n";
+    let process = linux::process_of(7, stat).unwrap();
+    assert_eq!((process.ppid, process.group, process.started), (3, 5, 8123));
+}
+
+/// Bazel's test-setup.sh starts the test with `set -m`, in a process group of
+/// its own. The log's peak counts that process's memory too.
+#[test]
+fn an_actions_peak_counts_a_child_in_a_process_group_of_its_own() {
+    let scratch = Scratch::new("worker-action-peak");
+    let child = "set -m\n/usr/bin/perl -e 'my $x = \"a\" x (200 << 20); sleep 3' &\nwait $!";
+    let status = act(
+        &scratch.places(),
+        &scratch.system(),
+        worker_environment(&scratch),
+        &command_that(&scratch, child),
+    )
+    .unwrap();
+    assert_eq!(status, 0);
+    let log = said(&scratch, "logs/actions.log");
+    let peak: u64 = log
+        .split_whitespace()
+        .find_map(|word| word.strip_prefix("peak_in_use_mb="))
+        .and_then(|peak| peak.parse().ok())
+        .unwrap_or_else(|| panic!("{log}"));
+    assert!(peak >= 200, "{log}");
+}

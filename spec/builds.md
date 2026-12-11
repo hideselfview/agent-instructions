@@ -435,6 +435,9 @@ The spec uses these words:
   workers sums by kind of action every `actions.log` below
   /Volumes/Builds/nativelink/logs, where the server's Mac also keeps the Linux
   workers' logs, and from that sum the person raises the cores and requests.
+- The peak memory a worker logs counts every process the action starts, those in
+  another process group too, such as the test that Bazel's test setup starts in
+  one.
 - Every memory figure that builds measures and shows (an action's peak and a
   build process's on the dashboard) is the memory that the processes take from
   their machine's memory in use, so the figures add up to what the machine uses.
