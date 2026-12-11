@@ -307,7 +307,9 @@ bae's `Cargo.toml` pins coven to one commit (`rev`). Move the pin as soon as
 coven lands what bae needs. While coven lands a planned series of commits, move
 the pin once, after the series.
 
-To move the pin, change `rev` in `Cargo.toml` and run
+To move the pin, change `rev` in `Cargo.toml` and the `commit` of coven's
+`git_override` in `MODULE.bazel`, from which the typed lints come, to the same
+revision (`//scripts:coven_pin` fails when they differ). Run
 `scripts/cargo.sh update -p coven`, which rewrites the `Cargo.lock` entries of
 every coven crate. Then bring Bazel's files up to date with them, and commit
 them all together:
