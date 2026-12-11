@@ -429,26 +429,26 @@ The spec uses these words:
   The store keeps at most 230 GiB of files and 2 GiB of action results, and each
   worker's copy of the actions' inputs at most 10 GiB, each evicting the least
   recently used first.
-- Each Mac's worker offers its Mac's share of the cores, rounded, so the agents'
-  sessions and the person's apps keep the rest. A Mac's share is 70% until
-  `builds host core-share <name> <percent>` records another one for it, this Mac
-  (`local`) included, from 1% to 200%. A share above 100% offers more slots than
-  the Mac has cores, because a step spends part of its time waiting on its
-  inputs and outputs. The command also gives that Mac's workers their new cores
-  at once: each worker whose cores changed finishes its running actions and
-  restarts, and no server restarts. Removing a host forgets its share. Each
-  action takes from its worker the cores it asks for, and the worker holds it to
-  them, or to one core when it names none: rustc, cargo build scripts, make and
-  Rust's test harness use no more cores at once than the action asked for. No
-  target asks for more than 4 cores. A worker also offers counted resources: the
-  simulator devices its Mac keeps booted, and a display, which each Mac's
-  display worker offers (Shots). Each action names what it needs, and the
-  scheduler runs it only on a worker where that is free, the oldest action
-  first. The other actions wait in the scheduler's queue. An action that asks
-  for several cores starts about when that many cores of one worker free up:
-  once it has waited 10 seconds while younger actions took the cores that freed,
-  the scheduler gives one worker that fits it no other action until it fits, for
-  at most 10 minutes.
+- Each Mac's worker offers its Mac's share of the cores, rounded. A share under
+  100% leaves the rest to the agents' sessions and the person's apps. A Mac's
+  share is 70% until `builds host core-share <name> <percent>` records another
+  one for it, this Mac (`local`) included, from 1% to 200%. A share above 100%
+  offers more slots than the Mac has cores, because a step spends part of its
+  time waiting on its inputs and outputs. The command also gives that Mac's
+  workers their new cores at once: each worker whose cores changed finishes its
+  running actions and restarts, and no server restarts. Removing a host forgets
+  its share. Each action takes from its worker the cores it asks for, and the
+  worker holds it to them, or to one core when it names none: rustc, cargo build
+  scripts, make and Rust's test harness use no more cores at once than the
+  action asked for. No target asks for more than 4 cores. A worker also offers
+  counted resources: the simulator devices its Mac keeps booted, and a display,
+  which each Mac's display worker offers (Shots). Each action names what it
+  needs, and the scheduler runs it only on a worker where that is free, the
+  oldest action first. The other actions wait in the scheduler's queue. An
+  action that asks for several cores starts about when that many cores of one
+  worker free up: once it has waited 10 seconds while younger actions took the
+  cores that freed, the scheduler gives one worker that fits it no other action
+  until it fits, for at most 10 minutes.
 - Only this Mac's keychain holds the person's signing identity, so an action
   that signs with it asks for signing, and only this Mac's worker offers it.
 - A worker takes no new action while its Mac's memory pressure is above normal:
