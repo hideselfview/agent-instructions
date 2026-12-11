@@ -5,55 +5,73 @@ fn words(args: &[&str]) -> Vec<String> {
     args.iter().map(|arg| arg.to_string()).collect()
 }
 
-#[test]
-fn each_flag_that_reruns_cached_work_is_refused_stating_the_rule() {
-    for flag in [
-        "--noremote_accept_cached",
-        "--remote_accept_cached=false",
-        "--remote_accept_cached=0",
-        "--noremote_upload_local_results",
-        "--remote_upload_local_results=no",
-        "--cache_test_results=no",
-        "--cache_test_results=False",
-        "--nocache_test_results",
-        "-t-",
-        "-t=no",
-        "--runs_per_test=3",
-        "--runs_per_test",
-        "--nocache",
-    ] {
-        let said = require_cached(&words(&["//a:b", flag])).unwrap_err().text();
-        assert_eq!(said, format!("builds bazel refuses {flag}. {RULE}"));
-    }
+/// One test for each flag that `require_cached` refuses.
+macro_rules! refuses_flag {
+    ($($name:ident: $flag:literal,)*) => {$(
+        #[test]
+        fn $name() {
+            let said = require_cached(&words(&["//a:b", $flag])).unwrap_err().text();
+            assert_eq!(said, format!("builds bazel refuses {}. {RULE}", $flag));
+        }
+    )*};
 }
 
-/// An ordinary build or test passes, with flags that keep the cache and with
-/// the words after `--`, which are no flags of Bazel's.
-#[test]
-fn an_ordinary_build_and_test_pass() {
-    for args in [
-        &["//a:b"][..],
-        &["//a:b_test", "--test_filter=opens", "--config=check"],
-        &[
-            "--remote_accept_cached",
-            "--cache_test_results=auto",
-            "-t",
-            "--remote_upload_local_results=true",
-            "--runs_per_test_detects_flakes",
-            "--test_arg=--nocache",
-        ],
-        &["//a:app", "--", "--nocache", "--runs_per_test=3"],
-    ] {
-        require_cached(&words(args)).unwrap();
-    }
+refuses_flag! {
+    refuses_noremote_accept_cached: "--noremote_accept_cached",
+    refuses_remote_accept_cached_false: "--remote_accept_cached=false",
+    refuses_remote_accept_cached_0: "--remote_accept_cached=0",
+    refuses_noremote_upload_local_results: "--noremote_upload_local_results",
+    refuses_remote_upload_local_results_no: "--remote_upload_local_results=no",
+    refuses_cache_test_results_no: "--cache_test_results=no",
+    refuses_cache_test_results_in_capitals: "--cache_test_results=False",
+    refuses_nocache_test_results: "--nocache_test_results",
+    refuses_the_short_nocache_test_results: "-t-",
+    refuses_the_short_cache_test_results_no: "-t=no",
+    refuses_runs_per_test_with_a_count: "--runs_per_test=3",
+    refuses_runs_per_test: "--runs_per_test",
+    refuses_nocache: "--nocache",
 }
 
-#[test]
-fn clean_and_expunge_are_refused_stating_the_rule() {
-    for verb in ["clean", "expunge"] {
-        let said = Verb::of(verb).unwrap_err().text();
-        assert_eq!(said, format!("builds bazel refuses {verb}. {RULE}"));
-    }
+/// One test for each list of words that `require_cached` passes.
+macro_rules! passes {
+    ($($(#[$doc:meta])* $name:ident: [$($word:literal),*],)*) => {$(
+        $(#[$doc])*
+        #[test]
+        fn $name() {
+            require_cached(&words(&[$($word),*])).unwrap();
+        }
+    )*};
+}
+
+passes! {
+    an_ordinary_build_passes: ["//a:b"],
+    an_ordinary_test_passes: ["//a:b_test", "--test_filter=opens", "--config=check"],
+    flags_that_keep_the_cache_pass: [
+        "--remote_accept_cached",
+        "--cache_test_results=auto",
+        "-t",
+        "--remote_upload_local_results=true",
+        "--runs_per_test_detects_flakes",
+        "--test_arg=--nocache"
+    ],
+    /// The words after `--` are no flags of Bazel's.
+    words_after_the_separator_pass: ["//a:app", "--", "--nocache", "--runs_per_test=3"],
+}
+
+/// One test for each verb that `Verb::of` refuses with the rule.
+macro_rules! refuses_verb {
+    ($($name:ident: $verb:literal,)*) => {$(
+        #[test]
+        fn $name() {
+            let said = Verb::of($verb).unwrap_err().text();
+            assert_eq!(said, format!("builds bazel refuses {}. {RULE}", $verb));
+        }
+    )*};
+}
+
+refuses_verb! {
+    refuses_clean: "clean",
+    refuses_expunge: "expunge",
 }
 
 /// An agent builds its checkout's branch, never a commit it detached HEAD at;
