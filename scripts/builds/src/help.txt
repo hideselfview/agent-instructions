@@ -851,7 +851,8 @@ runs, and waits in the scheduler's queue while no worker has N left.
 
   - cpu_count: the share of the cores of the worker's Mac, rounded, that
     `builds host core-share` records for that Mac, else 70% (10 of 14, 7 of
-    10), so the agents' sessions and the person's apps keep the rest.
+    10). A share under 100% leaves the rest to the agents' sessions and the
+    person's apps, and a share above 100% offers more slots than cores.
     The worker runs at most that many actions at once. An action that names
     no cpu_count is held to one core.
   - simulator: the simulator devices builds keeps booted on the Mac (`builds
