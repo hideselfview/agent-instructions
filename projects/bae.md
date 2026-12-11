@@ -59,11 +59,11 @@ states what each kind may use, and reviews check code against it.
   and closes everything in order.
   - Its entry is in bae-bridge, because the apps reach Rust only through the
     bridge: `BridgeHost` opens and closes a library, and `AppHandle::start`
-    starts the desktop servers and the cast controller over it. Its other code
-    is the bootstrap, which opens the store and builds each domain's owner, and
-    bae-desktop, which builds and runs the MCP and Subsonic servers. The
-    `[composition_roots]` rows of `owner-construction-check.toml` name its
-    files.
+    starts the desktop servers over it. Its other code is the bootstrap in
+    bae-app-base, which opens the store, builds each domain's owner and starts
+    the cast controller, and bae-desktop, which builds and runs the MCP and
+    Subsonic servers. The `[composition_roots]` rows of
+    `owner-construction-check.toml` name its files.
   - Only the composition root starts an interface. Starting an interface is the
     one use of an interface's crate that another crate makes.
   - The composition root starts each server, applies changes to its settings and
@@ -288,9 +288,9 @@ edit is unfinished
 
 A domain's SQL files are in the same folder as a `.rs` file of the same name,
 with their trigger tests in `<stem>_tests.rs`. The schema is one migration,
-which bae-app-base assembles (`SCHEMA`) from each crate's parts in crate order. A
-schema change edits its domain's SQL file and never adds a second migration. No
-library has to advance from an older schema: `scripts/reset-bae.py` resets
+which bae-app-base assembles (`SCHEMA`) from each crate's parts in crate order.
+A schema change edits its domain's SQL file and never adds a second migration.
+No library has to advance from an older schema: `scripts/reset-bae.py` resets
 development data.
 
 A test builds the library state it needs through the owning domain's own writes,
