@@ -149,10 +149,15 @@ fn a_line_of_one_running_action_leaves_none_waiting() {
 
 /// Bazel writes `(8 actions running)` when every action runs.
 #[test]
-fn a_line_of_only_running_actions_and_one_with_no_count_leave_none_waiting() {
+fn a_line_of_only_running_actions_leaves_none_waiting() {
     assert_eq!(
         waits("[5 / 9] Testing //a; 2s remote ... (8 actions running)\n"),
         0
     );
+}
+
+/// A line with no action count at all leaves none waiting.
+#[test]
+fn a_line_with_no_action_count_leaves_none_waiting() {
     assert_eq!(waits("Loading: 0 packages loaded\n"), 0);
 }

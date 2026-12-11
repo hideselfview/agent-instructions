@@ -217,17 +217,14 @@ fn a_run_shows_its_waiting_steps_and_since_when() {
     let rows = page(&reading, 5_000).invocations;
     assert_eq!(
         rows.iter()
-            .map(|row| (row.waiting, row.waiting_ms))
+            .map(|row| (row.progress.as_ref().map(|p| p.waiting), row.waiting_ms))
             .collect::<Vec<_>>(),
         vec![(Some(3), Some(4_000)), (Some(0), None)]
     );
 }
 
-/// A run whose event file cannot be read, or an invocations folder that
-/// cannot be read, keeps the time the reading before had, and shows its count
-/// as unknown, not as none.
-#[test]
-fn a_failed_read_keeps_the_time_and_shows_no_count() {
+/// The time of a run that waits, as the reading before had it.
+fn waited_before() -> Reading {
     let waiting = run(
         "/w/side-1",
         Some("bae"),
@@ -237,33 +234,48 @@ fn a_failed_read_keeps_the_time_and_shows_no_count() {
             ..Progress::default()
         })),
     );
+    Reading {
+        waiting_since: waiting_since(&Ok((vec![waiting], Vec::new())), None, 1_000),
+        ..reading()
+    }
+}
+
+/// A run whose event file cannot be read keeps the time the reading before
+/// had, and its row shows the time with no count.
+#[test]
+fn a_run_whose_events_cannot_be_read_keeps_its_time() {
+    let before = waited_before();
     let unread = run(
         "/w/side-1",
         Some("bae"),
         "test //a",
         Err("Bazel's event 3 is not JSON".to_string()),
     );
-    let first = waiting_since(&Ok((vec![waiting], Vec::new())), None, 1_000);
-    let before = Reading {
-        waiting_since: first,
-        ..reading()
-    };
-    let failed_run = Ok((vec![unread], Vec::new()));
+    let invocations = Ok((vec![unread], Vec::new()));
     assert_eq!(
-        waiting_since(&failed_run, Some(&before), 5_000),
-        before.waiting_since
-    );
-    assert_eq!(
-        waiting_since(&Err("listing: EIO".to_string()), Some(&before), 5_000),
+        waiting_since(&invocations, Some(&before), 5_000),
         before.waiting_since
     );
     let reading = Reading {
-        invocations: failed_run,
+        invocations,
         waiting_since: before.waiting_since,
         ..reading()
     };
     let row = &page(&reading, 5_000).invocations[0];
-    assert_eq!((row.waiting, row.waiting_ms), (None, Some(4_000)));
+    assert_eq!(
+        (row.progress.is_none(), row.waiting_ms),
+        (true, Some(4_000))
+    );
+}
+
+/// An invocations folder that cannot be read leaves every run its time.
+#[test]
+fn invocations_that_cannot_be_read_keep_every_runs_time() {
+    let before = waited_before();
+    assert_eq!(
+        waiting_since(&Err("listing: EIO".to_string()), Some(&before), 5_000),
+        before.waiting_since
+    );
 }
 
 /// A run that stops waiting loses its time, and its next wait starts from

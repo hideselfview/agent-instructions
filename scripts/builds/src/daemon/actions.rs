@@ -139,10 +139,6 @@ pub struct InvocationRow {
     pub command: String,
     /// What Bazel's event file says so far; None before Bazel writes it.
     pub progress: Option<Progress>,
-    /// How many of its steps wait for the scheduler now (bazel_events.rs
-    /// `Progress::waiting`); None while its event file is unread or
-    /// unreadable.
-    pub waiting: Option<u64>,
     /// How long it has had steps waiting without a break, since the daemon
     /// first read it waiting; None while none waits.
     pub waiting_ms: Option<u64>,
@@ -284,7 +280,6 @@ fn invocation_row(run: &Running, reading: &Reading, now_ms: u64) -> InvocationRo
         checkout: owner.checkout.clone(),
         command: owner.command.clone(),
         progress: run.events.clone().ok().flatten(),
-        waiting: waiting_steps(run),
         waiting_ms: reading
             .waiting_since
             .get(&owner.run)
