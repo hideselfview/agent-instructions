@@ -190,7 +190,7 @@ fn a_worktree_whose_build_dirs_do_not_read_stops_no_cleanup() {
         left_alone(&tool.places).unwrap(),
         [checkout.build_root(&tool.places).display().to_string()]
     );
-    assert!(state(&tool).contains("left the build folders of"));
+    assert!(state(&tool).contains("left the checkouts of"));
 }
 
 #[test]

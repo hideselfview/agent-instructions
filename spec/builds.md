@@ -852,18 +852,10 @@ The spec uses these words:
 - The floor deletes in this order, each step only while the volume has less than
   the floor plus its margin free:
   - the build roots of checkouts that are gone;
-  - among what no claim, agent or job holds, the least recently used first: each
-    DerivedData entry; each key of the step store, unless a run reads it; each
-    shared cache's entry; and in each side or job worktree, free side worktrees
-    included, each of cargo's build copies, each Xcode tree or SwiftPM build
-    inside a build folder, and each build folder that holds neither;
-  - what is left of those worktrees' build folders, each folder whole, the least
-    recently written first;
+  - the least recently used first: each DerivedData entry; each key of the step
+    store, unless a run reads it; and each shared cache's entry;
   - each free side worktree, retired whole with what is left of its build root,
-    the least recently built first, so a shortfall smaller than a worktree takes
-    the worktree's oldest builds and leaves the worktree;
-  - the first two steps again in the side and job worktrees that a claim, an
-    agent or a job holds.
+    the least recently built first.
 - The floor never deletes what something wrote or used in the last 30 minutes,
   what a build or a process uses, or a main checkout's builds, which the person
   runs and tests. A main checkout's builds include each DerivedData entry whose
@@ -877,7 +869,7 @@ The spec uses these words:
   through one runs the next.
 - A checkout whose `.build-dirs` does not read, such as a worktree on a commit
   from before the file's format changed, stops no cleanup: the cleanup says so,
-  leaves that checkout's build folders alone, and prunes every other folder and
+  leaves that checkout's worktree alone, and prunes every other folder and
   store. It records the folders it left alone, and the cleanup service's state,
   which `builds prune` and a build stopped under the hard floor print, names
   them until a cleanup leaves none alone.

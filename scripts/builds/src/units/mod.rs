@@ -1,92 +1,15 @@
-//! Cargo's build copies in a build folder: listing them (`unit`), and the guard that keeps a deletion off
-//! a build folder while a build writes it.
-//!
-//! Cargo builds each crate target as a unit and names the unit's files after
-//! a hash of everything that build depends on, dependency versions included,
-//! so a dependency bump builds a new copy of every unit above it and the old
-//! copies stay. Units live in profile folders (<target>/debug,
-//! <target>/<triple>/release, and a nested target such as a `cargo install
-//! --target-dir` one), in one of two layouts, which this reads from the
-//! folder itself. A profile folder can hold both: a checkout that moves to a
-//! newer cargo keeps the older cargo's units until they age out.
-//!
-//! Shared folders, the layout cargo wrote before 1.100, keeps each kind of
-//! file of every unit in one folder (.fingerprint/<package>-<hash>/, deps/,
-//! examples/, build/<package>-<hash>/). Unit folders, the layout cargo writes
-//! from 1.100 on, gives each unit a folder of its own,
-//! build/<package>/<hash>/, holding fingerprint/, out/ and run/.
-//!
-//! A unit's last use is the newest modification time of its fingerprint
-//! folder and the files in it.
+//! The guard that keeps a deletion off a checkout's build root while a build
+//! writes it, the helpers that deletions share, and cargo's git checkouts
+//! (`git_checkouts`).
 
 pub mod git_checkouts;
-pub mod unit;
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use crate::fail;
 use crate::fail::{Context, Result, gone};
-use crate::whole_file::{lstat, stat};
-
-/// Folders a profile folder in shared folders keeps per-unit files in, beside
-/// .fingerprint.
-pub const OUTPUT_DIRS: [&str; 2] = ["deps", "examples"];
-/// How deep below a build folder a profile folder can sit:
-/// owner-construction-check/<rev>/release.
-const PROFILE_DEPTH: usize = 3;
-/// The crate and hash a unit's output file names:
-/// deps/libbae_core-8fffeaeaf85dc425.rlib, deps/bae_core-8fffeaeaf85dc425 (a
-/// test), deps/bae_core-8fffeaeaf85dc425.bae_core.1c1aebe005fd4a7f-cgu.00.rcgu.o.
-pub fn hashed_file(name: &str) -> Option<(&str, &str)> {
-    fn parse(rest: &str) -> Option<(&str, &str)> {
-        let dash = rest.find('-')?;
-        let krate = &rest[..dash];
-        if krate.is_empty()
-            || !krate
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        {
-            return None;
-        }
-        let after = &rest[dash + 1..];
-        let hash = after.get(..16)?;
-        if !is_hash(hash) {
-            return None;
-        }
-        let tail = &after[16..];
-        if tail.is_empty() || (tail.starts_with('.') && tail.len() > 1) {
-            Some((krate, hash))
-        } else {
-            None
-        }
-    }
-    name.strip_prefix("lib")
-        .and_then(parse)
-        .or_else(|| parse(name))
-}
-
-/// The package and hash of a unit's folder:
-/// .fingerprint/bae-core-8fffeaeaf85dc425, build/aws-lc-sys-3de0343d4993181b.
-pub fn unit_dir(name: &str) -> Option<(&str, &str)> {
-    if name.len() < 18 || !name.is_char_boundary(name.len() - 17) {
-        return None;
-    }
-    let (package, rest) = name.split_at(name.len() - 17);
-    let hash = rest.strip_prefix('-')?;
-    if is_hash(hash) {
-        Some((package, hash))
-    } else {
-        None
-    }
-}
-
-fn is_hash(text: &str) -> bool {
-    text.len() == 16
-        && text
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
+use crate::whole_file::stat;
 
 /// Is <path> a folder, following links? A path that does not exist is not.
 pub fn is_folder(path: &Path) -> Result<bool> {
@@ -98,69 +21,7 @@ pub fn is_file(path: &Path) -> Result<bool> {
     Ok(stat(path)?.is_some_and(|meta| meta.is_file()))
 }
 
-/// Does <profile> hold units in shared folders (.fingerprint beside deps)?
-pub fn has_shared_folders(profile: &Path) -> Result<bool> {
-    is_folder(&profile.join(".fingerprint"))
-}
-
-/// The unit folders in <package>, a build/<package>/ folder of the unit
-/// folders layout: each folder in it named by a unit hash, with that hash.
-/// A <package> that does not exist holds none.
-pub fn unit_folders(package: &Path) -> Result<Vec<(String, PathBuf)>> {
-    let mut found = Vec::new();
-    for name in names_if_present(package)? {
-        let path = package.join(&name);
-        if is_hash(&name) && is_folder(&path)? {
-            found.push((name, path));
-        }
-    }
-    Ok(found)
-}
-
-/// Does <profile> hold units in unit folders (build/<package>/<hash>/)?
-pub fn has_unit_folders(profile: &Path) -> Result<bool> {
-    let build = profile.join("build");
-    for name in names_if_present(&build)? {
-        if !unit_folders(&build.join(name))?.is_empty() {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// Does <path> hold units, in either layout?
-pub fn is_profile_dir(path: &Path) -> Result<bool> {
-    Ok(has_shared_folders(path)? || has_unit_folders(path)?)
-}
-
-/// Every profile folder in <folder>, at most PROFILE_DEPTH levels down; none
-/// when <folder> does not exist.
-pub fn profile_dirs(folder: &Path) -> Result<Vec<PathBuf>> {
-    fn walk(path: &Path, depth: usize, found: &mut Vec<PathBuf>) -> Result<()> {
-        if !is_folder(path)? {
-            return Ok(());
-        }
-        if is_profile_dir(path)? {
-            found.push(path.to_path_buf());
-            return Ok(());
-        }
-        if depth == PROFILE_DEPTH {
-            return Ok(());
-        }
-        for name in names_if_present(path)? {
-            let child = path.join(&name);
-            if name != "doc" && lstat(&child)?.is_some_and(|meta| meta.is_dir()) {
-                walk(&child, depth + 1, found)?;
-            }
-        }
-        Ok(())
-    }
-    let mut found = Vec::new();
-    walk(folder, 0, &mut found)?;
-    Ok(found)
-}
-
-/// File names in <dir> as text (non-UTF-8 names name no unit).
+/// File names in <dir> as text; a name that is not UTF-8 is left out.
 pub fn names_in(dir: &Path) -> Result<Vec<String>> {
     let entries = std::fs::read_dir(dir).context(|| format!("listing {}", dir.display()))?;
     names_of(dir, entries)
@@ -330,23 +191,13 @@ mod tests {
         assert!(file.exists(), "a rejected dry argument deleted a file");
     }
 
-    /// A missing folder holds no units, but a folder that cannot be listed,
-    /// or a path that cannot be read, is an error that names it, never a
-    /// profile folder without units or a path that is not a folder.
+    /// A missing path is no folder, but a path that cannot be read is an
+    /// error that names it.
     #[test]
-    fn only_a_missing_folder_holds_no_unit_folders() {
+    fn a_path_that_cannot_be_read_is_an_error() {
         use std::os::unix::fs::PermissionsExt;
-        let scratch = crate::testing::Scratch::new("units-unlistable");
-        let profile = scratch.dir.join("debug");
-        assert!(!is_profile_dir(&profile).unwrap());
-        assert!(profile_dirs(&scratch.dir.join("gone")).unwrap().is_empty());
-        let package = profile.join("build/dep");
-        crate::testing::fill(&package.join("0123456789abcdef/fingerprint/lib-dep"), 1);
-        assert!(is_profile_dir(&profile).unwrap());
-        std::fs::set_permissions(&package, std::fs::Permissions::from_mode(0o000)).unwrap();
-        let listed = is_profile_dir(&profile);
-        let walked = profile_dirs(&scratch.dir);
-        std::fs::set_permissions(&package, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let scratch = crate::testing::Scratch::new("units-unreadable");
+        assert!(!is_folder(&scratch.dir.join("gone")).unwrap());
         let locked = scratch.dir.join("locked");
         std::fs::create_dir_all(&locked).unwrap();
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
@@ -359,44 +210,5 @@ mod tests {
             }
             other => panic!("a path that cannot be read gave {other:?}"),
         }
-        for result in [listed.map(|_| ()), walked.map(|_| ())] {
-            match result {
-                Err(crate::fail::Fail::Message(message)) => assert!(
-                    message.contains(&package.display().to_string()),
-                    "{message}"
-                ),
-                other => panic!("an unlistable package folder gave {other:?}"),
-            }
-        }
-    }
-
-    #[test]
-    fn names() {
-        assert_eq!(
-            hashed_file("libbae_core-8fffeaeaf85dc425.rlib"),
-            Some(("bae_core", "8fffeaeaf85dc425"))
-        );
-        assert_eq!(
-            hashed_file("bae_core-8fffeaeaf85dc425"),
-            Some(("bae_core", "8fffeaeaf85dc425"))
-        );
-        assert_eq!(
-            hashed_file("bae_core-8fffeaeaf85dc425.bae_core.1c1aebe005fd4a7f-cgu.00.rcgu.o"),
-            Some(("bae_core", "8fffeaeaf85dc425"))
-        );
-        assert_eq!(
-            hashed_file("lib-8fffeaeaf85dc425.rlib"),
-            Some(("lib", "8fffeaeaf85dc425"))
-        );
-        assert_eq!(hashed_file("libbae_bridge.a"), None);
-        assert_eq!(hashed_file("bae_core-8fffeaeaf85dc425."), None);
-        assert_eq!(hashed_file("bae-core-8fffeaeaf85dc425"), None);
-        assert_eq!(hashed_file("app.app.abc-cgu.0.rcgu.o"), None);
-        assert_eq!(
-            unit_dir("bae-core-8fffeaeaf85dc425"),
-            Some(("bae-core", "8fffeaeaf85dc425"))
-        );
-        assert_eq!(unit_dir("-8fffeaeaf85dc425"), None);
-        assert_eq!(unit_dir("x-8fffeaeaf85dc42Z"), None);
     }
 }

@@ -3,8 +3,8 @@
 //! runs (shots_cache.rs), build output in the temporary folders, tests'
 //! temporary folders, Claude Code scratch folders, cargo's git checkouts, the
 //! tool versions a repo's scripts install that no checkout runs, and last the
-//! floor (floor.rs), which deletes the build folders, DerivedData and the
-//! shared caches to make room.
+//! floor (floor.rs), which deletes DerivedData, the step store's keys, the
+//! shared caches' entries and free worktrees to make room.
 
 use std::path::{Path, PathBuf};
 
@@ -145,8 +145,8 @@ pub fn prune_shared(tool: &Tool, run: Run) -> Result<()> {
 }
 
 /// Prune build tools and check free space after the other cleanup steps
-/// (floor.rs `keep_floor`). The floor reads the build folders of each root
-/// but those at <unreadable>, whose manifests do not read.
+/// (floor.rs `keep_floor`). The floor reads each root but those at
+/// <unreadable>, whose manifests do not read.
 pub fn prune_tools_and_floor(
     tool: &Tool,
     roots: &[Root],
@@ -165,15 +165,15 @@ pub fn prune_tools_and_floor(
 
 /// The paths of <roots> whose checkout's `.build-dirs` does not read, such
 /// as a worktree on a commit from before the file's format changed, each
-/// said once. The cleanup leaves the build folders of each alone and prunes
-/// every other root's, so one checkout's file stops no other's pruning.
+/// said once. The cleanup leaves each such checkout alone and prunes
+/// every other, so one checkout's file stops no other's pruning.
 fn unreadable_manifests(roots: &[Root]) -> Vec<PathBuf> {
     let mut unreadable = Vec::new();
     for root in roots {
         let Some(checkout) = &root.live else { continue };
         if let Err(error) = build_dirs(&checkout.top) {
             note(format!(
-                "left the build folders of {} alone: {}",
+                "left the checkout of {} alone: {}",
                 root.path.display(),
                 error.text()
             ));

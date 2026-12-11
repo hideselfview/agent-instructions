@@ -181,7 +181,7 @@ pub fn state(tool: &Tool) -> String {
     let alone = match left_alone(&tool.places) {
         Ok(roots) if roots.is_empty() => String::new(),
         Ok(roots) => format!(
-            "; it left the build folders of {} alone, since the .build-dirs of each one's checkout does not read, so neither the caps nor the floor delete them",
+            "; it left the checkouts of {} alone, since the .build-dirs of each one does not read, so the floor retires none of them",
             roots.join(", ")
         ),
         Err(error) => format!("; {}", error.text()),

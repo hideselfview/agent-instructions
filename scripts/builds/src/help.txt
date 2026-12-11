@@ -1048,19 +1048,15 @@ The stored steps have no cap, and only the floor deletes their units. A command 
 The volume keeps a free-space floor of 30 GiB (BUILDS_FREE_FLOOR_GIB). Under
 it, the cleanup deletes build output, the least recently used first, until the
 floor plus 20 GiB (BUILDS_FLOOR_MARGIN_GIB) is free. It
-deletes the build roots of checkouts that are gone first. Then, among what no
-claim, agent or job holds, the least recently used first: DerivedData
-entries; the keys of the stored steps; the shared
-caches' entries; and in the side and job worktrees, free
-ones included, cargo's build copies, the Xcode trees and SwiftPM builds
-inside a folder, and the folders that hold neither. Then the rest of those
-worktrees' folders, each whole. Then the free side
-worktrees, each retired whole, the least recently built first. Only then the same as the first two
-steps in the worktrees that a claim, an agent or a job holds. A cache entry is
+deletes the build roots of checkouts that are gone first. Then, the least
+recently used first: DerivedData entries, the keys of the stored steps and the
+shared caches' entries. Then the free side worktrees, each retired whole, the
+least recently built first. A cache entry is
 a part of a cache that its tool fetches or makes again when it is missing,
 such as a Gradle module version or a Swift packages folder: builds never
 replaces a cache with an empty folder. The floor never deletes what something wrote or used in the last 30
-minutes, what a build or a process uses, a shared cache's entry while any
+minutes,
+what a build or a process uses, a shared cache's entry while any
 build runs on the host, an entry of Gradle's cache while a Gradle daemon of
 builds runs there, or a main checkout's builds, which
 include each DerivedData entry whose info.plist names a workspace there. When it
