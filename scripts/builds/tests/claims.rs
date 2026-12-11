@@ -862,14 +862,14 @@ fn the_daemon_serves_the_state_and_the_events_and_derives_each_worktrees_state()
             .as_array()
             .is_some_and(|repos| repos.len() == 1)
             && !checkout(&state, 1)["git"].is_null()
-            && !checkout(&state, 1)["build_folder"]["kib"].is_null()
+            && !checkout(&state, 1)["build_folder"]["size"]["kib"].is_null()
             && checkout(&state, 1)["state"] != "in-review"
     });
     assert_eq!(
         checkout(&state, 1)["build_folder"],
         serde_json::json!({
             "path": checkout(&measured, 1)["build_folder"]["path"],
-            "kib": checkout(&measured, 1)["build_folder"]["kib"],
+            "size": { "kib": checkout(&measured, 1)["build_folder"]["kib"] },
         }),
         "the daemon's build folder differs from status'"
     );
