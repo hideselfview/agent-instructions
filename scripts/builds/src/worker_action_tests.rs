@@ -281,23 +281,32 @@ fn the_log_names_a_wrapped_tool_and_what_it_makes() {
     );
 }
 
-/// A Mac worker's config gives every action its Xcodes and its device count.
+/// Why a Mac worker's action fails when its environment lacks <name>.
+fn failure_without(name: &str, scratch: &Scratch) -> String {
+    let mut environment = worker_environment(scratch);
+    environment.remove(OsStr::new(name));
+    act(
+        &scratch.places(),
+        &scratch.system(),
+        environment,
+        &command(scratch, 0),
+    )
+    .unwrap_err()
+    .text()
+}
+
 #[test]
-fn a_mac_action_needs_the_xcodes_and_the_device_count() {
-    let scratch = Scratch::new("worker-action-required");
-    for name in ["NL_XCODES", "NL_SIMULATORS"] {
-        let mut environment = worker_environment(&scratch);
-        environment.remove(OsStr::new(name));
-        let error = act(
-            &scratch.places(),
-            &scratch.system(),
-            environment,
-            &command(&scratch, 0),
-        )
-        .unwrap_err()
-        .text();
-        assert!(error.contains(&format!("{name} is not set")), "{error}");
-    }
+fn a_mac_action_needs_the_xcodes() {
+    let scratch = Scratch::new("worker-action-no-xcodes");
+    let error = failure_without("NL_XCODES", &scratch);
+    assert!(error.contains("NL_XCODES is not set"), "{error}");
+}
+
+#[test]
+fn a_mac_action_needs_the_device_count() {
+    let scratch = Scratch::new("worker-action-no-devices");
+    let error = failure_without("NL_SIMULATORS", &scratch);
+    assert!(error.contains("NL_SIMULATORS is not set"), "{error}");
 }
 
 /// What a Linux worker gives an action, with the memory pressure file beside
