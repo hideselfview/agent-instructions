@@ -191,6 +191,16 @@ impl Sessions {
         }
     }
 
+    /// Whether a message to <to> would find it gone (`Sent::Gone`): nothing
+    /// takes a connection to the Claude Code socket, or the Codex thread
+    /// cannot be resumed. Sends nothing.
+    pub fn gone(&self, to: &Messaging) -> Result<bool> {
+        match to {
+            Messaging::Claude(inbox) => Ok(connect_claude(inbox)?.is_none()),
+            Messaging::Codex(thread) => Ok(!self.codex_can_resume(thread)?),
+        }
+    }
+
     pub fn codex_can_resume(&self, thread: &ThreadId) -> Result<bool> {
         codex::exists(thread, &self.codex()?)
     }
@@ -216,7 +226,9 @@ impl Sessions {
     }
 }
 
-fn send_claude(to: &ClaudeInbox, text: &str) -> Result<Sent> {
+/// A connection to <to>'s socket; None when nothing listens on it, since the
+/// session ended.
+fn connect_claude(to: &ClaudeInbox) -> Result<Option<UnixStream>> {
     // A test never reaches a live session: it sends only to a socket in a
     // test's scratch folder.
     #[cfg(test)]
@@ -226,17 +238,23 @@ fn send_claude(to: &ClaudeInbox, text: &str) -> Result<Sent> {
             to.socket
         );
     }
-    let mut stream = match UnixStream::connect(&to.socket) {
-        Ok(stream) => stream,
+    match UnixStream::connect(&to.socket) {
+        Ok(stream) => Ok(Some(stream)),
         Err(error)
             if matches!(
                 error.kind(),
                 ErrorKind::NotFound | ErrorKind::ConnectionRefused
             ) =>
         {
-            return Ok(Sent::Gone);
+            Ok(None)
         }
         Err(error) => fail!("connecting to the session's inbox: {error}"),
+    }
+}
+
+fn send_claude(to: &ClaudeInbox, text: &str) -> Result<Sent> {
+    let Some(mut stream) = connect_claude(to)? else {
+        return Ok(Sent::Gone);
     };
     let wrote = (|| -> std::io::Result<()> {
         stream.set_write_timeout(Some(SEND_WAIT))?;

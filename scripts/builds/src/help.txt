@@ -149,8 +149,10 @@ process ends.
         findings that still wait and that has then settled and answered
         nothing for 10 times the usual review turnaround, and for at least 30
         minutes, counted from the latest of the first such message, its last
-        `judge listen` and its last verdict. The judge that starts replaces
-        it when it runs `builds judge listen`.
+        `judge listen` and its last verdict. Nor does it reach a judge that a
+        session registered by hand while that session's inbox is gone. The
+        judge that starts replaces either one when it runs `builds judge
+        listen`.
       The agent's prompt gives, in order: the project's description (the
       first paragraph of projects/<project>.md), the role's line, the
       worktree, branch and land command of an implementing agent, each item

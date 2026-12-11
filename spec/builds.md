@@ -241,6 +241,10 @@ The spec uses these words:
   such as the judge, stays. `builds agent resume` makes the folder again.
 - Each project has one judge, which builds starts when findings wait and no
   judge answers, and resumes for each message.
+- builds sends a running judge each notice at the inbox that the judge's process
+  binds. When that inbox is gone, builds resumes a judge that it started, and
+  starts a judge in place of one that a session registered by hand, which stays
+  the judge until the new one runs `builds judge listen`.
 - A judge cannot work when builds told it of findings that wait and it has then
   settled and answered nothing for 10 times the usual review turnaround, and for
   at least 30 minutes, as a session stopped at a usage-limit prompt or another

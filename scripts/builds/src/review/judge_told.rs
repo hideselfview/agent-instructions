@@ -28,7 +28,6 @@ use rusqlite::{Connection, OptionalExtension, params};
 use crate::db::Sql;
 use crate::fail;
 use crate::fail::Result;
-use crate::inbox::Sent;
 use crate::lists::Stamp;
 use crate::lists::store::Store;
 use crate::procs::Processes;
@@ -208,8 +207,9 @@ fn untold(db: &Connection, judge: &Judge) -> Result<Vec<Waiting>> {
 /// message for the findings to settle of each landing, and one for each
 /// dispute to answer. An idle judge is resumed with the first message, and
 /// the others stay untold until it runs. Marks each matter a message reached
-/// told. Returns a line for each message sent, and one when the judge's inbox
-/// is gone, which leaves its matters untold.
+/// told. Returns a line for each message sent, and one when the inbox of a
+/// judge registered by hand is gone, which starts a judge in its place and
+/// leaves the matters untold until it listens.
 pub fn tell_waiting(
     store: &Store,
     stamp: &Stamp,
@@ -257,7 +257,7 @@ pub fn tell_waiting(
     let mut lines = Vec::new();
     for (notice, what) in notices {
         match judge::tell_judge(store, sessions, starter, &reach, &notice)? {
-            delivery @ Delivery::Sent(Sent::Delivered | Sent::Queued) => {
+            delivery @ (Delivery::Delivered | Delivery::Queued) => {
                 record(store, stamp, &notice.matters, &judge.session)?;
                 lines.push(
                     format!(
@@ -270,7 +270,7 @@ pub fn tell_waiting(
                 );
             }
             Delivery::Resumed => lines.push(format!(
-                "builds resumed the idle judge {} of project {} with the notice of {what}, and counts it told once the judge has it",
+                "builds resumed the judge {} of project {} with the notice of {what}, and counts it told once the judge has it",
                 judge.by, store.project
             )),
             Delivery::Busy => {
@@ -280,9 +280,13 @@ pub fn tell_waiting(
                 ));
                 break;
             }
-            Delivery::Sent(Sent::Gone) => {
+            Delivery::Replaced(started) => {
+                let did = match started {
+                    judge::Started::Started => "started another",
+                    judge::Started::Starting => "is starting another",
+                };
                 lines.push(format!(
-                    "the inbox of the judge {} of project {} is gone, so builds could not tell it of findings that wait",
+                    "the inbox of the judge {} of project {} is gone, so builds {did}, which gets the findings that wait",
                     judge.by, store.project
                 ));
                 break;

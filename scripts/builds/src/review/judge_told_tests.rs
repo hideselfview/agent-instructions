@@ -434,10 +434,7 @@ fn an_idle_recorded_judge_is_resumed_with_the_notice_and_a_second_notice_waits_f
     let r = reviewed("told-resume", Some(&caller("s1", "a1")));
     recorded_judge(&r, "j-idle", 1000);
     let said = r.tell();
-    assert!(
-        said.contains("resumed the idle judge of project demo"),
-        "{said}"
-    );
+    assert!(said.contains("resumed the judge of project demo"), "{said}");
     let starts = r.demo.tool.judge_starter().started();
     assert_eq!(starts.len(), 1, "{starts:?}");
     assert!(
@@ -477,9 +474,7 @@ fn an_idle_recorded_judge_is_resumed_with_the_notice_and_a_second_notice_waits_f
     // Once the lock is free, the next send resumes the judge again.
     let lines = health(&r);
     assert!(
-        lines
-            .iter()
-            .any(|line| line.contains("resumed the idle judge")),
+        lines.iter().any(|line| line.contains("resumed the judge")),
         "{lines:?}"
     );
     // A test's starter holds no lock after it starts, so each of the two
@@ -648,4 +643,59 @@ fn the_persons_verdict_under_the_judges_name_is_not_the_judges() {
     settle_as(&r, other, "judge", None);
     health_at(&mut r, NOON + 3600 + 60);
     assert_eq!(starts(&r), [NEW_JUDGE]);
+}
+
+/// Records that Claude Code session <session> runs and binds the inbox socket
+/// <socket>, as the process builds resumed the session in does.
+fn running_with_inbox(r: &Reviewed, session: &str, socket: &str) {
+    let sessions = r.demo.tool.places.claude_sessions();
+    std::fs::create_dir_all(&sessions).unwrap();
+    let me = std::process::id();
+    let started = crate::job_claim::now_nanos() / 1_000_000;
+    std::fs::write(
+        sessions.join(format!("{me}.json")),
+        serde_json::json!({
+            "pid": me,
+            "sessionId": session,
+            "startedAt": started,
+            "messagingSocketPath": socket,
+        })
+        .to_string(),
+    )
+    .unwrap();
+}
+
+/// builds resumes a judge in a new process, which binds another inbox than the
+/// one the judge registered, and that one closed with its process.
+#[test]
+fn a_notice_reaches_a_resumed_judge_at_the_inbox_its_process_binds() {
+    let r = reviewed("told-resumed-inbox", Some(&caller("s1", "a1")));
+    recorded_judge(&r, "j-run", 1000);
+    let now = r.inbox("now.sock");
+    running_with_inbox(&r, "j-run", now.stored().1);
+    let received = FakeInbox::listen(Path::new(now.stored().1));
+    let said = r.tell();
+    assert!(said.contains("told the judge of project demo"), "{said}");
+    assert!(
+        received
+            .received()
+            .concat()
+            .contains("You judge project demo")
+    );
+    assert_eq!(told_sessions(&r, r.finding, "settle"), ["j-run"]);
+}
+
+/// A process that is ending still runs with its inbox closed.
+#[test]
+fn a_notice_to_a_recorded_judge_whose_inbox_is_gone_resumes_it() {
+    let r = reviewed("told-gone-recorded", Some(&caller("s1", "a1")));
+    recorded_judge(&r, "j-run", 1000);
+    running_with_inbox(&r, "j-run", r.inbox("closed.sock").stored().1);
+    let said = r.tell();
+    assert!(said.contains("resumed the judge of project demo"), "{said}");
+    let starts = starts(&r);
+    assert!(
+        starts[0].starts_with("agent resume j-run --message-file "),
+        "{starts:?}"
+    );
 }

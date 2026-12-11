@@ -375,17 +375,22 @@ fn with_no_judge_builds_starts_one_and_tells_no_coordinator() {
 }
 
 #[test]
-fn a_judge_whose_session_runs_but_whose_inbox_is_gone_is_still_the_judge() {
+fn a_judge_whose_session_runs_but_whose_inbox_is_gone_is_replaced() {
     let agent = caller("s1", "a1");
     let r = reviewed("judge-inbox-gone", Some(&agent));
     // The judge's session runs, and nothing listens on its inbox socket.
     r.listen_as_judge(&r.inbox("j.sock"));
     running_session(&r.demo.tool.places, "s-judge");
     let said = r.tell();
-    assert!(!said.contains("started one"), "{said}");
     assert!(
-        said.contains("builds judge listen --project demo --by judge"),
+        said.contains(
+            "The inbox of the judge judge of project demo is gone, so builds started one"
+        ),
         "{said}"
+    );
+    assert_eq!(
+        r.demo.tool.judge_starter().started(),
+        ["agent run --role judge --project demo --by builds"]
     );
     // Settle reads the same fact: the coordinator may not settle.
     let conn = r.demo.store.open_existing().unwrap();

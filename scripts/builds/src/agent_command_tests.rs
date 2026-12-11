@@ -1314,6 +1314,35 @@ fn a_judge_takes_no_item_and_no_brief_and_does_not_start_while_another_start_hol
     );
 }
 
+/// The judge a review starts in place of a session whose inbox is gone, which
+/// still runs.
+#[test]
+fn a_judge_starts_while_the_inbox_of_a_hand_registered_judge_is_gone() {
+    let demo = project_demo("agent-run-judge-gone-inbox");
+    let socket = demo.scratch.dir.join("gone.sock");
+    let inbox = crate::inbox::Messaging::new(socket.to_str().unwrap(), None).unwrap();
+    let stamp = crate::lists::Stamp {
+        at: demo.tool.now,
+        by: "judge".to_string(),
+    };
+    let caller = crate::ack::agent::Caller {
+        session: "s-hand".to_string(),
+        id: "s-hand".to_string(),
+    };
+    demo.store
+        .write(&stamp, "judge listen", |db| {
+            let role = crate::listener::Role::Judge;
+            crate::listener::listen(db, role, &inbox, &caller, &stamp)
+        })
+        .unwrap();
+    crate::testing::running_session(&demo.tool.places, "s-hand");
+    let init = init_line(TOOLS_JSON, "[]", "[]", "claude-opus-5-5");
+    fake_claude(&demo, &[&init, RESULT], 0);
+    let (result, out) = run_command(&demo, &["--role", "judge"]);
+    result.unwrap();
+    assert!(out.contains("judge of project demo"), "{out}");
+}
+
 /// The session of a judge that ran once and ended.
 fn ended_judge(name: &str) -> (Demo, String) {
     let demo = project_demo(name);

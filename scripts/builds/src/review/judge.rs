@@ -19,10 +19,10 @@
 //! The project always has a judge, and builds starts it. A judge that `builds
 //! agent run --role judge` started is a recorded agent (agent_record.rs): its
 //! process ends when it has settled what it was sent, and it stays the judge
-//! while it idles. builds sends it a notice through its inbox while its
-//! process runs, and otherwise resumes its session with the notice as the
-//! message, in a process of its own (`deliver`), one resume at a time for the
-//! project (`judge_lock`). When the project has no judge, or its judge is
+//! while it idles. builds sends it a notice through the inbox its running
+//! process binds, and when no process runs, or the inbox is gone, resumes its
+//! session with the notice as the message, in a process of its own
+//! (`tell_judge`), one resume at a time for the project (`judge_lock`). When the project has no judge, or its judge is
 //! past the handoff size or cannot work (judge_stall.rs), builds starts one
 //! (`start`), which finds every matter that waits when it runs `builds judge
 //! listen`.
@@ -92,21 +92,44 @@ pub fn running_claude(
 
 /// The project's registered judge, while its Claude Code session is among
 /// <running> (`claude_sessions::running_now`) or its Codex thread can be
-/// resumed.
+/// resumed, with the inbox that reaches it now (`at_its_process`).
 pub fn listening(
     db: &Connection,
     sessions: &crate::inbox::Sessions,
     running: &[crate::claude_sessions::Running],
 ) -> Result<Option<Judge>> {
-    listener::listening(db, Role::Judge, sessions, running)
+    listener::listening(db, Role::Judge, sessions, running)?
+        .map(|judge| at_its_process(judge, running))
+        .transpose()
+}
+
+/// <judge> with the inbox that its running Claude Code process binds. That
+/// inbox belongs to one process: builds resumes a recorded judge in a new
+/// one, and the inbox the judge registered closed with the process that ran
+/// then. The registered inbox stays while the process binds its socket, since
+/// it carries the token, and when <running> names no socket for the session.
+fn at_its_process(mut judge: Judge, running: &[crate::claude_sessions::Running]) -> Result<Judge> {
+    if let Messaging::Claude(_) = judge.inbox
+        && let Some(socket) = running
+            .iter()
+            .filter(|run| run.session_id == judge.session)
+            .find_map(|run| run.messaging_socket.as_deref())
+        && socket != judge.inbox.stored().1
+    {
+        judge.inbox = Messaging::new(socket, None)?;
+    }
+    Ok(judge)
 }
 
 /// How builds reaches the project's registered judge now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reach {
-    /// The judge's session runs, or its Codex thread resumes: builds sends to
-    /// its inbox.
+    /// A session that registered by hand runs, or its Codex thread resumes:
+    /// builds sends to its inbox.
     Inbox(Judge),
+    /// The judge is a recorded judge agent whose process runs: builds sends to
+    /// its inbox, and resumes its session when the inbox is gone.
+    Running(Judge),
     /// The judge is a recorded judge agent whose
     /// process ended: builds resumes its session with the message.
     Idle(Judge),
@@ -115,7 +138,7 @@ pub enum Reach {
 impl Reach {
     pub fn judge(&self) -> &Judge {
         match self {
-            Reach::Inbox(judge) | Reach::Idle(judge) => judge,
+            Reach::Inbox(judge) | Reach::Running(judge) | Reach::Idle(judge) => judge,
         }
     }
 }
@@ -175,7 +198,7 @@ pub fn reach(
             past_handoff: true, ..
         }) => None,
         Some(Recorded { runs, .. }) => Some(if runs {
-            Reach::Inbox(judge)
+            Reach::Running(at_its_process(judge, running)?)
         } else {
             Reach::Idle(judge)
         }),
@@ -403,9 +426,11 @@ pub fn judge_lock(store_dir: &Path) -> PathBuf {
 /// What became of a notice builds delivered to the judge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Delivery {
-    /// The judge's inbox took it, or was gone.
-    Sent(Sent),
-    /// builds resumed the idle judge's session with the notice as its message,
+    /// The judge's inbox took it.
+    Delivered,
+    /// The judge's Codex thread queued it and did not resume.
+    Queued,
+    /// builds resumed the judge's session with the notice as its message,
     /// in a process of its own, which marks the notice's matters told once it
     /// delivered it (`judge_start::matters_of`).
     Resumed,
@@ -413,6 +438,10 @@ pub enum Delivery {
     /// sent nothing: the notice stays untold, and `judge_told::tell_waiting`
     /// sends it once the judge runs.
     Busy,
+    /// The inbox of a judge that a session registered by hand is gone, so
+    /// builds starts a judge in its place (`start`). The notice stays untold,
+    /// and the new judge's `judge listen` gets it.
+    Replaced(Started),
 }
 
 /// Sends <notice> to the judge <reach> names, and returns what became of it.
@@ -425,16 +454,27 @@ pub(super) fn tell_judge(
 ) -> Result<Delivery> {
     let judge = reach.judge();
     let text = notice.text(judge);
-    match reach {
-        Reach::Inbox(judge) => Ok(Delivery::Sent(sessions.send(&judge.inbox, &text)?)),
-        Reach::Idle(judge) => resume(store, sessions, starter, judge, notice, &text),
-    }
+    let sent = match reach {
+        Reach::Inbox(_) | Reach::Running(_) => sessions.send(&judge.inbox, &text)?,
+        Reach::Idle(_) => return resume(store, sessions, starter, judge, notice, &text),
+    };
+    Ok(match (sent, reach) {
+        (Sent::Delivered, _) => Delivery::Delivered,
+        (Sent::Queued, _) => Delivery::Queued,
+        (Sent::Gone, Reach::Inbox(_)) => {
+            Delivery::Replaced(start(store, starter, &running_claude(sessions)?)?)
+        }
+        // Its process is ending.
+        (Sent::Gone, Reach::Running(_) | Reach::Idle(_)) => {
+            resume(store, sessions, starter, judge, notice, &text)?
+        }
+    })
 }
 
-/// Resumes the idle recorded judge <judge> with <text> as its message, in a
+/// Resumes the recorded judge <judge> with <text> as its message, in a
 /// process of its own, under the judge lock, which that process holds until it
-/// has recorded itself. When the judge runs once the lock is held, sends to
-/// its inbox instead.
+/// has recorded itself. When the judge runs once the lock is held and its
+/// inbox takes the message, sends it there instead.
 fn resume(
     store: &Store,
     sessions: &crate::inbox::Sessions,
@@ -449,7 +489,11 @@ fn resume(
     };
     let running = running_claude(sessions)?;
     if running.iter().any(|run| run.session_id == judge.session) {
-        return Ok(Delivery::Sent(sessions.send(&judge.inbox, text)?));
+        match sessions.send(&at_its_process(judge.clone(), &running)?.inbox, text)? {
+            Sent::Delivered => return Ok(Delivery::Delivered),
+            Sent::Queued => return Ok(Delivery::Queued),
+            Sent::Gone => {}
+        }
     }
     let message = starter.message_file(&judge.session, text, &notice.matters)?;
     starter.start(
@@ -516,17 +560,17 @@ pub fn tell(
         notice.wait_ends
     );
     let asked = &notice.asked;
-    // Says why builds reaches no judge, and starts one.
-    let replace = |none: String| -> Result<String> {
-        Ok(match start(store, starter, running)? {
-            Started::Started => format!(
-                "{none}, so builds started one. It settles {asked} when it runs `builds judge listen`. {waits}"
-            ),
-            Started::Starting => format!(
-                "{none}, and builds is starting one. It settles {asked} when it runs `builds judge listen`. {waits}"
-            ),
-        })
+    // Says why builds reaches no judge, and what it did to start one.
+    let replaced = |none: String, started: Started| match started {
+        Started::Started => format!(
+            "{none}, so builds started one. It settles {asked} when it runs `builds judge listen`. {waits}"
+        ),
+        Started::Starting => format!(
+            "{none}, and builds is starting one. It settles {asked} when it runs `builds judge listen`. {waits}"
+        ),
     };
+    let replace =
+        |none: String| -> Result<String> { Ok(replaced(none, start(store, starter, running)?)) };
     let reach = match reach(&db, sessions, running, stamp.at)? {
         Reached::Judge(reach) => reach,
         Reached::CannotWork(stall) => {
@@ -547,7 +591,7 @@ pub fn tell(
     }
     Ok(
         match tell_judge(store, sessions, starter, &reach, notice)? {
-            delivery @ Delivery::Sent(Sent::Delivered | Sent::Queued) => {
+            delivery @ (Delivery::Delivered | Delivery::Queued) => {
                 judge_told::record(store, stamp, &notice.matters, &judge.session)?;
                 format!(
                     "builds told the judge of project {project} ({}) {asked}. {}{waits}",
@@ -556,18 +600,19 @@ pub fn tell(
                 )
             }
             Delivery::Resumed => format!(
-                "builds resumed the idle judge of project {project} ({}) with {asked}. {waits}",
+                "builds resumed the judge of project {project} ({}) with {asked}. {waits}",
                 judge.by
             ),
             Delivery::Busy => format!(
                 "builds is resuming the judge of project {project} ({}) for another notice, so it has not told it {asked} yet: builds tells it once it runs. {waits}",
                 judge.by
             ),
-            Delivery::Sent(Sent::Gone) => format!(
-                "The judge of project {project} ({}) runs, but its inbox is gone, so builds told nobody, and only the judge settles: tell the judge to run `builds judge listen --project {project} --by {}` again, which sends it {asked}, then {}",
-                judge.by,
-                judge.by,
-                waits.replacen("Run", "run", 1)
+            Delivery::Replaced(started) => replaced(
+                format!(
+                    "The inbox of the judge {} of project {project} is gone",
+                    judge.by
+                ),
+                started,
             ),
         },
     )
@@ -577,9 +622,8 @@ impl Delivery {
     /// What the delivery adds to the line that says the judge was told.
     pub fn notice(self) -> &'static str {
         match self {
-            Delivery::Sent(sent) => sent.resume_notice(),
-            Delivery::Resumed => "",
-            Delivery::Busy => "",
+            Delivery::Queued => Sent::Queued.resume_notice(),
+            Delivery::Delivered | Delivery::Resumed | Delivery::Busy | Delivery::Replaced(_) => "",
         }
     }
 }
