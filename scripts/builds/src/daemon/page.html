@@ -580,7 +580,7 @@ function detailsRows(key) {
   if (!actions) return null;
   const dl = (...pairs) => pairs.filter(Boolean);
   if (key.startsWith("wait:")) {
-    const a = actions.waiting.find(w => "wait:" + w.properties === key);
+    const a = actions.waiting.find(w => "wait:" + w.priority + " " + w.properties === key);
     return a && {title: a.asks, rows: dl(
       ["priority", a.priority], ["action", a.asks], ["properties", a.properties],
       ["count", String(a.count)], ["waiting", waitedWords(a.waited_ms)])};
@@ -639,7 +639,7 @@ function actionsView() {
       h("span", {class: "held"}, [...w.held, ...(w.draining ? ["draining"] : [])].join(" \u00b7 ")))),
     actions.waiting.length ? line(h("span", {class: "name"}, "waiting"), h("span", {class: "n"}, String(queued))) : null,
   ].filter(Boolean);
-  const waiting = actions.waiting.map(a => row("wait:" + a.properties,
+  const waiting = actions.waiting.map(a => row("wait:" + a.priority + " " + a.properties,
     h("td", {class: "priority", colspan: 2, title: "NativeLink does not say which Bazel invocation an action is part of, so the row names the priority its build passed"}, a.priority),
     h("td", {class: "action", title: a.properties}, h("div", {class: "clamp"}, a.asks)),
     h("td", {class: "num", title: "How many actions wait with this request"}, String(a.count)),
