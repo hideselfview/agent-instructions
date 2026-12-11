@@ -236,15 +236,15 @@ fn affected_stands_for_targets_only_in_a_build_or_test() {
     );
 }
 
-fn boxes(names: &[&str]) -> impl FnOnce() -> Result<Vec<String>> {
+fn boxes(names: &[&str]) -> impl FnOnce(Option<&str>) -> Result<Vec<String>> {
     let names: Vec<String> = names.iter().map(|name| name.to_string()).collect();
-    move || Ok(names)
+    move |_| Ok(names)
 }
 
 fn routed(verb: Verb, args: &[&str], names: &[&str]) -> Route {
     route(
         &invocation(verb, args, Priority::Normal, Download::Reports),
-        true,
+        &BoxConfig::Any,
         boxes(names),
     )
 }
@@ -291,7 +291,7 @@ fn an_app_test_runs_its_rust_on_the_macs_whatever_box_is_connected() {
     );
     shots.app = true;
     assert_eq!(
-        route(&shots, true, boxes(&["cloud-1"])).line(),
+        route(&shots, &BoxConfig::Any, boxes(&["cloud-1"])).line(),
         "builds bazel: Rust runs on the Macs (an app's tests or shots)"
     );
 }
@@ -308,7 +308,7 @@ fn a_test_runs_its_rust_on_the_macs_with_no_box() {
 fn a_repo_with_no_box_config_runs_its_rust_on_the_macs() {
     let test = invocation(Verb::Test, &["//a:b"], Priority::Normal, Download::Reports);
     assert!(matches!(
-        route(&test, false, boxes(&["cloud-1"])),
+        route(&test, &BoxConfig::Absent, boxes(&["cloud-1"])),
         Route::Macs(_)
     ));
 }
@@ -316,7 +316,9 @@ fn a_repo_with_no_box_config_runs_its_rust_on_the_macs() {
 #[test]
 fn a_scheduler_that_lists_no_workers_leaves_the_rust_on_the_macs_and_says_why() {
     let test = invocation(Verb::Test, &["//a:b"], Priority::Normal, Download::Reports);
-    let route = route(&test, true, || Err(Fail::Message("no answer".to_string())));
+    let route = route(&test, &BoxConfig::Any, |_| {
+        Err(Fail::Message("no answer".to_string()))
+    });
     assert_eq!(
         route.line(),
         "builds bazel: Rust runs on the Macs (no answer)"
@@ -325,10 +327,40 @@ fn a_scheduler_that_lists_no_workers_leaves_the_rust_on_the_macs_and_says_why() 
 
 #[test]
 fn the_box_config_is_declared_by_a_line_that_starts_with_it() {
-    assert!(declares_box_config(
-        "build --a\nbuild:box --//bazel/config:rust_exec=linux\n"
-    ));
-    assert!(!declares_box_config(
-        "# build:box is not set\nbuild:check --x\n"
-    ));
+    assert_eq!(
+        box_config("build --a\nbuild:box --//bazel/config:rust_exec=linux\n"),
+        BoxConfig::Any
+    );
+    assert_eq!(
+        box_config("# build:box is not set\nbuild:check --x\n"),
+        BoxConfig::Absent
+    );
+}
+
+#[test]
+fn the_box_config_names_the_cpu_of_the_platform_it_selects() {
+    assert_eq!(
+        box_config(
+            "build:box --//bazel/config:rust_exec=linux\nbuild:box --extra_execution_platforms=//bazel/platforms:linux_x86_64\n"
+        ),
+        BoxConfig::Cpu("x86_64".to_string())
+    );
+}
+
+/// A box of another cpu_arch than the platform the config selects takes none
+/// of its actions, so the Rust stays on the Macs while only such a box runs.
+#[test]
+fn a_box_of_another_cpu_than_the_configs_platform_leaves_the_rust_on_the_macs() {
+    let test = invocation(Verb::Test, &["//a:b"], Priority::Normal, Download::Reports);
+    let config = BoxConfig::Cpu("x86_64".to_string());
+    let asked = std::cell::RefCell::new(None);
+    let route = route(&test, &config, |cpu| {
+        *asked.borrow_mut() = cpu.map(str::to_string);
+        Ok(Vec::new())
+    });
+    assert_eq!(asked.into_inner().as_deref(), Some("x86_64"));
+    assert_eq!(
+        route.line(),
+        "builds bazel: Rust runs on the Macs (no cloud box with cpu_arch x86_64 is connected)"
+    );
 }

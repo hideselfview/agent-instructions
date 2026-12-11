@@ -256,26 +256,57 @@ fn asks_for_checks(args: &[String]) -> bool {
         .any(|word| word == "--config=check")
 }
 
-/// Whether the text of a .bazelrc declares the config `box`: a line whose
-/// first word is `<command>:box`.
-pub fn declares_box_config(bazelrc: &str) -> bool {
-    bazelrc
-        .lines()
-        .filter_map(|line| line.split_whitespace().next())
-        .any(|word| {
-            word.split_once(':')
-                .is_some_and(|(_, config)| config == BOX_CONFIG)
-        })
+/// What a repo's .bazelrc says of the config `box`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BoxConfig {
+    /// The repo declares none.
+    Absent,
+    /// It declares one that names no platform, so any cloud box may take the
+    /// Rust.
+    Any,
+    /// It declares one that selects the Linux platform of this CPU
+    /// (`--extra_execution_platforms=//...:linux_<cpu>`), and only a box with
+    /// that `cpu_arch` takes the Rust.
+    Cpu(String),
 }
 
-/// Where the Rust of <invocation> runs, given whether its repo declares the
-/// `box` config and the worker names of the boxes connected to the scheduler. Only a test or a build with `--config=check` runs on a
+/// What the text of a .bazelrc says of the config `box`: a line whose first
+/// word is `<command>:box` declares it, and its `--extra_execution_platforms`
+/// flag names the platform.
+pub fn box_config(bazelrc: &str) -> BoxConfig {
+    let mut found = BoxConfig::Absent;
+    for line in bazelrc.lines() {
+        let mut words = line.split_whitespace();
+        let declares = words
+            .next()
+            .and_then(|word| word.split_once(':'))
+            .is_some_and(|(_, config)| config == BOX_CONFIG);
+        if !declares {
+            continue;
+        }
+        let cpu = words
+            .filter_map(|word| word.strip_prefix("--extra_execution_platforms="))
+            .filter_map(|label| label.rsplit_once(':'))
+            .find_map(|(_, name)| name.strip_prefix("linux_"));
+        match cpu {
+            Some(cpu) => return BoxConfig::Cpu(cpu.to_string()),
+            None => found = BoxConfig::Any,
+        }
+    }
+    found
+}
+
+/// Where the Rust of <invocation> runs, given what its repo's .bazelrc says of
+/// the `box` config and, from <boxes>, the worker names of the boxes connected
+/// to the scheduler whose `cpu_arch` is the one asked for (None: any). A box of
+/// another `cpu_arch` than the platform the config selects could take none of
+/// its actions. Only a test or a build with `--config=check` runs on a
 /// box, and not one that runs an app (`Invocation::app`): an app's Rust, which
 /// the other builds make, stays on the Macs.
 pub fn route(
     invocation: &Invocation,
-    declares: bool,
-    boxes: impl FnOnce() -> Result<Vec<String>>,
+    config: &BoxConfig,
+    boxes: impl FnOnce(Option<&str>) -> Result<Vec<String>>,
 ) -> Route {
     if invocation.app {
         return Route::Macs("an app's tests or shots".into());
@@ -283,13 +314,18 @@ pub fn route(
     if !(invocation.verb == Verb::Test || asks_for_checks(&invocation.args)) {
         return Route::Macs("not a test or a check".into());
     }
-    if !declares {
-        return Route::Macs("the repo declares no box config".into());
-    }
-    match boxes() {
+    let cpu = match config {
+        BoxConfig::Absent => return Route::Macs("the repo declares no box config".into()),
+        BoxConfig::Any => None,
+        BoxConfig::Cpu(cpu) => Some(cpu.as_str()),
+    };
+    match boxes(cpu) {
         Ok(boxes) => match boxes.into_iter().next() {
             Some(name) => Route::Box(name),
-            None => Route::Macs("no cloud box is connected".into()),
+            None => Route::Macs(match cpu {
+                Some(cpu) => format!("no cloud box with cpu_arch {cpu} is connected"),
+                None => "no cloud box is connected".to_string(),
+            }),
         },
         Err(error) => Route::Macs(error.text()),
     }
@@ -621,16 +657,17 @@ fn start<T>(
     let routed;
     let invocation = if invocation.verb.executes() {
         let bazelrc = invocation.checkout.join(".bazelrc");
-        let declares = declares_box_config(
+        let config = box_config(
             &std::fs::read_to_string(&bazelrc)
                 .context(|| format!("reading {}", bazelrc.display()))?,
         );
-        let route = route(invocation, declares, || {
+        let route = route(invocation, &config, |cpu| {
             Ok(crate::nativelink_workers::boxes(
                 &crate::nativelink_workers::read(
                     std::net::Ipv4Addr::LOCALHOST,
                     crate::nativelink_service::WORKER_PORT,
                 )?,
+                cpu,
             ))
         });
         crate::output::note(route.line());

@@ -119,5 +119,23 @@ fn the_boxes_are_the_cloud_workers_that_take_actions() {
         worker("cloud-10", false),
         worker("cloud-x", false),
     ];
-    assert_eq!(boxes(&workers), ["cloud-10", "cloud-2"]);
+    assert_eq!(boxes(&workers, None), ["cloud-10", "cloud-2"]);
+}
+
+#[test]
+fn the_boxes_asked_for_by_cpu_are_those_that_state_it() {
+    let with_cpu = |id: &str, cpu: &str| {
+        let mut worker = worker(id, false);
+        worker
+            .platform_properties
+            .insert("cpu_arch".to_string(), cpu.to_string());
+        worker
+    };
+    let workers = [
+        with_cpu("cloud-1", "arm64"),
+        with_cpu("cloud-2", "x86_64"),
+        worker("cloud-3", false),
+    ];
+    assert_eq!(boxes(&workers, Some("x86_64")), ["cloud-2"]);
+    assert_eq!(boxes(&workers, Some("arm64")), ["cloud-1"]);
 }

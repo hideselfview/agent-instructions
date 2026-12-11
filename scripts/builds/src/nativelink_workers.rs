@@ -103,11 +103,20 @@ impl Worker {
 }
 
 /// The names of the cloud boxes' workers among <workers>, each connected and
-/// taking new actions.
-pub fn boxes(workers: &[Worker]) -> Vec<String> {
+/// taking new actions, and with the `cpu_arch` <cpu> when one is given.
+pub fn boxes(workers: &[Worker], cpu: Option<&str>) -> Vec<String> {
     let mut names: Vec<String> = workers
         .iter()
         .filter(|worker| !worker.is_draining)
+        .filter(|worker| {
+            cpu.is_none_or(|cpu| {
+                worker
+                    .platform_properties
+                    .get("cpu_arch")
+                    .map(String::as_str)
+                    == Some(cpu)
+            })
+        })
         .filter_map(|worker| worker.name())
         .filter(|name| crate::cloud_worker::is_box(name))
         .map(str::to_string)
