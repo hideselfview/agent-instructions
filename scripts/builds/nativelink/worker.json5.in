@@ -1,3 +1,5 @@
+//! builds renders this template for a Linux worker too, without its comments
+//! and the placeholder lines that only a Mac's worker fills.
 // A NativeLink worker of one Mac: the Mac's worker, or its display worker,
 // which takes one action at a time that shows windows, and only while the Mac
 // can show them. Neither takes an action while its Mac's memory pressure is
@@ -13,7 +15,7 @@
       name: "SERVER_CAS",
       grpc: {
         instance_name: "main",
-        endpoints: [{ address: "grpc://127.0.0.1:50051" }],
+        endpoints: [{ address: "grpc://@SERVER@:50051" }],
         store_type: "cas",
         connections_per_endpoint: 4,
       },
@@ -22,7 +24,7 @@
       name: "SERVER_AC",
       grpc: {
         instance_name: "main",
-        endpoints: [{ address: "grpc://127.0.0.1:50051" }],
+        endpoints: [{ address: "grpc://@SERVER@:50051" }],
         store_type: "ac",
       },
     },
@@ -45,7 +47,7 @@
     {
       local: {
         name: "@NAME@-",
-        worker_api_endpoint: { uri: "grpc://127.0.0.1:50061" },
+        worker_api_endpoint: { uri: "grpc://@SERVER@:50061" },
         max_inflight_tasks: @SLOTS@,
         // Bazel's longest test timeout ("eternal").
         max_action_timeout_s: 3600,
@@ -57,14 +59,14 @@
         entrypoint: "@PROGRAMS@/action-entry.sh",
         // Run before the worker takes each action it is offered: the worker
         // takes it only while its Mac can (worker_precondition.rs).
-        experimental_precondition_script: "@BUILDS@ worker-precondition@PRECONDITION_ARGS@",
+@PRECONDITION@
         // On SIGINT, builds' drain, the scheduler offers the worker nothing
         // more while its running actions finish.
         drain_on_shutdown: true,
         platform_properties: {
-          OSFamily: { values: ["macos"] },
+          OSFamily: { values: ["@OS@"] },
           cpu_arch: { values: ["arm64"] },
-          xcode_build: { values: ["${NL_XCODE_BUILD}"] },
+@XCODE_BUILD@
           cpu_count: { values: ["@CPU_COUNT@"] },
           simulator: { values: ["@SIMULATORS@"] },
           display: { values: ["@DISPLAY@"] },
@@ -84,14 +86,13 @@
         },
         additional_environment: {
           NL_WORKER: { value: "@HOST@" },
-          NL_XCODES: "from_environment",
+@XCODES@
           // What `builds worker-action` needs: its own path, the cores the
           // action asked for and the log of what it used, and the build
           // volume and the count of devices builds keeps booted here, which
           // its simulator lease takes one of.
           NL_BUILDS: { value: "@BUILDS@" },
-          NL_BUILD_ROOT: { value: "@BUILD_ROOT@" },
-          NL_SIMULATORS: { value: "@SIMULATORS@" },
+@BUILD_VOLUME@
           NL_CPU_COUNT: { property: "cpu_count" },
           NL_ACTION_DIR: "action_directory",
           NL_LOGS: { value: "@LOGS@" },

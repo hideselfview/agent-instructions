@@ -88,6 +88,21 @@ pub const VERSION: &str = "1.9.4";
 const URL: &str = "https://github.com/TraceMachina/nativelink/releases/download/v1.9.4/nativelink-1.9.4-aarch64-apple-darwin.tar.gz";
 const BINARY_SHA256: &str = "c434321d057680526ba71626a6bb55858132014cea0f4560755942186069660b";
 
+/// The release's Linux build, which a cloud box and a Mac's Linux container
+/// run, and the sha256 of the `nativelink` file its tarball holds. To move
+/// the pin, change these with the Mac's.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "no command installs a Linux worker yet")
+)]
+pub const LINUX_URL: &str = "https://github.com/TraceMachina/nativelink/releases/download/v1.9.4/nativelink-1.9.4-aarch64-unknown-linux-musl.tar.gz";
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "no command installs a Linux worker yet")
+)]
+pub const LINUX_BINARY_SHA256: &str =
+    "44c55d26bc0b3a5900852eb76f10c31a7993515e4c26e4fb09b58f8d4162c3d0";
+
 /// The server's port for clients and its port for workers, on 127.0.0.1.
 pub const CLIENT_PORT: u16 = 50051;
 pub const WORKER_PORT: u16 = 50061;
@@ -480,6 +495,90 @@ pub const MAIN_POOL: &str = "main";
 /// for with `display` 1.
 pub const DISPLAY_POOL: &str = "display";
 
+/// The lines of worker.json5.in that only a Mac worker's config has: the
+/// precondition (`builds worker-precondition` reads macOS's memory pressure
+/// and windows), the Xcodes, the build volume and the simulators.
+const MAC_PRECONDITION: &str = "        experimental_precondition_script: \"@BUILDS@ worker-precondition@PRECONDITION_ARGS@\",\n";
+const MAC_XCODE_BUILD: &str = "          xcode_build: { values: [\"${NL_XCODE_BUILD}\"] },\n";
+const MAC_XCODES: &str = "          NL_XCODES: \"from_environment\",\n";
+const MAC_BUILD_VOLUME: &str = "          NL_BUILD_ROOT: { value: \"@BUILD_ROOT@\" },\n          NL_SIMULATORS: { value: \"@SIMULATORS@\" },\n";
+
+/// What a worker's config states, which worker.json5.in's placeholders hold.
+struct WorkerValues<'a> {
+    /// The folder of the worker's stores and work.
+    root: &'a Path,
+    logs: &'a Path,
+    /// The folder of the entrypoint.
+    programs: &'a Path,
+    builds: &'a Path,
+    name: &'a str,
+    host: &'a str,
+    os: &'a str,
+    slots: &'a str,
+    cpu_count: &'a str,
+    simulators: usize,
+    display: usize,
+    pool: &'a str,
+    signing: bool,
+    /// Where the worker reaches the scheduler and the store.
+    server: Ipv4Addr,
+    store_max_bytes: u64,
+    store_evict_bytes: u64,
+    /// What only a Mac worker states; None for a Linux worker.
+    mac: Option<MacValues<'a>>,
+}
+
+struct MacValues<'a> {
+    build_root: &'a Path,
+    precondition_args: &'a str,
+}
+
+/// <template>, which is worker.json5.in or some of its lines, filled with
+/// <values>.
+fn fill_worker(template: &str, values: &WorkerValues) -> String {
+    let [precondition, xcode_build, xcodes, build_volume] = match values.mac {
+        Some(_) => [
+            MAC_PRECONDITION,
+            MAC_XCODE_BUILD,
+            MAC_XCODES,
+            MAC_BUILD_VOLUME,
+        ],
+        None => [""; 4],
+    };
+    let mut text = template
+        .replace("@PRECONDITION@\n", precondition)
+        .replace("@XCODE_BUILD@\n", xcode_build)
+        .replace("@XCODES@\n", xcodes)
+        .replace("@BUILD_VOLUME@\n", build_volume);
+    if let Some(mac) = &values.mac {
+        text = text
+            .replace("@PRECONDITION_ARGS@", mac.precondition_args)
+            .replace("@BUILD_ROOT@", &mac.build_root.display().to_string());
+    }
+    text.replace("@ROOT@", &values.root.display().to_string())
+        .replace("@LOGS@", &values.logs.display().to_string())
+        .replace("@PROGRAMS@", &values.programs.display().to_string())
+        .replace("@NAME@", values.name)
+        .replace("@HOST@", values.host)
+        .replace("@OS@", values.os)
+        .replace("@SLOTS@", values.slots)
+        .replace("@CPU_COUNT@", values.cpu_count)
+        .replace("@SIMULATORS@", &values.simulators.to_string())
+        .replace("@DISPLAY@", &values.display.to_string())
+        .replace("@POOL@", values.pool)
+        .replace("@SIGNING@", if values.signing { "1" } else { "0" })
+        .replace("@BUILDS@", &values.builds.display().to_string())
+        .replace("@SERVER@", &values.server.to_string())
+        .replace(
+            "@WORKER_CAS_MAX_BYTES@",
+            &values.store_max_bytes.to_string(),
+        )
+        .replace(
+            "@WORKER_CAS_EVICT_BYTES@",
+            &values.store_evict_bytes.to_string(),
+        )
+}
+
 /// The config of <here>'s worker of <role>, its folders in its folder in the
 /// service's folder <root> (`Role::folder`), its log of actions in <root>,
 /// and its entrypoint in the program folder <programs>. The entrypoint runs
@@ -511,33 +610,123 @@ pub fn worker_config(
             String::new(),
         ),
     };
-    WORKER
-        .replace("@ROOT@", &folder.display().to_string())
-        .replace("@LOGS@", &root.join("logs").display().to_string())
-        .replace("@PROGRAMS@", &programs.display().to_string())
-        .replace("@PRECONDITION_ARGS@", &precondition_args)
-        .replace("@NAME@", &role.worker_name(&here.host))
-        .replace("@HOST@", &here.host)
-        .replace("@SLOTS@", &slots.to_string())
-        .replace("@CPU_COUNT@", &cpu_count.to_string())
-        .replace("@SIMULATORS@", &simulators.to_string())
-        .replace("@DISPLAY@", &display.to_string())
-        .replace("@POOL@", pool)
-        .replace("@SIGNING@", if here.signing { "1" } else { "0" })
-        .replace("@BUILDS@", &builds.display().to_string())
-        .replace(
-            "@BUILD_ROOT@",
-            &root
-                .parent()
-                .expect("the service's folder is in the build root")
-                .display()
-                .to_string(),
-        )
-        .replace("@WORKER_CAS_MAX_BYTES@", &WORKER_CAS_MAX_BYTES.to_string())
-        .replace(
-            "@WORKER_CAS_EVICT_BYTES@",
-            &WORKER_CAS_EVICT_BYTES.to_string(),
-        )
+    let template: String = WORKER
+        .split_inclusive('\n')
+        .filter(|line| !line.starts_with("//!"))
+        .collect();
+    fill_worker(
+        &template,
+        &WorkerValues {
+            root: &folder,
+            logs: &root.join("logs"),
+            programs,
+            builds,
+            name: &role.worker_name(&here.host),
+            host: &here.host,
+            os: "macos",
+            slots: &slots.to_string(),
+            cpu_count: &cpu_count.to_string(),
+            simulators,
+            display,
+            pool,
+            signing: here.signing,
+            server: Ipv4Addr::LOCALHOST,
+            store_max_bytes: WORKER_CAS_MAX_BYTES,
+            store_evict_bytes: WORKER_CAS_EVICT_BYTES,
+            mac: Some(MacValues {
+                build_root: root
+                    .parent()
+                    .expect("the service's folder is in the build root"),
+                precondition_args: &precondition_args,
+            }),
+        },
+    )
+}
+
+/// The folder of a Linux worker's stores, work and logs, whose `opt` folder
+/// holds its programs and config (cloud-worker/setup.sh).
+const LINUX_ROOT: &str = "/var/lib/builds";
+
+/// The size of a cloud box's local store, on its cache volume.
+const CLOUD_STORE_BYTES: u64 = 300 * GIB;
+
+/// The slots a Linux worker offers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinuxSlots {
+    /// This many, for the worker in a Mac's container.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "no command installs a Linux worker yet")
+    )]
+    Count(usize),
+    /// A cloud box's, which its boot script (cloud-worker/stack.yaml) sets in
+    /// `NL_SLOTS` from the instance's cores.
+    BootScript,
+}
+
+/// The config of the Linux worker named <name>, which offers <slots>, reaches
+/// the scheduler and the store at <server> and keeps a local store of
+/// <store_bytes>. It is worker.json5.in without its comments and the lines
+/// that only a Mac worker has.
+pub fn linux_worker_config(
+    name: &str,
+    slots: LinuxSlots,
+    server: Ipv4Addr,
+    store_bytes: u64,
+) -> String {
+    // `max_inflight_tasks` is a number, which NativeLink reads from a variable
+    // only when it is a string; `cpu_count`'s value is quoted already.
+    let (slots, cpu_count) = match slots {
+        LinuxSlots::Count(count) => (count.to_string(), count.to_string()),
+        LinuxSlots::BootScript => ("\"${NL_SLOTS}\"".to_string(), "${NL_SLOTS}".to_string()),
+    };
+    let template: String = WORKER
+        .split_inclusive('\n')
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .collect();
+    let root = Path::new(LINUX_ROOT);
+    let programs = root.join("opt/bin");
+    let config = fill_worker(
+        &template,
+        &WorkerValues {
+            root,
+            logs: &root.join("logs"),
+            programs: &programs,
+            builds: &programs.join("builds"),
+            name,
+            host: name,
+            os: "linux",
+            slots: &slots,
+            cpu_count: &cpu_count,
+            simulators: 0,
+            display: 0,
+            pool: MAIN_POOL,
+            signing: false,
+            server,
+            store_max_bytes: store_bytes,
+            store_evict_bytes: store_bytes / 10,
+            mac: None,
+        },
+    );
+    format!(
+        "// The NativeLink worker {name}, which builds renders (nativelink_service.rs).\n{config}"
+    )
+}
+
+/// The config of cloud box <number>'s worker, `cloud-<number>`, which reaches
+/// the scheduler and the store through the SSH tunnel's forwards on the box's
+/// 127.0.0.1.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "no command installs a Linux worker yet")
+)]
+pub fn cloud_worker_config(number: usize) -> String {
+    linux_worker_config(
+        &format!("cloud-{number}"),
+        LinuxSlots::BootScript,
+        Ipv4Addr::LOCALHOST,
+        CLOUD_STORE_BYTES,
+    )
 }
 
 /// The client settings that `READY` holds: the `.bazelrc` lines of the

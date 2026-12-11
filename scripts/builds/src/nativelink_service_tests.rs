@@ -649,3 +649,69 @@ fn a_worker_script_change_restarts_only_the_worker() {
     std::fs::write(new.join("run.sh"), "run.sh").unwrap();
     assert!(!runs_the_same(Role::Relay, &old, &new).unwrap());
 }
+
+/// A cloud box's worker is a Linux worker named for its box, with the slots
+/// its boot script sets, the tunnel's forwards, a 300 GiB store and none of a
+/// Mac worker's lines or comments.
+#[test]
+fn a_cloud_box_worker_is_a_linux_worker_on_the_tunnel() {
+    let text = cloud_worker_config(2);
+    assert!(!text.contains('@'), "{text}");
+    assert!(text.contains("name: \"cloud-2-\""));
+    assert!(text.contains("max_inflight_tasks: \"${NL_SLOTS}\","));
+    assert!(text.contains("OSFamily: { values: [\"linux\"] },"));
+    assert!(text.contains("cpu_arch: { values: [\"arm64\"] },"));
+    assert!(text.contains("cpu_count: { values: [\"${NL_SLOTS}\"] },"));
+    assert!(text.contains("pool: { values: [\"main\"] },"));
+    assert!(text.contains("simulator: { values: [\"0\"] },"));
+    assert!(text.contains("display: { values: [\"0\"] },"));
+    assert!(text.contains("signing: { values: [\"0\"] },"));
+    assert!(text.contains("host: { values: [\"cloud-2\"] },"));
+    assert_eq!(text.matches("grpc://127.0.0.1:50051").count(), 2);
+    assert!(text.contains("uri: \"grpc://127.0.0.1:50061\""));
+    assert!(text.contains(&format!(
+        "max_bytes: {}, evict_bytes: {}",
+        300 * GIB,
+        30 * GIB
+    )));
+    assert!(text.contains("content_path: \"/var/lib/builds/worker/cas\""));
+    assert!(text.contains("entrypoint: \"/var/lib/builds/opt/bin/action-entry.sh\""));
+    assert!(text.contains("NL_WORKER: { value: \"cloud-2\" },"));
+    assert!(text.contains("NL_BUILDS: { value: \"/var/lib/builds/opt/bin/builds\" },"));
+    assert!(text.contains("NL_LOGS: { value: \"/var/lib/builds/logs\" },"));
+    for mac_only in [
+        "xcode",
+        "NL_XCODES",
+        "NL_SIMULATORS",
+        "NL_BUILD_ROOT",
+        "precondition",
+    ] {
+        assert!(!text.contains(mac_only), "{mac_only}: {text}");
+    }
+    let comments = text
+        .lines()
+        .filter(|line| line.trim_start().starts_with("//"));
+    assert_eq!(comments.count(), 1, "{text}");
+}
+
+/// The worker in a Mac's container offers the slots it is given and reaches
+/// the server through the Mac's relay on the container network.
+#[test]
+fn a_container_worker_takes_its_slots_and_the_macs_address() {
+    let text = linux_worker_config(
+        "m1-linux",
+        LinuxSlots::Count(7),
+        Ipv4Addr::new(192, 168, 64, 1),
+        10 * GIB,
+    );
+    assert!(!text.contains('@'), "{text}");
+    assert!(text.contains("name: \"m1-linux-\""));
+    assert!(text.contains("max_inflight_tasks: 7,"));
+    assert!(text.contains("cpu_count: { values: [\"7\"] },"));
+    assert!(text.contains("host: { values: [\"m1-linux\"] },"));
+    assert_eq!(text.matches("grpc://192.168.64.1:50051").count(), 2);
+    assert!(text.contains("uri: \"grpc://192.168.64.1:50061\""));
+    assert!(text.contains(&format!("max_bytes: {}, evict_bytes: {GIB}", 10 * GIB)));
+    assert!(LINUX_URL.contains(VERSION), "{LINUX_URL}");
+    assert_eq!(LINUX_BINARY_SHA256.len(), 64);
+}
