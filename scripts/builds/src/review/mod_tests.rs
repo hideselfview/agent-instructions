@@ -3452,3 +3452,90 @@ fn a_fix_that_only_deletes_lines_still_asks_the_group_that_holds_the_finding() {
     assert!(findings_of(&demo, landing)[0].closed_by.is_some());
     assert!(read.refusal.is_none(), "{:?}", read.refusal);
 }
+
+/// A Swift file that imports, declares eight types with their bodies and has
+/// one line of logic.
+fn module(number: usize, imports: &str, access: &str, logic: &str) -> String {
+    let declarations: String = (0..8)
+        .map(|n| {
+            format!(
+                "{access}struct Type{number}x{n} {{\n    // one\n    // two\n    // three\n}}\n"
+            )
+        })
+        .collect();
+    format!("{imports}\n{declarations}\nlet value{number} = {logic}\n")
+}
+
+/// One commit moves four files, adds an import to each, makes their types
+/// public and changes the logic of two.
+#[test]
+fn a_reviewer_reads_only_the_logic_of_a_commit_that_moves_and_opens_up_files() {
+    let demo = demo("review-noise");
+    let fake = fake(&demo.scratch.dir);
+    rule_file(
+        &fake.root,
+        "alpha",
+        "rule-a",
+        "**/*.swift",
+        true,
+        "**Rule A.** Never do the bad thing here.",
+    );
+    std::fs::create_dir(demo.main.join("old")).unwrap();
+    for n in 0..4 {
+        let text = module(n, "import Foundation", "", "1");
+        std::fs::write(demo.main.join(format!("old/{n}.swift")), text).unwrap();
+    }
+    crate::testing::git(&demo.main, &["add", "old"]);
+    crate::testing::git(&demo.main, &["commit", "-qm", "Add the files"]);
+    let side = demo.add_side(1, "agent", "work");
+    std::fs::create_dir(side.join("new")).unwrap();
+    for n in 0..4 {
+        let logic = if n < 2 { "2" } else { "1" };
+        let text = module(n, "import Foundation\nimport Shared", "public ", logic);
+        std::fs::write(side.join(format!("new/{n}.swift")), text).unwrap();
+        std::fs::remove_file(side.join(format!("old/{n}.swift"))).unwrap();
+    }
+    crate::testing::git(&side, &["add", "-A", "old", "new"]);
+    crate::testing::git(&side, &["commit", "-qm", "Split the module"]);
+    let reported = run_review(&demo, &fake, &side, "k");
+    let prompts = fake.prompts();
+    assert_eq!(prompts.len(), 2, "{}", reported.text);
+    let prompt = &prompts[0].1;
+    assert!(prompt.contains("The diff leaves out mechanical noise"));
+    let changes: Vec<&str> = prompt
+        .lines()
+        .skip_while(|line| *line != "```diff")
+        .take_while(|line| *line != "```")
+        .filter(|line| {
+            line.starts_with(['+', '-']) && !line.starts_with("+++") && !line.starts_with("---")
+        })
+        .collect();
+    assert_eq!(
+        changes,
+        [
+            "-let value0 = 1",
+            "+let value0 = 2",
+            "-let value1 = 1",
+            "+let value1 = 2"
+        ]
+    );
+    assert!(prompt.contains("rename to new/2.swift"), "{prompt}");
+    assert!(
+        !prompt.contains("a/old/2.swift b/new/2.swift\nsimilarity"),
+        "{prompt}"
+    );
+    assert!(
+        reported
+            .text
+            .contains("the unchanged lines of 4 moved files"),
+        "{}",
+        reported.text
+    );
+    assert!(!reported.text.contains("only delete"), "{}", reported.text);
+    let shown = show_text(
+        &demo.store.open_existing().unwrap(),
+        reported.landing.unwrap(),
+    )
+    .unwrap();
+    assert!(shown.contains("builds left out of the diff"), "{shown}");
+}

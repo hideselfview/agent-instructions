@@ -11,6 +11,7 @@ use crate::fail;
 use crate::fail::{Context, Result};
 use crate::review::files::{self, Patch};
 use crate::review::groups::Changed;
+use crate::review::noise::{Kind, LeftOut};
 use crate::review::rules;
 
 /// The full SHA of each of <revs>, in order; a rev that names no commit fails.
@@ -130,14 +131,20 @@ pub fn paths(repo: &Path, revs: &[String], unread: &Unread) -> Result<Vec<String
     Ok(all)
 }
 
-/// <patch> as a reviewer reads it, the lines people wrote: without the
-/// lockfiles (`rules::is_lockfile`), without the files that the
-/// `.gitattributes` of <head> marks `linguist-generated`, and without what
-/// the patch only deletes.
-pub fn written(repo: &Path, head: &str, patch: &Patch) -> Result<Patch> {
+/// <patch> as a reviewer reads it, the lines people wrote, and what that
+/// leaves out: without the lockfiles (`rules::is_lockfile`), without the
+/// files that the `.gitattributes` of <head> marks `linguist-generated`, and
+/// without each other file's noise (`Patch::without_noise`).
+pub fn written(repo: &Path, head: &str, patch: &Patch) -> Result<(Patch, LeftOut)> {
     let paths: Vec<&str> = patch.files().map(|file| file.path.as_str()).collect();
     let generated = generated(repo, head, &paths)?;
-    Ok(patch.added_or_changed(|path| rules::is_lockfile(path) || generated.contains(path)))
+    Ok(patch.without_noise(|path| {
+        if rules::is_lockfile(path) {
+            Some(Kind::Lockfile)
+        } else {
+            generated.contains(path).then_some(Kind::Generated)
+        }
+    }))
 }
 
 /// Those of <paths>, each from the top of the checkout that holds <repo>,
@@ -202,6 +209,7 @@ pub fn written_paths(
     args.extend(shas.iter().map(String::as_str));
     let patch = Patch::parse(crate::git::text(repo, &args)?)?;
     Ok(written(repo, head, &patch)?
+        .0
         .paths()
         .into_iter()
         .filter(|path| !unread.covers(path))

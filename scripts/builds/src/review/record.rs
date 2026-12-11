@@ -527,6 +527,28 @@ pub fn add_run(
     Ok((run_id, ids))
 }
 
+/// Records <left_out>, what run <run_id> left out of the diff it read
+/// (`noise::LeftOut::report`).
+pub fn record_left_out(db: &Connection, run_id: i64, left_out: &str) -> Result<()> {
+    db.execute(
+        "UPDATE review_run SET left_out = ?2 WHERE id = ?1",
+        params![run_id, left_out],
+    )
+    .sql()?;
+    Ok(())
+}
+
+/// What run <run_id> left out of the diff it read; None when it recorded
+/// nothing.
+pub fn left_out_of(db: &Connection, run_id: i64) -> Result<Option<String>> {
+    db.query_row(
+        "SELECT left_out FROM review_run WHERE id = ?1",
+        params![run_id],
+        |row| row.get(0),
+    )
+    .sql()
+}
+
 /// Writes <calls> of run <run_id>, a run of <landing>, with their verdicts,
 /// exchanges and findings, and closes each finding a call closes. Returns,
 /// per call in order, the ids its findings got.

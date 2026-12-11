@@ -720,12 +720,19 @@ The spec uses these words:
   contract.
 - A review checks code and whether text is accurate, never word choice, grammar
   or style. The person reviews copy by hand.
-- A reviewer reads only the lines people wrote. No review reads a lockfile, or a
-  file that the `.gitattributes` at the branch's head marks
-  `linguist-generated`: each repo marks there the files a generator writes
-  whole. A file the branch deletes, and a hunk that only removes lines, go to no
-  reviewer. A hunk that adds or changes lines goes whole, with its removed
-  lines. A branch that only deletes needs no review (decision #1455).
+- A reviewer reads only the lines people wrote, whatever commits hold them
+  (decisions #1455, #1478). No review reads a lockfile, or a file that the
+  `.gitattributes` at the branch's head marks `linguist-generated`: each repo
+  marks there the files a generator writes whole. A moved file gives its changed
+  lines, and a moved file with no other change gives its two names. Of Swift,
+  Kotlin and Rust files, builds leaves out each import line that the change adds
+  or removes, and each removed and added line that differ only by an access
+  modifier or a Swift `Sendable` conformance. A file the branch deletes, and a
+  hunk that after this only removes lines, go to no reviewer. A hunk that still
+  adds or changes lines keeps its removed lines. A branch that leaves no written
+  line needs no review.
+- builds prints with each review run what its reviewers did not read, by kind,
+  and each reviewer's prompt names those kinds.
 - A group that holds an open finding still judges it after a fix that only
   deletes lines, from the code in its checkout.
 - A review reads design files only under the rules about how a screen, board or

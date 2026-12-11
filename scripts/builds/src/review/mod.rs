@@ -89,6 +89,7 @@ pub mod landing;
 pub mod marked_mechanical;
 pub mod mechanical;
 mod model_check;
+pub mod noise;
 pub mod over_cap;
 mod prompt;
 mod propose;
@@ -465,6 +466,9 @@ pub fn review(inputs: &Inputs) -> Result<Reported> {
                     },
                     &asked.calls,
                 )?;
+                if let Some(left_out) = ask.change.diff.left_out.report() {
+                    record::record_left_out(db, run_id, &left_out)?;
+                }
                 for &finding in &ask.deleted {
                     record::close(db, finding, run_id, Some(landing))?;
                 }
@@ -505,6 +509,9 @@ pub fn review(inputs: &Inputs) -> Result<Reported> {
         ));
         if let Some(note) = &ask.note {
             text.push_str(note);
+        }
+        if let Some(left_out) = ask.change.diff.left_out.report() {
+            text.push_str(&left_out);
         }
         for group in &asked.nothing_to_read {
             text.push_str(&format!(
@@ -1667,6 +1674,9 @@ fn show_text(conn: &Connection, id: i64) -> Result<String> {
                 short(&base),
                 short(&head)
             )),
+        }
+        if let Some(left_out) = record::left_out_of(conn, run)? {
+            text.push_str(&left_out);
         }
         let findings = record::findings_of_run(conn, run)?;
         let mut disputes = std::collections::HashMap::new();

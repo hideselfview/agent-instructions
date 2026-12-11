@@ -6,6 +6,7 @@ use std::process::{Command, Stdio};
 
 use crate::fail;
 use crate::fail::{Context, Result};
+use crate::review::noise::{self, LeftOut};
 
 use boards::git;
 
@@ -264,11 +265,12 @@ impl FileDiff {
         self.path_names().iter().map(str::to_string).collect()
     }
 
-    /// The file's diff without what it only deletes: each hunk that only
-    /// removes lines goes, and a hunk that adds or changes lines stays whole,
-    /// with its removed lines. None for a deleted file, and for a file that
-    /// loses every hunk, unless the diff also renames it or changes its mode.
-    fn without_deletions(&self) -> Option<FileDiff> {
+    /// The file's diff as a reviewer reads it: each hunk without its noise
+    /// (`noise::cut`), and a hunk that then only removes lines goes. None for
+    /// a deleted file, and for a file that keeps no hunk, unless the diff
+    /// renames it or changes its mode. A renamed file that keeps no hunk
+    /// keeps its rename lines alone. <left_out> counts what goes.
+    fn without_noise(&self, left_out: &mut LeftOut) -> Option<FileDiff> {
         let mut header = String::new();
         let mut hunks: Vec<String> = Vec::new();
         for line in self.text.split_inclusive('\n') {
@@ -282,15 +284,35 @@ impl FileDiff {
         }
         let says = |start: &str| header.lines().any(|line| line.starts_with(start));
         if says("deleted file mode ") {
+            left_out.add(noise::Kind::Deletion, &self.text);
             return None;
         }
         let had_hunks = !hunks.is_empty();
-        hunks.retain(|hunk| hunk.lines().skip(1).any(|line| line.starts_with('+')));
-        if had_hunks && hunks.is_empty() && !says("rename from ") && !says("old mode ") {
+        let language = noise::Language::of(&self.path);
+        let kept: String = hunks
+            .iter()
+            .map(|hunk| noise::cut(language, hunk, left_out))
+            .collect();
+        let renamed = says("rename from ");
+        if renamed {
+            left_out.add_moved_file();
+        }
+        if had_hunks && kept.is_empty() && !renamed && !says("old mode ") {
             return None;
         }
+        // With no hunk to read, the lines about hunks say nothing.
+        if renamed && kept.is_empty() {
+            header = header
+                .split_inclusive('\n')
+                .filter(|line| {
+                    !["similarity index ", "index ", "--- ", "+++ "]
+                        .iter()
+                        .any(|start| line.starts_with(start))
+                })
+                .collect();
+        }
         Some(FileDiff {
-            text: std::iter::once(header).chain(hunks).collect(),
+            text: header + &kept,
             ..self.clone()
         })
     }
@@ -362,19 +384,29 @@ impl Patch {
         paths
     }
 
-    /// The patch without the files that <left_out> names and without what it
-    /// only deletes (`FileDiff::without_deletions`).
-    pub(super) fn added_or_changed(&self, left_out: impl Fn(&str) -> bool) -> Self {
-        Self::of_parts(
-            self.parts
-                .iter()
-                .filter_map(|part| match part {
-                    ParsedPart::Text(_) => Some(part.clone()),
-                    ParsedPart::File(file) if left_out(&file.path) => None,
-                    ParsedPart::File(file) => file.without_deletions().map(ParsedPart::File),
-                })
-                .collect(),
-        )
+    /// The patch as a reviewer reads it, and what that leaves out: without
+    /// the files that <whole> names a kind for, and without each other file's
+    /// noise (`FileDiff::without_noise`).
+    pub(super) fn without_noise(
+        &self,
+        whole: impl Fn(&str) -> Option<noise::Kind>,
+    ) -> (Self, LeftOut) {
+        let mut left_out = LeftOut::default();
+        let parts = self
+            .parts
+            .iter()
+            .filter_map(|part| match part {
+                ParsedPart::Text(_) => Some(part.clone()),
+                ParsedPart::File(file) => match whole(&file.path) {
+                    Some(kind) => {
+                        left_out.add(kind, &file.text);
+                        None
+                    }
+                    None => file.without_noise(&mut left_out).map(ParsedPart::File),
+                },
+            })
+            .collect();
+        (Self::of_parts(parts), left_out)
     }
 
     fn filtered(&self, keep: impl Fn(&ParsedPart) -> bool) -> Self {

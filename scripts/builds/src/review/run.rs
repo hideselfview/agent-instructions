@@ -18,6 +18,7 @@ use crate::review::check::{DiffFile, clause_in, code_site, names_file, only_on_c
 use crate::review::commits::{self, Unread};
 use crate::review::files::{self, CommitMessages, FileDiff, FilePaths, Source};
 use crate::review::groups::{Changed, Comments, Group, Groups};
+use crate::review::noise::LeftOut;
 use crate::review::prompt::{self, PROJECT_FACTS};
 use crate::review::record::{Finding, FindingLine, NewCall, NewExchange, NewFinding, RunRow};
 use crate::review::rules::{self, Rule};
@@ -195,6 +196,9 @@ pub struct Diff {
     /// Where the new text of a changed file is read, when it can be.
     pub source: Option<Source>,
     pub patch: files::Patch,
+    /// What builds left out of the diff it read from a repo
+    /// (`commits::written`).
+    pub left_out: LeftOut,
     /// The paths builds picks groups by: every path a commit of the change
     /// changes (`commits::paths`), or, for a diff since the net change an
     /// earlier run read (`diff_since`), every path where the two differ.
@@ -261,6 +265,7 @@ impl Diff {
         let changed = Changed::in_code(patch.paths());
         Self {
             patch,
+            left_out: LeftOut::default(),
             messages,
             commits: None,
             source,
@@ -324,6 +329,7 @@ impl Diff {
             commits: self.commits.clone(),
             source: self.source.clone(),
             patch,
+            left_out: self.left_out.clone(),
             changed: Changed {
                 paths: kept(&self.changed.paths),
                 only_comments: kept(&self.changed.only_comments),
@@ -382,6 +388,7 @@ pub fn diff_between(worktree: &Path, base: &str, head: &str, unread: &Unread) ->
     let changed = commits::written_paths(worktree, &shas, &head, unread)?;
     let touched = commits::paths(worktree, &shas, unread)?;
     let commit_summary = commits::summary(worktree, &merge_base, &head, unread)?;
+    let (patch, left_out) = commits::written(worktree, &head, &files::Patch::parse(text)?)?;
     NetChange {
         diff: Diff {
             messages,
@@ -391,7 +398,8 @@ pub fn diff_between(worktree: &Path, base: &str, head: &str, unread: &Unread) ->
                 rev: head.clone(),
                 in_place: true,
             }),
-            patch: commits::written(worktree, &head, &files::Patch::parse(text)?)?,
+            patch,
+            left_out,
             changed: Changed::in_code(changed),
         },
         base: merge_base,
@@ -487,7 +495,7 @@ pub fn diff_since(
         .filter(|message| !earlier.contains(message))
         .collect();
     let commit_summary = commits::summary(worktree, &merge_base, &head, unread)?;
-    let patch = commits::written(worktree, &head, &files::Patch::parse(text)?)?;
+    let (patch, left_out) = commits::written(worktree, &head, &files::Patch::parse(text)?)?;
     let changed = patch.paths();
     NetChange {
         diff: Diff {
@@ -499,6 +507,7 @@ pub fn diff_since(
                 in_place: true,
             }),
             patch,
+            left_out,
             changed: Changed::in_code(changed),
         },
         base: merge_base,

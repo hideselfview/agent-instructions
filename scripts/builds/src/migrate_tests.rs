@@ -41,6 +41,8 @@ pub fn store_before_no_build_records(dir: &std::path::Path) -> std::path::PathBu
     let path = dir.join(DATABASE);
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(db::SCHEMA).unwrap();
+    conn.execute_batch("ALTER TABLE review_run DROP COLUMN left_out")
+        .unwrap();
     for table in DROPPED {
         conn.execute_batch(&format!(
             "CREATE TABLE {table} (run_id INTEGER); INSERT INTO {table} VALUES (1);"

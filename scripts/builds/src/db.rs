@@ -143,12 +143,16 @@ pub const JUDGE_VERDICT_PART: &str = include_str!("review/judge_stall.sql");
 /// (shot_warning_calls.sql); the schema holds it after the judges' verdicts.
 pub const SHOT_WARNING_CALL_PART: &str = include_str!("shot_warning_calls.sql");
 
+/// What each review run left out of the diff it read (review/left_out.sql);
+/// the schema holds it after the shots takes.
+pub const REVIEW_LEFT_OUT_PART: &str = include_str!("review/left_out.sql");
+
 /// Each part of the schema, in the order the schema holds them: the lists'
 /// tables first, then each other part in the order it joined. A table points
 /// at ones earlier or later (SQLite resolves foreign keys when rows are
 /// written), but the order is the one to read the schema in. A part that joins
 /// the schema goes at the end.
-const SCHEMA_PARTS: [&str; 38] = [
+const SCHEMA_PARTS: [&str; 39] = [
     include_str!("lists/project.sql"),
     include_str!("lists/area.sql"),
     include_str!("lists/record.sql"),
@@ -187,6 +191,7 @@ const SCHEMA_PARTS: [&str; 38] = [
     JUDGE_VERDICT_PART,
     SHOT_WARNING_CALL_PART,
     SHOTS_TAKE_PART,
+    REVIEW_LEFT_OUT_PART,
 ];
 
 /// The length of <parts> joined with a newline between each two.

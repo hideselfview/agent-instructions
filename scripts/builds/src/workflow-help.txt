@@ -138,22 +138,25 @@ worktree, is the unit of work.
     --why that builds records (`builds help WORKTREES AND CLAIMS`, and
     `builds item stop`, `take --held` and `drop` in `builds help lists`).
 
-Land the fixes you have ready together, in one batch (decision #1391 in project
-bae), since each branch takes its own review, compile check and, for app
-changes, test run of its screens. An agent with several fixes in hand, such as the items of
-its brief, makes them all on one branch, one commit for each purpose. A
-difference you find in a component or board you are already changing gets its
-own commit on the same branch (decision #604 in project builds). Cleanups you
-find as you work go on the same branch too, with no review, record or landing
-between them: the cleanups of one kind go in one commit, such as the removal of
-unused pub items across twenty crates, and a cleanup of another kind gets its
-own. The branch gets one review, run with `--item N` for each item, and one
-`builds land` that names each item with `--done N`. Each commit still holds one
-concern (~/.claude/CLAUDE.md, Commits). The agent checks each change with spot
-tests of what it touches (~/.claude/CLAUDE.md, "Check with spot tests"), and
-runs no full set of boards and no full test suite. The tests of the screens it
-changed run last (WHAT AN IMPLEMENTING AGENT DOES, step 9). A fix waits for the batch only while
-the agent still works on its other fixes or on cleanups it found as it worked,
+Land the fixes you have ready together, in one batch (decision #1391 in
+project bae), since each branch takes its own review, compile check and, for
+app changes, test run of its screens. An agent with several fixes in hand,
+such as the items of its brief, makes them all on one branch, one commit for
+each purpose. A difference you find in a component or board you are already
+changing gets its own commit on the same branch (decision #604 in project
+builds). Cleanups you find as you work go on the same branch too, with no
+review, record or landing between them: the cleanups of one kind go in one
+commit, such as the removal of unused pub items across twenty crates, and a
+cleanup of another kind gets its own. The branch gets one review, run with
+`--item N` for each item, and one `builds land` that names each item with
+`--done N`. Each commit still holds one concern (~/.claude/CLAUDE.md,
+Commits). A branch may mix mechanical changes, such as moves, with written
+code, in any commits: the review leaves the mechanical lines out (REVIEW). The
+agent checks each change with spot tests of what it touches
+(~/.claude/CLAUDE.md, "Check with spot tests"), and runs no full set of boards
+and no full test suite. The tests of the screens it changed run last (WHAT AN
+IMPLEMENTING AGENT DOES, step 9). A fix waits for the batch only while the
+agent still works on its other fixes or on cleanups it found as it worked,
 never for work that nobody has started.
 
 
@@ -311,8 +314,8 @@ WHAT AN IMPLEMENTING AGENT DOES
      edit (ROLES, BOARD EDITS).
   8. Once the work is committed, review the branch (REVIEW). A change that
      only moves or renames code, regenerates files or applies a codemod takes
-     `--kind mechanical --checked-by TEXT` and then lands. Any other change
-     takes `builds review <worktree> --kind code --item N` as a background
+     `--kind mechanical --checked-by TEXT` and then lands. Any other change,
+     one that mixes such changes with written code among them, takes `builds review <worktree> --kind code --item N` as a background
      task, then, when it reports findings, `builds review wait <landing>` as a
      background task. Fix each confirmed finding in a new commit and review
      again, until no confirmed finding is open. When a confirmed finding looks
@@ -519,9 +522,11 @@ one that only moves or renames code, regenerates files or applies a codemod,
 and names the check that covers it (the compiler, the hook, a shots run for
 capture files, the states check for boards). `builds land` then records who
 made the call and the check, and takes the branch whole with no review while
-its net change keeps its patch id. A branch that mixes a mechanical move with
-code someone wrote is two branches. For a pure rename, a design-only change or
-a change of capture files only, builds knows the answer and runs the review
+its net change keeps its patch id. A branch that mixes mechanical changes with
+code someone wrote, in one commit or many, takes `--kind code`: builds leaves
+the mechanical lines out of what each reviewer reads and prints what it left
+out (`builds help`, LANDING AND REVIEW). For a pure rename, a design-only change
+or a change of capture files only, builds knows the answer and runs the review
 with no --kind.
 
   1. The agent commits its work and runs `builds review <worktree> --item N`,

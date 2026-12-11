@@ -1299,16 +1299,24 @@ COMMIT_MESSAGE for a group that reads no messages, it is on comment lines for
 a group that judges no comments, or it is on a design or capture file for a
 rule that does not judge such files.
 
-A reviewer reads only the lines people wrote. No review reads a lockfile
-(Cargo.lock, package-lock.json, MODULE.bazel.lock, cargo-bazel-lock.json and
-the like), or a file that the `.gitattributes` at the branch's head marks
-`linguist-generated`: each repo marks there the files a generator writes
-whole, and a file that a generator edits in place among hand-written lines
-stays reviewed. A file the branch deletes, and a hunk that only removes lines,
-go to no reviewer, and a hunk that adds or changes lines goes whole, with its
-removed lines. A branch that only deletes needs no review. A group that holds
-an open finding is still asked after a fix that only deletes lines, and reads
-the code in its checkout.
+A reviewer reads only the lines people wrote, whatever commits hold them. No
+review reads a lockfile (Cargo.lock, package-lock.json, MODULE.bazel.lock,
+cargo-bazel-lock.json and the like), or a file that the `.gitattributes` at the
+branch's head marks `linguist-generated`: each repo marks there the files a
+generator writes whole, and a file that a generator edits in place among
+hand-written lines stays reviewed. A moved file gives its changed lines, and a
+moved file with no other change gives its two names. builds also leaves out of
+Swift, Kotlin and Rust files each import line that the change adds or removes,
+and each removed and added line that differ only by an access modifier
+(`public` or `internal`; in Rust `pub` or `pub(crate)`) or by a Swift
+`Sendable` conformance. A file the branch deletes, and a hunk that after this
+only removes lines, go to no reviewer, and a hunk that still adds or changes
+lines keeps its removed lines. A branch whose written lines are none needs no
+review. A group that holds an open finding is still asked after a fix that only
+deletes lines, and reads the code in its checkout. `builds review` and `builds
+review show` print what a run's reviewers did not read, by kind, with its lines
+and bytes, and each reviewer's prompt names those kinds. The size limit of a
+review counts only what the reviewers read.
 
 `builds review` checks code and whether text is accurate, never word choice,
 grammar or style: it never asks a copy group. The person reviews copy by

@@ -338,17 +338,19 @@ fn a_store_of_another_schema_that_lacks_an_index_is_refused() {
 }
 
 /// A store of a stamp the move knows whose schema only lacks what this
-/// program's adds, which the installed program moves when it opens it. The
-/// schema before this one also had the tables that this one dropped, so this
-/// store is built by hand: today's schema under the earlier stamp.
+/// program's adds, which the installed program moves when it opens it: today's
+/// schema without the column each review run's left-out note is in, under an
+/// earlier stamp.
 fn store_that_only_adds(scratch: &Scratch) -> std::path::PathBuf {
     let path = scratch.dir.join(DATABASE);
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(SCHEMA).unwrap();
+    conn.execute_batch("ALTER TABLE review_run DROP COLUMN left_out")
+        .unwrap();
     conn.pragma_update(
         None,
         "user_version",
-        crate::migrate::BEFORE_NO_BUILD_RECORDS_STAMP,
+        crate::migrate::BEFORE_REVIEW_LEFT_OUT_STAMP,
     )
     .unwrap();
     path

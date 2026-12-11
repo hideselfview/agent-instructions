@@ -16,13 +16,17 @@ use crate::places::Places;
 /// builds, the `builds cargo` runs and the hook runs, which nothing writes.
 pub(crate) const BEFORE_NO_BUILD_RECORDS_STAMP: i64 = 619_970_105;
 
+/// The stamp of the schema before a review run recorded what it left out of
+/// the diff it read.
+pub(crate) const BEFORE_REVIEW_LEFT_OUT_STAMP: i64 = 1_742_966_272;
+
 /// The stamp of today's schema (`db::STAMP`). A change to the schema changes
 /// its stamp, and builds then fails to compile until the change gives it a
 /// move from the schema before it, since every store carries that stamp: the
 /// change adds the move, puts that stamp in `STAMPS` under a name that says
 /// what the schema lacked, and sets this to the new schema's stamp, which the
 /// compiler's error names.
-const SCHEMA_STAMP: i64 = 1_742_966_272;
+const SCHEMA_STAMP: i64 = 765_277_081;
 
 // The compiler refuses a schema whose stamp is not SCHEMA_STAMP. A const
 // assert could not print the new stamp, so the check compares two array
@@ -31,7 +35,7 @@ const SCHEMA_STAMP: i64 = 1_742_966_272;
 const _: [(); SCHEMA_STAMP as usize] = [(); db::STAMP as usize];
 
 /// Every stamp a store can carry that `move_store` moves.
-const STAMPS: [i64; 1] = [BEFORE_NO_BUILD_RECORDS_STAMP];
+const STAMPS: [i64; 2] = [BEFORE_NO_BUILD_RECORDS_STAMP, BEFORE_REVIEW_LEFT_OUT_STAMP];
 
 /// Drops the tables of the records that no code writes or reads, each table
 /// before the table its rows point at.
@@ -172,7 +176,9 @@ pub fn move_store(path: &Path) -> Result<()> {
             path.display()
         );
     }
+    // Each stamp above lacks the column; only the older one holds the records.
     tx.execute_batch(DROP_BUILD_RECORDS).sql()?;
+    tx.execute_batch(db::REVIEW_LEFT_OUT_PART).sql()?;
     tx.pragma_update(None, "user_version", db::stamp()).sql()?;
     let broken: Option<String> = tx
         .query_row("PRAGMA foreign_key_check", [], |row| row.get(0))

@@ -15,6 +15,9 @@ pub const PROJECT_FACTS: &str = "project-facts";
 
 pub const SYSTEM: &str = "You review one change against one group of rules. The message holds the change. When you have read-only tools, they read the repository as it is at the commit under review. Answer with the JSON the schema asks for and nothing else. Write plain, literal, active sentences.";
 
+/// What the diff a reviewer reads leaves out (`commits::written`).
+const LEFT_OUT: &str = "The diff leaves out mechanical noise: the unchanged lines of moved files, moved files with no other change, import lines, changes that only add or remove an access modifier or a `Sendable` conformance, generated files, lockfiles, and files and hunks that only delete. Open a file in the repository when a finding needs what the diff leaves out.";
+
 pub struct Input<'a> {
     pub group: &'a Group,
     pub rules: &'a [&'a Rule],
@@ -305,7 +308,11 @@ pub fn build(input: &Input) -> Parts {
 }
 
 fn system_text(input: &Input) -> String {
-    format!("{SYSTEM}\n\n{}{}", project_part(input), group_part(input))
+    format!(
+        "{SYSTEM}\n\n{LEFT_OUT}\n\n{}{}",
+        project_part(input),
+        group_part(input)
+    )
 }
 
 /// The prompt a group is given apart from what each review brings (the

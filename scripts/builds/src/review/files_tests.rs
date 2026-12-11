@@ -1,4 +1,5 @@
 use super::*;
+use crate::review::noise::Kind;
 
 const DIFF: &str = "From abc Mon Sep 17 00:00:00 2001\nSubject: x\n\ndiff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,2 +1,3 @@\n x\n+y\n z\ndiff --git a/dir/b.rs b/dir/b.rs\n--- a/dir/b.rs\n+++ b/dir/b.rs\n@@ -5 +5,2 @@\n+q\n";
 
@@ -202,10 +203,14 @@ fn a_reviewer_reads_no_file_left_out_and_nothing_a_patch_only_deletes() {
         "diff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\n".to_string(),
     ]
     .concat();
-    let read = Patch::parse(patch)
+    let (read, left_out) = Patch::parse(patch)
         .unwrap()
-        .added_or_changed(|path| path == "Cargo.lock");
+        .without_noise(|path| (path == "Cargo.lock").then_some(Kind::Lockfile));
     assert_eq!(read.paths(), ["mixed.rs", "new.rs", "old.rs", "run.sh"]);
+    let report = left_out.report().unwrap();
+    for kind in ["lockfiles", "only delete", "1 moved file"] {
+        assert!(report.contains(kind), "{report}");
+    }
     let text = read.text();
     assert!(text.contains(changes), "{text}");
     assert!(!text.contains("-two"), "{text}");
