@@ -501,15 +501,16 @@ The spec uses these words:
 - A Linux worker has no Xcode. The Rust that app builds compile, and every link
   of an Apple or Android target, runs on the Macs.
 - A test, or a build with `--config=check`, except the shots test of
-  `builds shots take`, runs its Rust (compiles, clippy, lints, test binaries and
-  the tests) on a cloud box while a box's worker is connected to the scheduler:
-  `builds bazel` adds the repo's `box` config, which sets
+  `builds shots take` and the doc tests, runs its Rust (compiles, clippy, lints,
+  test binaries and the tests) on a cloud box while a box's worker is connected
+  to the scheduler: `builds bazel` adds the repo's `box` config, which sets
   `--//bazel/config:rust_exec=linux`. A build with no box connected, and every
   other build, runs its Rust on the Macs (`rust_exec=macos`, the default), which
-  is where builds' own Linux binary compiles too. `builds bazel` says on its
-  first line where the Rust runs. A compile has one cache entry whichever box
-  ran it, and the entries of app builds stay apart from it because their
-  configuration differs.
+  is where builds' own Linux binary compiles too. A doc test, which runs the
+  rustdoc of the platform it runs on, always compiles and runs on the Mac.
+  `builds bazel` says on its first line where the Rust runs. A compile has one
+  cache entry whichever box ran it, and the entries of app builds stay apart
+  from it because their configuration differs.
 - builds' program also builds for Linux on arm64
   (`--platforms=//bazel/platforms:linux_arm64`), for the Linux workers. On
   Linux, it runs `builds worker-action` and `builds version`. Every other
