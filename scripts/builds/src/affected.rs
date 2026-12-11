@@ -59,13 +59,19 @@ fn without_manual(set: &str) -> String {
 }
 
 impl Altered {
+    /// The query expression of every altered target, those tagged `manual`
+    /// too, or None when the change alters none.
+    pub fn every(&self) -> Option<String> {
+        match self {
+            Altered::Everything => Some("//...".to_string()),
+            Altered::Targets { all, .. } => set_of(all),
+        }
+    }
+
     /// The query expression of every altered target not tagged `manual`, or
     /// None when the change alters none.
     pub fn reach(&self) -> Option<String> {
-        match self {
-            Altered::Everything => Some(without_manual("//...")),
-            Altered::Targets { all, .. } => set_of(all).map(|set| without_manual(&set)),
-        }
+        self.every().map(|set| without_manual(&set))
     }
 
     /// `reach` of the targets whose own definition or source files differ.

@@ -126,13 +126,18 @@ pub fn landing_picks(altered: &Altered) -> Option<String> {
     ))
 }
 
-/// The query of the targets of <reach> that ask NativeLink for more than 4
-/// cores: an `exec_properties` key `cpu_count`, or one of an exec group such as
+/// The query of the targets among every one that <altered> holds, those tagged
+/// `manual` too, that ask NativeLink for more than 4 cores: an
+/// `exec_properties` key `cpu_count`, or one of an exec group such as
 /// `test.cpu_count`, above 4. An action that asks for that many cores waits
 /// until one worker has them all free while other actions run. The query reads
-/// the loaded targets, so it sees a count that a macro computes.
-pub fn over_core_limit(reach: &str) -> String {
-    format!(r#"attr(exec_properties, "[{{ .]cpu_count=([5-9]|[1-9][0-9]+)[,}}]", {reach})"#)
+/// the loaded targets, so it sees a count that a macro computes. None when
+/// nothing is altered.
+pub fn over_core_limit(altered: &Altered) -> Option<String> {
+    let every = altered.every()?;
+    Some(format!(
+        r#"attr(exec_properties, "[{{ .]cpu_count=([5-9]|[1-9][0-9]+)[,}}]", {every})"#
+    ))
 }
 
 /// What the hook and land say of the targets that ask for more than 4 cores
@@ -143,10 +148,10 @@ fn core_limit_refusal(
     altered: &Altered,
     project: Option<&str>,
 ) -> Result<Option<String>> {
-    let Some(reach) = altered.reach() else {
+    let Some(query) = over_core_limit(altered) else {
         return Ok(None);
     };
-    let over = crate::affected::query(top, &over_core_limit(&reach), project)?;
+    let over = crate::affected::query(top, &query, project)?;
     Ok((!over.is_empty()).then(|| {
         format!(
             "no target may ask NativeLink for more than 4 cores (`cpu_count` in `exec_properties`), and these do; ask for 4 at most, and split a longer test into shards (`shard_count`):\n  {}",

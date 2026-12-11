@@ -51,6 +51,22 @@ fn the_check_runs_the_check_config_over_the_targets() {
     );
 }
 
+/// The core limit's query takes every altered target: one tagged `manual`
+/// still runs when someone names it.
+#[test]
+fn the_core_limit_reads_manual_targets_too() {
+    let altered = Altered::Targets {
+        all: strings(&["//scripts/shots:manual_test"]),
+        direct: Vec::new(),
+    };
+    let query = over_core_limit(&altered).unwrap();
+    assert!(
+        query.contains(r#"set("//scripts/shots:manual_test")"#),
+        "{query}"
+    );
+    assert!(!query.contains("manual[,"), "{query}");
+}
+
 /// The hook formats with the check config, so that the check after it keeps
 /// Bazel's analysis cache; the files come after `--`.
 #[test]
