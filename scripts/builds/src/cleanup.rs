@@ -9,11 +9,11 @@
 //! The cleanup renames each folder it deletes into the trash and removes the
 //! trash (evict.rs, trash.rs).
 //!
-//! `builds setup`, provisioning, landing and `builds fix` delete
-//! nothing. `setup`, which runs before every hook and build, asks for a
-//! cleanup under the floor (`require_room`) and goes on; under the hard
-//! floor, where a build would fail, it fails and says what the service is
-//! doing. `builds prune` asks for a cleanup too.
+//! Landing and `builds fix` delete nothing. Each Bazel invocation that
+//! builds, tests or runs (bazel.rs) asks for a cleanup under the floor
+//! (`require_room`) and goes on; under the hard floor, where a build would
+//! fail, it fails and says what the service is doing. `builds prune` asks
+//! for a cleanup too.
 //!
 //! At most one cleanup runs on a host at a time: it holds the cleanup lock
 //! (places.rs `cleanup_lock`), and the manager starts no second run of a job
@@ -28,10 +28,11 @@ use crate::cleanup_service::{MANAGER, kickstart};
 use crate::fail;
 use crate::fail::{Context, Result};
 use crate::output::note;
-use crate::places::Places;
+use crate::places::{Places, Rules};
 use crate::prune::Run;
+use crate::system::System;
 use crate::text::{human, local_minute, minutes_since};
-use crate::tool::Tool;
+use crate::tool::{Tool, volume_space};
 
 /// What a command says when a cleanup already runs.
 pub const BUSY: &str = "a cleanup of the build volume is already running";
@@ -150,22 +151,22 @@ pub enum Asked {
 /// Asks the service manager to run a cleanup, and returns at once. Starts
 /// nothing while a cleanup runs, since that one does what a second would.
 /// Fails when the manager has not loaded the job (`builds install` loads it).
-pub fn ask(tool: &Tool) -> Result<Asked> {
-    if is_running(&tool.places)? {
+pub fn ask(places: &Places, system: &System) -> Result<Asked> {
+    if is_running(places)? {
         return Ok(Asked::AlreadyRunning);
     }
-    if MANAGER.read_job(&tool.system, tool.places.uid)?.is_none() {
+    if MANAGER.read_job(system, places.uid)?.is_none() {
         fail!(
             "the cleanup service is not installed under launchd; `builds install` installs it, and `builds host setup <name>` installs it on a host"
         );
     }
-    kickstart(&tool.system, tool.places.uid)?;
+    kickstart(system, places.uid)?;
     Ok(Asked::Started)
 }
 
 /// What the service is doing and did last, for a message.
-pub fn state(tool: &Tool) -> String {
-    let job = match MANAGER.read_job(&tool.system, tool.places.uid) {
+pub fn state(places: &Places, system: &System) -> String {
+    let job = match MANAGER.read_job(system, places.uid) {
         Ok(Some(job)) => format!("the cleanup service (launchd) has {}", job.text()),
         Ok(None) => {
             "the cleanup service is not installed under launchd; `builds install` installs it"
@@ -173,12 +174,12 @@ pub fn state(tool: &Tool) -> String {
         }
         Err(error) => format!("the cleanup service's state is unknown: {}", error.text()),
     };
-    let last = match last(&tool.places) {
-        Ok(Some(last)) => format!("its last cleanup {}", last.text(tool.now)),
+    let last = match last(places) {
+        Ok(Some(last)) => format!("its last cleanup {}", last.text(crate::clock::now())),
         Ok(None) => "no cleanup has finished".to_string(),
         Err(error) => error.text(),
     };
-    let alone = match left_alone(&tool.places) {
+    let alone = match left_alone(places) {
         Ok(roots) if roots.is_empty() => String::new(),
         Ok(roots) => format!(
             "; it left the checkouts of {} alone, since the .build-dirs of each one does not read, so the floor retires none of them",
@@ -186,7 +187,7 @@ pub fn state(tool: &Tool) -> String {
         ),
         Err(error) => format!("; {}", error.text()),
     };
-    let running = match is_running(&tool.places) {
+    let running = match is_running(places) {
         Ok(true) => "; a cleanup runs now".to_string(),
         Ok(false) => String::new(),
         Err(error) => format!("; whether a cleanup runs is unknown: {}", error.text()),
@@ -194,25 +195,25 @@ pub fn state(tool: &Tool) -> String {
     format!("{job}; {last}{alone}{running}")
 }
 
-/// What `builds setup` and the other commands that need free
-/// space do about the volume's: nothing while it has the floor free; under
-/// the floor, ask the service for a cleanup and go on; under the hard floor,
-/// where a build would fail, ask and fail, saying what the service is doing.
-/// The command deletes nothing itself.
-pub fn require_room(tool: &Tool) -> Result<()> {
-    let free = tool.free_kib()?;
-    let floor = tool.rules.floor_kib;
+/// What a build does about the volume's free space before it starts: nothing
+/// while the volume has the floor free; under the floor, ask the service for
+/// a cleanup and go on; under the hard floor, where the build would fail, ask
+/// and fail, saying what the service is doing. The build deletes nothing
+/// itself.
+pub fn require_room(places: &Places, system: &System, rules: &Rules) -> Result<()> {
+    let free = volume_space(&places.root)?.free_kib;
+    let floor = rules.floor_kib;
     if free >= floor {
         return Ok(());
     }
-    let asked = ask(tool);
-    let hard = tool.rules.hard_floor_kib;
+    let asked = ask(places, system);
+    let hard = rules.hard_floor_kib;
     if free < hard {
         fail!(
             "the build volume has {} free, under the {} hard floor, so this build stops before it starts. {}. {}",
             human(free),
             human(hard),
-            state(tool),
+            state(places, system),
             match asked {
                 Ok(Asked::Started) => "builds asked it to run a cleanup".to_string(),
                 Ok(Asked::AlreadyRunning) => "a cleanup is running now".to_string(),
@@ -232,7 +233,7 @@ pub fn require_room(tool: &Tool) -> Result<()> {
                 error.text()
             ),
         },
-        human(tool.rules.hard_floor_kib)
+        human(hard)
     ));
     Ok(())
 }
@@ -298,9 +299,10 @@ pub fn cmd_prune(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     if args.switch("dry-run") {
         return crate::prune::clean(tool, Run::Dry).map(drop);
     }
-    match ask(tool)? {
-        Asked::Started => note(format!("asked the cleanup service to run. {}", state(tool))),
-        Asked::AlreadyRunning => note(format!("{BUSY}. {}", state(tool))),
+    let state = || state(&tool.places, &tool.system);
+    match ask(&tool.places, &tool.system)? {
+        Asked::Started => note(format!("asked the cleanup service to run. {}", state())),
+        Asked::AlreadyRunning => note(format!("{BUSY}. {}", state())),
     }
     Ok(())
 }

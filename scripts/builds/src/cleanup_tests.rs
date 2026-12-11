@@ -40,24 +40,16 @@ fn idle_side(scratch: &Scratch, tool: &Tool) -> std::path::PathBuf {
 }
 
 #[test]
-fn setup_under_the_floor_deletes_nothing_and_asks_the_service() {
-    let scratch = Scratch::new("cleanup-setup");
+fn a_build_under_the_floor_deletes_nothing_and_asks_the_service() {
+    let scratch = Scratch::new("cleanup-build");
     let tool = scratch.tool(0);
     let blob = idle_side(&scratch, &tool);
     let log = scratch.dir.join("manager.log");
     manager(&scratch, &log);
     // A floor past any disk, and a hard floor of 0.
     let tool = scratch.tool(1 << 30);
-    let checkout = Checkout::find(
-        &scratch
-            .dir
-            .join("demo-worktrees/side-2")
-            .display()
-            .to_string(),
-    )
-    .unwrap();
-    crate::setup::setup(&tool, &checkout).unwrap();
-    assert!(blob.exists(), "setup deleted a file");
+    require_room(&tool.places, &tool.system, &tool.rules).unwrap();
+    assert!(blob.exists(), "the build deleted a file");
     let asked = std::fs::read_to_string(&log).unwrap();
     assert!(
         asked.contains("kickstart") || asked.contains("start"),
@@ -66,27 +58,19 @@ fn setup_under_the_floor_deletes_nothing_and_asks_the_service() {
 }
 
 #[test]
-fn setup_under_the_hard_floor_fails_and_names_the_service() {
+fn a_build_under_the_hard_floor_fails_and_names_the_service() {
     let scratch = Scratch::new("cleanup-hard");
     let tool = scratch.tool(0);
     let blob = idle_side(&scratch, &tool);
     manager(&scratch, &scratch.dir.join("manager.log"));
     let mut tool = scratch.tool(1 << 30);
     tool.rules.hard_floor_kib = u64::MAX;
-    let checkout = Checkout::find(
-        &scratch
-            .dir
-            .join("demo-worktrees/side-2")
-            .display()
-            .to_string(),
-    )
-    .unwrap();
-    let failed = crate::setup::setup(&tool, &checkout)
-        .expect_err("setup went on under the hard floor")
+    let failed = require_room(&tool.places, &tool.system, &tool.rules)
+        .expect_err("the build started under the hard floor")
         .text();
     assert!(failed.contains("hard floor"), "{failed}");
     assert!(failed.contains("cleanup service"), "{failed}");
-    assert!(blob.exists(), "setup deleted a file");
+    assert!(blob.exists(), "the build deleted a file");
 }
 
 #[test]
@@ -96,7 +80,10 @@ fn a_request_while_a_cleanup_runs_starts_nothing() {
     let log = scratch.dir.join("manager.log");
     manager(&scratch, &log);
     let running = hold(&tool.places).unwrap().expect("the lock is free");
-    assert_eq!(ask(&tool).unwrap(), Asked::AlreadyRunning);
+    assert_eq!(
+        ask(&tool.places, &tool.system).unwrap(),
+        Asked::AlreadyRunning
+    );
     drop(running);
     assert!(!log.exists(), "the manager was called");
 }
@@ -107,7 +94,7 @@ fn a_request_with_no_cleanup_running_starts_the_job() {
     let tool = scratch.tool(0);
     let log = scratch.dir.join("manager.log");
     manager(&scratch, &log);
-    assert_eq!(ask(&tool).unwrap(), Asked::Started);
+    assert_eq!(ask(&tool.places, &tool.system).unwrap(), Asked::Started);
     assert!(std::fs::read_to_string(&log).unwrap().contains("start"));
 }
 
@@ -191,7 +178,7 @@ fn a_worktree_whose_build_dirs_do_not_read_stops_no_cleanup() {
         left_alone(&tool.places).unwrap(),
         [checkout.build_root(&tool.places).display().to_string()]
     );
-    assert!(state(&tool).contains("left the checkouts of"));
+    assert!(state(&tool.places, &tool.system).contains("left the checkouts of"));
 }
 
 #[test]

@@ -258,8 +258,7 @@ lists in `.build-dirs`.
       and lists each link path of `.build-dirs` in the repo's shared
       .git/info/exclude, so git ignores the link at every commit, even one
       whose .gitignore predates the path. builds runs it when it hands out a
-      worktree, and the repo's scripts run it. Under the disk floor it asks
-      the cleanup for room, and under the hard floor it fails (DISK).
+      worktree, and the repo's scripts run it.
 
 
 WORKTREES AND CLAIMS
@@ -1049,8 +1048,9 @@ builds runs there, or a main checkout's builds, which
 include each DerivedData entry whose info.plist names a workspace there. When it
 can't reach the floor it warns, naming the biggest folders: start no more
 agents until it can. Only under the hard floor of 10 GiB
-(BUILDS_HARD_FLOOR_GIB) do setup and the other commands fail, before the
-build starts.
+(BUILDS_HARD_FLOOR_GIB) does `builds bazel` refuse to build, test or run,
+before Bazel starts. Under the floor it asks the cleanup service for a
+cleanup and goes on.
 
 Every step that builds runs gets BUILDS_SWIFT_PACKAGES, the folder
 caches/swift-packages of the build volume. A repo's scripts resolve each Xcode

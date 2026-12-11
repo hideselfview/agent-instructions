@@ -229,8 +229,7 @@ fn exclude_links(checkout: &Checkout) -> Result<()> {
         .context(|| format!("adding the checkout's build links to {}", file.display()))
 }
 
-/// Links <checkout>'s build folders into its build root and keeps the
-/// free-space floor.
+/// Links <checkout>'s build folders into its build root.
 pub fn setup(tool: &Tool, checkout: &Checkout) -> Result<()> {
     if !has_manifest(&checkout.top) {
         note(format!(
@@ -243,9 +242,7 @@ pub fn setup(tool: &Tool, checkout: &Checkout) -> Result<()> {
     checkout.require_repo_name(&tool.places)?;
     let root = crate::roots::make(tool, checkout)?;
     exclude_links(checkout)?;
-    link_build_dirs(tool, &root, checkout)?;
-    // Setup deletes nothing: the cleanup service does (cleanup.rs).
-    crate::cleanup::require_room(tool)
+    link_build_dirs(tool, &root, checkout)
 }
 
 #[cfg(test)]

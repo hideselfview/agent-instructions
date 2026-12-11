@@ -9,7 +9,9 @@
 //! Bazel would then apply its repeatable flags twice. There is no local
 //! fallback: when the scheduler is not ready, the invocation fails before
 //! Bazel starts. Before it starts, it waits while builds is paused, unless it
-//! is the person's (pause.rs); an invocation that has started finishes. It
+//! is the person's (pause.rs); an invocation that has started finishes. Under
+//! the hard floor of free space on the build volume, it fails before Bazel
+//! starts (cleanup.rs `require_room`). It
 //! passes the run's priority (`--remote_execution_priority`), which orders
 //! NativeLink's queue and is no part of an action's cache key: the person's
 //! first, then the checks that a commit or a landing waits on
@@ -35,8 +37,9 @@ use crate::clock::Moment;
 use crate::fail;
 use crate::fail::{Context, Fail, Result};
 use crate::pause::Pause;
-use crate::places::Places;
+use crate::places::{Places, Rules};
 use crate::priority::Priority;
+use crate::system::System;
 
 /// The scheduler's client address (`/Volumes/Builds/nativelink/CLIENT.md`).
 const SCHEDULER: &str = "127.0.0.1:50051";
@@ -567,6 +570,7 @@ fn start<T>(
             wait_while_paused_here(&places);
         }
         require_scheduler(&ready_file(&places), SCHEDULER)?;
+        crate::cleanup::require_room(&places, &System::from_env()?, &Rules::from_env()?)?;
     }
     let id = invocation_id()?;
     let owner = Owner::of(&places, invocation, crate::ack::agent::from_env()?)?;
