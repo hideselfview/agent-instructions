@@ -548,7 +548,7 @@ The spec uses these words:
   Macs are full. It starts one more once the newest box has connected and the
   combined wait of the waiting Linux actions is at least 15 minutes and higher
   than when the box connected, up to the boxes the account's spot quota allows.
-  It ends a box's instance after 30 minutes with no action. A start asks for
+  It ends a box's instance after 10 minutes with no action. A start asks for
   each type that the quota's vCPUs, less those of the running boxes, cover, the
   largest first, and at 32 vCPUs c7g.8xlarge, c8g, m8g, m7g, then r8g, the types
   AWS takes back least often first, in the zone of the box's cache volume, then

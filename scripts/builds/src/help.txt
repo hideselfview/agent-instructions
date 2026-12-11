@@ -906,7 +906,7 @@ the zone of the box's volume, then in the next box's zone. When no zone has
 room, or the running boxes leave no type's vCPUs of the quota, the job tries
 again 10 minutes later, and starts no on-demand instance.
 The job
-ends a box's instance after 30 minutes with no action. It keeps an ssh tunnel
+ends a box's instance after 10 minutes with no action. It keeps an ssh tunnel
 to each running box, which gives the box's worker the scheduler and the store,
 and copies the box's action log to
 /Volumes/Builds/nativelink/logs/cloud/<n>/actions.log. It appends each start,

@@ -358,7 +358,7 @@ fn a_start_tries_each_type_then_the_next_box_and_waits_10_minutes_for_room() {
 }
 
 #[test]
-fn a_box_ends_after_30_minutes_with_no_step() {
+fn a_box_ends_after_10_minutes_with_no_step() {
     let mut job = Job::with(1);
     job.waits = vec![15 * MINUTE];
     job.tick();
@@ -368,7 +368,7 @@ fn a_box_ends_after_30_minutes_with_no_step() {
     assert_eq!(job.tick(), [BoxState::Running(live("c7g.8xlarge", "i-1"))]);
 
     job.connected.insert(1, 0);
-    job.now += 30 * MINUTE - 1;
+    job.now += 10 * MINUTE - 1;
     job.tick();
     assert!(!job.aws.calls().contains(&"terminate i-1".to_string()));
 

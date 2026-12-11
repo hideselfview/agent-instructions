@@ -19,7 +19,7 @@ use crate::nativelink_workers::Worker;
 const WAIT_LIMIT_MS: u64 = 15 * 60 * 1000;
 
 /// How long a box runs no step before the job ends its instance, in seconds.
-const IDLE_LIMIT: i64 = 30 * 60;
+const IDLE_LIMIT: i64 = 10 * 60;
 
 /// How long the job starts nothing after no box had room, or a launch failed,
 /// in seconds.
