@@ -230,6 +230,90 @@ fn the_action_summary_sums_every_log_below_a_folder() {
     assert_eq!(rows, ["2 1 1.0 1.0 2.0 100 rustc a.rlib"]);
 }
 
+/// The summary prints a worker's own CPU from worker-cpu.log: each start's
+/// last reading less its first, over the actions that ended between them, so a
+/// restart begins another count.
+#[test]
+fn the_action_summary_gives_a_workers_own_cpu_per_action() {
+    let scratch = crate::testing::Scratch::new("nativelink-summary-worker");
+    let logs = scratch.dir.join("logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    let epoch = std::process::Command::new("/bin/date")
+        .args([
+            "-u",
+            "-j",
+            "-f",
+            "%Y-%m-%dT%H:%M:%S",
+            "2026-12-10T13:14:54",
+            "+%s",
+        ])
+        .output()
+        .unwrap();
+    let at: i64 = String::from_utf8(epoch.stdout)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    // The actions end at 13:14:54, 13:17:24 and 13:19:54 UTC.
+    let action = |end: &str| {
+        format!(
+            "end={end} worker=local tool=rustc what=a.rlib cpu_count=1 \
+             wall_s=2.000 cpu_s=2.000 peak_in_use_mb=100 status=0\n"
+        )
+    };
+    std::fs::write(
+        logs.join("actions.log"),
+        [
+            action("2026-12-10T13:14:54"),
+            action("2026-12-10T13:17:24"),
+            action("2026-12-10T13:19:54"),
+        ]
+        .concat(),
+    )
+    .unwrap();
+    let reading = |offset: i64, started: i64, cpu: f64| {
+        format!(
+            "at={} worker=local pid=7 started={started} cpu_s={cpu:.3}\n",
+            at + offset
+        )
+    };
+    std::fs::write(
+        logs.join("worker-cpu.log"),
+        [
+            reading(-100, 1, 10.0),
+            reading(100, 1, 30.0),
+            reading(200, 2, 1.0),
+            reading(400, 2, 5.0),
+        ]
+        .concat(),
+    )
+    .unwrap();
+    let (_, script, _) = SCRIPTS
+        .iter()
+        .find(|(name, _, _)| *name == "action-summary.py")
+        .unwrap();
+    let summary = scratch.dir.join("action-summary.py");
+    std::fs::write(&summary, script).unwrap();
+    let out = std::process::Command::new("/usr/bin/python3")
+        .arg("-I")
+        .arg(&summary)
+        .arg(&logs)
+        .env("TZ", "UTC")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let last = String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .last()
+        .unwrap()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    // 24 s of CPU in 400 s, over the two actions inside the readings.
+    assert_eq!(last, "24 0.1 2 12.00 216 local");
+}
+
 /// A new device count rewrites only the two lines of the worker's config
 /// that give it: its `simulator` count and the entrypoint's.
 #[test]

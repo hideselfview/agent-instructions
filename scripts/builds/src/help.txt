@@ -850,7 +850,12 @@ each kind used and its largest peak, run
 
   python3 ~/.local/lib/builds-services/nativelink/current/action-summary.py
 
-(--tools sums by tool alone; --top N prints N rows).
+(--tools sums by tool alone; --top N prints N rows). After the rows it prints
+each Mac worker's own CPU: when an action ends, `builds worker-action` appends
+to logs/worker-cpu.log, at most once a minute for each worker, the CPU seconds
+the worker's NativeLink process has used since its start (`started`), so a
+restart begins a new count. The script gives each worker's CPU between its
+readings, per action that ended in that time and per hour.
 
 `builds install` installs this Mac's jobs, and `builds host setup` a host's:
 the server on the server's Mac, and a relay and the workers on every Mac. An

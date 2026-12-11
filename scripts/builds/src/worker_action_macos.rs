@@ -261,6 +261,15 @@ pub(super) fn act(
         }
     };
     record(&worker, command, &ran, status)?;
+    // A failure to read the worker's CPU fails no action.
+    if let Err(error) = super::worker_cpu::record(
+        &worker.logs,
+        &worker.name,
+        std::process::id() as i32,
+        crate::clock::now(),
+    ) {
+        note(error.text());
+    }
     Ok(status)
 }
 

@@ -459,6 +459,12 @@ The spec uses these words:
   workers sums by kind of action every `actions.log` below
   /Volumes/Builds/nativelink/logs, where the server's Mac also keeps the Linux
   workers' logs, and from that sum the person raises the cores and requests.
+- Each Mac worker's actions also log the worker process's own CPU: when an
+  action ends, and at most once a minute for each worker, a line in
+  `worker-cpu.log` beside that Mac's `actions.log` gives the CPU seconds the
+  NativeLink process has used since it started, with its start time, so a
+  restart begins a new count. The script prints for each worker the CPU its
+  process used between its readings, and that CPU per action and per hour.
 - The peak memory a worker logs counts every process the action starts, those in
   another process group too, such as the test that Bazel's test setup starts in
   one.

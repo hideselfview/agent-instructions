@@ -22,7 +22,9 @@
 //!    time, the CPU time of its processes, the most memory in use they had at
 //!    once (`peak_in_use_mb`, for an action that ran a second or more; every
 //!    process the action starts counts, as `action_processes` finds them) and
-//!    its exit status. action-summary.py sums the logs.
+//!    its exit status. action-summary.py sums the logs. A Mac worker's action
+//!    also appends the worker process's own CPU to NL_LOGS/worker-cpu.log
+//!    (worker_cpu.rs).
 //!
 //! The worker starts it with no HOME and no store, and it reads no list: it
 //! runs before every other start-up step of builds (main.rs).
@@ -47,6 +49,9 @@ mod linux;
 #[cfg(target_os = "macos")]
 #[path = "worker_action_macos.rs"]
 mod macos;
+#[cfg(target_os = "macos")]
+#[path = "worker_cpu.rs"]
+mod worker_cpu;
 
 #[cfg(target_os = "linux")]
 use linux::{memory_of, processes};
