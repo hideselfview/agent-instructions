@@ -13,6 +13,13 @@ wrong. The spec records what the person has said so far and is the one document
 that states each behavior, so every plan, brief and change reads it first. No
 agent treats spec text as a decision the person already made.
 
+A product spec states what the product does and never how it is built. It leaves
+out which machine or box runs a step, which checks a Linux build leaves to the
+Macs, and which toolchains, platforms, pinned native archives or build flags the
+build uses. A change to the build edits the comments of the build files, never
+the spec. The one exception is builds' spec, which states routing because
+routing is builds' behavior.
+
 The coding rules outrank the spec. When the spec states a shape or a behavior
 that a rule forbids, the rule holds, and the spec text is a mistake.
 
