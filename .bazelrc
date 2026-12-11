@@ -57,6 +57,14 @@ common:remote --spawn_strategy=remote
 common:bootstrap --remote_executor=
 common:bootstrap --spawn_strategy=sandboxed,local
 
+# A build script runs where its C toolchain does, which may be a platform that
+# no registered Rust toolchain accepts (the Mac, under rust_exec=linux), so this
+# names the rustc and cargo it runs: those of the platform it runs on.
+build --@rules_rust//cargo/settings:run_rust_toolchain=//bazel/config:run_rust_toolchain
+# --incompatible_auto_exec_groups stays off: with it on, the default exec group
+# would resolve no toolchain, and Bazel would build proc macros for the host
+# platform, the Mac, which rustc on Linux cannot load.
+
 # The commit hook's and landing's checks (the check convention): clippy over
 # every Rust target, with clippy.toml and warnings denied, shellcheck over
 # every shell script, and the tests tagged `check`.

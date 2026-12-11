@@ -1,0 +1,42 @@
+load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
+load("//bazel:check_srcs.bzl", "check_srcs")
+
+package(default_visibility = ["//visibility:public"])
+
+check_srcs()
+
+# The platform whose Rust toolchains resolve, so where crates compile. `linux`
+# compiles them on Linux, and a Mac still runs what only a Mac can. `macos`, the
+# default, compiles them on the Mac, which also lets builds build its own Linux
+# binary while no Linux worker runs. Universal, so the crates built for the
+# execution platform (proc macros, build scripts) compile there too.
+string_flag(
+    name = "rust_exec",
+    build_setting_default = "macos",
+    scope = "universal",
+    values = [
+        "linux",
+        "macos",
+    ],
+)
+
+[
+    config_setting(
+        name = "rust_exec_" + value,
+        flag_values = {":rust_exec": value},
+    )
+    for value in [
+        "linux",
+        "macos",
+    ]
+]
+
+# The Rust toolchain a build script's rustc and cargo come from. Seen from the
+# group that runs the script, the OS is that of the platform it runs on.
+alias(
+    name = "run_rust_toolchain",
+    actual = select({
+        "@platforms//os:linux": "@rust_linux_aarch64__aarch64-unknown-linux-gnu__stable_tools//:rust_toolchain",
+        "@platforms//os:macos": "@rust_macos_aarch64__aarch64-apple-darwin__stable_tools//:rust_toolchain",
+    }),
+)

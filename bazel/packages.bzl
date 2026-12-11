@@ -4,6 +4,9 @@
 PACKAGES = [
     "",
     "bazel",
+    "bazel/config",
+    "bazel/patches",
+    "bazel/platforms",
     "scripts/boards",
     "scripts/builds",
     "scripts/shots",

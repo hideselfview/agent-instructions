@@ -1,0 +1,21 @@
+load("//bazel:check_srcs.bzl", "check_srcs")
+
+package(default_visibility = ["//visibility:public"])
+
+check_srcs()
+
+# The Linux worker, with the properties NativeLink matches its worker by. The
+# host platform has none, so the Mac's actions keep .bazelrc's.
+platform(
+    name = "linux_arm64",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:aarch64",
+    ],
+    exec_properties = {
+        "OSFamily": "linux",
+        "cpu_arch": "arm64",
+        "cpu_count": "1",
+        "pool": "main",
+    },
+)
