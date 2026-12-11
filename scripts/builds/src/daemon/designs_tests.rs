@@ -8,7 +8,7 @@ use std::path::PathBuf;
 /// `Row`, and nothing else at HEAD. Returns the repo and origin/main's commit.
 fn designs_repo(scratch: &Scratch) -> (PathBuf, String) {
     let dir = scratch.dir.join("repo");
-    repo(&dir, "");
+    repo(&dir);
     design_system(&dir, "1", ".bundle { color: red; }", "window.Demo = {};");
     let write = |rel: &str, text: &str| {
         let path = dir.join(rel);

@@ -29,7 +29,7 @@ fn world(name: &str) -> World {
     let checkout = scratch.dir.join("bae");
     let coven = scratch.dir.join("coven");
     for top in [&checkout, &coven] {
-        repo(top, "target 1\n");
+        repo(top);
         let found = Checkout::at(top).unwrap().unwrap();
         crate::claim::write_claim(&found, "agent", NOON, None).unwrap();
     }

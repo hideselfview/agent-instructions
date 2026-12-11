@@ -272,7 +272,7 @@ fn landed_in_another_repo_than_the_item_runs_in_is_refused() {
     push(&l);
     // Item 1 runs in demo's side-1; make the landing repo another one.
     let other = l.demo.scratch.dir.join("other");
-    crate::testing::repo(&other, "target\n");
+    crate::testing::repo(&other);
     let origin = l.demo.scratch.dir.join("origin2.git");
     run_git(
         &l.demo.scratch.dir,

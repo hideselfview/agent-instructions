@@ -147,8 +147,7 @@ const WORKER: &str = include_str!("../nativelink/worker.json5.in");
 /// How long an install waits for a job it started to run.
 const START_LIMIT: Duration = Duration::from_secs(30);
 
-/// The name of the service's folder on the build volume, which is none of
-/// the volume's repos (places.rs `is_reserved_name`).
+/// The name of the service's folder on the build volume.
 pub const FOLDER: &str = "nativelink";
 
 /// The service's folder on the build volume: configs, logs, stores, the

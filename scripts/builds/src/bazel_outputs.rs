@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::checkout::Checkout;
+use crate::evict::delete;
 use crate::evict::{Evicted, Removal};
 use crate::fail;
 use crate::fail::{Context, Result};
@@ -19,12 +20,10 @@ use crate::output::note;
 use crate::places::Places;
 use crate::procs::Processes;
 use crate::prune::Run;
-use crate::roots::delete;
 use crate::tool::Tool;
 
 /// The volume's folder of Bazel's files: the output root, the disk and
-/// repository caches. It is none of the volume's repos (places.rs
-/// `is_reserved_name`).
+/// repository caches.
 pub const FOLDER: &str = "bazel";
 
 /// The file in an output base that names its checkout.

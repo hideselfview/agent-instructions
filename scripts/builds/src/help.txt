@@ -203,8 +203,8 @@ process ends.
 BUILD VOLUME
 
 Every build on this Mac writes to the build volume, /Volumes/Builds, and
-builds manages everything on it: each checkout's build folders, the app
-builds' locks and records, the shared download caches, the shots runs and
+builds manages everything on it: each checkout's Bazel output base, the shared
+download caches, the shots runs and
 pictures, the review texts, the web pictures, the iOS simulators' data, and
 the folders of the agents that `builds agent run` starts. Nobody writes or
 deletes there by hand: an agent's scratch files go in the scratch folder its
@@ -214,51 +214,6 @@ items is closed or taken over and its session no longer runs.
 `builds status` lists each entry and flags anything else on the volume as
 UNKNOWN. Something UNKNOWN is either a new kind of build output that builds
 should manage or a leftover to delete: find out which.
-
-
-BUILD FOLDERS
-
-Each checkout has one build root, /Volumes/Builds/<repo>/<checkout>/. The repo
-lists its build output folders in `.build-dirs` at its root, and each listed
-path is a link in the checkout to the same path under the build root (target
--> /Volumes/Builds/bae/main/target). Tools write through the link, so a build
-always sees the same path. `.build-dirs` has one line per folder and these
-other lines:
-
-  <path>                    a build folder
-  ... lane <app>,...        after the path: the apps whose builds write the
-                            folder (`lane mac,ios` for a folder both write)
-  installed <folder> <file> a tool a script installs once per version into
-                            <folder> in ${XDG_CACHE_HOME:-~/.cache}; <file>
-                            in the checkout names the version it runs
-
-Every build follows these rules:
-
-  - Never set CARGO_TARGET_DIR, in the shell profile or on a command: the
-    checkout's target link is the target folder.
-  - Never set another CARGO_* variable on a command or in a script (such as
-    CARGO_INCREMENTAL or CARGO_PROFILE_*): a build with one rebuilds what the
-    builds without it built. A setting goes in a --config argument or in
-    Cargo.toml.
-  - Never point a build at /private/tmp or the user's temporary folder (a
-    -derivedDataPath there, a probe crate built where it was made): build in
-    a checkout.
-  - A build script in a linked worktree finds shared refs through `git
-    rev-parse --git-common-dir`: the worktree's own git dir has no refs/tags.
-
-A link whose folder is gone breaks every tool (cargo fails with os error 20,
-xcodebuild with code 74, Gradle with "Could not open file hash cache"), so the
-repo's scripts/build-layout.sh runs `builds setup`, and the hooks and every
-build script run that script first. Without builds (in CI) the script does
-nothing. Claude Code's rust-analyzer builds into target-ra, which a Rust repo
-lists in `.build-dirs`.
-
-  {setup}
-      Links the checkout's build folders and recreates any that is missing,
-      and lists each link path of `.build-dirs` in the repo's shared
-      .git/info/exclude, so git ignores the link at every commit, even one
-      whose .gitignore predates the path. builds runs it when it hands out a
-      worktree, and the repo's scripts run it.
 
 
 WORKTREES AND CLAIMS
@@ -366,14 +321,11 @@ origin/main has no commit with the same change.
       command, never a git command of its own and never a request to the
       person.
   {retire}
-      Removes a clean, unclaimed side worktree and its build root. Refused for
+      Removes a clean, unclaimed side worktree. Refused for
       every other worktree: one an item runs in or keeps, one with work
       `release` would refuse for, one whose HEAD has a commit origin/main
       lacks, one git has locked and one with submodules. A retire removes the
       worktree whole or leaves it as it was.
-      When a process uses the build root, `builds retire` fails after it
-      removed the worktree, and the cleanup only says so and goes on: a later
-      cleanup deletes the root.
 
 
 BAZEL
@@ -1010,9 +962,9 @@ floor (below). One cleanup service on each host runs every 6 hours and
 whenever a builds command finds the volume under the floor. A capped store's
 writer also deletes the store's least recently used units, to make room for
 what it writes (below). Whatever the free space, the cleanup also deletes
-what nothing references, such as the build roots of gone worktrees, and what
-no later build reads, such as temporary folders and the shots runs over their
-cap.
+what nothing references, such as cargo's git checkouts that no Cargo.lock
+pins, and what no later build reads, such as tests' temporary folders and the
+shots runs over their cap.
 
 Bazel keeps one output base for each checkout, in /Volumes/Builds/bazel/root.
 Whatever the free space, the cleanup deletes the output bases of gone
@@ -1028,22 +980,21 @@ with its checkout, with its size and whether the next cleanup deletes it.
 The shots runs and pictures have caps, which the cleanup holds them to. The
 review texts and the web pictures each stay under their cap as they grow:
 each add first deletes the store's least recently used units until it fits.
-The stored steps have no cap, and only the floor deletes their units. A command that needs a deleted review text
+A command that needs a deleted review text
 (`builds review audit`, `propose`) says so and goes on.
 
 The volume keeps a free-space floor of 30 GiB (BUILDS_FREE_FLOOR_GIB). Under
 it, the cleanup deletes build output, the least recently used first, until the
 floor plus 20 GiB (BUILDS_FLOOR_MARGIN_GIB) is free. It
-deletes the build roots of checkouts that are gone first. Then, the least
-recently used first: DerivedData entries, the keys of the stored steps and the
-shared caches' entries. Then the free side worktrees, each retired whole, the
-least recently built first. A cache entry is
+deletes, the least recently used first: DerivedData entries and the shared
+caches' entries. Then the free side worktrees, each retired whole, the least
+recently built first. A cache entry is
 a part of a cache that its tool fetches or makes again when it is missing,
 such as a Gradle module version or a Swift packages folder: builds never
 replaces a cache with an empty folder. The floor never deletes what something wrote or used in the last 30
 minutes,
-what a build or a process uses, a shared cache's entry while any
-build runs on the host, an entry of Gradle's cache while a Gradle daemon of
+what a process uses, a shared cache's entry while a Bazel invocation
+of builds runs on the host, an entry of Gradle's cache while a Gradle daemon of
 builds runs there, or a main checkout's builds, which
 include each DerivedData entry whose info.plist names a workspace there. When it
 can't reach the floor it warns, naming the biggest folders: start no more
@@ -1052,19 +1003,10 @@ agents until it can. Only under the hard floor of 10 GiB
 before Bazel starts. Under the floor it asks the cleanup service for a
 cleanup and goes on.
 
-Every step that builds runs gets BUILDS_SWIFT_PACKAGES, the folder
-caches/swift-packages of the build volume. A repo's scripts resolve each Xcode
-project's Swift packages into the folder there named for the project's lock
-file, which every checkout of the Mac at the same lock file shares, so Xcode
-unpacks a package's binary frameworks once per Mac. Two resolutions into one
-empty folder at once fail with "Couldn't check out revision", so the scripts
-hold a lock on <folder>.lock while they resolve.
-
 When xcodebuild fails with "Couldn't check out revision" or "file not found"
 on a SwiftPM dependency (often Sparkle), its cache is corrupt: disconnect any
 VPN, delete the app's Xcode build trees, the packages folder that the failing
-xcodebuild's -clonedSourcePackagesDirPath names (in a builds step, a folder of
-caches/swift-packages; leave its .lock file) and
+xcodebuild's -clonedSourcePackagesDirPath names and
 ~/Library/Caches/org.swift.swiftpm/repositories/<dependency>*, and run the
 repo's build script again. Every script that resolves packages and every
 script that builds after it must pass the same xcodebuild flags,
@@ -1107,8 +1049,7 @@ STATUS, FIXES AND THE DASHBOARD
                               `git worktree list` gives them, with its branch,
                               claim, note and build folder (its Bazel output
                               base); every entry on the volume, with size and
-                              last write; build output in the temporary
-                              folders; and whether Spotlight indexes the
+                              last write; and whether Spotlight indexes the
                               build root
   {status #2}
       The projects' repos' worktrees (path, branch, claim, note and its

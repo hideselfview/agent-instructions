@@ -318,20 +318,14 @@ pub fn host_builds(home: &Path, body: &str) {
         .expect("the fake builds can be made runnable");
 }
 
-/// A repo at <dir> with one commit holding <manifest> as its .build-dirs,
-/// and a .gitignore listing its paths, as a repo's own does.
-pub fn repo(dir: &Path, manifest: &str) {
+/// A repo at <dir> with one commit, whose .gitignore ignores `target`.
+pub fn repo(dir: &Path) {
     std::fs::create_dir_all(dir).expect("creatable");
     git(dir, &["init", "-q", "-b", "main"]);
     git(dir, &["config", "user.email", "test@example.com"]);
     git(dir, &["config", "user.name", "test"]);
-    std::fs::write(dir.join(".build-dirs"), manifest).expect("writable");
-    let ignored: Vec<&str> = manifest
-        .lines()
-        .filter_map(|line| line.split_whitespace().next())
-        .collect();
-    std::fs::write(dir.join(".gitignore"), ignored.join("\n") + "\n").expect("writable");
-    git(dir, &["add", ".build-dirs", ".gitignore"]);
+    std::fs::write(dir.join(".gitignore"), "target\n").expect("writable");
+    git(dir, &["add", ".gitignore"]);
     git(dir, &["commit", "-q", "-m", "Start"]);
 }
 
@@ -343,11 +337,6 @@ pub fn list_repo(places: &crate::places::Places, main: &Path) {
     let dev = places.home.join("dev");
     std::fs::create_dir_all(&dev).expect("creatable");
     std::os::unix::fs::symlink(main, dev.join(repo)).expect("linkable");
-}
-
-/// The checkouts of those of <roots> whose checkout is there.
-pub fn live_checkouts(roots: &[crate::checkout::Root]) -> Vec<crate::checkout::Checkout> {
-    roots.iter().filter_map(|root| root.live.clone()).collect()
 }
 
 /// Writes <kib> KiB of incompressible bytes to <path>.
@@ -580,7 +569,7 @@ pub fn pinned(pin: crate::programs::Pin) -> crate::programs::Pinned {
 pub fn demo_with_a_side(scratch: &Scratch) -> (Tool, PathBuf) {
     let tool = scratch.tool(0);
     let main = scratch.dir.join("demo");
-    repo(&main, "target\n");
+    repo(&main);
     let origin = scratch.dir.join("origin.git");
     let origin_path = origin.display().to_string();
     git(&scratch.dir, &["init", "-q", "--bare", &origin_path]);

@@ -200,7 +200,7 @@ impl ShotsLanding {
     fn new(tag: &str) -> Self {
         let scratch = crate::testing::Scratch::new(tag);
         let dir = scratch.dir.join("bae");
-        crate::testing::repo(&dir, "target 1\n");
+        crate::testing::repo(&dir);
         std::fs::create_dir(dir.join("bae-macos")).unwrap();
         std::fs::write(dir.join(".shots"), "shots-declared mac bae-macos\n").unwrap();
         std::fs::write(

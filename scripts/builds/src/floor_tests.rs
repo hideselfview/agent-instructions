@@ -1,13 +1,14 @@
 use super::*;
-use crate::checkout::{Checkout, all_roots};
+use crate::checkout::Checkout;
 use crate::claim::write_claim;
 use crate::prune::Run;
-use crate::testing::{Scratch, age_all, fill, git, live_checkouts, repo};
+use crate::testing::{Scratch, age_all, fill, git, repo};
 
-/// A repo `demo` at <main> with <manifest> as its `.build-dirs`, pushed to a
-/// bare origin, so builds can tell which of its worktrees are free.
-fn pushed_repo(scratch: &Scratch, main: &std::path::Path, manifest: &str) {
-    repo(main, manifest);
+/// A repo `demo` at <main>, in a project's lists and pushed to a bare origin,
+/// so builds can tell which of its worktrees are free.
+fn pushed_repo(scratch: &Scratch, tool: &Tool, main: &std::path::Path) {
+    repo(main);
+    crate::testing::list_repo(&tool.places, main);
     let origin = scratch.dir.join("origin.git");
     git(
         &scratch.dir,
@@ -20,11 +21,10 @@ fn pushed_repo(scratch: &Scratch, main: &std::path::Path, manifest: &str) {
     git(main, &["push", "-q", "origin", "main"]);
 }
 
-/// main, a claimed side-1 and a free side-2, each with 2 MiB in a target
-/// folder nothing wrote to for two hours.
+/// main, a claimed side-1 and a free side-2.
 fn three_checkouts(scratch: &Scratch, tool: &Tool) {
     let main = scratch.dir.join("demo");
-    pushed_repo(scratch, &main, "target\n");
+    pushed_repo(scratch, tool, &main);
     for side in ["side-1", "side-2"] {
         let dir = scratch.dir.join("demo-worktrees").join(side);
         git(
@@ -38,17 +38,6 @@ fn three_checkouts(scratch: &Scratch, tool: &Tool) {
             ],
         );
     }
-    for top in [
-        main.clone(),
-        scratch.dir.join("demo-worktrees/side-1"),
-        scratch.dir.join("demo-worktrees/side-2"),
-    ] {
-        let checkout = Checkout::find(&top.display().to_string()).unwrap();
-        crate::setup::setup(tool, &checkout).unwrap();
-        let target = checkout.build_root(&tool.places).join("target");
-        fill(&target.join("blob"), 2048);
-        age_all(&target, 2);
-    }
     let side1 = Checkout::find(
         &scratch
             .dir
@@ -60,6 +49,11 @@ fn three_checkouts(scratch: &Scratch, tool: &Tool) {
     write_claim(&side1, "agent A", tool.now, None).unwrap();
 }
 
+/// The floor's run with the checkouts of every project's repos.
+fn floor(tool: &Tool, run: Run) {
+    keep_floor(tool, &tool.checkouts().unwrap(), run).unwrap();
+}
+
 /// Under the floor, the floor retires the free side-2 whole, and keeps the
 /// claimed side-1 and main.
 #[test]
@@ -68,18 +62,12 @@ fn under_the_floor_free_worktrees_go_but_claimed_ones_and_main_stay() {
     // Set up while the floor is out of the way, then raise it past any disk.
     let tool = scratch.tool(0);
     three_checkouts(&scratch, &tool);
-    let tool = scratch.tool(1 << 30);
-    let roots = all_roots(&tool.places).unwrap();
-    keep_floor(&tool, &roots, &live_checkouts(&roots), Run::Real).unwrap();
-    let root = tool.places.root.join("demo");
-    for checkout in ["main", "side-1"] {
-        assert!(
-            root.join(checkout).join("target/blob").exists(),
-            "the floor deleted {checkout}'s folder"
-        );
+    floor(&scratch.tool(1 << 30), Run::Real);
+    for kept in ["demo", "demo-worktrees/side-1"] {
+        assert!(scratch.dir.join(kept).exists(), "the floor retired {kept}");
     }
     assert!(
-        !scratch.dir.join("demo-worktrees/side-2").exists() && !root.join("side-2").exists(),
+        !scratch.dir.join("demo-worktrees/side-2").exists(),
         "the free side-2 was not retired"
     );
 }
@@ -94,15 +82,8 @@ fn above_the_floor_nothing_goes() {
     // No volume is under a floor of 0, and none has 1 EiB free.
     let mut tool = scratch.tool(0);
     tool.rules.floor_margin_kib = 1 << 50;
-    let roots = all_roots(&tool.places).unwrap();
-    let root = tool.places.root.join("demo");
-    keep_floor(&tool, &roots, &live_checkouts(&roots), Run::Real).unwrap();
-    for checkout in ["main", "side-1", "side-2"] {
-        assert!(
-            root.join(checkout).join("target/blob").exists(),
-            "the floor deleted {checkout}'s folder above the floor"
-        );
-    }
+    floor(&tool, Run::Real);
+    assert!(scratch.dir.join("demo-worktrees/side-2").exists());
 }
 
 /// A dry run under the floor deletes nothing.
@@ -111,16 +92,11 @@ fn a_dry_run_deletes_nothing() {
     let scratch = Scratch::new("floor-dry");
     let tool = scratch.tool(0);
     three_checkouts(&scratch, &tool);
-    let tool = scratch.tool(1 << 30);
-    let roots = all_roots(&tool.places).unwrap();
-    keep_floor(&tool, &roots, &live_checkouts(&roots), Run::Dry).unwrap();
-    let root = tool.places.root.join("demo");
-    for checkout in ["main", "side-1", "side-2"] {
-        assert!(
-            root.join(checkout).join("target/blob").exists(),
-            "a dry run deleted {checkout}'s folder"
-        );
-    }
+    floor(&scratch.tool(1 << 30), Run::Dry);
+    assert!(
+        scratch.dir.join("demo-worktrees/side-2").exists(),
+        "a dry run retired a worktree"
+    );
 }
 
 /// `delete_lru` deletes the least recently used candidate first, skips one
@@ -153,11 +129,7 @@ fn the_least_recently_used_goes_first_and_the_floor_stops_at_the_target() {
         run: Run::Real,
         kib: 0,
     };
-    let users = Users {
-        retiring: &retiring,
-        roots: &[],
-    };
-    delete_lru(&tool, &users, &mut free, 2048, candidates).unwrap();
+    delete_lru(&tool, &retiring, &mut free, 2048, candidates).unwrap();
     assert!(!oldest.exists(), "the least recently used folder was kept");
     assert!(older.exists(), "the floor deleted past its target");
     assert!(recent.exists());
@@ -170,7 +142,7 @@ fn the_least_recently_used_goes_first_and_the_floor_stops_at_the_target() {
 fn under_the_floor_idle_cache_entries_go_but_settings_stay() {
     let scratch = Scratch::new("floor-capacity");
     let tool = scratch.tool(0);
-    repo(&scratch.dir.join("demo"), "target\n");
+    repo(&scratch.dir.join("demo"));
     let caches = tool.places.caches();
     let module = caches.join("gradle/caches/modules-2/files-2.1/g/m/1.0/sha");
     fill(&module.join("m.jar"), 2048);
@@ -179,14 +151,46 @@ fn under_the_floor_idle_cache_entries_go_but_settings_stay() {
     let fresh = caches.join("gradle/caches/build-cache-1/0123");
     fill(&fresh, 64);
     let tool = scratch.tool(1 << 30);
-    let roots = all_roots(&tool.places).unwrap();
-    keep_floor(&tool, &roots, &live_checkouts(&roots), Run::Real).unwrap();
+    floor(&tool, Run::Real);
     assert!(!module.exists(), "an idle cache entry was kept");
     assert!(
         caches.join("gradle/gradle.properties").exists(),
         "the floor deleted a cache's settings"
     );
     assert!(fresh.exists(), "the floor deleted an entry written lately");
+}
+
+/// Under the floor, the floor keeps every shared cache's entry while a Bazel
+/// invocation runs, since a build may read any of them.
+#[test]
+fn cache_entries_stay_while_a_build_runs() {
+    let scratch = Scratch::new("floor-running");
+    let tool = scratch.tool(0);
+    let caches = tool.places.caches();
+    let module = caches.join("gradle/caches/modules-2/files-2.1/g/m/1.0/sha");
+    fill(&module.join("m.jar"), 2048);
+    age_all(&caches, 2);
+    let running = tool.places.invocations().join("running");
+    std::fs::create_dir_all(&running).unwrap();
+    let owner = crate::bazel::Owner {
+        run: "1@1".to_string(),
+        checkout: scratch.dir.display().to_string(),
+        repo: None,
+        project: None,
+        claim: None,
+        agent: None,
+        command: "build //:all".to_string(),
+    };
+    std::fs::write(
+        running.join("owner.json"),
+        serde_json::to_string(&owner).unwrap(),
+    )
+    .unwrap();
+    floor(&scratch.tool(1 << 30), Run::Real);
+    assert!(
+        module.exists(),
+        "the floor deleted an entry a build may read"
+    );
 }
 
 /// Under the floor, a DerivedData entry whose `info.plist` names a workspace
@@ -221,8 +225,7 @@ fn main_checkouts_derived_data_stays() {
         &top("demo-worktrees/side-1").join("demo.xcodeproj"),
     );
     let tool = scratch.tool(1 << 30);
-    let roots = all_roots(&tool.places).unwrap();
-    keep_floor(&tool, &roots, &live_checkouts(&roots), Run::Real).unwrap();
+    floor(&tool, Run::Real);
     assert!(
         main.join("Build/blob").exists(),
         "the floor deleted main's DerivedData"

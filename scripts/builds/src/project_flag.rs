@@ -142,7 +142,6 @@ impl Args {
             )
             | Shots(shots::Take | shots::WarningCall) => true,
             Help
-            | Setup
             | Note
             | Release
             | Retire

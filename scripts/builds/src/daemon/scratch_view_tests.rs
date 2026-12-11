@@ -30,7 +30,7 @@ pub(in crate::daemon) fn checkouts(scratch: &Scratch) -> (PathBuf, PathBuf) {
         r#"{"pages": [{"id": "one", "name": "One"}], "boards": {"A.dc.html": {"x": 0, "y": 0, "w": 300, "h": 200}}}"#,
     )
     .unwrap();
-    repo(&main, "");
+    repo(&main);
     git(&main, &["add", "design"]);
     git(&main, &["commit", "-q", "-m", "boards"]);
     git(&main, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
@@ -131,7 +131,7 @@ fn a_worktree_is_the_main_checkout_or_a_folder_of_the_repos_worktrees_folder() {
     // another repo's checkout.
     let worktrees = worktrees_folder(&main).unwrap();
     std::fs::create_dir_all(worktrees.join("plain")).unwrap();
-    repo(&worktrees.join("other"), "");
+    repo(&worktrees.join("other"));
     for name in ["plain", "other"] {
         assert!(
             message(worktree_of(&main, &globs(), name)).contains("is no worktree of"),

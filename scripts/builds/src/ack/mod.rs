@@ -663,7 +663,6 @@ impl Args {
             }
             Status
             | Help
-            | Setup
             | New
             | Claim
             | Note

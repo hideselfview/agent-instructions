@@ -6,7 +6,7 @@ use crate::testing::{Scratch, git, git_out, repo};
 fn selected(tag: &str, asked: &Asked) -> Result<Vec<(Lane, Vec<String>)>> {
     let scratch = Scratch::new(tag);
     let dir = scratch.dir.join("bae");
-    repo(&dir, "target 1\n");
+    repo(&dir);
     std::fs::create_dir(dir.join("bae-macos")).unwrap();
     std::fs::write(
         dir.join("bae-macos/Shots.swift"),

@@ -1,8 +1,7 @@
 //! The cleanup: the one process on a host that deletes build output from the
 //! build volume, and only while the volume is under the floor (floor.rs),
-//! besides what nothing references, such as the build roots of gone
-//! checkouts, and Bazel's output bases of gone checkouts and free worktrees
-//! (bazel_outputs.rs).
+//! besides what nothing references, such as Bazel's output bases of gone
+//! checkouts and free worktrees (bazel_outputs.rs).
 //! A capped store's writer deletes too, to make room for what it writes: it
 //! deletes the store's least recently used units (store_room.rs).
 //! launchd (cleanup_service.rs) runs `builds cleanup` every CLEANUP_HOURS hours and when a command asks it to (`ask`).
@@ -179,20 +178,12 @@ pub fn state(places: &Places, system: &System, now: i64) -> String {
         Ok(None) => "no cleanup has finished".to_string(),
         Err(error) => error.text(),
     };
-    let alone = match left_alone(places) {
-        Ok(roots) if roots.is_empty() => String::new(),
-        Ok(roots) => format!(
-            "; it left the checkouts of {} alone, since the .build-dirs of each one does not read, so the floor retires none of them",
-            roots.join(", ")
-        ),
-        Err(error) => format!("; {}", error.text()),
-    };
     let running = match is_running(places) {
         Ok(true) => "; a cleanup runs now".to_string(),
         Ok(false) => String::new(),
         Err(error) => format!("; whether a cleanup runs is unknown: {}", error.text()),
     };
-    format!("{job}; {last}{alone}{running}")
+    format!("{job}; {last}{running}")
 }
 
 /// What the check of the volume's free space reads, which the program's
@@ -264,42 +255,17 @@ pub fn cmd_cleanup(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     };
     let started = Instant::now();
     let free_before_kib = tool.free_kib()?;
-    let cleaned = crate::prune::clean(tool, Run::Real)?;
-    record_left_alone(&tool.places, &cleaned.left_alone)?;
+    let folders = crate::prune::clean(tool, Run::Real)?;
     record(
         &tool.places,
         &Last {
             at: crate::clock::now(),
             seconds: started.elapsed().as_secs(),
-            folders: cleaned.folders,
+            folders,
             free_before_kib,
             free_after_kib: tool.free_kib()?,
         },
     )
-}
-
-/// Records <roots>, the build roots a cleanup left alone, or that it left
-/// none.
-fn record_left_alone(places: &Places, roots: &[std::path::PathBuf]) -> Result<()> {
-    let file = places.cleanup_left_alone();
-    if roots.is_empty() {
-        return crate::whole_file::remove_if_present(&file).map(drop);
-    }
-    let text: String = roots
-        .iter()
-        .map(|root| format!("{}\n", root.display()))
-        .collect();
-    crate::whole_file::write(&file, text)
-}
-
-/// The build roots the last cleanup left alone (`record_left_alone`).
-pub fn left_alone(places: &Places) -> Result<Vec<String>> {
-    let text = crate::whole_file::read_if_present(&places.cleanup_left_alone(), |path| {
-        std::fs::read_to_string(path)
-    })?;
-    Ok(text
-        .map(|text| text.lines().map(str::to_string).collect())
-        .unwrap_or_default())
 }
 
 /// `builds prune [--dry-run]`: asks the service for a cleanup, or says that

@@ -24,7 +24,7 @@ let alert = ShotScene(id: \"mac.settings.alert\", frame: .window(title: \"Settin
 /// A repo whose one commit declares the shots above.
 fn declaring(scratch: &Scratch) -> std::path::PathBuf {
     let top = scratch.dir.join("repo");
-    repo(&top, "target\n");
+    repo(&top);
     std::fs::write(top.join(".shots"), CONFIG_TEXT).unwrap();
     for (folder, file, text) in [
         ("bae-android/shots", "Shots.kt", KOTLIN),

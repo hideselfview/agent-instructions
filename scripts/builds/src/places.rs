@@ -2,16 +2,16 @@
 //! read once from the environment. Tests build their own, in temp folders.
 
 use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
 use crate::fail;
 use crate::fail::{Context, Result};
 
-/// A file in a build folder written this recently may belong to a build
-/// between two of its steps, holding no lock or open file: the floor and the
-/// prune of the temporary folders leave it alone.
+/// A file written this recently may belong to a build between two of its
+/// steps, holding no lock or open file: the floor and the capped stores leave
+/// it alone.
 pub const FLOOR_IDLE_MINUTES: u64 = 30;
 /// The port `dashboard` serves on unless `--port` names another.
 pub const DASHBOARD_PORT: u16 = 7787;
@@ -67,8 +67,8 @@ pub struct Places {
     pub home: PathBuf,
     /// CARGO_HOME, or ~/.cargo.
     pub cargo_home: PathBuf,
-    /// XDG_CACHE_HOME, or ~/.cache: where a repo's scripts install the tools
-    /// that a `.build-dirs` `installed` line names.
+    /// XDG_CACHE_HOME, or ~/.cache: where builds installs the Python it runs
+    /// (python.rs).
     pub cache_home: PathBuf,
     /// The machine's shared temporary folder, where probes and stray builds
     /// land: /private/tmp.
@@ -89,12 +89,6 @@ pub struct Places {
 }
 
 impl Places {
-    /// The build root of the checkout <name> of <repo>: where its build files
-    /// and its build guard are (`units::GUARD`).
-    pub fn checkout_root(&self, repo: impl AsRef<Path>, name: impl AsRef<Path>) -> PathBuf {
-        self.root.join(repo).join(name)
-    }
-
     pub fn from_env() -> Result<Places> {
         let home = match std::env::var_os("HOME") {
             Some(home) => PathBuf::from(home),
@@ -298,13 +292,6 @@ impl Places {
         self.daemon_dir().join("cleanup-last")
     }
 
-    /// The build roots the last cleanup that finished left alone, one to a
-    /// line, because their checkouts' `.build-dirs` did not read
-    /// (cleanup.rs); no file when it left none.
-    pub fn cleanup_left_alone(&self) -> PathBuf {
-        self.daemon_dir().join("cleanup-left-alone")
-    }
-
     /// The file a running cleanup holds a lock on until it ends, so that one
     /// runs at a time on this host (cleanup.rs).
     pub fn cleanup_lock(&self) -> PathBuf {
@@ -321,20 +308,6 @@ impl Places {
             fail!("build volume {} is not mounted", self.root.display());
         }
         Ok(())
-    }
-
-    /// Is <dir> one of the volume's own folders (DerivedData, caches, the
-    /// trash), which a repo can't be named after?
-    pub fn is_reserved_name(&self, name: &str) -> bool {
-        name == "DerivedData"
-            || name == "caches"
-            || name == "mode"
-            || name == AGENTS_FOLDER
-            || name == crate::web_picture::FOLDER
-            || name == crate::simulator::DATA_FOLDER
-            || name == crate::bazel_outputs::FOLDER
-            || name == crate::nativelink_service::FOLDER
-            || name.starts_with('.')
     }
 }
 

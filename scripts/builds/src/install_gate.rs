@@ -965,7 +965,6 @@ impl crate::command::Command {
                 | Checks(checks::Run)
                 | Pause
                 | Resume
-                | Setup
                 | New
                 | Retire
                 | Release
@@ -998,7 +997,6 @@ impl crate::command::Command {
             Review(review::Run | review::Copy | review::Replay | review::Audit) => Stores::ForLife,
             Ack
             | RulesOnEdit
-            | Setup
             | New
             | Claim
             | Note

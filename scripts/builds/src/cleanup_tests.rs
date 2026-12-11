@@ -1,5 +1,4 @@
 use super::*;
-use crate::checkout::Checkout;
 use crate::testing::{Scratch, age_all, fill, git, repo};
 
 /// launchctl as a stand-in that logs each
@@ -14,11 +13,11 @@ fn manager(scratch: &Scratch, log: &std::path::Path) {
     );
 }
 
-/// demo's main, and a side worktree whose target folder holds 2 MiB nothing
-/// wrote to for two hours.
+/// demo's main and a free side worktree, and a DerivedData entry that holds
+/// 2 MiB nothing wrote to for two hours.
 fn idle_side(scratch: &Scratch, tool: &Tool) -> std::path::PathBuf {
     let main = scratch.dir.join("demo");
-    repo(&main, "target\n");
+    repo(&main);
     crate::testing::list_repo(&tool.places, &main);
     let dir = scratch.dir.join("demo-worktrees/side-2");
     git(
@@ -31,12 +30,10 @@ fn idle_side(scratch: &Scratch, tool: &Tool) -> std::path::PathBuf {
             &dir.display().to_string(),
         ],
     );
-    let checkout = Checkout::find(&dir.display().to_string()).unwrap();
-    crate::setup::setup(tool, &checkout).unwrap();
-    let target = checkout.build_root(&tool.places).join("target");
-    fill(&target.join("blob"), 2048);
-    age_all(&target, 2);
-    target.join("blob")
+    let entry = tool.places.derived_data().join("entry");
+    fill(&entry.join("blob"), 2048);
+    age_all(&entry, 2);
+    entry.join("blob")
 }
 
 #[test]
@@ -116,7 +113,7 @@ fn a_second_cleanup_exits_without_deleting_or_recording() {
 }
 
 #[test]
-fn a_cleanup_deletes_a_free_worktrees_folders_whole_and_records_what_it_did() {
+fn a_cleanup_retires_a_free_worktree_and_records_what_it_did() {
     let scratch = Scratch::new("cleanup-run");
     let tool = scratch.tool(0);
     let blob = idle_side(&scratch, &tool);
@@ -131,54 +128,13 @@ fn a_cleanup_deletes_a_free_worktrees_folders_whole_and_records_what_it_did() {
         &crate::args::Args::of(crate::command::Command::Cleanup, &[]).unwrap(),
     )
     .unwrap();
-    assert!(!blob.exists(), "the idle folder was kept");
+    assert!(!blob.exists(), "the idle entry was kept");
+    assert!(
+        !scratch.dir.join("demo-worktrees/side-2").exists(),
+        "the free worktree was kept"
+    );
     let last = last(&tool.places).unwrap().expect("a record");
     assert!(last.folders >= 1, "{last:?}");
-}
-
-#[test]
-fn a_worktree_whose_build_dirs_do_not_read_stops_no_cleanup() {
-    let scratch = Scratch::new("cleanup-unreadable");
-    let tool = scratch.tool(0);
-    let pruned = idle_side(&scratch, &tool);
-    let main = scratch.dir.join("demo");
-    git(&main, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
-    let old = scratch.dir.join("demo-worktrees/side-3");
-    git(
-        &main,
-        &[
-            "worktree",
-            "add",
-            "-q",
-            "--detach",
-            &old.display().to_string(),
-        ],
-    );
-    let checkout = Checkout::find(&old.display().to_string()).unwrap();
-    crate::setup::setup(&tool, &checkout).unwrap();
-    let kept = checkout.build_root(&tool.places).join("target/blob");
-    fill(&kept, 2048);
-    age_all(&checkout.build_root(&tool.places).join("target"), 2);
-    // A line that the format of the commit it came from allowed and this one
-    // does not.
-    std::fs::write(old.join(".build-dirs"), "target 1G app 1G\n").unwrap();
-    let tool = scratch.tool(1 << 30);
-    cmd_cleanup(
-        &tool,
-        &crate::args::Args::of(crate::command::Command::Cleanup, &[]).unwrap(),
-    )
-    .unwrap();
-    assert!(
-        last(&tool.places).unwrap().is_some(),
-        "the cleanup did not finish"
-    );
-    assert!(kept.exists(), "the unreadable worktree's folder was pruned");
-    assert!(!pruned.exists(), "the readable worktree's folder was kept");
-    assert_eq!(
-        left_alone(&tool.places).unwrap(),
-        [checkout.build_root(&tool.places).display().to_string()]
-    );
-    assert!(state(&tool.places, &tool.system, tool.now).contains("left the checkouts of"));
 }
 
 #[test]

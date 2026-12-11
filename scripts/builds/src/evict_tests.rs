@@ -110,59 +110,6 @@ fn a_process_working_inside_keeps_the_folder() {
 }
 
 #[test]
-fn a_build_holding_the_checkouts_guard_keeps_the_folder() {
-    // `cargo test` lets go of cargo's lock before it runs the tests it
-    // built; `builds cargo` holds the checkout's guard until cargo exits.
-    let scratch = Scratch::new("evict-guard");
-    let places = scratch.places();
-    let root = places.root.join("demo/side-1");
-    let folder = root.join("target");
-    fill(&folder.join("debug/deps/test-binary"), 4);
-    let guard = root.join(crate::units::GUARD);
-    std::fs::write(&guard, "").unwrap();
-    let mut build = Command::new("lockf")
-        .arg("-k")
-        .arg(&guard)
-        .args(["sh", "-c", "echo held; exec sleep 60"])
-        .stdout(Stdio::piped())
-        .process_group(0)
-        .spawn()
-        .unwrap();
-    let mut said = String::new();
-    std::io::BufRead::read_line(
-        &mut std::io::BufReader::new(build.stdout.take().unwrap()),
-        &mut said,
-    )
-    .unwrap();
-    assert_eq!(said, "held\n");
-    let kept = evict(
-        &places,
-        &scratch.with_lsof(),
-        &folder,
-        Removal::Now,
-        &crate::evict::Deleted::default(),
-    );
-    kill_group(&mut build);
-    assert_eq!(
-        kept.unwrap(),
-        Evicted::InUse,
-        "a folder whose checkout's guard a build holds was deleted"
-    );
-    assert!(folder.join("debug/deps/test-binary").exists());
-    assert_eq!(
-        evict(
-            &places,
-            &scratch.with_lsof(),
-            &folder,
-            Removal::Now,
-            &crate::evict::Deleted::default(),
-        )
-        .unwrap(),
-        Evicted::Deleted
-    );
-}
-
-#[test]
 fn a_folder_another_process_renamed_away_first_is_not_this_eviction_s() {
     // Two processes can pick the same DerivedData entry; the one whose rename
     // finds it gone deleted nothing, and says so.
@@ -177,59 +124,6 @@ fn a_folder_another_process_renamed_away_first_is_not_this_eviction_s() {
         "a rename that found the folder gone counted as a deletion"
     );
     assert!(!gone.exists());
-}
-
-/// A checkout's build root as `builds cargo` finds it before its first build:
-/// a `.checkout` marker and a target folder, with no guard file.
-fn root_without_a_guard(scratch: &Scratch) -> (crate::places::Places, PathBuf, PathBuf) {
-    let places = scratch.places();
-    let root = places.root.join("demo/side-1");
-    std::fs::create_dir_all(&root).unwrap();
-    std::fs::write(root.join(".checkout"), "/somewhere").unwrap();
-    let folder = root.join("target");
-    fill(&folder.join("debug/blob"), 4);
-    let guard = root.join(crate::units::GUARD);
-    assert!(!guard.exists());
-    (places, folder, guard)
-}
-
-#[test]
-fn a_build_root_without_a_guard_yet_gets_one_held_while_the_folder_moves() {
-    // `builds cargo` creates the guard on its first build. An eviction before
-    // that took no lock, so a build starting between the in-use check and the
-    // rename used the folder as it was moved away.
-    //
-    // The test asserts nothing after the guard is released: another test can
-    // fork a child that inherits this process's open files, and the child
-    // keeps the lock until it execs, so a later check that the lock is free
-    // would depend on timing.
-    let scratch = Scratch::new("evict-new-guard");
-    let (_places, folder, guard) = root_without_a_guard(&scratch);
-    let _held = crate::units::lock_guard_creating(&folder).unwrap();
-    assert!(guard.is_file(), "no guard was made");
-    assert!(
-        crate::evict::try_lock(&guard).unwrap().is_none(),
-        "a build could take the guard while the eviction held it"
-    );
-}
-
-#[test]
-fn an_eviction_of_a_build_root_without_a_guard_makes_the_guard_and_moves_the_folder() {
-    let scratch = Scratch::new("evict-new-guard-moves");
-    let (places, folder, guard) = root_without_a_guard(&scratch);
-    assert_eq!(
-        evict(
-            &places,
-            &scratch.with_lsof(),
-            &folder,
-            Removal::Now,
-            &crate::evict::Deleted::default(),
-        )
-        .unwrap(),
-        Evicted::Deleted
-    );
-    assert!(guard.is_file(), "the eviction made no guard");
-    assert!(!folder.exists(), "the folder was not moved");
 }
 
 #[test]

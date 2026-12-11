@@ -1,7 +1,7 @@
 //! The launchd job that runs `builds cleanup` on each Mac. The job starts on a timer
 //! every CLEANUP_HOURS hours, which no load of the job starts again, and when a builds command asks the manager to
 //! start it (`start`), which does nothing while the job runs, so one cleanup
-//! runs at a time. The job is the only process that deletes build folders
+//! runs at a time. The job is the only process that deletes build output
 //! from the build volume (cleanup.rs). It runs a copy of builds named for builds' version
 //! (service_program.rs), which no install writes over.
 

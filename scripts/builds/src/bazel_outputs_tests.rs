@@ -42,7 +42,7 @@ fn lists_the_folders_that_name_a_checkout() {
 /// A repo `demo` pushed to a bare origin, whose main checkout it returns.
 fn pushed(scratch: &crate::testing::Scratch) -> PathBuf {
     let main = scratch.dir.join("demo");
-    crate::testing::repo(&main, "");
+    crate::testing::repo(&main);
     let origin = scratch.dir.join("origin.git");
     git(
         &scratch.dir,

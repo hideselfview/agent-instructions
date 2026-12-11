@@ -26,8 +26,7 @@ use crate::fail::{Context, Fail, Result};
 use crate::host::{Host, Ssh};
 use crate::procs::Processes;
 
-/// The folder of the records, in the build volume's root. A name that starts
-/// with a dot is one of the volume's own (`Places::is_reserved_name`).
+/// The folder of the records, in the build volume's root.
 pub const FOLDER: &str = ".detached";
 
 /// How long a process group that got SIGTERM has to end before SIGKILL.

@@ -1,21 +1,15 @@
-//! The cleanup's steps: the build roots of checkouts that are gone, Bazel's
-//! output bases (bazel_outputs.rs), the shots runs (shots_cache.rs), build output in the temporary folders, tests'
-//! temporary folders, Claude Code scratch folders, cargo's git checkouts, the
-//! tool versions a repo's scripts install that no checkout runs, and last the
-//! floor (floor.rs), which deletes DerivedData, the shared caches' entries and
-//! free worktrees to make room.
+//! The cleanup's steps: Bazel's output bases (bazel_outputs.rs), the shots
+//! runs (shots_cache.rs), tests' temporary folders, Claude Code scratch
+//! folders, cargo's git checkouts, and last the floor (floor.rs), which
+//! deletes DerivedData, the shared caches' entries and free worktrees to make
+//! room.
 
 use std::path::{Path, PathBuf};
 
-use crate::checkout::{Checkout, Root};
-use crate::evict::{Evicted, Removal};
+use crate::checkout::Checkout;
+use crate::evict::{Evicted, Removal, delete};
 use crate::fail::{Context, Result};
-use crate::manifest::build_dirs;
 use crate::output::note;
-use crate::places::FLOOR_IDLE_MINUTES;
-use crate::roots::delete;
-use crate::temp_builds::temp_build_folders;
-use crate::text::human;
 use crate::tool::Tool;
 use crate::units;
 use crate::usage::Measure;
@@ -137,49 +131,7 @@ pub fn prune_shared(tool: &Tool, run: Run) -> Result<()> {
     crate::web_picture::prune(tool, run)?;
     crate::agent_prune::prune(tool, run)?;
     prune_test_temps(tool, run)?;
-    prune_temp_builds(tool, run)?;
     prune_scratchpads(tool, run)
-}
-
-/// Prune build tools and check free space after the other cleanup steps
-/// (floor.rs `keep_floor`). The tools are those that <checkouts> name; the
-/// floor reads each root but those at <unreadable>, whose manifests do not
-/// read.
-pub fn prune_tools_and_floor(
-    tool: &Tool,
-    roots: &[Root],
-    checkouts: &[Checkout],
-    unreadable: &[PathBuf],
-    run: Run,
-) -> Result<()> {
-    prune_cargo_git(tool, checkouts, run)?;
-    prune_installed(tool, checkouts, run)?;
-    let readable: Vec<Root> = roots
-        .iter()
-        .filter(|root| !unreadable.contains(&root.path))
-        .cloned()
-        .collect();
-    crate::floor::keep_floor(tool, &readable, checkouts, run)
-}
-
-/// The paths of <roots> whose checkout's `.build-dirs` does not read, such
-/// as a worktree on a commit from before the file's format changed, each
-/// said once. The cleanup leaves each such checkout alone and prunes
-/// every other, so one checkout's file stops no other's pruning.
-fn unreadable_manifests(roots: &[Root]) -> Vec<PathBuf> {
-    let mut unreadable = Vec::new();
-    for root in roots {
-        let Some(checkout) = &root.live else { continue };
-        if let Err(error) = build_dirs(&checkout.top) {
-            note(format!(
-                "left the checkout of {} alone: {}",
-                root.path.display(),
-                error.text()
-            ));
-            unreadable.push(root.path.clone());
-        }
-    }
-    unreadable
 }
 
 /// The entries one listing rule picks, deleted together, or counted on a
@@ -385,32 +337,6 @@ pub fn prune_test_temps(tool: &Tool, run: Run) -> Result<()> {
     Ok(())
 }
 
-/// Build output in the temporary folders: each one nothing wrote to in the
-/// last FLOOR_IDLE_MINUTES (a build between two of its steps holds no file
-/// open) and no process holds a file in is deleted.
-fn prune_temp_builds(tool: &Tool, run: Run) -> Result<()> {
-    let folders = temp_build_folders(&tool.places)?;
-    prune_listed_temp_builds(tool, run, folders)
-}
-
-/// `prune_temp_builds` of the <folders> it listed.
-fn prune_listed_temp_builds(tool: &Tool, run: Run, folders: Vec<PathBuf>) -> Result<()> {
-    let measures = tool.measure_all(&folders)?;
-    for (folder, measured) in folders.into_iter().zip(measures) {
-        // No newest write: the folder was deleted after the listing.
-        if measured.newest.is_none() || tool.written_within(&measured, FLOOR_IDLE_MINUTES) {
-            continue;
-        }
-        let what = format!(
-            "{} of build output in a temporary folder, no write in {FLOOR_IDLE_MINUTES}m",
-            human(measured.kib)
-        );
-        let deleted = delete_folder(tool, &folder, run, &what, Removal::Background, "");
-        deleted?;
-    }
-    Ok(())
-}
-
 /// Cargo's git checkouts: each one no Cargo.lock of <checkouts> pins goes.
 /// The git databases stay, and cargo checks a commit out of them again in
 /// seconds when a branch needs it.
@@ -454,176 +380,31 @@ fn lockfiles_of(checkout: &Checkout) -> Result<Vec<PathBuf>> {
     }
 }
 
-/// The tools a repo's script installs once per version into the cache home
-/// (`.build-dirs` `installed` lines). Each version is an entry in the
-/// tool's folder named after it, and pruning deletes it once no live
-/// checkout's file names it. Pruning reads the file in every live checkout,
-/// whether or not the checkout's own manifest has the line, so a checkout on
-/// a branch from before the line keeps its version. Pruning leaves an entry
-/// whose name starts with a dot, since a script is still installing it. When
-/// pruning can't read a manifest, the folder or a file, it deletes nothing
-/// that the unread text could name, and notes why.
-fn prune_installed(tool: &Tool, checkouts: &[Checkout], run: Run) -> Result<()> {
-    let tops: Vec<&Path> = checkouts
-        .iter()
-        .map(|checkout| checkout.top.as_path())
-        .collect();
-    let mut files_of: std::collections::BTreeMap<String, Vec<String>> = Default::default();
-    for top in &tops {
-        let declared = match crate::manifest::installed(top) {
-            Ok(declared) => declared,
-            Err(error) => {
-                note(format!(
-                    "pruning could not read {}'s {}, so it deleted no installed tool: {}",
-                    top.display(),
-                    crate::manifest::MANIFEST,
-                    error.text()
-                ));
-                return Ok(());
-            }
-        };
-        for line in declared {
-            let files = files_of.entry(line.folder).or_default();
-            if !files.contains(&line.file) {
-                files.push(line.file);
-            }
-        }
-    }
-    for (folder, files) in files_of {
-        let dir = tool.places.cache_home.join(&folder);
-        let what = format!(
-            "installed versions in {} that no checkout's {} names",
-            dir.display(),
-            files.join(" or ")
-        );
-        // Pruning lists the versions before it reads the files. A script
-        // writes a version into its file before it installs that version, so
-        // when pruning reads the files, the file of each checkout that runs a
-        // listed version already names it.
-        let versions = match version_names(&dir) {
-            Ok(Some(versions)) if !versions.is_empty() => versions,
-            Ok(_) => continue,
-            Err(error) => {
-                prune_listed(run, &what, Err(error));
-                continue;
-            }
-        };
-        let listing = match naming_texts(&tops, &files) {
-            // With no text to search, no file names any version, and pruning
-            // would delete every version.
-            Ok(texts) if texts.is_empty() => {
-                note(format!(
-                    "pruning deleted nothing in {}: no live checkout has {}",
-                    dir.display(),
-                    files.join(" or ")
-                ));
-                continue;
-            }
-            Ok(texts) => Ok(versions
-                .into_iter()
-                .filter(|version| {
-                    let version = version.to_string_lossy();
-                    !texts.iter().any(|text| text.contains(&*version))
-                })
-                .map(|version| dir.join(version))
-                .collect()),
-            Err(error) => Err(error),
-        };
-        prune_listed(run, &what, listing);
-    }
-    Ok(())
-}
-
-/// The names in <dir> that don't start with a dot, which are the versions
-/// installed there; None when <dir> doesn't exist, since then no script has
-/// installed a version yet.
-fn version_names(dir: &Path) -> std::result::Result<Option<Vec<std::ffi::OsString>>, String> {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(format!("{}: {error}", dir.display())),
-    };
-    let mut names = Vec::new();
-    for entry in entries {
-        let name = entry
-            .map_err(|error| format!("{}: {error}", dir.display()))?
-            .file_name();
-        if name.as_encoded_bytes().first() != Some(&b'.') {
-            names.push(name);
-        }
-    }
-    Ok(Some(names))
-}
-
-/// The text of each of <files> in each checkout of <tops> that has it.
-fn naming_texts(tops: &[&Path], files: &[String]) -> std::result::Result<Vec<String>, String> {
-    let mut texts = Vec::new();
-    for top in tops {
-        for file in files {
-            let path = top.join(file);
-            match std::fs::read_to_string(&path) {
-                Ok(text) => texts.push(text),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(format!("{}: {error}", path.display())),
-            }
-        }
-    }
-    Ok(texts)
-}
-
 /// What a cleanup does (cleanup.rs runs it under the cleanup lock): deletes
-/// the build roots of checkouts that are gone, which nothing builds in, and
-/// what is no build output (`prune_shared`, `prune_agents`, the tools), then
-/// keeps the floor (floor.rs `keep_floor`), the one step that deletes build
-/// output, only while the volume is under the floor. Then it asks each
+/// what is no build output (`prune_shared`, `prune_agents`, cargo's git
+/// checkouts) and Bazel's output bases that no checkout needs
+/// (bazel_outputs.rs `clean`), then keeps the floor (floor.rs `keep_floor`),
+/// which deletes only while the volume is under the floor. Then it asks each
 /// host's own prune (`prune_hosts`). A host's job worktrees stay, though the
 /// checkout here that they belong to is gone, so a new checkout of the same
-/// name starts warm there; the host's own floor deletes their build output.
-pub fn clean(tool: &Tool, run: Run) -> Result<Cleaned> {
+/// name starts warm there; the host's own cleanup deletes their output bases.
+/// Returns how many folders it deleted.
+pub fn clean(tool: &Tool, run: Run) -> Result<usize> {
     let before = tool.deleted.folders();
-    let roots = tool.roots()?;
-    let unreadable = unreadable_manifests(&roots);
-    for root in &roots {
-        if root.live.is_some() {
-            continue;
-        }
-        let (path, top) = (root.path.display(), root.top.display());
-        if run.dry() {
-            note(format!("would delete {path} (checkout {top} is gone)"));
-            continue;
-        }
-        match delete(tool, &root.path, Removal::Background)? {
-            Evicted::Deleted => note(format!("deleted {path} (checkout {top} is gone)")),
-            Evicted::InUse => note(format!("checkout {top} is gone but {path} is in use, kept")),
-            Evicted::Gone => {}
-        }
-    }
     let checkouts = tool.checkouts()?;
     let retiring = crate::free_worktrees::Retiring::read(tool, &checkouts)?;
     crate::bazel_outputs::clean(tool, &retiring, run)?;
     prune_shared(tool, run)?;
     prune_agents(tool, run)?;
-    // Read again: the roots of the checkouts that are gone were deleted above.
-    prune_tools_and_floor(tool, &tool.roots()?, &checkouts, &unreadable, run)?;
+    prune_cargo_git(tool, &checkouts, run)?;
+    crate::floor::keep_floor(tool, &checkouts, run)?;
     prune_hosts(&tool.places, &tool.ssh(), run)?;
-    Ok(Cleaned {
-        folders: tool.deleted.folders() - before,
-        left_alone: unreadable,
-    })
-}
-
-/// What one cleanup (`clean`) did.
-pub struct Cleaned {
-    /// How many folders it deleted.
-    pub folders: usize,
-    /// The build roots whose checkout's `.build-dirs` did not read, whose
-    /// build folders it left alone (`unreadable_manifests`).
-    pub left_alone: Vec<PathBuf>,
+    Ok(tool.deleted.folders() - before)
 }
 
 /// Runs each recorded host's own `builds prune`, with `--dry-run` for a dry
-/// <run>: the host deletes the build roots of the checkouts gone there and
-/// keeps its own floor. What the host's prune says comes out here behind the
+/// <run>: the host deletes what nothing references there and keeps its own
+/// floor. What the host's prune says comes out here behind the
 /// host's name. When a host does not answer or its prune fails, prune notes
 /// it and moves on to the next host.
 fn prune_hosts(places: &crate::places::Places, ssh: &crate::host::Ssh, run: Run) -> Result<()> {

@@ -113,7 +113,6 @@ mod listener;
 mod lists;
 mod lock_wake;
 mod main_checkout;
-mod manifest;
 mod measuring;
 mod merged_command;
 mod migrate;
@@ -144,7 +143,6 @@ mod repo_lanes;
 mod restart_rebase;
 mod retired_services;
 mod review;
-mod roots;
 mod rules_on_edit;
 mod run_end;
 mod run_tmp;
@@ -153,7 +151,7 @@ mod schema_adds;
 mod scratch_board;
 mod service_manager;
 mod service_program;
-mod setup;
+mod shared_caches;
 mod shells;
 mod shot_causes;
 mod shot_findings;
@@ -185,7 +183,6 @@ mod ssh_sessions;
 mod status;
 mod store_room;
 mod system;
-mod temp_builds;
 #[cfg(test)]
 mod testing;
 mod text;
@@ -594,7 +591,6 @@ fn run(args: &args::Args, session: ack::agent::Session, system: &system::System)
             }
             Err(why) => fail!("{why}"),
         },
-        Setup => setup::cmd_setup(&tool(session)?, args),
         New => worktree::cmd_new(&tool(session)?, args),
         Retire => worktree::cmd_retire(&tool(session)?, args),
         Discard => discard::cmd_discard(&tool(session)?, args, &cwd()?),

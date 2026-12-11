@@ -197,7 +197,7 @@ fn design_store(scratch: &Scratch, places: &crate::places::Places) -> String {
         r#"{"boards": {"A.dc.html": {"w": 300, "h": 200}, "B.dc.html": {"w": 30, "h": 20}}}"#,
     )
     .unwrap();
-    crate::testing::repo(&wt, "");
+    crate::testing::repo(&wt);
     crate::testing::git(&wt, &["add", "design"]);
     crate::testing::git(&wt, &["commit", "-q", "-m", "boards"]);
     crate::testing::git(&wt, &["update-ref", "refs/remotes/origin/main", "HEAD"]);

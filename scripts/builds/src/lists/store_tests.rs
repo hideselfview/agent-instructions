@@ -436,7 +436,7 @@ fn project_of_finds_the_one_project_a_repo_is_in() {
     let scratch = Scratch::new("lists-project-of");
     let places = scratch.places();
     let repo_dir = scratch.dir.join("bae");
-    repo(&repo_dir, "target 1\n");
+    repo(&repo_dir);
     let checkout = Checkout::at(&repo_dir).unwrap().unwrap();
     // No lists folder at all.
     assert_eq!(project_of(&places, &checkout, None).unwrap(), None);
@@ -446,7 +446,7 @@ fn project_of_finds_the_one_project_a_repo_is_in() {
         Some("demo".to_string())
     );
     let elsewhere = scratch.dir.join("web");
-    repo(&elsewhere, "target 1\n");
+    repo(&elsewhere);
     assert_eq!(
         project_of(&places, &Checkout::at(&elsewhere).unwrap().unwrap(), None).unwrap(),
         None
@@ -503,7 +503,7 @@ fn resolve_takes_project_flag_else_the_repo_of_the_directory() {
     let scratch = Scratch::new("lists-resolve");
     let places = scratch.places();
     let repo_dir = scratch.dir.join("coven");
-    repo(&repo_dir, "target 1\n");
+    repo(&repo_dir);
     fresh(&scratch);
     let none = edit(&[]);
     assert_eq!(
@@ -518,7 +518,7 @@ fn resolve_takes_project_flag_else_the_repo_of_the_directory() {
     let outside = scratch.dir.join("volume");
     assert!(message(Store::resolve(&places, &none, &outside)).contains("--project"));
     let lone = scratch.dir.join("lone");
-    repo(&lone, "target 1\n");
+    repo(&lone);
     assert!(message(Store::resolve(&places, &none, &lone)).contains("repo lone is in no project"));
 }
 
@@ -528,7 +528,7 @@ fn the_store_of_a_repo_is_a_project_that_holds_it_wherever_the_command_runs() {
     let places = scratch.places();
     fresh(&scratch);
     let other = scratch.dir.join("web");
-    repo(&other, "target 1\n");
+    repo(&other);
     let none = edit(&[]);
     assert_eq!(
         Store::of_repo(&places, "bae", &none, &other)
@@ -550,7 +550,7 @@ fn the_store_of_a_repo_is_a_project_that_holds_it_wherever_the_command_runs() {
 fn who_wrote_is_by_else_the_claim_else_refused() {
     let scratch = Scratch::new("lists-by");
     let repo_dir = scratch.dir.join("bae");
-    repo(&repo_dir, "target 1\n");
+    repo(&repo_dir);
     let none = edit(&[]);
     assert!(message(resolve_by(&none, &repo_dir)).contains("say who you are with --by"));
     assert!(message(resolve_by(&none, &scratch.dir)).contains("--by"));

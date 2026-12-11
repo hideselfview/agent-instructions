@@ -1,10 +1,8 @@
-//! The guard that keeps a deletion off a checkout's build root while a build
-//! writes it, the helpers that deletions share, and cargo's git checkouts
+//! The helpers that deletions share, and cargo's git checkouts
 //! (`git_checkouts`).
 
 pub mod git_checkouts;
 
-use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use crate::fail;
@@ -14,11 +12,6 @@ use crate::whole_file::stat;
 /// Is <path> a folder, following links? A path that does not exist is not.
 pub fn is_folder(path: &Path) -> Result<bool> {
     Ok(stat(path)?.is_some_and(|meta| meta.is_dir()))
-}
-
-/// Is <path> a file, following links? A path that does not exist is not.
-pub fn is_file(path: &Path) -> Result<bool> {
-    Ok(stat(path)?.is_some_and(|meta| meta.is_file()))
 }
 
 /// File names in <dir> as text; a name that is not UTF-8 is left out.
@@ -48,70 +41,6 @@ fn names_of(dir: &Path, entries: std::fs::ReadDir) -> Result<Vec<String>> {
         }
     }
     Ok(names)
-}
-
-/// The file in a checkout's build root that `builds cargo` holds a shared
-/// lock on from before it starts cargo until cargo has exited and every unit
-/// cargo reported is recorded, and `builds lake` while lake runs
-/// (`hold_guard`). Cargo's own lock doesn't cover a build's
-/// whole use of its folder: `cargo test` releases it once it has compiled,
-/// then runs each test binary and rustdoc on the doctests, which reads the
-/// rlibs; and the recorder may still be reading cargo's report after cargo
-/// let go. A prune, the floor or a relief deletes a whole folder only once
-/// it takes the guard exclusively without waiting, beside cargo's.
-pub const GUARD: &str = ".builds-cargo.lock";
-
-/// The guard of the checkout <path> is in: the nearest <GUARD> at <path> or
-/// above it.
-pub fn guard_of(path: &Path) -> Result<Option<PathBuf>> {
-    for dir in path.ancestors() {
-        let guard = dir.join(GUARD);
-        if is_file(&guard)? {
-            return Ok(Some(guard));
-        }
-    }
-    Ok(None)
-}
-
-/// Whether a `builds cargo` build is running in the checkout a path is in.
-pub enum Guard {
-    /// No guard is above the path: no `builds cargo` build takes one there.
-    Absent,
-    /// Held exclusively by this process until dropped; the file is kept
-    /// only to hold the lock.
-    Held(#[allow(dead_code)] File),
-    /// A `builds cargo` build holds it.
-    Busy,
-}
-
-/// Takes the guard above <path> exclusively, without waiting.
-pub fn lock_guard(path: &Path) -> Result<Guard> {
-    let Some(guard) = guard_of(path)? else {
-        return Ok(Guard::Absent);
-    };
-    match crate::evict::try_lock(&guard) {
-        Ok(Some(file)) => Ok(Guard::Held(file)),
-        Ok(None) => Ok(Guard::Busy),
-        // Deleted since it was found: its checkout's root is being deleted.
-        Err(_) if stat(&guard)?.is_none() => Ok(Guard::Absent),
-        Err(error) => Err(error),
-    }
-}
-
-/// Like `lock_guard`, for a folder in a checkout's build root (the nearest
-/// folder at or above <path> with a `.checkout` marker): creates the guard
-/// when it does not exist yet, which is when no `builds cargo` build has run
-/// there. A build that starts after this takes the guard, as `builds cargo`
-/// does, waits for it, so no build can begin using <path> between its being
-/// judged idle and its move. A path in no build root has no guard.
-pub fn lock_guard_creating(path: &Path) -> Result<Guard> {
-    let Some(root) = crate::checkout::Root::holding(path)? else {
-        return lock_guard(path);
-    };
-    match crate::flock::try_lock_creating(&root.join(GUARD), libc::LOCK_EX)? {
-        Some(file) => Ok(Guard::Held(file)),
-        None => Ok(Guard::Busy),
-    }
 }
 
 pub fn remove(path: &Path) -> Result<()> {

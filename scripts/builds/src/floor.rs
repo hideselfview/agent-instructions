@@ -9,7 +9,7 @@
 //! its margin free, so the next build's writes don't take the volume under
 //! the floor again at once. If it can't reach the floor it warns, naming the
 //! biggest folders, and the build goes on. Only under the hard floor does
-//! setup fail, rather than let the build run out of space halfway.
+//! `builds bazel` fail, rather than let the build run out of space halfway.
 //!
 //! The floor empties the trash before its first reading of the free space
 //! and after each batch of deletions, so the floor deletes no more than it
@@ -17,37 +17,35 @@
 //!
 //! What it deletes, in this order, each step only while the volume has less
 //! than the target free:
-//!   1. the build roots of checkouts that are gone, which nothing builds in;
-//!   2. the least recently used first, each on its own: a DerivedData entry;
+//!   1. the least recently used first, each on its own: a DerivedData entry;
 //!      a shared cache's entry (cache_entries.rs);
-//!   3. each free side worktree (free_worktrees.rs), retired whole with what
-//!      is left of its build root, the least recently built first.
+//!   2. each free side worktree (free_worktrees.rs), retired whole, the least
+//!      recently built first.
 //!
 //! It never deletes what was written or used in the last FLOOR_IDLE_MINUTES
-//! (a build between two of its steps holds no file open), what a build or a
-//! process uses, a shared cache's entry while any build on the host holds its
-//! checkout's guard, an entry of Gradle's cache while a Gradle daemon of
-//! builds runs on the host, or a main checkout's
-//! builds, which the person runs and tests: each DerivedData entry whose
-//! `info.plist` names a workspace in it.
+//! (a build between two of its steps holds no file open), what a process uses,
+//! a shared cache's entry while a Bazel invocation of builds runs on the host,
+//! an entry of Gradle's cache while a Gradle daemon of builds runs on the
+//! host, or a main checkout's builds, which the person runs and tests: each
+//! DerivedData entry whose `info.plist` names a workspace in it.
 //!
 //! The target is 30 GiB of floor plus 20 GiB of margin on this Mac's 460 GiB
 //! APFS container, which the build volume shares with the system and the
 //! person's data. When everything left is in use the floor warns, so the
 //! person frees disk.
 
-use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use crate::cache_entries::Trimmed;
-use crate::checkout::{Checkout, Root};
+use crate::checkout::Checkout;
 use crate::evict::{HeldPaths, Removal};
 use crate::fail::Result;
 use crate::free_worktrees::{FreeWorktree, Retiring};
-use crate::manifest::SHARED_CACHES;
 use crate::output::note;
-use crate::places::FLOOR_IDLE_MINUTES;
+use crate::places::{FLOOR_IDLE_MINUTES, Places};
 use crate::prune::{Run, delete_folder, derived_data};
+use crate::shared_caches::SHARED_CACHES;
 use crate::text::{counted, human, local_minute};
 use crate::tool::Tool;
 
@@ -61,8 +59,7 @@ struct Candidate {
 
 /// What a candidate is, and so how the floor deletes it.
 enum What {
-    /// A free side worktree, which the floor retires whole with what is left
-    /// of its build root.
+    /// A free side worktree, which the floor retires whole.
     Free(Checkout),
     /// A DerivedData entry, which the floor deletes whole.
     Folder { path: PathBuf },
@@ -91,51 +88,32 @@ impl Free<'_> {
     }
 }
 
-/// What tells the floor whether something it may delete is in use, besides
-/// the processes' open files and the locks it takes.
-struct Users<'a> {
+/// What one batch of deletions holds while it deletes: the processes' open
+/// files, read once, and whether a build runs on the host.
+struct Batch<'a> {
     /// What retiring a free side worktree checks.
     retiring: &'a Retiring,
-    /// The host's build roots, whose guards the builds there hold.
-    roots: &'a [PathBuf],
-}
-
-/// What one batch of deletions holds while it deletes: the processes' open
-/// files, and, before it deletes a shared cache's entry, the guard of every
-/// build root of the host, since any build may read any cache.
-struct Batch<'a> {
-    users: &'a Users<'a>,
     held: HeldPaths,
-    /// Each build root's guard, taken once for the batch.
-    guards: HashMap<PathBuf, Option<crate::units::Guard>>,
+    /// Whether no Bazel invocation of builds runs, read once, before the
+    /// batch deletes its first shared cache's entry, since any build may read
+    /// any cache.
+    idle: Option<bool>,
     /// The entries deleted in each cache, with what they took.
     entries: BTreeMap<PathBuf, (usize, u64)>,
     in_use: usize,
 }
 
 impl Batch<'_> {
-    /// Does no build hold the guard of the build root <root>? Holds the
-    /// guard until the batch ends.
-    fn holds_guard(&mut self, root: &Path) -> Result<bool> {
-        if !self.guards.contains_key(root) {
-            let guard = match crate::units::lock_guard_creating(root)? {
-                crate::units::Guard::Busy => None,
-                guard => Some(guard),
-            };
-            self.guards.insert(root.to_path_buf(), guard);
+    /// Does no Bazel invocation of builds run on this host? One that builds
+    /// cannot read counts as running.
+    fn no_build_runs(&mut self, places: &Places) -> Result<bool> {
+        if let Some(idle) = self.idle {
+            return Ok(idle);
         }
-        Ok(self.guards[root].is_some())
-    }
-
-    /// Does no build run on this host? Holds the guard of each build root
-    /// until the batch ends, so no build starts meanwhile.
-    fn holds_every_root(&mut self) -> Result<bool> {
-        for root in self.users.roots {
-            if !self.holds_guard(root)? {
-                return Ok(false);
-            }
-        }
-        Ok(true)
+        let (running, unread) = crate::bazel::running(places)?;
+        let idle = running.is_empty() && unread.is_empty();
+        self.idle = Some(idle);
+        Ok(idle)
     }
 }
 
@@ -144,7 +122,7 @@ impl Batch<'_> {
 fn delete(tool: &Tool, run: Run, batch: &mut Batch, candidate: &Candidate) -> Result<bool> {
     let last = local_minute(candidate.used);
     match &candidate.what {
-        What::Free(checkout) => batch.users.retiring.retire(tool, checkout, run),
+        What::Free(checkout) => batch.retiring.retire(tool, checkout, run),
         What::Folder { path } => delete_folder(
             tool,
             path,
@@ -154,7 +132,7 @@ fn delete(tool: &Tool, run: Run, batch: &mut Batch, candidate: &Candidate) -> Re
             "",
         ),
         What::Entry { cache, path } => {
-            if !batch.holds_every_root()? {
+            if !batch.no_build_runs(&tool.places)? {
                 batch.in_use += 1;
                 return Ok(false);
             }
@@ -203,7 +181,7 @@ fn say(run: Run, batch: &Batch) {
 /// and reads the free space again after each (`Free::settle`).
 fn delete_lru(
     tool: &Tool,
-    users: &Users,
+    retiring: &Retiring,
     free: &mut Free,
     target: u64,
     mut candidates: Vec<Candidate>,
@@ -215,9 +193,9 @@ fn delete_lru(
     while free.kib < target && left.peek().is_some() {
         let lacks = target - free.kib;
         let mut batch = Batch {
-            users,
+            retiring,
             held: HeldPaths::read(&tool.system)?,
-            guards: HashMap::new(),
+            idle: None,
             entries: BTreeMap::new(),
             in_use: 0,
         };
@@ -228,9 +206,6 @@ fn delete_lru(
             takes += candidate.kib;
             chosen.push(candidate);
         }
-        // The cache entries last: a worktree's deletion takes the guard of
-        // its checkout, which the batch holds once it deletes a cache entry.
-        chosen.sort_by_key(|candidate| matches!(candidate.what, What::Entry { .. }));
         let mut deleted = 0;
         for candidate in &chosen {
             if delete(tool, free.run, &mut batch, candidate)? {
@@ -276,15 +251,15 @@ fn used_parts(tool: &Tool, mains: &[PathBuf]) -> Result<Vec<Candidate>> {
 }
 
 /// The <free> side worktrees as candidates to retire whole (module doc, step
-/// 3), each with what is left of its build root, last used by its last build.
+/// 2), each with what its checkout takes, last used by its last build.
 fn to_retire(tool: &Tool, free: Vec<FreeWorktree>) -> Result<Vec<Candidate>> {
-    let roots: Vec<PathBuf> = free
+    let tops: Vec<PathBuf> = free
         .iter()
-        .map(|worktree| worktree.checkout.build_root(&tool.places))
+        .map(|worktree| worktree.checkout.top.clone())
         .collect();
     Ok(free
         .into_iter()
-        .zip(tool.measure_all(&roots)?)
+        .zip(tool.measure_all(&tops)?)
         .map(|(worktree, measured)| Candidate {
             kib: measured.kib,
             used: worktree.built.unwrap_or(0),
@@ -299,7 +274,7 @@ fn to_retire(tool: &Tool, free: Vec<FreeWorktree>) -> Result<Vec<Candidate>> {
 /// written or main's and the volume is still under the floor, it warns,
 /// naming the biggest folders. Only the cleanup service calls this
 /// (cleanup.rs). A dry <run> deletes nothing and says what it would delete.
-pub fn keep_floor(tool: &Tool, roots: &[Root], checkouts: &[Checkout], run: Run) -> Result<()> {
+pub fn keep_floor(tool: &Tool, checkouts: &[Checkout], run: Run) -> Result<()> {
     let floor = tool.rules.floor_kib;
     let target = tool.rules.floor_target_kib();
     let mut free = Free { tool, run, kib: 0 };
@@ -322,32 +297,16 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], checkouts: &[Checkout], run: Run)
         },
         human(target)
     ));
-    let gone: Vec<&Root> = roots.iter().filter(|root| root.live.is_none()).collect();
-    let gone_paths: Vec<PathBuf> = gone.iter().map(|root| root.path.clone()).collect();
-    for (root, measured) in gone.into_iter().zip(tool.measure_all(&gone_paths)?) {
-        if free.kib >= target {
-            break;
-        }
-        let why = format!("{}; its checkout is gone", human(measured.kib));
-        if delete_folder(tool, &root.path, run, &why, Removal::Now, "")? {
-            free.settle(measured.kib)?;
-        }
-    }
     let retiring = Retiring::read(tool, checkouts)?;
-    let build_roots: Vec<PathBuf> = roots.iter().map(|root| root.path.clone()).collect();
-    let users = Users {
-        retiring: &retiring,
-        roots: &build_roots,
-    };
-    let free_worktrees = retiring.free_worktrees(tool, roots)?;
+    let free_worktrees = retiring.free_worktrees(tool, checkouts)?;
     let mains = crate::health::mains_of(checkouts);
     if free.kib < target {
         let parts = used_parts(tool, &mains)?;
-        delete_lru(tool, &users, &mut free, target, parts)?;
+        delete_lru(tool, &retiring, &mut free, target, parts)?;
     }
     if free.kib < target {
         let retired = to_retire(tool, free_worktrees)?;
-        delete_lru(tool, &users, &mut free, target, retired)?;
+        delete_lru(tool, &retiring, &mut free, target, retired)?;
     }
     let free = free.kib;
     note(format!(
@@ -365,12 +324,13 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], checkouts: &[Checkout], run: Run)
     if free >= floor {
         return Ok(());
     }
-    warn_left(tool, roots, free)
+    warn_left(tool, &mains, free)
 }
 
 /// Warns that the volume has only <free>, under the floor, after the floor's
-/// deletions, naming main's build folders and the shared caches.
-fn warn_left(tool: &Tool, roots: &[Root], free: u64) -> Result<()> {
+/// deletions, naming the output bases of the main checkouts <mains> and the
+/// shared caches.
+fn warn_left(tool: &Tool, mains: &[PathBuf], free: u64) -> Result<()> {
     let mut lines = vec![format!(
         "builds: warning: the build volume has {} free after this cleanup, under the {} floor; under {} builds stop.",
         human(free),
@@ -380,10 +340,10 @@ fn warn_left(tool: &Tool, roots: &[Root], free: u64) -> Result<()> {
     lines.push(format!(
         "Every DerivedData entry and cache entry left is in use, was written in the last {FLOOR_IDLE_MINUTES}m, or is a main checkout's, which stays warm."
     ));
-    let warm: Vec<PathBuf> = roots
+    let bases = crate::bazel_outputs::by_checkout(&tool.places)?;
+    let warm: Vec<PathBuf> = mains
         .iter()
-        .filter(|root| root.live.as_ref().is_some_and(Checkout::is_main))
-        .map(|root| root.path.clone())
+        .filter_map(|top| bases.get(top).cloned())
         .collect();
     let caches: Vec<PathBuf> = SHARED_CACHES
         .iter()

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::ack::agent::Session;
-use crate::checkout::{Checkout, Root, all_roots, project_checkouts};
+use crate::checkout::{Checkout, project_checkouts};
 use crate::fail::Result;
 use crate::places::{Places, Rules};
 use crate::review::Reviewer;
@@ -148,10 +148,6 @@ impl Tool {
     /// How this builds program starts the project judges' sessions.
     pub fn judge_starter(&self) -> crate::review::judge_start::Starter {
         crate::review::judge_start::Starter::new(&self.places, &self.program)
-    }
-
-    pub fn roots(&self) -> Result<Vec<Root>> {
-        all_roots(&self.places)
     }
 
     /// Every project's worktrees (checkout.rs `project_checkouts`).

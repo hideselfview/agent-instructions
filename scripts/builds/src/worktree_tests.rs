@@ -14,7 +14,7 @@ fn new_claims_a_worktree_and_retire_removes_it() {
     let scratch = Scratch::new("worktree");
     let tool = scratch.tool(0);
     let main = scratch.dir.join("demo");
-    repo(&main, "target\n");
+    repo(&main);
     let origin = scratch.dir.join("origin.git");
     git(
         &scratch.dir,
@@ -25,9 +25,6 @@ fn new_claims_a_worktree_and_retire_removes_it() {
         &["remote", "add", "origin", &origin.display().to_string()],
     );
     git(&main, &["push", "-q", "origin", "main"]);
-    // A root left by an older side-1 makes the next one side-2.
-    std::fs::create_dir_all(tool.places.root.join("demo/side-1")).unwrap();
-
     cmd_new(
         &tool,
         &crate::args::Args::of(
@@ -37,11 +34,7 @@ fn new_claims_a_worktree_and_retire_removes_it() {
         .unwrap(),
     )
     .unwrap();
-    let side = scratch.dir.join("demo-worktrees/side-2");
-    assert!(
-        side.join("target").is_symlink(),
-        "new did not set the worktree up"
-    );
+    let side = scratch.dir.join("demo-worktrees/side-1");
     let checkout = Checkout::find(&side.display().to_string()).unwrap();
     assert_eq!(
         Claim::read(&checkout.claim_file()).unwrap().unwrap().who,
@@ -92,7 +85,6 @@ fn new_claims_a_worktree_and_retire_removes_it() {
     )
     .unwrap();
     assert!(!side.exists());
-    assert!(!tool.places.root.join("demo/side-2").exists());
     assert!(
         refusal(cmd_retire(
             &tool,
@@ -112,7 +104,7 @@ fn new_and_claim_record_the_project_and_release_forgets_it() {
     let scratch = Scratch::new("worktree-project");
     let tool = scratch.tool(0);
     let main = scratch.dir.join("demo");
-    repo(&main, "target\n");
+    repo(&main);
     let origin = scratch.dir.join("origin.git");
     git(
         &scratch.dir,
@@ -221,7 +213,7 @@ fn a_repo_two_projects_hold_gets_no_worktree_or_claim_without_a_project() {
     let scratch = Scratch::new("worktree-two-projects");
     let tool = scratch.tool(0);
     let main = scratch.dir.join("demo");
-    repo(&main, "target\n");
+    repo(&main);
     let origin = scratch.dir.join("origin.git");
     git(
         &scratch.dir,
@@ -323,7 +315,7 @@ fn a_repo_two_projects_hold_gets_no_worktree_or_claim_without_a_project() {
 /// A repo `demo` under <scratch> with an origin that holds no hook yet.
 fn demo_with_failing_hook(scratch: &Scratch) -> std::path::PathBuf {
     let main = scratch.dir.join("demo");
-    repo(&main, "target\n");
+    repo(&main);
     let origin = scratch.dir.join("origin.git");
     git(
         &scratch.dir,

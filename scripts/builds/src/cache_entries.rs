@@ -17,8 +17,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::fail::Result;
-use crate::manifest::{SHARED_CACHES, SharedCache};
 use crate::prune::Run;
+use crate::shared_caches::{SHARED_CACHES, SharedCache};
 use crate::tool::Tool;
 use crate::usage::Measure;
 

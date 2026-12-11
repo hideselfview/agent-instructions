@@ -197,7 +197,6 @@ impl crate::command::Command {
             Help
             | Ack
             | RulesOnEdit
-            | Setup
             | Claim
             | Note
             | Release
@@ -330,7 +329,7 @@ fn point(link: &Path, dest: &Path) -> Result<()> {
     if std::fs::read_link(link).is_ok_and(|current| current == dest) {
         return Ok(());
     }
-    crate::setup::replace_link(dest, link)
+    crate::links::replace_link(dest, link)
 }
 
 #[cfg(test)]

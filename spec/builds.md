@@ -114,14 +114,15 @@ The spec uses these words:
   the rest of its work and names each in the decision it records.
 - A local branch with unlanded commits that no worktree checks out and no item
   names shows on the dashboard as leftover work.
-- `builds new` hands out the free side worktree that built most recently, and
-  adds one when none is free. A free worktree keeps its build folders, and the
-  next cleanup deletes its Bazel output base (Disk). Besides `builds retire`,
-  only the cleanup's floor removes free worktrees (Disk): under the floor, it
-  retires them, the least recently built first. A worktree is not free while an
-  agent that builds started still runs in it, even after the agent landed and
-  builds released the worktree's claim, so two agents never work in one folder
-  at once. The worktree becomes free when that agent's process ends.
+- `builds new` hands out the free side worktree that built most recently, by the
+  newest write in its Bazel output base, and adds one when none is free. The
+  next cleanup deletes a free worktree's output base (Disk). Besides
+  `builds retire`, only the cleanup's floor removes free worktrees (Disk): under
+  the floor, it retires them, the least recently built first, and those with no
+  output base before the others. A worktree is not free while an agent that
+  builds started still runs in it, even after the agent landed and builds
+  released the worktree's claim, so two agents never work in one folder at once.
+  The worktree becomes free when that agent's process ends.
 - `builds item stop` and `builds item drop` end each agent that builds started
   and that works in a worktree the item runs in, before they release the
   worktree, unless another open item also runs or is kept there. A drop, which
@@ -377,7 +378,7 @@ The spec uses these words:
   the builds daemon compares each host's devices with the states it saw last,
   every round, and logs each change that builds did not make, with the state it
   found and the run that leased the device then.
-- Each checkout builds into its own folders on the build volume
+- Each checkout builds into its own Bazel output base on the build volume
   (/Volumes/Builds), and every file a build writes goes there, never to the
   system's temporary folder.
 - No build sets CARGO_TARGET_DIR or another CARGO\_\* variable.
@@ -845,11 +846,9 @@ The spec uses these words:
   bullets of this section name what else the cleanup deletes.
 - The floor deletes in this order, each step only while the volume has less than
   the floor plus its margin free:
-  - the build roots of checkouts that are gone;
   - the least recently used first: each DerivedData entry and each shared
     cache's entry;
-  - each free side worktree, retired whole with what is left of its build root,
-    the least recently built first.
+  - each free side worktree, retired whole, the least recently built first.
 - The floor never deletes what something wrote or used in the last 30 minutes,
   what a build or a process uses, or a main checkout's builds, which the person
   runs and tests. A main checkout's builds include each DerivedData entry whose
@@ -861,16 +860,6 @@ The spec uses these words:
   An install that loads the service again moves none of those times. A Mac that
   slept through one runs the cleanup when it wakes, and a Mac that was shut down
   through one runs the next.
-- A checkout whose `.build-dirs` does not read, such as a worktree on a commit
-  from before the file's format changed, stops no cleanup: the cleanup says so,
-  leaves that checkout's worktree alone, and prunes every other folder and
-  store. It records the folders it left alone, and the cleanup service's state,
-  which `builds prune` and a build stopped under the hard floor print, names
-  them until a cleanup leaves none alone.
-- A worktree whose build root a process still uses stops no cleanup. The floor
-  retires the worktree, says the root is in use, and goes on; a later cleanup
-  deletes the root as the root of a gone worktree. `builds retire` by hand fails
-  instead, and says the same.
 - builds never replaces a shared cache with an empty folder. When the build
   volume is under the floor, the floor deletes the shared caches' entries, the
   least recently written first: a module version's downloaded files, a
@@ -881,10 +870,10 @@ The spec uses these words:
   that its tool fetches or makes again when it finds it missing, and the rest of
   each cache, such as its settings, databases, journals and lock files, stays.
   An entry that a process holds a file in, whose lock a writer holds, or that
-  something wrote in the last 30 minutes stays, and so does every entry while
-  any build runs on the host, since a build may read in a later step what an
-  earlier step fetched, and every entry of Gradle's cache while a Gradle or
-  Kotlin daemon that a job of builds started runs on the host.
+  something wrote in the last 30 minutes stays, and so does every entry while a
+  Bazel invocation of builds runs on the host, since a build may read in a later
+  step what an earlier step fetched, and every entry of Gradle's cache while a
+  Gradle or Kotlin daemon that a job of builds started runs on the host.
 - The review texts and the web pictures each stay under their cap as they grow,
   with no cleanup: before a writer puts a unit in the store, it deletes the
   store's least recently used units until the store and the new unit fit, and
@@ -900,9 +889,8 @@ The spec uses these words:
   no take holds that lock.
 - Besides the floor's deletions, the cleanup deletes, whatever the volume's free
   space, only what nothing references and what no later build reads:
-  - what nothing references: the build roots of worktrees that are gone, cargo's
-    git checkouts that no `Cargo.lock` pins, the installed tool versions that no
-    checkout names, and what a writer left half made;
+  - what nothing references: cargo's git checkouts that no `Cargo.lock` pins,
+    and what a writer left half made;
   - the Bazel output bases of checkouts that are gone and of free side and job
     worktrees, never those of a main checkout or of a worktree builds did not
     make. A worktree is free when it has no claim, no agent or job runs in it,
@@ -913,10 +901,9 @@ The spec uses these words:
     those builds made, so a later build in the worktree downloads it again.
     Bazel's repository cache and NativeLink's stores stay. `builds status` shows
     each output base under its worktree, and any other with its checkout;
-  - what no later build reads: build output in the temporary folders that
-    nothing wrote to for 30 minutes, the temporary folders of tests and Swift
-    tools older than a day, the scratch entries of ended Claude Code sessions,
-    the lock files that no run took for a day, and the shots runs and pictures,
+  - what no later build reads: the temporary folders of tests and Swift tools
+    older than a day, the scratch entries of ended Claude Code sessions, the
+    lock files that no run took for a day, and the shots runs and pictures,
     review texts and web pictures over their caps (above).
 - Disk is never a question for the person: under the floor, the coordinator
   starts no new work until builds frees room.

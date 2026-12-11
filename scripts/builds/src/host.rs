@@ -783,8 +783,7 @@ pub fn probe_all(ssh: &Ssh, hosts: Vec<Host>) -> Vec<(Host, std::result::Result<
 pub const VOLUME: &str = "/Volumes/Builds";
 
 /// The builds root on a Mac host without a build volume, relative to the
-/// host's home: each worktree's build folders live in `<root>/<repo>/<name>`
-/// there, as a side worktree's live under /Volumes/Builds here. Spotlight
+/// host's home. Spotlight
 /// skips a folder whose name ends in `.noindex` (spotlight.rs).
 pub const REMOTE_ROOT: &str = "builds-root.noindex";
 

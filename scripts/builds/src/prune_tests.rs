@@ -1,6 +1,4 @@
 use super::*;
-use crate::checkout::Checkout;
-use crate::testing::live_checkouts;
 use crate::testing::{Scratch, age, age_all, fill};
 
 #[test]
@@ -87,103 +85,6 @@ fn a_scratch_entry_goes_only_when_its_session_ended_and_nothing_inside_changed_f
     );
 }
 
-/// Pruning deletes an installed tool's version once no live checkout's file
-/// names it. It keeps the version that the file of a checkout without the
-/// `installed` line names, and an install that a script is still writing.
-#[test]
-fn pruning_deletes_an_installed_version_once_no_checkout_names_it() {
-    let scratch = Scratch::new("prune-installed");
-    let tool = scratch.tool(0);
-    let main = scratch.dir.join("demo");
-    crate::testing::repo(&main, "target\ninstalled checker scripts/checker.sh\n");
-    let side = scratch.dir.join("demo-worktrees/side-1");
-    crate::testing::git(
-        &main,
-        &[
-            "worktree",
-            "add",
-            "-q",
-            "--detach",
-            &side.display().to_string(),
-        ],
-    );
-    for top in [&main, &side] {
-        crate::setup::setup(&tool, &Checkout::find(&top.display().to_string()).unwrap()).unwrap();
-    }
-    std::fs::write(side.join(".build-dirs"), "target\n").unwrap();
-    for (top, version) in [(&main, "aaa111"), (&side, "ddd444")] {
-        std::fs::create_dir_all(top.join("scripts")).unwrap();
-        std::fs::write(
-            top.join("scripts/checker.sh"),
-            format!("checker_revision=\"{version}\"\n"),
-        )
-        .unwrap();
-    }
-    let folder = tool.places.cache_home.join("checker");
-    for name in ["aaa111", "ccc333", "ddd444", ".install.x"] {
-        fill(&folder.join(name), 1);
-    }
-    let checkouts = live_checkouts(&tool.roots().unwrap());
-    prune_installed(&tool, &checkouts, Run::Dry).unwrap();
-    assert!(
-        folder.join("ccc333").exists(),
-        "a dry run of pruning deleted a version"
-    );
-    prune_installed(&tool, &checkouts, Run::Real).unwrap();
-    assert!(
-        !folder.join("ccc333").exists(),
-        "pruning kept a version no checkout names"
-    );
-    assert!(
-        folder.join("aaa111").exists(),
-        "pruning deleted the version that main's file names"
-    );
-    assert!(
-        folder.join("ddd444").exists(),
-        "pruning deleted the version that a checkout without the installed line names"
-    );
-    assert!(
-        folder.join(".install.x").exists(),
-        "pruning deleted an install that a script is still writing"
-    );
-    for top in [&main, &side] {
-        std::fs::remove_file(top.join("scripts/checker.sh")).unwrap();
-    }
-    prune_installed(&tool, &checkouts, Run::Real).unwrap();
-    assert!(
-        folder.join("aaa111").exists() && folder.join("ddd444").exists(),
-        "with no file to read, pruning deleted a version"
-    );
-}
-
-/// Pruning that can't list a tool's folder deletes nothing in it and lets the
-/// build go on.
-#[test]
-fn pruning_deletes_nothing_in_a_folder_it_cannot_list() {
-    use std::os::unix::fs::PermissionsExt;
-    let scratch = Scratch::new("prune-installed-unlisted");
-    let tool = scratch.tool(0);
-    let main = scratch.dir.join("demo");
-    crate::testing::repo(&main, "target\ninstalled checker scripts/checker.sh\n");
-    crate::setup::setup(&tool, &Checkout::find(&main.display().to_string()).unwrap()).unwrap();
-    std::fs::create_dir_all(main.join("scripts")).unwrap();
-    std::fs::write(
-        main.join("scripts/checker.sh"),
-        "checker_revision=\"aaa111\"\n",
-    )
-    .unwrap();
-    let folder = tool.places.cache_home.join("checker");
-    fill(&folder.join("ccc333"), 1);
-    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o000)).unwrap();
-    let pruned = prune_installed(&tool, &live_checkouts(&tool.roots().unwrap()), Run::Real);
-    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
-    pruned.unwrap();
-    assert!(
-        folder.join("ccc333").exists(),
-        "pruning deleted a version in a folder it could not list"
-    );
-}
-
 /// A dry `builds prune` runs each host's own prune dry, and a host that does
 /// not answer or whose prune fails leaves the rest to run.
 #[test]
@@ -222,7 +123,7 @@ fn two_pinning_checkouts(
     side_sha: &str,
 ) -> (Vec<Checkout>, Checkout) {
     let main = scratch.dir.join("demo");
-    crate::testing::repo(&main, "target\n");
+    crate::testing::repo(&main);
     let side = scratch.dir.join("demo-worktrees/side-1");
     crate::testing::git(
         &main,
@@ -344,32 +245,4 @@ fn a_record_of_sessions_builds_cannot_read_deletes_no_registration() {
     std::fs::write(sessions.join("1.json"), "not json").unwrap();
     prune_agents(&tool, Run::Real).unwrap();
     assert!(crate::ack::agent::is_registered(&tool.places, "ended", "a1").unwrap());
-}
-
-/// A program may delete its build folder in a temporary folder after the
-/// prune listed it: the prune goes on, with nothing to prune there.
-#[test]
-fn a_listed_temp_build_folder_gone_before_the_prune_acts_is_nothing_to_prune() {
-    let scratch = Scratch::new("prune-temp-gone");
-    let tool = scratch.tool(0);
-    let build = |name: &str| {
-        let folder = tool.places.private_tmp.join(name).join("target");
-        fill(&folder.join(".rustc_info.json"), 1);
-        age_all(&folder, 1);
-        folder
-    };
-    let (gone, left) = (build("probe-gone"), build("probe-left"));
-    let listed = temp_build_folders(&tool.places).unwrap();
-    assert_eq!(listed.len(), 2, "{listed:?}");
-    std::fs::remove_dir_all(gone.parent().unwrap()).unwrap();
-    for run in [Run::Dry, Run::Real] {
-        prune_listed_temp_builds(&tool, run, listed.clone()).unwrap();
-    }
-    assert!(
-        !left.exists(),
-        "the prune stopped at the folder that was gone"
-    );
-    // Gone between the measuring and the deletion.
-    let went = delete_folder(&tool, &gone, Run::Real, "idle", Removal::Now, "");
-    assert!(went.unwrap(), "a folder that is gone still takes space");
 }

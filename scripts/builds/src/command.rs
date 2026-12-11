@@ -105,7 +105,6 @@ declare! {
             "builds ack --codex-compacted",
         ];
         RulesOnEdit => [["rules-on-edit"]], ["builds rules-on-edit"];
-        Setup => [["setup"]], ["builds setup [<checkout>]"];
         New => [["new"]], [
             "builds new [<repo>] [-b <branch> | --resume <branch>] [--for <who>] [--project P]",
         ];

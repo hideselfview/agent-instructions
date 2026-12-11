@@ -50,7 +50,7 @@ fn an_agent_gets_each_rule_that_covers_a_file_once_on_its_first_edit() {
     let places = scratch.places();
     let root = rules_root(&scratch);
     let work = scratch.dir.join("work");
-    repo(&work, "target 1\n");
+    repo(&work);
     make_store(&places, &["work"]);
     let first = given(&places, &root, &edit(Some("a1"), &work.join("src/lib.rs")))
         .expect("the first edit gets the rule");
@@ -77,7 +77,7 @@ fn a_compacted_agent_gets_its_rules_again() {
     let places = scratch.places();
     let root = rules_root(&scratch);
     let work = scratch.dir.join("work");
-    repo(&work, "target 1\n");
+    repo(&work);
     make_store(&places, &["work"]);
     let input = edit(None, &work.join("src/lib.rs"));
     assert!(given(&places, &root, &input).is_some());
@@ -122,7 +122,7 @@ fn an_agent_whose_rules_could_not_be_recorded_is_given_them_again() {
     let places = scratch.places();
     let root = rules_root(&scratch);
     let work = scratch.dir.join("work");
-    repo(&work, "target 1\n");
+    repo(&work);
     make_store(&places, &["work"]);
     agent::register(&places, "s1", "s1").unwrap();
     let folder = agent::dir(&places).unwrap().join("s1");
@@ -157,7 +157,7 @@ fn an_agent_that_the_text_never_reached_is_given_the_rules_again() {
     let places = scratch.places();
     let root = rules_root(&scratch);
     let work = scratch.dir.join("work");
-    repo(&work, "target 1\n");
+    repo(&work);
     make_store(&places, &["work"]);
     let input = edit(None, &work.join("src/lib.rs"));
     assert!(run(&places, &root, &input, &mut Broken).is_err());

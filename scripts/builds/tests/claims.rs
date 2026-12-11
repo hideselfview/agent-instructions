@@ -30,9 +30,7 @@ const PATIENCE: Duration = Duration::from_secs(30);
 /// side-3 on a branch whose one commit landed the same way but with a changed
 /// neighbouring line, so its patch differs and only its author time and
 /// subject match. demo is also at ~/dev/demo, where builds finds a project's
-/// repos. Each checkout has the build root and link `builds setup`
-/// would make (setup itself also prunes the real temporary folders, so it
-/// isn't run here).
+/// repos.
 const SETUP: &str = r#"
 set -euo pipefail
 scratch="$1"
@@ -46,10 +44,9 @@ mkdir -p "$scratch/home/dev"
 ln -s "$main" "$scratch/home/dev/demo"
 git -C "$main" config user.email test@example.com
 git -C "$main" config user.name test
-echo 'target' > "$main/.build-dirs"
 echo target > "$main/.gitignore"
 seq 1 10 > "$main/ctx"
-git -C "$main" add .build-dirs .gitignore ctx
+git -C "$main" add .gitignore ctx
 git -C "$main" commit -q -m 'Start'
 git -C "$main" remote add origin "$scratch/origin.git"
 git -C "$main" push -q origin main
@@ -58,13 +55,6 @@ mkdir -p "$scratch/demo-worktrees"
 git -C "$main" worktree add -q -b work "$side" origin/main
 git -C "$main" worktree add -q -b landed "$side2" origin/main
 git -C "$main" worktree add -q -b landed-moved "$side3" origin/main
-for top in "$main" "$side" "$side2" "$side3"; do
-    if [ "$top" = "$main" ]; then root="$scratch/volume/demo/main"; else root="$scratch/volume/demo/$(basename "$top")"; fi
-    mkdir -p "$root/target"
-    printf '%s\n' "$top" > "$root/.checkout"
-    ln -s "$root/target" "$top/target"
-done
-head -c 2097152 /dev/urandom > "$scratch/volume/demo/side-1/target/blob"
 echo one > "$side/one" && git -C "$side" add one && git -C "$side" commit -q -m 'Add one'
 echo two > "$side/two" && git -C "$side" add two && git -C "$side" commit -q -m 'Add two'
 echo changed > "$side/one"
@@ -592,30 +582,6 @@ fn sizes_count_each_block_once_in_one_call_for_every_path() {
     );
 }
 
-/// A prune that deletes a gone checkout's build root goes on to free space
-/// below the floor, which reads the build roots that are left.
-#[test]
-fn a_prune_below_the_floor_goes_on_after_it_deletes_a_gone_checkouts_root() {
-    let demo = Demo::new("floor");
-    let root = demo.volume().join("demo/gone");
-    std::fs::create_dir_all(&root).unwrap();
-    let gone = demo.dir.join("no-checkout");
-    std::fs::write(root.join(".checkout"), format!("{}\n", gone.display())).unwrap();
-    let out = demo
-        .builds()
-        .arg("cleanup")
-        // More than any disk holds.
-        .env("BUILDS_FREE_FLOOR_GIB", "1000000")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert!(!root.exists());
-}
-
 /// BUILDS_TEMP stands in for this Mac's temporary folders, so a test's
 /// prune lists and deletes only there.
 #[test]
@@ -723,44 +689,6 @@ fn within_the_most_lines(mut command: Command) {
     assert!(
         said.contains("builds: left out "),
         "{command:?} counted nothing it left out:\n{said}"
-    );
-}
-
-/// <count> folders of a cargo build in the demo's temporary folder, which
-/// nothing wrote to for an hour.
-fn idle_temp_builds(demo: &Demo, count: usize) {
-    let an_hour_ago = std::time::SystemTime::now() - Duration::from_secs(3600);
-    for n in 0..count {
-        let folder = demo.temp().join(format!("probe-{n}/target"));
-        std::fs::create_dir_all(&folder).unwrap();
-        let info = folder.join(".rustc_info.json");
-        std::fs::write(&info, "{}").unwrap();
-        for path in [&info, &folder] {
-            std::fs::File::open(path)
-                .and_then(|file| file.set_modified(an_hour_ago))
-                .unwrap();
-        }
-    }
-}
-
-#[test]
-fn a_prune_of_many_gone_checkouts_and_temp_builds_prints_few_lines() {
-    let demo = Demo::new("many-prune");
-    for n in 0..MANY {
-        let root = demo.volume().join(format!("demo/gone-{n}"));
-        std::fs::create_dir_all(&root).unwrap();
-        let gone = demo.dir.join(format!("no-checkout-{n}"));
-        std::fs::write(root.join(".checkout"), format!("{}\n", gone.display())).unwrap();
-    }
-    idle_temp_builds(&demo, MANY);
-    for args in [&["prune", "--dry-run"][..], &["cleanup"][..]] {
-        let mut command = demo.builds();
-        command.args(args);
-        within_the_most_lines(command);
-    }
-    assert!(
-        !demo.volume().join("demo/gone-99").exists(),
-        "the prune stopped at what it printed"
     );
 }
 

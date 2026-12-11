@@ -1,9 +1,8 @@
 //! Free side worktrees: ones nobody holds and no work is left in. `builds new`
-//! hands out the free one that built most recently before adding another, so
-//! its build folders start the next work warm. A free worktree keeps its
-//! build folders, and its job worktrees on the hosts keep theirs: only the
-//! floor (floor.rs) retires free worktrees, the least recently built first,
-//! when the volume is under it.
+//! hands out the free one that built most recently, by the newest write in
+//! its Bazel output base, before adding another. Besides `builds retire`, only
+//! the floor (floor.rs) retires free worktrees, the least recently built
+//! first, when the volume is under it.
 //!
 //! A side worktree is free when it has no claim, no agent that builds started
 //! still runs in it, and nothing keeps it
@@ -17,9 +16,10 @@
 //! never free: the person's builds stay warm in
 //! them.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crate::checkout::{Checkout, Root};
+use crate::checkout::Checkout;
 use crate::claim::Claim;
 use crate::fail;
 use crate::fail::Result;
@@ -29,7 +29,7 @@ use crate::output::note;
 use crate::procs::{BUILD_NAMES, BuildProcess, GitCommits, Place, Processes, build_processes};
 use crate::prune::Run;
 use crate::tool::Tool;
-use crate::worktree::{Retired, retire_checkout};
+use crate::worktree::retire_checkout;
 
 /// The worktrees and folders where an agent that builds started still runs,
 /// in any project. An agent keeps running after it lands, to write its
@@ -79,21 +79,18 @@ fn is_free(
         && crate::kept::read(every, checkout, commits)?.is_empty())
 }
 
-/// When <checkout> last built: the newest write in its build folders (the
-/// folders of its `.build-dirs` in its build root), or None when it has none
+/// When <checkout> last built: the newest write in its Bazel output base,
+/// one of <bases> (bazel_outputs.rs `by_checkout`), or None when it has none
 /// that holds a file.
-pub(crate) fn last_build(tool: &Tool, checkout: &Checkout) -> Result<Option<i64>> {
-    let root = checkout.build_root(&tool.places);
-    let folders: Vec<PathBuf> = crate::manifest::build_dirs(&checkout.top)?
-        .into_iter()
-        .map(|entry| root.join(entry.path))
-        .filter(|folder| folder.is_dir())
-        .collect();
-    Ok(tool
-        .measure_all(&folders)?
-        .into_iter()
-        .filter_map(|measured| measured.newest)
-        .max())
+pub(crate) fn last_build(
+    tool: &Tool,
+    bases: &HashMap<PathBuf, PathBuf>,
+    checkout: &Checkout,
+) -> Result<Option<i64>> {
+    match bases.get(&checkout.top) {
+        Some(base) => Ok(tool.measure(base)?.newest),
+        None => Ok(None),
+    }
 }
 
 /// The free side worktree of <main>'s repo that built most recently
@@ -104,6 +101,7 @@ pub fn find_free(tool: &Tool, main: &Path) -> Result<Option<Checkout>> {
     let every = crate::lists::store::every_lists(&tool.places)?;
     let commits = crate::procs::git_commits(&Processes::read()?);
     let occupied = occupied_folders(tool)?;
+    let bases = crate::bazel_outputs::by_checkout(&tool.places)?;
     let mut tops = crate::checkout::worktrees_of(main)?;
     tops.sort();
     let mut warmest: Option<(Option<i64>, Checkout)> = None;
@@ -117,7 +115,7 @@ pub fn find_free(tool: &Tool, main: &Path) -> Result<Option<Checkout>> {
         if !is_free(&checkout, &every, &commits, &occupied)? {
             continue;
         }
-        let built = last_build(tool, &checkout)?;
+        let built = last_build(tool, &bases, &checkout)?;
         if warmest.as_ref().is_none_or(|(best, _)| built > *best) {
             warmest = Some((built, checkout));
         }
@@ -159,7 +157,7 @@ impl Retiring {
 
     /// Is <checkout> a side worktree the floor may retire: free,
     /// not side-1 (each repo's long-lived side worktree), and with no build
-    /// process using its build root?
+    /// process in it?
     fn retirable(&self, checkout: &Checkout) -> Result<bool> {
         if !checkout.is_side() || checkout.name() == "side-1" {
             return Ok(false);
@@ -182,15 +180,15 @@ impl Retiring {
         )
     }
 
-    /// The side worktrees among <roots> the floor may retire, the least
-    /// recently built first (one that never built first of all).
-    pub fn free_worktrees(&self, tool: &Tool, roots: &[Root]) -> Result<Vec<FreeWorktree>> {
+    /// The side worktrees among <checkouts> the floor may retire, the least
+    /// recently built first (one with no output base first of all).
+    pub fn free_worktrees(&self, tool: &Tool, checkouts: &[Checkout]) -> Result<Vec<FreeWorktree>> {
+        let bases = crate::bazel_outputs::by_checkout(&tool.places)?;
         let mut free = Vec::new();
-        for root in roots {
-            let Some(checkout) = &root.live else { continue };
+        for checkout in checkouts {
             if self.retirable(checkout)? {
                 free.push(FreeWorktree {
-                    built: last_build(tool, checkout)?,
+                    built: last_build(tool, &bases, checkout)?,
                     checkout: checkout.clone(),
                 });
             }
@@ -207,8 +205,6 @@ impl Retiring {
     /// free under the repo's picking lock, which `builds new` holds from
     /// picking a worktree to claiming it, so `builds new` never claims one
     /// that is going. Returns whether it retired it, or on a dry run would.
-    /// A build root a process uses stays, which it says, for a later
-    /// cleanup's prune of gone checkouts.
     pub fn retire(&self, tool: &Tool, checkout: &Checkout, run: Run) -> Result<bool> {
         let picking = crate::worktree::lock_picking(&checkout.main)?;
         if !is_free(checkout, &self.every, &self.commits, &self.occupied)? {
@@ -218,14 +214,7 @@ impl Retiring {
             note(format!("would retire {} (free)", checkout.top.display()));
             return Ok(true);
         }
-        if let Retired::RootInUse(root) = retire_checkout(tool, checkout, &picking, &self.occupied)?
-        {
-            note(format!(
-                "retired {}; a process uses its build root {}, which a later cleanup deletes",
-                checkout.top.display(),
-                root.display()
-            ));
-        }
+        retire_checkout(tool, checkout, &picking, &self.occupied)?;
         Ok(true)
     }
 }

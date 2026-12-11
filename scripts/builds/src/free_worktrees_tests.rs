@@ -1,13 +1,13 @@
 use super::*;
 use crate::claim::cmd_release;
-use crate::testing::{Scratch, git, live_checkouts, repo};
+use crate::testing::{Scratch, git, repo};
 use crate::worktree::cmd_new;
 
 /// A repo `demo` pushed to a bare origin, and a tool on a scratch volume.
 fn demo(scratch: &Scratch) -> (Tool, std::path::PathBuf) {
     let tool = scratch.tool(0);
     let main = scratch.dir.join("demo");
-    repo(&main, "target\n");
+    repo(&main);
     let origin = scratch.dir.join("origin.git");
     git(
         &scratch.dir,
@@ -80,24 +80,34 @@ fn commit(top: &Path, file: &str) {
 
 use boards::git_text;
 
-/// Retires every free side worktree among <roots> that the floor may retire,
-/// as the floor does when no retirement brings the volume up to its target.
-fn retire_free(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
-    let retiring = Retiring::read(tool, &live_checkouts(roots))?;
-    for worktree in retiring.free_worktrees(tool, roots)? {
+/// The checkouts of <main>'s repo.
+fn checkouts(main: &Path) -> Vec<Checkout> {
+    crate::checkout::worktrees_of(main)
+        .unwrap()
+        .iter()
+        .filter_map(|top| Checkout::at(top).unwrap())
+        .collect()
+}
+
+/// Retires every free side worktree of <main>'s repo that the floor may
+/// retire, as the floor does when no retirement brings the volume up to its
+/// target.
+fn retire_free(tool: &Tool, main: &Path, run: Run) -> Result<()> {
+    let checkouts = checkouts(main);
+    let retiring = Retiring::read(tool, &checkouts)?;
+    for worktree in retiring.free_worktrees(tool, &checkouts)? {
         retiring.retire(tool, &worktree.checkout, run)?;
     }
     Ok(())
 }
 
-/// Writes a file in <n>'s build folder `target`, <hours> old.
-fn built(tool: &Tool, n: usize, hours: u64) {
-    let target = tool
-        .places
-        .checkout_root("demo", format!("side-{n}"))
-        .join("target");
-    crate::testing::fill(&target.join("out"), 4);
-    crate::testing::age_all(&target, hours);
+/// Gives side-<n> a Bazel output base that holds a file, written <hours> ago.
+fn built(tool: &Tool, top: &Path, n: usize, hours: u64) {
+    let base = crate::bazel_outputs::output_root(&tool.places).join(format!("base-{n}"));
+    crate::testing::fill(&base.join("out"), 4);
+    let top = Checkout::find(&top.display().to_string()).unwrap().top;
+    std::fs::write(base.join("DO_NOT_BUILD_HERE"), top.display().to_string()).unwrap();
+    crate::testing::age_all(&base, hours);
 }
 
 /// `new` hands out the free worktree that built most recently, and the floor
@@ -112,12 +122,12 @@ fn new_hands_out_the_free_worktree_that_built_most_recently() {
     for n in 2..=4 {
         release(&scratch, n);
     }
-    built(&tool, 2, 5);
-    built(&tool, 3, 1);
-    built(&tool, 4, 3);
-    let retiring = Retiring::read(&tool, &live_checkouts(&tool.roots().unwrap())).unwrap();
+    built(&tool, &side(&scratch, 2), 2, 5);
+    built(&tool, &side(&scratch, 3), 3, 1);
+    built(&tool, &side(&scratch, 4), 4, 3);
+    let retiring = Retiring::read(&tool, &checkouts(&main)).unwrap();
     let order: Vec<String> = retiring
-        .free_worktrees(&tool, &tool.roots().unwrap())
+        .free_worktrees(&tool, &checkouts(&main))
         .unwrap()
         .into_iter()
         .map(|free| free.checkout.name())
@@ -161,7 +171,6 @@ fn new_hands_out_a_free_worktree_before_adding_one() {
         Claim::read(&checkout.claim_file()).unwrap().unwrap().who,
         "agent B"
     );
-    assert!(top.join("target").is_symlink());
 }
 
 #[test]
@@ -223,7 +232,7 @@ fn a_worktree_with_an_unlanded_commit_is_kept() {
     let top = side(&scratch, 2);
     commit(&top, "unlanded");
 
-    retire_free(&tool, &tool.roots().unwrap(), Run::Real).unwrap();
+    retire_free(&tool, &main, Run::Real).unwrap();
     assert!(
         top.exists(),
         "a worktree holding an unlanded commit was retired"
@@ -247,7 +256,7 @@ fn a_worktree_with_a_scratch_board_is_kept() {
     let top = side(&scratch, 2);
     let board = crate::testing::scratch_board(&top, "pick");
 
-    retire_free(&tool, &tool.roots().unwrap(), Run::Real).unwrap();
+    retire_free(&tool, &main, Run::Real).unwrap();
     assert!(
         top.join(&board).is_file(),
         "a worktree with a scratch board was retired"
@@ -288,7 +297,7 @@ fn a_worktree_whose_commit_only_another_branch_has_is_kept() {
     git(&side(&scratch, 3), &["reset", "-q", "--hard", "work"]);
     release(&scratch, 2);
 
-    retire_free(&tool, &tool.roots().unwrap(), Run::Real).unwrap();
+    retire_free(&tool, &main, Run::Real).unwrap();
     assert!(
         top.join("unlanded").is_file(),
         "a worktree whose branch is past origin/main was retired"
@@ -321,7 +330,7 @@ fn a_worktree_with_an_untracked_file_is_kept() {
     let top = side(&scratch, 2);
     std::fs::write(top.join("stray"), "x").unwrap();
 
-    retire_free(&tool, &tool.roots().unwrap(), Run::Real).unwrap();
+    retire_free(&tool, &main, Run::Real).unwrap();
     assert!(
         top.join("stray").is_file(),
         "a worktree with an untracked file was retired"
@@ -346,38 +355,6 @@ fn set_mode(path: &Path, mode: u32) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
 }
 
-/// A process that uses the build root of one retired worktree leaves the
-/// retire of the next free worktree running; the busy root stays.
-#[test]
-fn a_busy_build_root_leaves_the_rest_of_the_cleanup_running() {
-    let scratch = Scratch::new("free-busy-root");
-    let (mut tool, main) = demo(&scratch);
-    tool.system = scratch.with_lsof();
-    for _ in 0..3 {
-        new(&tool, &main, &["--for", "agent"]);
-    }
-    release(&scratch, 2);
-    release(&scratch, 3);
-    let root = tool.places.checkout_root("demo", "side-2");
-    std::fs::create_dir_all(&root).unwrap();
-    let mut sleeper = std::process::Command::new("sleep")
-        .arg("60")
-        .current_dir(&root)
-        .spawn()
-        .unwrap();
-
-    let result = retire_free(&tool, &tool.roots().unwrap(), Run::Real);
-    sleeper.kill().unwrap();
-    sleeper.wait().unwrap();
-    result.unwrap();
-    assert!(!side(&scratch, 2).exists(), "the busy one was not retired");
-    assert!(
-        !side(&scratch, 3).exists(),
-        "the cleanup stopped at the busy root"
-    );
-    assert!(root.is_dir(), "a root a process uses was deleted");
-}
-
 /// A retire that cannot unregister the worktree fails and leaves it as it
 /// was.
 #[test]
@@ -388,7 +365,7 @@ fn a_retire_that_fails_leaves_the_worktree_whole() {
     let registrations = main.join(".git/worktrees");
     set_mode(&registrations, 0o555);
 
-    let result = retire_free(&tool, &tool.roots().unwrap(), Run::Real);
+    let result = retire_free(&tool, &main, Run::Real);
     set_mode(&registrations, 0o755);
     assert!(result.is_err(), "the retire did not fail");
     assert!(top.join("kept/file").is_file());
@@ -415,7 +392,7 @@ fn a_retire_that_cannot_delete_a_file_removes_the_worktree_whole() {
     let top = free_with_files(&scratch, &tool, &main);
     set_mode(&top.join("kept"), 0o555);
 
-    let result = retire_free(&tool, &tool.roots().unwrap(), Run::Real);
+    let result = retire_free(&tool, &main, Run::Real);
     let staging = main.join(".git/builds-retiring");
     let left: Vec<_> = std::fs::read_dir(&staging)
         .into_iter()
@@ -464,14 +441,14 @@ fn a_worktree_git_would_not_remove_is_not_retired() {
     let top = free_with_files(&scratch, &tool, &main);
     git(&main, &["worktree", "lock", &top.display().to_string()]);
 
-    let result = retire_free(&tool, &tool.roots().unwrap(), Run::Real);
+    let result = retire_free(&tool, &main, Run::Real);
     assert!(result.is_err(), "a locked worktree was retired");
     assert!(top.join("other").is_file());
 
     git(&main, &["worktree", "unlock", &top.display().to_string()]);
     let checkout = Checkout::find(&top.display().to_string()).unwrap();
     std::fs::create_dir(checkout.git_dir.join("modules")).unwrap();
-    let result = retire_free(&tool, &tool.roots().unwrap(), Run::Real);
+    let result = retire_free(&tool, &main, Run::Real);
     assert!(
         result.is_err(),
         "a worktree with submodule git dirs was retired"
@@ -496,15 +473,14 @@ fn a_free_worktree_is_retired_at_once_and_the_rest_stay() {
     let app = other_worktree(&scratch, &main);
     // Each was used a moment ago.
 
-    retire_free(&tool, &tool.roots().unwrap(), Run::Dry).unwrap();
+    retire_free(&tool, &main, Run::Dry).unwrap();
     assert!(tops[1].exists(), "a dry run retired a worktree");
-    retire_free(&tool, &tool.roots().unwrap(), Run::Real).unwrap();
+    retire_free(&tool, &main, Run::Real).unwrap();
     assert!(!tops[1].exists(), "a free worktree was kept");
     assert!(
         !tops[2].exists(),
         "a free worktree used a moment ago was kept"
     );
-    assert!(!tool.places.root.join("demo/side-2").exists());
     assert!(
         tops[0].exists(),
         "side-1, the long-lived worktree, was retired"
@@ -531,7 +507,7 @@ fn a_worktree_whose_claim_cannot_be_read_is_not_retired() {
     let checkout = Checkout::find(&top.display().to_string()).unwrap();
     std::fs::write(checkout.claim_file(), "agent\tnot-a-date\n").unwrap();
 
-    let result = retire_free(&tool, &tool.roots().unwrap(), Run::Real);
+    let result = retire_free(&tool, &main, Run::Real);
     assert!(result.is_err(), "a damaged claim read as no claim");
     assert!(top.exists(), "a worktree with a damaged claim was retired");
 }
@@ -593,9 +569,8 @@ fn new_without_for_still_claims() {
     );
 }
 
-/// A worktree Claude Code's harness made inside the main checkout, set up the
-/// way a build tool would find it: with a build root.
-fn harness_worktree(tool: &Tool, main: &Path) -> std::path::PathBuf {
+/// A worktree Claude Code's harness made inside the main checkout.
+fn harness_worktree(main: &Path) -> std::path::PathBuf {
     let top = main.join(".claude/worktrees/agent-abc123");
     git(
         main,
@@ -608,8 +583,6 @@ fn harness_worktree(tool: &Tool, main: &Path) -> std::path::PathBuf {
             "origin/main",
         ],
     );
-    let checkout = Checkout::find(&top.display().to_string()).unwrap();
-    crate::setup::setup(tool, &checkout).unwrap();
     top
 }
 
@@ -617,7 +590,7 @@ fn harness_worktree(tool: &Tool, main: &Path) -> std::path::PathBuf {
 fn a_harness_worktree_is_never_handed_out() {
     let scratch = Scratch::new("free-harness-new");
     let (tool, main) = demo(&scratch);
-    let harness = harness_worktree(&tool, &main);
+    let harness = harness_worktree(&main);
     new(&tool, &main, &["--for", "agent"]);
     assert!(
         side(&scratch, 1).join(".git").exists(),
@@ -638,8 +611,8 @@ fn a_harness_worktree_is_never_handed_out() {
 fn a_harness_worktree_is_never_retired() {
     let scratch = Scratch::new("free-harness-retire");
     let (tool, main) = demo(&scratch);
-    let harness = harness_worktree(&tool, &main);
-    retire_free(&tool, &tool.roots().unwrap(), Run::Real).unwrap();
+    let harness = harness_worktree(&main);
+    retire_free(&tool, &main, Run::Real).unwrap();
     assert!(harness.exists(), "the floor retired a harness worktree");
     let error = crate::worktree::cmd_retire(
         &tool,
@@ -660,7 +633,7 @@ fn a_harness_worktree_is_never_retired() {
 fn health_does_not_list_a_harness_worktree() {
     let scratch = Scratch::new("free-harness-health");
     let (tool, main) = demo(&scratch);
-    let harness = harness_worktree(&tool, &main);
+    let harness = harness_worktree(&main);
     std::fs::write(harness.join("stray"), "x").unwrap();
     let health = crate::health::health(&tool).unwrap();
     assert!(
@@ -917,7 +890,7 @@ fn a_worktree_where_an_agent_still_runs_is_not_free_after_its_claim_goes() {
         find_free(&tool, &main).unwrap().is_none(),
         "a worktree where an agent runs counted as free"
     );
-    retire_free(&tool, &tool.roots().unwrap(), Run::Real).unwrap();
+    retire_free(&tool, &main, Run::Real).unwrap();
     assert!(top.exists(), "a worktree where an agent runs was retired");
 
     let error = crate::worktree::cmd_retire(

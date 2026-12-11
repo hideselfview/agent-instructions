@@ -227,12 +227,6 @@ pub fn glob_names(dir: &Path) -> Result<Vec<OsString>> {
     Ok(visible)
 }
 
-/// <paths> in the order bash sorts a glob's matches: whole paths by the
-/// locale's collation.
-pub fn sort_collated(paths: &mut [std::path::PathBuf]) {
-    paths.sort_by(|a, b| collate(a.as_os_str(), b.as_os_str()));
-}
-
 /// <path> with $HOME written as `~`, as the tool shows links in a home.
 pub fn tilde(path: &Path, home: &Path) -> String {
     match path.strip_prefix(home) {

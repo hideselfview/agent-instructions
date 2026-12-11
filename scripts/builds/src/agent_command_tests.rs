@@ -230,7 +230,6 @@ fn an_agent_that_ends_with_running_items_stops_them_and_keeps_its_worktree_witho
     let demo = project_demo("agent-end-stops");
     let side = demo.add_side(1, "agent A", "work");
     let checkout = crate::checkout::Checkout::find(&side.display().to_string()).unwrap();
-    crate::setup::setup(&demo.tool, &checkout).unwrap();
     demo.commit(&side, "unlanded");
     let brief = demo.brief("b.md");
     take(&demo, &["1", "2"], &side, "work", &brief);
@@ -276,8 +275,6 @@ fn an_agent_that_ends_with_running_items_stops_them_and_keeps_its_worktree_witho
 fn an_agent_that_ends_with_a_scratch_board_keeps_its_worktree_and_names_the_board() {
     let demo = project_demo("agent-end-scratch");
     let side = demo.add_side(1, "agent A", "work");
-    let checkout = crate::checkout::Checkout::find(&side.display().to_string()).unwrap();
-    crate::setup::setup(&demo.tool, &checkout).unwrap();
     let board = crate::testing::scratch_board(&side, "pick");
     let brief = demo.brief("b.md");
     take(&demo, &["1"], &side, "work", &brief);

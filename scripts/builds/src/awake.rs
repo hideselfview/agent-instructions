@@ -251,7 +251,6 @@ impl crate::command::Command {
         match self {
             Land
             | Fix
-            | Setup
             | New
             | Prune
             | Cleanup

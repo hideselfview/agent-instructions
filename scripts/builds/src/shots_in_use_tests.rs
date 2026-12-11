@@ -46,7 +46,7 @@ fn cache(places: &Places, commit: &str, prefix: &str, comparison: &str) -> PathB
 
 /// A repo at <source> whose `.shots` gives its mac app shots.
 fn shots_repo(source: &Path) {
-    repo(source, "");
+    repo(source);
     std::fs::write(source.join(".shots"), "shots-declared mac bae-macos\n").unwrap();
     git(source, &["add", ".shots"]);
     git(source, &["commit", "-q", "-m", "Shots"]);

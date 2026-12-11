@@ -1,20 +1,7 @@
-//! Deleting a folder whole, unless a build is using it.
-//!
-//! A build in another process can start at any moment, so "in use" is
-//! decided while holding what a build holds. Cargo keeps an exclusive flock on
-//! <target>/<profile>/.cargo-lock (and <target>/<triple>/<profile>/.cargo-lock)
-//! while it compiles: those locks are taken without waiting, and a cargo
-//! already holding one makes the folder in use. While they are held, no cargo
-//! can start writing. Folders without cargo
-//! locks (Xcode's DerivedData, Gradle, dotnet, lake) count as in use while any
-//! process holds a file or working directory inside them; that is checked
-//! last, immediately before the rename. A folder inside a checkout's build
-//! root is in use too while a `builds cargo` build holds that checkout's
-//! guard (`units::GUARD`): cargo lets go of its lock before `cargo test`
-//! runs the tests it built. The guard is taken, creating its file when a
-//! checkout has had no `builds cargo` build yet, so a build starting after the
-//! check waits for the guard until the folder has been moved, never uses a
-//! folder judged idle.
+//! Deleting a folder whole, unless a process uses it: a folder, such as an
+//! entry of Xcode's DerivedData, is in use while any process holds a file or
+//! working directory inside it, which is checked immediately before the
+//! rename.
 
 use std::ffi::CString;
 use std::fs::File;
@@ -27,6 +14,7 @@ use crate::fail;
 use crate::fail::{Context, Result, with_move_cleanup};
 use crate::places::Places;
 use crate::process::Detached;
+use crate::tool::Tool;
 
 /// How the folder's space comes back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,13 +83,17 @@ pub enum Evicted {
     Gone,
 }
 
-/// Deletes <dir> whole unless a build is using it: renames it into the trash
+/// Deletes <dir> whole unless a process uses it, counting it in the
+/// command's deletions (`evict`).
+pub fn delete(tool: &Tool, dir: &Path, removal: Removal) -> Result<Evicted> {
+    evict(&tool.places, &tool.system, dir, removal, &tool.deleted)
+}
+
+/// Deletes <dir> whole unless a process uses it: renames it into the trash
 /// (instant; see `trash`) and removes it as <removal> says. The trash is
 /// <root>/.trash on the build volume, and for a folder on another volume a new
-/// folder beside it, since a rename can't cross volumes. Deletes nothing when the
-/// folder is in use, as <system>'s lsof says, or gone. A folder in a build
-/// root goes through roots.rs `delete`, which adds its root to the command's
-/// changed roots.
+/// folder beside it, since a rename can't cross volumes. Deletes nothing when
+/// the folder is in use, as <system>'s lsof says, or gone.
 pub fn evict(
     places: &Places,
     system: &crate::system::System,
@@ -145,37 +137,21 @@ impl EvictionSlot {
     }
 }
 
-/// A folder builds may move now, with what keeps builds out of it until it
-/// has.
+/// A folder builds may move now, with the slot it moves into.
 struct Claimed {
     folder: PathBuf,
-    _guard: crate::units::Guard,
-    locks: Vec<File>,
     slot: EvictionSlot,
 }
 
-/// Claims <dir>: None while a build or a process uses it, as <system>'s lsof
-/// says.
+/// Claims <dir>: None while a process uses it, as <system>'s lsof says.
 fn claim(places: &Places, system: &crate::system::System, dir: &Path) -> Result<Option<Claimed>> {
     let folder = std::fs::canonicalize(dir).context(|| format!("resolving {}", dir.display()))?;
     let parent = folder.parent().expect("a folder to delete has a parent");
-    let guard = match crate::units::lock_guard_creating(&folder)? {
-        crate::units::Guard::Busy => return Ok(None),
-        guard => guard,
-    };
-    let Some(locks) = cargo_locks(&folder)? else {
-        return Ok(None);
-    };
     if held_by_a_process(system, &folder)? {
         return Ok(None);
     }
     let slot = EvictionSlot::make(places, parent)?;
-    Ok(Some(Claimed {
-        folder,
-        _guard: guard,
-        locks,
-        slot,
-    }))
+    Ok(Some(Claimed { folder, slot }))
 }
 
 fn displace(
@@ -195,16 +171,10 @@ fn displace(
         Err(_) if crate::whole_file::lstat(dir)?.is_none() => return Ok(Evicted::Gone),
         Err(error) => return Err(error),
     };
-    let Claimed {
-        folder,
-        _guard,
-        locks,
-        slot,
-    } = claimed;
+    let Claimed { folder, slot } = claimed;
     deleted.record_slot(slot.path());
     let name = folder.file_name().expect("a folder to delete has a name");
     let moved = move_in(&folder, slot.path(), name)?;
-    drop(locks);
     slot.remove(places, removal)?;
     Ok(if moved {
         deleted.count();
@@ -253,45 +223,6 @@ fn device(path: &Path) -> Result<u64> {
     Ok(std::fs::metadata(path)
         .context(|| format!("reading {}", path.display()))?
         .dev())
-}
-
-/// Every .cargo-lock in <folder> and two levels below, each taken without
-/// waiting; None as soon as one is held by a build.
-pub(crate) fn cargo_locks(folder: &Path) -> Result<Option<Vec<File>>> {
-    let mut held = Vec::new();
-    for path in cargo_lock_paths(folder)? {
-        match try_lock(&path)? {
-            Some(file) => held.push(file),
-            None => return Ok(None),
-        }
-    }
-    Ok(Some(held))
-}
-
-/// The .cargo-lock files in <folder> and two levels below, where cargo
-/// keeps one for each profile.
-fn cargo_lock_paths(folder: &Path) -> Result<Vec<PathBuf>> {
-    let mut found = Vec::new();
-    let mut pending = vec![(folder.to_path_buf(), 0)];
-    while let Some((dir, depth)) = pending.pop() {
-        let entries = match std::fs::read_dir(&dir) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => fail!("listing {}: {error}", dir.display()),
-        };
-        for entry in entries {
-            let entry = entry.context(|| format!("listing {}", dir.display()))?;
-            let kind = entry
-                .file_type()
-                .context(|| format!("reading {}", entry.path().display()))?;
-            if entry.file_name() == ".cargo-lock" && kind.is_file() {
-                found.push(entry.path());
-            } else if kind.is_dir() && depth < 2 {
-                pending.push((entry.path(), depth + 1));
-            }
-        }
-    }
-    Ok(found)
 }
 
 /// Takes the exclusive flock on <path> without waiting: the open file, or

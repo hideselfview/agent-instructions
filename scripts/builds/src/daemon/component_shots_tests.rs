@@ -270,7 +270,7 @@ fn a_name_that_is_no_component_s_is_refused() {
 /// origin/main's commit.
 fn checkbox_repo(scratch: &Scratch) -> (std::path::PathBuf, String) {
     let dir = scratch.dir.join("demo");
-    crate::testing::repo(&dir, "");
+    crate::testing::repo(&dir);
     let preview = dir.join(preview_path("MacCheckbox"));
     std::fs::create_dir_all(preview.parent().unwrap()).unwrap();
     std::fs::write(

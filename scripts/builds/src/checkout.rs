@@ -1,10 +1,4 @@
-//! Which checkout a path is in, and the build roots on the volume.
-//!
-//! Every checkout owns one build root, <root>/<repo>/<checkout>, where
-//! <checkout> is `main` for the main checkout (the folder holding the common
-//! .git) and the worktree's folder name (side-N) for any other. The root's
-//! `.checkout` file names the checkout it belongs to; a root whose checkout is
-//! gone, or is no longer that worktree, is gone too and prune deletes it.
+//! Which checkout a path is in, and the worktrees of each project's repos.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -15,7 +9,6 @@ use crate::fail;
 use crate::fail::{Context, Result};
 use crate::output::note;
 use crate::places::Places;
-use crate::text::sort_collated;
 
 /// The git dir of the nearest `.git` at or above <path>, when that git dir
 /// still exists: a `.git` folder, or the folder a `.git` file names. The
@@ -57,7 +50,7 @@ fn existing_git_dir_above(path: &Path) -> Option<PathBuf> {
 /// The variables `git rev-parse --local-env-vars` lists. A git hook runs the
 /// tool with its own repository's GIT_DIR, GIT_INDEX_FILE and the rest
 /// exported; kept, git answers for the hook's repository about every other
-/// checkout, and each of another repo's build roots reads as gone. Every
+/// checkout, so another repo's checkout reads as gone. Every
 /// command that runs git drops them first.
 pub fn drop_git_local_env() -> Result<()> {
     for name in git_local_env_vars()? {
@@ -238,10 +231,6 @@ impl Checkout {
         }
     }
 
-    pub fn build_root(&self, places: &Places) -> PathBuf {
-        places.checkout_root(self.repo(), self.name())
-    }
-
     /// A claim is a file in the worktree's own git dir, so it goes when the
     /// worktree does.
     pub fn claim_file(&self) -> PathBuf {
@@ -289,19 +278,6 @@ impl Checkout {
             Some(branch)
         })
     }
-
-    /// A repo's folder sits beside DerivedData, caches and .trash at the
-    /// volume's root, so a repo can't take one of their names.
-    pub fn require_repo_name(&self, places: &Places) -> Result<()> {
-        let repo = self.repo();
-        if places.is_reserved_name(&repo) {
-            fail!(
-                "repo {repo} would build into {}, which builds keeps for something else",
-                places.root.join(&repo).display()
-            );
-        }
-        Ok(())
-    }
 }
 
 /// Is <name> a side worktree's: `side-N`? A checkout's name says which kind
@@ -325,145 +301,6 @@ pub fn worktrees_folder(main: &Path) -> Option<PathBuf> {
         main.parent()?
             .join(format!("{}-worktrees", file_name(main))),
     )
-}
-
-/// A build root on the volume and what its `.checkout` says.
-#[derive(Clone, Debug)]
-pub struct Root {
-    /// <root>/<repo>/<checkout>
-    pub path: PathBuf,
-    /// The checkout `.checkout` names.
-    pub top: PathBuf,
-    /// That checkout, while it is still a worktree whose build root is this
-    /// one; None when it is gone.
-    pub live: Option<Checkout>,
-}
-
-/// The file in a build root that names the checkout the root belongs to.
-const MARKER: &str = ".checkout";
-
-impl Root {
-    /// Is <path> a build root: does it hold the marker that names its
-    /// checkout?
-    pub fn is_at(path: &Path) -> bool {
-        path.join(MARKER).is_file()
-    }
-
-    /// The checkout that the marker of the build root at <path> names; None
-    /// when <path> has no marker.
-    pub fn named_top(path: &Path) -> Result<Option<PathBuf>> {
-        let marker = path.join(MARKER);
-        match std::fs::read_to_string(&marker) {
-            Ok(text) => Ok(Some(PathBuf::from(text.trim_end_matches('\n')))),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(error) => fail!("reading {}: {error}", marker.display()),
-        }
-    }
-
-    /// The build root at or above <path>: the nearest folder that holds a
-    /// marker; None when no folder does.
-    pub fn holding(path: &Path) -> Result<Option<PathBuf>> {
-        for dir in path.ancestors() {
-            if crate::whole_file::stat(&dir.join(MARKER))?.is_some_and(|meta| meta.is_file()) {
-                return Ok(Some(dir.to_path_buf()));
-            }
-        }
-        Ok(None)
-    }
-
-    /// Writes the marker of the build root at <path>, naming the checkout at
-    /// <top>; roots.rs `make` is its one caller.
-    pub(crate) fn mark(path: &Path, top: &Path) -> Result<()> {
-        let marker = path.join(MARKER);
-        std::fs::write(&marker, format!("{}\n", top.display()))
-            .context(|| format!("writing {}", marker.display()))
-    }
-
-    /// The root at <path>, or None when it has no marker.
-    pub fn read(places: &Places, path: &Path) -> Result<Option<Root>> {
-        Root::read_unsetting(places, path, &[])
-    }
-
-    /// `read`, asking git without the variables <unset> names
-    /// (`Checkout::at_keeping_env`).
-    pub fn read_unsetting(places: &Places, path: &Path, unset: &[String]) -> Result<Option<Root>> {
-        let Some(top) = Root::named_top(path)? else {
-            return Ok(None);
-        };
-        let live = if top.is_dir() {
-            Checkout::asking_git(&top, unset)?
-                .filter(|checkout| checkout.top == top && checkout.build_root(places) == path)
-        } else {
-            None
-        };
-        Ok(Some(Root {
-            path: path.to_path_buf(),
-            top,
-            live,
-        }))
-    }
-}
-
-/// Every build root on the volume (<root>/*/*/.checkout), in glob order.
-pub fn all_root_paths(places: &Places) -> Result<Vec<PathBuf>> {
-    let mut markers = Vec::new();
-    for repo in visible_dirs(&places.root)? {
-        for checkout in visible_dirs(&repo)? {
-            if Root::is_at(&checkout) {
-                markers.push(checkout.join(MARKER));
-            }
-        }
-    }
-    sort_collated(&mut markers);
-    Ok(markers
-        .into_iter()
-        .map(|marker| {
-            marker
-                .parent()
-                .expect("a marker has a folder")
-                .to_path_buf()
-        })
-        .collect())
-}
-
-/// Every build root, each read (git runs for each, so several at a time).
-pub fn all_roots(places: &Places) -> Result<Vec<Root>> {
-    all_roots_unsetting(places, &[])
-}
-
-/// `all_roots`, asking git without the variables <unset> names, for a command
-/// that keeps its caller's environment (`Checkout::at_keeping_env`).
-pub fn all_roots_unsetting(places: &Places, unset: &[String]) -> Result<Vec<Root>> {
-    let paths = all_root_paths(places)?;
-    let read = parallel_map(&paths, |path| Root::read_unsetting(places, path, unset));
-    let mut roots = Vec::new();
-    for root in read {
-        if let Some(root) = root? {
-            roots.push(root);
-        }
-    }
-    Ok(roots)
-}
-
-fn visible_dirs(dir: &Path) -> Result<Vec<PathBuf>> {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotADirectory => return Ok(Vec::new()),
-        Err(error) => fail!("listing {}: {error}", dir.display()),
-    };
-    let mut found = Vec::new();
-    for entry in entries {
-        let entry = entry.context(|| format!("listing {}", dir.display()))?;
-        if entry.file_name().as_encoded_bytes().first() == Some(&b'.') {
-            continue;
-        }
-        // `*/*/.checkout` follows links, as a glob does.
-        if entry.path().is_dir() {
-            found.push(entry.path());
-        }
-    }
-    Ok(found)
 }
 
 /// <f> over <items>, eight at a time, results in order.

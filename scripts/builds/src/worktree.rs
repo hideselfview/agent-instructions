@@ -1,22 +1,18 @@
 //! Side worktrees: adding one and retiring one.
 //!
-//! A side worktree builds what its agent builds into its own build folders. Nothing here enforces who
-//! builds what: the caps bound whatever a checkout builds, and the floor
-//! bounds every checkout but main.
+//! A side worktree builds what its agent builds into its own Bazel output
+//! base. Nothing here enforces who builds what.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::checkout::Checkout;
 use crate::claim::{
     Claim, Note, require_one_line, require_project_named, set_project, write_claim,
 };
-use crate::evict::{Evicted, Removal};
 use crate::fail;
 use crate::fail::{Context, Fail, Result};
 use crate::free_worktrees::find_free;
 use crate::output::note;
-use crate::roots::delete;
-use crate::setup::setup;
 use crate::tool::Tool;
 use boards::{git, git_text};
 
@@ -37,11 +33,11 @@ fn run_checked(command: &mut std::process::Command, what: &str) -> Result<()> {
 /// project P the work is in (which a repo two projects hold requires) and
 /// hands out a free side worktree (`find_free`) checked out afresh from the
 /// commit of origin/main it fetched, or adds the next side-N when none is
-/// free; links it, runs its post-checkout, and prints its path. --resume checks out the existing
+/// free; installs its hooks, runs its post-checkout, and prints its path. --resume checks out the existing
 /// branch instead, one no worktree checks out: work left on a branch goes
 /// back into a worktree this way. When a step after the claim fails, `new`
-/// undoes what it made (the claim, a worktree it added with its branch and
-/// build root, or the checkout of a free one) and fails with that step's error.
+/// undoes what it made (the claim, a worktree it added with its branch, or the
+/// checkout of a free one) and fails with that step's error.
 pub fn cmd_new(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     let repo_path = args.positional().first().map_or(".", String::as_str);
     let who = args.value("for")?;
@@ -129,7 +125,7 @@ pub(crate) fn hand_out(
                 .and_then(|()| reuse(&free, &start, &base))
                 .and_then(|()| {
                     switched = true;
-                    prepare(tool, &free)
+                    prepare(&free)
                 });
             if let Err(error) = started {
                 return Err(undo(error, undo_reuse(&main, &free, &start, switched)));
@@ -137,11 +133,11 @@ pub(crate) fn hand_out(
             (free, false)
         }
         None => {
-            let dir = add_new(tool, &main, &start, &base, side_name, &[])?;
+            let dir = add_new(&main, &start, &base, side_name, &[])?;
             let started = Checkout::find(&dir.display().to_string()).and_then(|checkout| {
                 write_claim(&checkout, who, tool.now, Some(Note::Starting))?;
                 set_project(&tool.places, &checkout, project)?;
-                prepare(tool, &checkout)?;
+                prepare(&checkout)?;
                 Ok(checkout)
             });
             match started {
@@ -204,26 +200,15 @@ fn delete_made_branch(main: &Path, start: &Start) -> Result<()> {
     Ok(())
 }
 
-/// Undoes `builds new` on the worktree <dir> it added: removes the worktree,
-/// the branch it made for it, and its build root.
+/// Undoes `builds new` on the worktree <dir> it added: removes the worktree
+/// and the branch it made for it.
 fn undo_add(tool: &Tool, main: &Path, dir: &Path, start: &Start) -> Result<()> {
-    let root = tool.places.checkout_root(
-        crate::checkout::file_name(main),
-        crate::checkout::file_name(dir),
-    );
     crate::worktree_removal::remove(
         &tool.places,
         &Checkout::find(&dir.display().to_string())?,
         &tool.deleted,
     )?;
-    delete_made_branch(main, start)?;
-    if root.is_dir() && delete(tool, &root, Removal::Background)? == Evicted::InUse {
-        fail!(
-            "a process holds files in {}; run builds prune once it exits",
-            root.display()
-        );
-    }
-    Ok(())
+    delete_made_branch(main, start)
 }
 
 /// What a handed-out worktree checks out.
@@ -281,31 +266,23 @@ fn side_name(n: usize) -> String {
 }
 
 /// Adds a worktree of <main>'s repo at <start>, under the first name that
-/// <name_of> gives for 1 and up that no worktree or build root has and
-/// <taken> lacks.
+/// <name_of> gives for 1 and up that no worktree has and <taken> lacks.
 fn add_new(
-    tool: &Tool,
     main: &Path,
     start: &Start,
     base: &str,
     name_of: impl Fn(usize) -> String,
     taken: &[String],
 ) -> Result<std::path::PathBuf> {
-    let repo = crate::checkout::file_name(main);
     let parent = crate::checkout::worktrees_folder(main).expect("a main checkout has a folder");
     let name = (1..)
         .map(name_of)
-        .find(|name| {
-            !parent.join(name).exists()
-                && !tool.places.checkout_root(&repo, name).exists()
-                && !taken.contains(name)
-        })
+        .find(|name| !parent.join(name).exists() && !taken.contains(name))
         .expect("some number names no worktree");
     let dir = parent.join(name);
     std::fs::create_dir_all(&parent).context(|| format!("creating {}", parent.display()))?;
     // The hooks the common .git points at may belong to another checkout;
-    // this one's own post-checkout runs in `prepare`, after its build paths
-    // are linked.
+    // this one's own post-checkout runs in `prepare`.
     let mut add = git(main);
     add.args(["-c", "core.hooksPath=/dev/null", "worktree", "add", "-q"]);
     match start {
@@ -332,11 +309,10 @@ fn reuse(free: &Checkout, start: &Start, base: &str) -> Result<()> {
     run_checked(&mut checkout, "git checkout")
 }
 
-/// Links the worktree's build paths, installs the repo's hooks when it is a
-/// Bazel repo, and runs its own post-checkout.
-fn prepare(tool: &Tool, checkout: &Checkout) -> Result<()> {
+/// Installs the repo's hooks when it is a Bazel repo, and runs the
+/// worktree's own post-checkout.
+fn prepare(checkout: &Checkout) -> Result<()> {
     let dir = &checkout.top;
-    setup(tool, checkout)?;
     if crate::bazel_checks::is_bazel_repo(dir) {
         crate::install_hook::install(dir)?;
     }
@@ -360,7 +336,7 @@ pub fn is_executable(path: &Path) -> bool {
 }
 
 /// `builds retire <checkout>`: removes an unclaimed side worktree that holds
-/// nothing origin/main lacks, and its build root.
+/// nothing origin/main lacks.
 pub fn cmd_retire(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     let [arg] = args.positional() else {
         fail!("{}", crate::command::Command::Retire.usage_text())
@@ -377,18 +353,12 @@ pub fn cmd_retire(tool: &Tool, args: &crate::args::Args) -> Result<()> {
     }
     let picking = lock_picking(&checkout.main)?;
     let occupied = crate::free_worktrees::occupied_folders(tool)?;
-    if let Retired::RootInUse(root) = retire_checkout(tool, &checkout, &picking, &occupied)? {
-        fail!(
-            "worktree removed, but a process holds files in {}; run builds prune once it exits",
-            root.display()
-        );
-    }
-    Ok(())
+    retire_checkout(tool, &checkout, &picking, &occupied)
 }
 
 /// Removes the unclaimed side worktree <checkout> that nothing keeps and
-/// whose HEAD origin/main covers (kept.rs), whole (worktree_removal.rs),
-/// and its build root. <_picking> is the repo's picking lock, so no `builds
+/// whose HEAD origin/main covers (kept.rs), whole (worktree_removal.rs).
+/// <_picking> is the repo's picking lock, so no `builds
 /// new` hands the worktree out meanwhile. <occupied> is the folders where
 /// agents run (`occupied_folders`), and an agent in the worktree refuses it.
 pub(crate) fn retire_checkout(
@@ -396,9 +366,8 @@ pub(crate) fn retire_checkout(
     checkout: &Checkout,
     _picking: &PickingLock,
     occupied: &[String],
-) -> Result<Retired> {
+) -> Result<()> {
     let top = checkout.top.display();
-    let root = checkout.build_root(&tool.places);
     if let Some(claim) = Claim::read(&checkout.claim_file())? {
         fail!(
             "{top} is claimed by {}; builds release it first",
@@ -418,20 +387,8 @@ pub(crate) fn retire_checkout(
     }
     kept.require_removable("retire", &checkout.top)?;
     crate::worktree_removal::remove(&tool.places, checkout, &tool.deleted)?;
-    if root.is_dir() && delete(tool, &root, Removal::Background)? == Evicted::InUse {
-        return Ok(Retired::RootInUse(root));
-    }
-    note(format!("retired {top} and deleted {}", root.display()));
-    Ok(Retired::Whole)
-}
-
-/// What a retire left: the worktree is always gone.
-pub(crate) enum Retired {
-    /// The build root went with it.
-    Whole,
-    /// A process uses the build root, which stays until a later prune deletes
-    /// it as the root of a gone checkout.
-    RootInUse(PathBuf),
+    note(format!("retired {top}"));
+    Ok(())
 }
 
 #[cfg(test)]

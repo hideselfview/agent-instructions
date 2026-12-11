@@ -144,7 +144,7 @@ fn commit(dir: &Path, files: &[(&str, &str)], message: &str) -> String {
 fn changes_come_from_each_commit_and_a_range_names_its_commits() {
     let scratch = Scratch::new("design-paths-git");
     let dir = scratch.dir.join("bae");
-    repo(&dir, "target 1\n");
+    repo(&dir);
     git(&dir, &["tag", "base"]);
     let a = commit(
         &dir,
@@ -177,7 +177,7 @@ fn changes_come_from_each_commit_and_a_range_names_its_commits() {
 fn a_board_the_commits_delete_is_listed_as_deleted_and_is_no_place() {
     let scratch = Scratch::new("design-paths-deleted");
     let dir = scratch.dir.join("bae");
-    repo(&dir, "target 1\n");
+    repo(&dir);
     commit(
         &dir,
         &[
@@ -207,7 +207,7 @@ fn a_board_the_commits_delete_is_listed_as_deleted_and_is_no_place() {
 fn a_component_the_commits_delete_is_listed_as_deleted_and_is_no_place() {
     let scratch = Scratch::new("design-paths-component-deleted");
     let dir = scratch.dir.join("bae");
-    repo(&dir, "target 1\n");
+    repo(&dir);
     let gone = "design/system/components/Gone/";
     commit(
         &dir,
@@ -243,7 +243,7 @@ fn a_component_the_commits_delete_is_listed_as_deleted_and_is_no_place() {
 fn a_component_folder_that_holds_no_preview_is_no_place_and_its_files_are_sources() {
     let scratch = Scratch::new("design-paths-no-preview");
     let dir = scratch.dir.join("bae");
-    repo(&dir, "target 1\n");
+    repo(&dir);
     commit(
         &dir,
         &[
@@ -283,7 +283,7 @@ fn a_component_folder_that_holds_no_preview_is_no_place_and_its_files_are_source
 fn a_board_the_range_adds_and_deletes_is_neither_a_place_nor_deleted() {
     let scratch = Scratch::new("design-paths-added-deleted");
     let dir = scratch.dir.join("bae");
-    repo(&dir, "target 1\n");
+    repo(&dir);
     commit(&dir, &[("design/mocks/Kept.dc.html", "1")], "on main");
     git(&dir, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
     let added = commit(&dir, &[("design/mocks/New.dc.html", "1")], "add New");
@@ -307,7 +307,7 @@ fn a_board_the_range_adds_and_deletes_is_neither_a_place_nor_deleted() {
 fn a_deleted_board_with_no_origin_main_in_the_checkout_is_an_error() {
     let scratch = Scratch::new("design-paths-no-main");
     let dir = scratch.dir.join("bae");
-    repo(&dir, "target 1\n");
+    repo(&dir);
     commit(&dir, &[("design/mocks/A.dc.html", "1")], "board");
     git(&dir, &["rm", "-q", "design/mocks/A.dc.html"]);
     git(&dir, &["commit", "-q", "-m", "delete A"]);
@@ -319,7 +319,7 @@ fn a_deleted_board_with_no_origin_main_in_the_checkout_is_an_error() {
 fn a_name_with_odd_characters_comes_through_whole() {
     let scratch = Scratch::new("design-paths-odd");
     let dir = scratch.dir.join("bae");
-    repo(&dir, "target 1\n");
+    repo(&dir);
     let sha = commit(
         &dir,
         &[("design/mocks/Caf\u{e9} \"x\".dc.html", "1")],
@@ -363,7 +363,7 @@ fn a_source_is_listed_apart_even_where_the_component_glob_would_take_it() {
 fn a_spec_file_alone_is_no_design_change() {
     let scratch = Scratch::new("design-paths-spec-alone");
     let dir = scratch.dir.join("bae");
-    repo(&dir, "target 1\n");
+    repo(&dir);
     let sha = commit(&dir, &[("spec/bae.md", "# bae\n\ntext\n")], "spec");
     let changes = changes_of(&dir, &full_globs(), &[sha]).unwrap();
     assert!(!changes.is_design_change() && !changes.only_design());

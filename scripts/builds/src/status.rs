@@ -1,7 +1,7 @@
 //! `builds status`: every worktree of every project's repos, as git lists them
 //! (checkout.rs `project_checkouts`), each with the Bazel output base that is
 //! its build folder; every entry on the volume, with size and last write;
-//! build output in the temporary folders; and whether Spotlight indexes the
+//! and whether Spotlight indexes the
 //! build root (spotlight.rs). `--json` prints the worktrees and the volume's
 //! free space.
 
@@ -17,10 +17,9 @@ use crate::fail;
 use crate::fail::Result;
 use crate::free_worktrees::Retiring;
 use crate::host::{Host, Ssh};
-use crate::manifest::SHARED_CACHES;
-use crate::places::{DiskSpace, FLOOR_IDLE_MINUTES, MACOS_ENTRIES};
+use crate::places::{DiskSpace, MACOS_ENTRIES};
 use crate::prune::derived_data;
-use crate::temp_builds::temp_build_folders;
+use crate::shared_caches::SHARED_CACHES;
 use crate::text::{glob_names, human, last_write, tilde};
 use crate::tool::{Tool, volume_space};
 
@@ -335,9 +334,7 @@ pub fn cmd_status(tool: &mut Tool, ssh: &Ssh, args: &crate::args::Args) -> Resul
     let checkouts = tool.checkouts()?;
     let bases = crate::bazel_outputs::by_checkout(&tool.places)?;
     let retiring = Retiring::read(tool, &checkouts)?;
-    let temps = temp_build_folders(&tool.places)?;
     let mut ahead: Vec<PathBuf> = bases.values().cloned().collect();
-    ahead.extend(temps.iter().cloned());
     for name in glob_names(&tool.places.root)? {
         if !left_out(&name.to_string_lossy()) {
             ahead.push(tool.places.root.join(name));
@@ -424,20 +421,6 @@ pub fn cmd_status(tool: &mut Tool, ssh: &Ssh, args: &crate::args::Args) -> Resul
         } else {
             out.push(unknown_line(tool, &entry)?);
         }
-    }
-    for folder in &temps {
-        let measured = tool.measure(folder)?;
-        let state = if tool.written_within(&measured, FLOOR_IDLE_MINUTES) {
-            format!("written in the last {FLOOR_IDLE_MINUTES}m")
-        } else {
-            "prune deletes it".to_string()
-        };
-        out.push(format!(
-            "temp build output  {}  {}  last write {}  ({state})",
-            folder.display(),
-            human(measured.kib),
-            last_write(measured.newest)
-        ));
     }
     let is_host = tool.places.is_host()?;
     out.extend(missing_folder_lines(

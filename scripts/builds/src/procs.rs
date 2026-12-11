@@ -296,7 +296,8 @@ pub fn cores() -> usize {
         .unwrap_or(1)
 }
 
-/// A checkout processes are placed in: its working tree and its build folder.
+/// A checkout processes are placed in: its working tree and its Bazel output
+/// base.
 #[derive(Clone, Debug)]
 pub struct Place {
     /// `bae/side-3`.

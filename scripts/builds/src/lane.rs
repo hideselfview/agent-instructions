@@ -4,7 +4,7 @@
 
 use crate::fail;
 use crate::fail::Result;
-use boards::app_build::{APP_NAME_BYTES, App, Apps, Platform};
+use boards::app_build::{APP_NAME_BYTES, App, Platform};
 
 /// An app's name held in place, so that a lane is `Copy`: the name's bytes,
 /// then zeros. Names order as their text does.
@@ -115,12 +115,7 @@ impl Lane {
         }
     }
 
-    /// The lane that <apps> (a repo's `app` lines) gives <word>, or none.
-    pub fn parse_in(apps: &Apps, word: &str) -> Option<Lane> {
-        apps.get(word).map(|app| Lane::of(&app))
-    }
-
-    /// `parse_in`, failing with the apps there are.
+    /// The lane of <apps> that <word> names, failing with the apps there are.
     pub fn parse_in_or_fail(apps: &[Lane], word: &str) -> Result<Lane> {
         match apps.iter().find(|lane| lane.word() == word) {
             Some(lane) => Ok(*lane),

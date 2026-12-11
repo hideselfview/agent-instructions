@@ -46,7 +46,7 @@ fn live_index() -> String {
 /// root, as bae's sheep is), and the record of the canvas runtime.
 fn demo(scratch: &Scratch) -> PathBuf {
     let dir = scratch.dir.join("repo");
-    repo(&dir, "");
+    repo(&dir);
     let mocks = dir.join(MOCKS);
     std::fs::create_dir_all(&mocks).unwrap();
     design_system(&dir, "1", ".bundle { color: red; }", BUNDLE);

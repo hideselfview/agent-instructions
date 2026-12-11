@@ -142,7 +142,7 @@ fn project_of_answers_from_the_repo_of_the_directory() {
     let scratch = Scratch::new("lists-cmd-project-of");
     let tool = scratch.tool(0);
     let in_project = scratch.dir.join("bae");
-    repo(&in_project, "target 1\n");
+    repo(&in_project);
     run(&tool, "init bae --repos bae --by me").unwrap();
     run(&tool, &format!("project-of {}", in_project.display())).unwrap();
     assert!(
@@ -183,7 +183,7 @@ fn add_repo_lets_a_repo_whose_work_a_project_carries_resolve_to_it() {
     let tool = scratch.tool(0);
     run(&tool, "init bae --repos bae,coven --by tester").unwrap();
     let carried = scratch.dir.join("agent-instructions");
-    repo(&carried, "target 1\n");
+    repo(&carried);
     let checkout = Checkout::at(&carried).unwrap().unwrap();
     assert_eq!(project_of(&tool.places, &checkout, None).unwrap(), None);
     run(&tool, "add-repo bae agent-instructions --by tester").unwrap();

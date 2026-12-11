@@ -30,9 +30,7 @@ use crate::host::{Host, Ssh};
 use crate::job_claim::{Holder, Holders};
 use crate::places::Places;
 
-/// The folder of every run's folder, in the build volume's root. A name that
-/// starts with a dot is one of the volume's own (`Places::is_reserved_name`),
-/// so no repo and no build root is read from it.
+/// The folder of every run's folder, in the build volume's root.
 pub const FOLDER: &str = ".tmp";
 
 fn under_runs(parent: &Path, folder: &Path) -> bool {
@@ -189,7 +187,6 @@ impl crate::command::Command {
             Help
             | Ack
             | RulesOnEdit
-            | Setup
             | New
             | Claim
             | Note

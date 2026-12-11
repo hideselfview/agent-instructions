@@ -13,7 +13,7 @@ fn message<T: std::fmt::Debug>(result: Result<T>) -> String {
 /// ran the script has them. Nothing is committed.
 fn tree(scratch: &Scratch) -> PathBuf {
     let dir = scratch.dir.join("wt");
-    repo(&dir, "");
+    repo(&dir);
     let mocks = dir.join("design/mocks");
     std::fs::create_dir_all(&mocks).unwrap();
     design_system(

@@ -6,39 +6,28 @@ fn mode(path: &Path, bits: u32) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(bits)).unwrap();
 }
 
-/// What reading the build roots says while <path> has no permissions, with
-/// the permissions restored after.
-fn roots_while_closed(tool: &crate::tool::Tool, path: &Path) -> String {
+/// What listing the projects' checkouts says while <path> has no permissions,
+/// with the permissions restored after.
+fn checkouts_while_closed(tool: &crate::tool::Tool, path: &Path) -> String {
     mode(path, 0o000);
-    let roots = tool.roots();
+    let checkouts = tool.checkouts();
     mode(path, 0o755);
-    match roots {
+    match checkouts {
         Err(error) => error.text(),
         Ok(_) => panic!(
-            "reading the roots did not fail while {} was closed",
+            "listing the checkouts did not fail while {} was closed",
             path.display()
         ),
     }
 }
 
-/// A claimed worktree whose git dir (which holds its claim) git cannot open is
-/// not a gone checkout: `tool.roots()`, which `builds fix` and the volume
-/// floor read, fails and names the worktree. A gone root's build folders are
-/// what the floor deletes.
-#[test]
-fn a_worktree_whose_git_dir_git_cannot_open_fails_the_read_of_the_roots() {
-    let scratch = Scratch::new("checkout-unreadable-git-dir");
-    let (tool, top) = crate::testing::demo_with_a_side(&scratch);
-    let text = roots_while_closed(&tool, &scratch.dir.join("demo/.git/worktrees/side-1"));
-    assert!(text.contains(&top.display().to_string()), "{text}");
-}
-
 /// A worktree folder that cannot be searched is not a gone checkout either.
 #[test]
-fn a_worktree_folder_that_cannot_be_searched_fails_the_read_of_the_roots() {
+fn a_worktree_folder_that_cannot_be_searched_fails_the_listing() {
     let scratch = Scratch::new("checkout-unsearchable-folder");
     let (tool, top) = crate::testing::demo_with_a_side(&scratch);
-    let text = roots_while_closed(&tool, &top);
+    crate::testing::list_repo(&tool.places, &scratch.dir.join("demo"));
+    let text = checkouts_while_closed(&tool, &top);
     assert!(text.contains(&top.display().to_string()), "{text}");
 }
 
@@ -48,7 +37,7 @@ fn a_worktree_folder_that_cannot_be_searched_fails_the_read_of_the_roots() {
 fn a_nested_worktree_whose_git_dir_is_gone_is_not_a_checkout() {
     let scratch = Scratch::new("checkout-nested-gone");
     let main = scratch.dir.join("demo");
-    repo(&main, "target\n");
+    repo(&main);
     let nested = main.join(".claude/worktrees/one");
     std::fs::create_dir_all(&nested).unwrap();
     std::fs::write(
@@ -73,8 +62,8 @@ fn the_projects_worktrees_are_listed_from_git() {
         crate::testing::git(main, &["worktree", "add", "-q", "--detach", &top]);
     };
     let (app, tools) = (dev.join("app"), dev.join("tools"));
-    repo(&app, "target\n");
-    repo(&tools, "target\n");
+    repo(&app);
+    repo(&tools);
     let side = dev.join("app-worktrees/side-1");
     add(&app, &side);
     add(&app, &dev.join("elsewhere/gone"));

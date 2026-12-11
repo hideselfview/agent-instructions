@@ -274,7 +274,6 @@ mod stalled_claims {
     fn side(demo: &Demo) -> (std::path::PathBuf, Checkout) {
         let side = demo.add_side(1, "agent A", "work");
         let checkout = Checkout::find(&side.display().to_string()).unwrap();
-        crate::setup::setup(&demo.tool, &checkout).unwrap();
         crate::claim::write_claim(
             &checkout,
             "agent A",
@@ -399,7 +398,7 @@ fn a_claim_another_command_replaced_is_not_released() {
     let scratch = crate::testing::Scratch::new("health-replaced-claim");
     let top = scratch.dir.join("demo-worktrees/side-1");
     let main = scratch.dir.join("demo");
-    crate::testing::repo(&main, "target\n");
+    crate::testing::repo(&main);
     std::fs::create_dir_all(top.parent().unwrap()).unwrap();
     crate::testing::git(
         &main,

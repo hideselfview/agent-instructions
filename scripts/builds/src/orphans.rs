@@ -229,7 +229,6 @@ impl crate::command::Command {
             Help
             | Ack
             | RulesOnEdit
-            | Setup
             | New
             | Claim
             | Note
