@@ -41,7 +41,6 @@ fn a_held_cargo_lock_keeps_the_folder() {
         &places,
         &scratch.with_lsof(),
         &folder,
-        Recreate::Yes,
         Removal::Now,
         &crate::evict::Deleted::default(),
     );
@@ -57,17 +56,13 @@ fn a_held_cargo_lock_keeps_the_folder() {
             &places,
             &scratch.with_lsof(),
             &folder,
-            Recreate::Yes,
             Removal::Now,
             &crate::evict::Deleted::default(),
         )
         .unwrap(),
         Evicted::Deleted
     );
-    assert!(
-        folder.is_dir() && !folder.join("debug").exists(),
-        "the folder was not recreated empty"
-    );
+    assert!(!folder.exists(), "the folder was not moved");
 }
 
 #[test]
@@ -85,7 +80,6 @@ fn a_process_working_inside_keeps_the_folder() {
         &places,
         &scratch.with_lsof(),
         &folder,
-        Recreate::No,
         Removal::Now,
         &crate::evict::Deleted::default(),
     );
@@ -101,7 +95,6 @@ fn a_process_working_inside_keeps_the_folder() {
             &places,
             &scratch.with_lsof(),
             &folder,
-            Recreate::No,
             Removal::Now,
             &crate::evict::Deleted::default(),
         )
@@ -146,7 +139,6 @@ fn a_build_holding_the_checkouts_guard_keeps_the_folder() {
         &places,
         &scratch.with_lsof(),
         &folder,
-        Recreate::Yes,
         Removal::Now,
         &crate::evict::Deleted::default(),
     );
@@ -162,7 +154,6 @@ fn a_build_holding_the_checkouts_guard_keeps_the_folder() {
             &places,
             &scratch.with_lsof(),
             &folder,
-            Recreate::Yes,
             Removal::Now,
             &crate::evict::Deleted::default(),
         )
@@ -180,7 +171,7 @@ fn a_folder_another_process_renamed_away_first_is_not_this_eviction_s() {
     let slot = places.root.join("slot");
     std::fs::create_dir_all(&slot).unwrap();
     let gone = places.root.join("DerivedData/entry");
-    let moved = move_in(&gone, &slot, std::ffi::OsStr::new("entry"), Recreate::No).unwrap();
+    let moved = move_in(&gone, &slot, std::ffi::OsStr::new("entry")).unwrap();
     assert!(
         !moved,
         "a rename that found the folder gone counted as a deletion"
@@ -231,7 +222,6 @@ fn an_eviction_of_a_build_root_without_a_guard_makes_the_guard_and_moves_the_fol
             &places,
             &scratch.with_lsof(),
             &folder,
-            Recreate::Yes,
             Removal::Now,
             &crate::evict::Deleted::default(),
         )
@@ -239,10 +229,7 @@ fn an_eviction_of_a_build_root_without_a_guard_makes_the_guard_and_moves_the_fol
         Evicted::Deleted
     );
     assert!(guard.is_file(), "the eviction made no guard");
-    assert!(
-        folder.is_dir() && !folder.join("debug").exists(),
-        "the folder was not moved and recreated empty"
-    );
+    assert!(!folder.exists(), "the folder was not moved");
 }
 
 #[test]
@@ -259,7 +246,6 @@ fn a_refused_move_returns_the_filesystem_error_and_cleans_the_empty_slot() {
         &places,
         &scratch.with_lsof(),
         &folder,
-        Recreate::No,
         Removal::Now,
         &crate::evict::Deleted::default(),
     );
@@ -287,7 +273,6 @@ fn a_removal_that_never_completes_leaves_the_slot_to_the_next_emptier() {
         &places,
         &scratch.with_lsof(),
         &folder,
-        Recreate::No,
         Removal::Now,
         &crate::evict::Deleted::default(),
     );

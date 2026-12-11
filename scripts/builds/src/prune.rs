@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::checkout::Root;
-use crate::evict::{Evicted, Recreate, Removal};
+use crate::evict::{Evicted, Removal};
 use crate::fail::{Context, Result};
 use crate::manifest::build_dirs;
 use crate::output::note;
@@ -52,7 +52,6 @@ pub fn delete_folder(
     folder: &Path,
     run: Run,
     reason: &str,
-    recreate: Recreate,
     removal: Removal,
     after: &str,
 ) -> Result<bool> {
@@ -60,7 +59,7 @@ pub fn delete_folder(
         note(format!("would delete {} ({reason})", folder.display()));
         Ok(true)
     } else {
-        Ok(match delete(tool, folder, recreate, removal)? {
+        Ok(match delete(tool, folder, removal)? {
             Evicted::Deleted => {
                 note(format!("deleted {} ({reason}){after}", folder.display()));
                 true
@@ -433,15 +432,7 @@ fn prune_listed_temp_builds(tool: &Tool, run: Run, folders: Vec<PathBuf>) -> Res
             "{} of build output in a temporary folder, no write in {FLOOR_IDLE_MINUTES}m",
             human(measured.kib)
         );
-        let deleted = delete_folder(
-            tool,
-            &folder,
-            run,
-            &what,
-            Recreate::No,
-            Removal::Background,
-            "",
-        );
+        let deleted = delete_folder(tool, &folder, run, &what, Removal::Background, "");
         deleted?;
     }
     Ok(())
@@ -631,7 +622,7 @@ pub fn clean(tool: &Tool, run: Run) -> Result<Cleaned> {
             note(format!("would delete {path} (checkout {top} is gone)"));
             continue;
         }
-        match delete(tool, &root.path, Recreate::No, Removal::Background)? {
+        match delete(tool, &root.path, Removal::Background)? {
             Evicted::Deleted => note(format!("deleted {path} (checkout {top} is gone)")),
             Evicted::InUse => note(format!("checkout {top} is gone but {path} is in use, kept")),
             Evicted::Gone => {}

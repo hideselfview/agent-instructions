@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::checkout::Checkout;
-use crate::evict::{Evicted, Recreate, Removal};
+use crate::evict::{Evicted, Removal};
 use crate::fail;
 use crate::fail::{Context, Result};
 use crate::free_worktrees::Retiring;
@@ -232,7 +232,7 @@ fn remove(
     if let Some(server) = server {
         crate::process::stop_group(server, crate::process::STOP_GRACE)?;
     }
-    match delete(tool, &base.path, Recreate::No, Removal::Background)? {
+    match delete(tool, &base.path, Removal::Background)? {
         Evicted::Deleted => note(format!("deleted Bazel's output base {path} ({why})")),
         Evicted::InUse => note(format!("in use, kept: Bazel's output base {path} ({why})")),
         Evicted::Gone => {}

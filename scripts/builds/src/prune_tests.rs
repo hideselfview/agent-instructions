@@ -374,14 +374,6 @@ fn a_listed_temp_build_folder_gone_before_the_prune_acts_is_nothing_to_prune() {
         "the prune stopped at the folder that was gone"
     );
     // Gone between the measuring and the deletion.
-    let went = delete_folder(
-        &tool,
-        &gone,
-        Run::Real,
-        "idle",
-        Recreate::No,
-        Removal::Now,
-        "",
-    );
+    let went = delete_folder(&tool, &gone, Run::Real, "idle", Removal::Now, "");
     assert!(went.unwrap(), "a folder that is gone still takes space");
 }

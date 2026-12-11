@@ -41,7 +41,7 @@ use std::path::{Path, PathBuf};
 
 use crate::cache_entries::Trimmed;
 use crate::checkout::{Checkout, Root};
-use crate::evict::{HeldPaths, Recreate, Removal};
+use crate::evict::{HeldPaths, Removal};
 use crate::fail::Result;
 use crate::free_worktrees::{FreeWorktree, Retiring};
 use crate::manifest::SHARED_CACHES;
@@ -158,7 +158,6 @@ fn delete(tool: &Tool, run: Run, batch: &mut Batch, candidate: &Candidate) -> Re
             path,
             run,
             &format!("{}, last write {last}", human(candidate.kib)),
-            Recreate::No,
             Removal::Now,
             "",
         ),
@@ -388,7 +387,7 @@ pub fn keep_floor(tool: &Tool, roots: &[Root], run: Run) -> Result<()> {
             break;
         }
         let why = format!("{}; its checkout is gone", human(measured.kib));
-        if delete_folder(tool, &root.path, run, &why, Recreate::No, Removal::Now, "")? {
+        if delete_folder(tool, &root.path, run, &why, Removal::Now, "")? {
             free.settle(measured.kib)?;
         }
     }

@@ -5,8 +5,7 @@
 //! <target>/<profile>/.cargo-lock (and <target>/<triple>/<profile>/.cargo-lock)
 //! while it compiles: those locks are taken without waiting, and a cargo
 //! already holding one makes the folder in use. While they are held, no cargo
-//! can start writing; a cargo that queues on one gets it after the rename and
-//! writes through the link into the new, empty folder. Folders without cargo
+//! can start writing. Folders without cargo
 //! locks (Xcode's DerivedData, Gradle, dotnet, lake) count as in use while any
 //! process holds a file or working directory inside them; that is checked
 //! last, immediately before the rename. A folder inside a checkout's build
@@ -37,14 +36,6 @@ pub enum Removal {
     /// Removed before `evict` returns, for a caller that reads the free space
     /// next.
     Now,
-}
-
-/// Whether an empty folder goes back where the deleted one was, so a link to
-/// it stays valid.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Recreate {
-    Yes,
-    No,
 }
 
 /// How many folders a command has deleted whole, counted where each
@@ -115,11 +106,10 @@ pub fn evict(
     places: &Places,
     system: &crate::system::System,
     dir: &Path,
-    recreate: Recreate,
     removal: Removal,
     deleted: &Deleted,
 ) -> Result<Evicted> {
-    displace(places, system, dir, (recreate, removal), deleted)
+    displace(places, system, dir, removal, deleted)
 }
 
 enum EvictionSlot {
@@ -192,7 +182,7 @@ fn displace(
     places: &Places,
     system: &crate::system::System,
     dir: &Path,
-    (recreate, removal): (Recreate, Removal),
+    removal: Removal,
     deleted: &Deleted,
 ) -> Result<Evicted> {
     let claimed = match claim(places, system, dir) {
@@ -213,7 +203,7 @@ fn displace(
     } = claimed;
     deleted.record_slot(slot.path());
     let name = folder.file_name().expect("a folder to delete has a name");
-    let moved = move_in(&folder, slot.path(), name, recreate)?;
+    let moved = move_in(&folder, slot.path(), name)?;
     drop(locks);
     slot.remove(places, removal)?;
     Ok(if moved {
@@ -227,27 +217,15 @@ fn displace(
 /// Renames <folder> into <slot>: false, moving nothing, when another process
 /// renamed it away first. Two processes can pick the same folder (a DerivedData
 /// entry has no lock of its own), and the rename decides which one deletes it.
-pub(crate) fn move_in(
-    folder: &Path,
-    slot: &Path,
-    name: &std::ffi::OsStr,
-    recreate: Recreate,
-) -> Result<bool> {
-    let moved = match move_to_slot(folder, slot, name) {
+pub(crate) fn move_in(folder: &Path, slot: &Path, name: &std::ffi::OsStr) -> Result<bool> {
+    match move_to_slot(folder, slot, name) {
         Err(error) => {
             let cleanup =
                 std::fs::remove_dir(slot).context(|| format!("removing {}", slot.display()));
-            return with_move_cleanup(Err(error), cleanup);
+            with_move_cleanup(Err(error), cleanup)
         }
-        Ok(moved) => moved,
-    };
-    if !moved {
-        return Ok(false);
+        moved => moved,
     }
-    if recreate == Recreate::Yes {
-        std::fs::create_dir(folder).context(|| format!("recreating {}", folder.display()))?;
-    }
-    Ok(true)
 }
 
 /// Moves an entry into its slot. A concurrent removal returns false; a

@@ -106,7 +106,6 @@ fn an_eviction_after_the_trash_was_taken_makes_a_fresh_one() {
             &places,
             &scratch.with_lsof(),
             &folder,
-            crate::evict::Recreate::No,
             crate::evict::Removal::Now,
             &crate::evict::Deleted::default(),
         )
@@ -153,7 +152,6 @@ fn a_slot_this_command_made_is_counted_once_and_a_leftover_beside_it_once() {
         &places,
         &scratch.with_lsof(),
         &folder,
-        crate::evict::Recreate::No,
         crate::evict::Removal::Background,
         &deleted,
     )
@@ -188,7 +186,6 @@ fn a_slot_this_commands_removal_could_not_finish_is_not_counted_again() {
         &places,
         &scratch.with_lsof(),
         &folder,
-        crate::evict::Recreate::No,
         crate::evict::Removal::Now,
         &deleted,
     );

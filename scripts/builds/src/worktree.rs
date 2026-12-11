@@ -10,7 +10,7 @@ use crate::checkout::Checkout;
 use crate::claim::{
     Claim, Note, require_one_line, require_project_named, set_project, write_claim,
 };
-use crate::evict::{Evicted, Recreate, Removal};
+use crate::evict::{Evicted, Removal};
 use crate::fail;
 use crate::fail::{Context, Fail, Result};
 use crate::free_worktrees::find_free;
@@ -217,7 +217,7 @@ fn undo_add(tool: &Tool, main: &Path, dir: &Path, start: &Start) -> Result<()> {
         &tool.deleted,
     )?;
     delete_made_branch(main, start)?;
-    if root.is_dir() && delete(tool, &root, Recreate::No, Removal::Background)? == Evicted::InUse {
+    if root.is_dir() && delete(tool, &root, Removal::Background)? == Evicted::InUse {
         fail!(
             "a process holds files in {}; run builds prune once it exits",
             root.display()
@@ -418,7 +418,7 @@ pub(crate) fn retire_checkout(
     }
     kept.require_removable("retire", &checkout.top)?;
     crate::worktree_removal::remove(&tool.places, checkout, &tool.deleted)?;
-    if root.is_dir() && delete(tool, &root, Recreate::No, Removal::Background)? == Evicted::InUse {
+    if root.is_dir() && delete(tool, &root, Removal::Background)? == Evicted::InUse {
         return Ok(Retired::RootInUse(root));
     }
     note(format!("retired {top} and deleted {}", root.display()));
