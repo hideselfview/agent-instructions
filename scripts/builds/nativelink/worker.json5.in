@@ -52,6 +52,10 @@
         // Bazel's longest test timeout ("eternal").
         max_action_timeout_s: 3600,
         cas_fast_slow_store: "WORKER_CAS",
+        // Only this Mac's main worker has the input directory cache, while its
+        // measurement of worker CPU per action decides whether every Mac's
+        // worker gets it (spec/builds.md).
+@DIRECTORY_CACHE@
         upload_action_result: { ac_store: "SERVER_AC" },
         work_directory: "@ROOT@/worker/work",
         // Gives each action its Xcode, cores, nice level and, when it asks for

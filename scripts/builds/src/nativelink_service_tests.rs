@@ -789,3 +789,28 @@ fn a_worker_keeps_its_mac_s_cache_and_the_display_worker_the_default() {
     assert!(config(Role::Worker).contains("max_bytes: 64424509440, evict_bytes: 1073741824"));
     assert!(config(Role::DisplayWorker).contains("max_bytes: 10737418240, evict_bytes"));
 }
+
+/// Only this Mac's main worker places inputs from the directory cache, in a
+/// folder of its own on the store's volume.
+#[test]
+fn only_this_mac_s_main_worker_has_the_directory_cache() {
+    let mut mac = here(Place::Server { relay: None });
+    let config = |mac: &Here, role| {
+        worker_config(
+            role,
+            Path::new("/Volumes/Builds/nativelink"),
+            Path::new("/p"),
+            mac,
+            Path::new(BUILDS),
+        )
+    };
+    assert!(!config(&mac, Role::Worker).contains("directory_cache"));
+    mac.host = "local".to_string();
+    let text = config(&mac, Role::Worker);
+    assert!(!text.contains('@'), "{text}");
+    assert!(text.contains(
+        "directory_cache: { cache_root: \"/Volumes/Builds/nativelink/worker/directory-cache\", max_entries: 10000, experimental_subtree_caching: true, experimental_clone_executables: true },"
+    ));
+    assert!(!config(&mac, Role::DisplayWorker).contains("directory_cache"));
+    assert!(!cloud_worker_config(1).contains("directory_cache"));
+}

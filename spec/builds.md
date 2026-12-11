@@ -443,6 +443,12 @@ The spec uses these words:
   which keeps about 38 GiB free with both full, above the floor of 30 GiB. The
   command also gives that Mac's worker its new cap at once, and removing a host
   forgets it. A display worker has a copy of its own, of at most 10 GiB.
+- This Mac's (`local`) main worker places each action's inputs from a cache of
+  whole directories, up to 10,000 of them, in place of one link per file, to
+  lower the worker's own CPU per action. The other workers place them one file
+  at a time. The cache stays, and every Mac's main worker gets it, when the
+  worker's CPU per action in its log is at least a fifth lower over a day with
+  the cache than over a day without it; otherwise the config drops it again.
 - Only this Mac's keychain holds the person's signing identity, so an action
   that signs with it asks for signing, and only this Mac's worker offers it.
 - A Mac worker takes no new action while its Mac's memory pressure is above

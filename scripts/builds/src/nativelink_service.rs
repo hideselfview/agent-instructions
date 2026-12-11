@@ -502,6 +502,7 @@ pub const DISPLAY_POOL: &str = "display";
 /// precondition (`builds worker-precondition` reads macOS's memory pressure
 /// and windows), the Xcodes, the build volume and the simulators.
 const MAC_PRECONDITION: &str = "        experimental_precondition_script: \"@BUILDS@ worker-precondition@PRECONDITION_ARGS@\",\n";
+const DIRECTORY_CACHE: &str = "        directory_cache: { cache_root: \"@ROOT@/worker/directory-cache\", max_entries: 10000, experimental_subtree_caching: true, experimental_clone_executables: true },\n";
 const MAC_XCODE_BUILD: &str = "          xcode_build: { values: [\"${NL_XCODE_BUILD}\"] },\n";
 const MAC_XCODES: &str = "          NL_XCODES: \"from_environment\",\n";
 const MAC_BUILD_VOLUME: &str = "          NL_BUILD_ROOT: { value: \"@BUILD_ROOT@\" },\n          NL_SIMULATORS: { value: \"@SIMULATORS@\" },\n";
@@ -525,6 +526,9 @@ struct WorkerValues<'a> {
     signing: bool,
     store_max_bytes: u64,
     store_evict_bytes: u64,
+    /// Whether the worker places each action's inputs from a cache of whole
+    /// directories.
+    directory_cache: bool,
     /// What only a Mac worker states; None for a Linux worker.
     mac: Option<MacValues<'a>>,
 }
@@ -550,7 +554,15 @@ fn fill_worker(template: &str, values: &WorkerValues) -> String {
         .replace("@PRECONDITION@\n", precondition)
         .replace("@XCODE_BUILD@\n", xcode_build)
         .replace("@XCODES@\n", xcodes)
-        .replace("@BUILD_VOLUME@\n", build_volume);
+        .replace("@BUILD_VOLUME@\n", build_volume)
+        .replace(
+            "@DIRECTORY_CACHE@\n",
+            if values.directory_cache {
+                DIRECTORY_CACHE
+            } else {
+                ""
+            },
+        );
     if let Some(mac) = &values.mac {
         text = text
             .replace("@PRECONDITION_ARGS@", mac.precondition_args)
@@ -636,6 +648,7 @@ pub fn worker_config(
             signing: here.signing,
             store_max_bytes: cache_gib as u64 * GIB,
             store_evict_bytes: WORKER_CAS_EVICT_BYTES,
+            directory_cache: role == Role::Worker && here.host == crate::host::LOCAL,
             mac: Some(MacValues {
                 build_root: root
                     .parent()
@@ -687,6 +700,7 @@ pub fn cloud_worker_config(number: usize) -> String {
             signing: false,
             store_max_bytes: CLOUD_STORE_BYTES,
             store_evict_bytes: CLOUD_STORE_BYTES / 10,
+            directory_cache: false,
             mac: None,
         },
     );
