@@ -61,7 +61,7 @@ fn a_box_that_does_not_run_shows_its_state() {
     let rows = Boxes::default().rows(
         Ok(read(Some(state(vec![BoxState::Off, why])), vec![])),
         1000,
-        &BTreeMap::new(),
+        None,
     );
     assert_eq!(
         words(&rows),
@@ -75,16 +75,15 @@ fn a_box_that_does_not_run_shows_its_state() {
 #[test]
 fn one_row_says_why_builds_knows_no_box() {
     let mut boxes = Boxes::default();
-    let none = BTreeMap::new();
-    let missing = boxes.rows(Ok(read(None, vec![])), 1000, &none);
+    let missing = boxes.rows(Ok(read(None, vec![])), 1000, None);
     assert_eq!(words(&missing), [("cloud", "unavailable (not set up)")]);
     let no_key = State {
         unavailable: Some("no key".to_string()),
         ..State::default()
     };
-    let rows = boxes.rows(Ok(read(Some(no_key), vec![])), 1000, &none);
+    let rows = boxes.rows(Ok(read(Some(no_key), vec![])), 1000, None);
     assert_eq!(words(&rows), [("cloud", "unavailable (no key)")]);
-    let rows = boxes.rows(Err("m1 did not answer".to_string()), 1000, &none);
+    let rows = boxes.rows(Err("m1 did not answer".to_string()), 1000, None);
     assert_eq!(
         words(&rows),
         [("cloud", "state unknown: m1 did not answer")]
@@ -94,10 +93,14 @@ fn one_row_says_why_builds_knows_no_box() {
 #[test]
 fn a_running_box_keeps_ten_minutes_of_its_samples() {
     let mut boxes = Boxes::default();
-    let busy = BTreeMap::from([("cloud-1".to_string(), 48)]);
+    let slots = Slots {
+        running: 48,
+        total: 60,
+    };
+    let slots = BTreeMap::from([("cloud-1".to_string(), slots)]);
     let at = |boxes: &mut Boxes, now, loaded| {
         let reading = read(Some(state(vec![running()])), vec![(1, loaded)]);
-        match boxes.rows(Ok(reading), now, &busy).remove(0).shows {
+        match boxes.rows(Ok(reading), now, Some(&slots)).remove(0).shows {
             BoxShows::Running { read, history } => (read, history),
             BoxShows::State(words) => panic!("the box shows {words}"),
         }

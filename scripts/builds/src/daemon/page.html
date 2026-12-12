@@ -796,8 +796,12 @@ function loadFigure(name, cores, now, points) {
   return cell(h("span", {class: "ld"}, now.map(n => n.toFixed(1)).join(" "), line),
     "1, 5 and 15-minute load averages on " + name + "'s " + cores + " cores; the line is the last ten minutes against the cores");
 }
+// The slots of host <name>; undefined while the scheduler's workers are not
+// read or list none of it.
+function slotsOf(name) { return state.host_slots.Ok && state.host_slots.Ok[name]; }
 function slotsCell(name) {
-  const slots = state.host_slots[name];
+  if (state.host_slots.Err !== undefined) return cell(null, "The slots are unknown: " + state.host_slots.Err);
+  const slots = slotsOf(name);
   return slots
     ? cell(held(String(slots.running), slots.total), "NativeLink slots of " + name + " that run actions")
     : cell(null, "The scheduler lists no worker of " + name);
@@ -872,7 +876,7 @@ function boxChart(box) {
   if (!box.shows.running || box.shows.running.history.length === 0) return null;
   const history = box.shows.running.history;
   const cores = history[history.length - 1].cores;
-  const slots = state.host_slots[box.name];
+  const slots = slotsOf(box.name);
   const width = 800, height = 110, left = 34, right = 760, floor = 109, ceiling = 7.4;
   const y = count => floor - (floor - ceiling) * count / cores;
   const end = history[history.length - 1].at;
@@ -900,7 +904,8 @@ function boxChart(box) {
   const key = h("div", {class: "key"},
     h("span", {}, h("i"), "cores in use"),
     h("span", {}, h("i", {class: "slots"}), "busy slots"),
-    h("span", {}, "dashed: " + cores + " cores" + (slots ? " · dotted: " + slots.total + " slots" : "")));
+    h("span", {}, "dashed: " + cores + " cores" + (slots ? " · dotted: " + slots.total + " slots" : "")),
+    state.host_slots.Err !== undefined ? h("span", {class: "bad"}, "slots unknown: " + state.host_slots.Err) : null);
   return figure("boxchart", box.name + " over the last ten minutes: the cores in use and the slots running actions, counted on the left, with CPU % on the right",
     h("span", {class: "h"}, box.name + ", last ten minutes"), chart, key);
 }

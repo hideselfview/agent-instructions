@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::cloud_worker::load::{BoxLoad, Reading};
 use crate::cloud_worker::state::{BoxState, State};
 use crate::cloud_worker::worker_name;
+use crate::daemon::actions::Slots;
 
 /// The row's name when builds knows no box.
 const ALL_BOXES: &str = "cloud";
@@ -68,8 +69,8 @@ pub struct BoxSample {
     pub cores: u32,
     pub load_1: f64,
     pub cpu_percent: u32,
-    /// The slots that ran actions; None when the scheduler listed no worker
-    /// of the box.
+    /// The slots that ran actions; None when the scheduler's workers were not
+    /// read or listed no worker of the box.
     pub busy: Option<u64>,
 }
 
@@ -82,12 +83,13 @@ pub struct Boxes {
 
 impl Boxes {
     /// The rows after <reading>, taken at <now>, or after why the boxes could
-    /// not be read. <busy> is each box's slots that run actions, by name.
+    /// not be read. <slots> is each host's slots by name; None while the
+    /// scheduler's workers are not read.
     pub fn rows(
         &mut self,
         reading: Result<Reading, String>,
         now: i64,
-        busy: &BTreeMap<String, u64>,
+        slots: Option<&BTreeMap<String, Slots>>,
     ) -> Vec<BoxRow> {
         let reading = match reading {
             Ok(reading) => reading,
@@ -116,7 +118,9 @@ impl Boxes {
                 let shows = match &line.report.state {
                     BoxState::Running(_) => {
                         let load = reading.loads.get(&number);
-                        let busy = busy.get(&name).copied();
+                        let busy = slots
+                            .and_then(|slots| slots.get(&name))
+                            .map(|slots| slots.running);
                         let read = match load {
                             Some(Ok(load)) => BoxRead::Figures(self.keep(number, now, load, busy)),
                             Some(Err(why)) => BoxRead::Failed(why.clone()),

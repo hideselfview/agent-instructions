@@ -2684,17 +2684,19 @@
     "m1": 88
    },
    "host_slots": {
-    "local": {
-     "running": 13,
-     "total": 14
-    },
-    "m1": {
-     "running": 8,
-     "total": 8
-    },
-    "cloud-1": {
-     "running": 48,
-     "total": 60
+    "Ok": {
+     "local": {
+      "running": 13,
+      "total": 14
+     },
+     "m1": {
+      "running": 8,
+      "total": 8
+     },
+     "cloud-1": {
+      "running": 48,
+      "total": 60
+     }
     }
    },
    "boxes": [

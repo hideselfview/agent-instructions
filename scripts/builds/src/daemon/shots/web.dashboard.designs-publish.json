@@ -1271,7 +1271,7 @@
     }
    ],
    "boxes": [],
-   "host_slots": {},
+   "host_slots": {"Ok": {}},
    "host_cpu": {
     "local": 80
    }

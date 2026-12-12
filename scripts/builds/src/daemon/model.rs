@@ -363,13 +363,16 @@ struct PageRead {
 
 impl PageRead {
     /// Each host's NativeLink slots, by host name, from the last answer of
-    /// the scheduler's workers.
-    fn host_slots(&self) -> BTreeMap<String, super::actions::Slots> {
-        self.actions
+    /// the scheduler's workers, or why the daemon has none.
+    fn host_slots(&self) -> Result<BTreeMap<String, super::actions::Slots>, String> {
+        let Some(reading) = &self.actions else {
+            return Err("the dashboard has not read the scheduler yet".to_string());
+        };
+        reading
+            .workers
             .as_ref()
-            .and_then(|reading| reading.workers.as_ref().ok())
             .map(|workers| super::actions::host_slots(workers))
-            .unwrap_or_default()
+            .map_err(Clone::clone)
     }
 }
 
@@ -1179,13 +1182,10 @@ impl Model {
                 .map_err(crate::fail::Fail::text);
             {
                 let mut state = self.state.lock().expect("no panic holding it");
-                let busy = state
-                    .page
-                    .host_slots()
-                    .into_iter()
-                    .map(|(host, slots)| (host, slots.running))
-                    .collect();
-                let rows = state.boxes.rows(reading, now_seconds(), &busy);
+                let slots = state.page.host_slots();
+                let rows = state
+                    .boxes
+                    .rows(reading, now_seconds(), slots.as_ref().ok());
                 if state.page.boxes != rows {
                     state.page.boxes = rows;
                     self.changes.advance();
@@ -2222,8 +2222,9 @@ pub struct Page {
     pub hosts: Vec<super::hosts::HostPage>,
     /// The cloud boxes' rows of the hosts table.
     pub boxes: Vec<super::boxes::BoxRow>,
-    /// Each host's NativeLink slots, by host name, a cloud box's included.
-    pub host_slots: BTreeMap<String, super::actions::Slots>,
+    /// Each host's NativeLink slots, by host name, a cloud box's included, or
+    /// why the daemon has none.
+    pub host_slots: Result<BTreeMap<String, super::actions::Slots>, String>,
     /// The hosts whose simulator devices could not be kept to the person's
     /// count, each with what went wrong.
     pub upkeep_errors: Vec<(String, String)>,
