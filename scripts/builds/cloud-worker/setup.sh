@@ -28,6 +28,17 @@ getent group builds >/dev/null || groupadd --system --gid 900 builds
 id builds >/dev/null 2>&1 ||
   useradd --system --uid 900 --gid builds --home-dir "$ROOT" --no-create-home --shell /usr/sbin/nologin builds
 install -d -o builds -g builds "$ROOT" "$ROOT/logs" "$ROOT/worker"
+# The system tools and headers that actions on this worker read from the host:
+# pkg-config and ALSA's headers for the alsa-sys build script of a crate that
+# plays audio on Linux, and unzip for Android's library archives.
+PACKAGES=(pkg-config libasound2-dev unzip)
+for package in "${PACKAGES[@]}"; do
+  if [ "$(dpkg-query --show --showformat='${Status}' "$package" 2>/dev/null)" != "install ok installed" ]; then
+    DEBIAN_FRONTEND=noninteractive apt-get update -qq
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${PACKAGES[@]}"
+    break
+  fi
+done
 install -d "$OPT" "$OPT/bin" "$OPT/conf"
 
 (cd "$HERE" && sha256sum --check --quiet nativelink.sha256)
