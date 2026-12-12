@@ -2865,6 +2865,7 @@
         1391
        ],
        "waiting": 40,
+       "running": 1,
        "failures": []
       },
       "waiting_ms": 7100000
@@ -2884,6 +2885,7 @@
         1391
        ],
        "waiting": 0,
+       "running": 1,
        "failures": [
         "//crates/bae-import:unit_tests: test FAILED"
        ]
@@ -2907,6 +2909,7 @@
         1392
        ],
        "waiting": 12,
+       "running": 1,
        "failures": []
       },
       "waiting_ms": 300000
