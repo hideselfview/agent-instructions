@@ -622,6 +622,10 @@ The spec uses these words:
   `builds cloud-worker start <n>` and `stop <n>` start or end one box by hand.
   Setup copies files to a box only once the box's sshd serves the volume's host
   key, which the box's boot script installs, and records that host key.
+- `builds cloud-worker load` prints one line of JSON: the boxes' state file and
+  each running box's cores, load, CPU use, memory, swapped pages and free space
+  on its cache volume, read over the box's tunnel, or why a box gave none. The
+  dashboard reads the boxes with it.
 - builds keeps the AWS access key only in
   `~/Library/Application Support/builds/cloud-worker/aws-credentials` (mode
   0600\) on the server's Mac. `builds cloud-worker credentials` reads the key
