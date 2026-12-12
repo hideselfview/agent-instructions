@@ -23,8 +23,9 @@
 //! one is connected to the scheduler (`route`): builds adds the repo's `box`
 //! config, which sets the platform Rust executes on, and says on its first line
 //! where the Rust runs. Any other build, while such a box is connected, gets
-//! the repo's `box_exec` config if it declares one, which moves some steps to
-//! the box (in bae, Android's build) and leaves the target platform. Every
+//! the repo's `box_exec` config if it declares one, which moves the steps it
+//! names to the box (in bae, every step that can run there) and leaves the
+//! target platform. Every
 //! other invocation, and every one with no box connected, runs on the Macs.
 //!
 //! While Bazel runs, builds waits for the client with bazel_client.rs: a stop
@@ -267,8 +268,9 @@ const REPO_CONTENTS_OPTIONS: [&str; 1] = ["--repo_contents_cache_gc_max_age=3d"]
 /// The repo config that runs a build's Rust on the box.
 const BOX_CONFIG: &str = "box";
 
-/// The repo config that moves only where some of a build's steps execute,
-/// such as bae's Android build, to the box, and leaves its target platform.
+/// The repo config that moves where some of a build's steps execute, such as
+/// every step of bae's builds that can run on Linux, to the box, and leaves
+/// its target platform.
 pub const BOX_EXEC_CONFIG: &str = "box_exec";
 
 /// Where an invocation's Rust runs.
@@ -276,8 +278,8 @@ pub const BOX_EXEC_CONFIG: &str = "box_exec";
 pub enum Route {
     /// On the cloud box whose worker has this name.
     Box(String),
-    /// On the Macs, while the steps that the `box_exec` config moves run on
-    /// the cloud box whose worker has this name.
+    /// On the cloud box whose worker has this name for the steps that the
+    /// `box_exec` config moves, and on the Macs for the rest.
     Exec(String),
     /// On the Macs, for the reason given.
     Macs(String),
@@ -289,7 +291,7 @@ impl Route {
         match self {
             Route::Box(name) => format!("builds bazel: Rust runs on {name}"),
             Route::Exec(name) => format!(
-                "builds bazel: Rust runs on the Macs, and the steps of the {BOX_EXEC_CONFIG} config on {name}"
+                "builds bazel: the steps of the {BOX_EXEC_CONFIG} config run on {name}, and the rest on the Macs"
             ),
             Route::Macs(why) => format!("builds bazel: Rust runs on the Macs ({why})"),
         }

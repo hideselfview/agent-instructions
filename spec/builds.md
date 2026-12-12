@@ -544,9 +544,9 @@ The spec uses these words:
   differs.
 - Any other build (`builds bazel build`) gets the repo's `box_exec` config while
   a box with the `cpu_arch` of the platform that the `box` config selects is
-  connected, when the repo declares one. That config moves only some steps to
-  the box, such as bae's Android build, and keeps the target platform and the
-  Rust on the Macs. A repo whose `box` config selects no platform gets no
+  connected, when the repo declares one. That config moves the steps it names to
+  the box, such as every step of bae's builds that can run on Linux, and keeps
+  the target platform. A repo whose `box` config selects no platform gets no
   `box_exec` config, since builds cannot tell which box can run its steps. A
   `box_exec` config that selects a platform of another CPU makes `builds bazel`
   fail, naming the platform. The first line says where those steps run.
