@@ -15,7 +15,8 @@ body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 var
 .left { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
 .hdr { display: flex; flex-direction: column; gap: 12px; position: sticky; top: 0; z-index: 5; background: var(--bg); padding: var(--page-top, 24px) 0 12px; border-bottom: 1px solid transparent; max-height: 60vh; overflow: auto; }
 .hdr.stuck { border-bottom-color: var(--line); }
-.hdr .title { display: flex; align-items: center; gap: 20px; }
+.hdr .title { display: flex; align-items: flex-start; gap: 20px; }
+.hdr .title h1 { padding-top: 6px; }
 .hdr .title .top { flex: 1 1 auto; min-width: 0; }
 h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
 .conn { color: var(--bad); font-size: 13px; font-weight: 600; margin-top: -6px; }
@@ -46,19 +47,31 @@ h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
 .fig.line .row { align-items: center; gap: 8px; }
 .fig.line .v { font-size: 16px; }
 .fig.line .h { white-space: nowrap; }
-/* The hosts, one row each: a grid whose columns line up from host to host, each figure a small label above its value. */
-.fig.hostrow { display: grid; grid-template-columns: 52px 204px 56px 58px 90px 56px 48px; column-gap: 20px; width: max-content; align-items: center; padding: 8px 14px; white-space: nowrap; }
-.hostrow .it { display: flex; flex-direction: column; gap: 2px; }
-.hostrow .it.name { margin-right: -10px; }
-.hostrow .lb { font-size: 11px; color: var(--muted-2); }
-.hostrow .lb.bad { color: var(--bad); font-weight: 600; }
-.hostrow .vl { font: 500 15px var(--font-mono); color: var(--text); display: flex; align-items: center; gap: 8px; height: 20px; }
-.hostrow .vl small { font: 400 11px var(--font-sans); color: var(--muted-2); margin-left: 2px; }
-.hostrow .vl small.held { font: 400 11px var(--font-mono); margin-left: 0; }
-.hostrow .nm { font: 600 14px var(--font-sans); }
-.hostrow .ok { color: var(--accent); }
-.hostrow .vl.bad, .hostrow .bad { color: var(--bad); }
-.hostrow .warn { color: var(--warn); }
+/* The hosts: one table, one header row of labels, one row for each Mac and each cloud box. */
+.hostband { display: flex; flex-direction: column; gap: 16px; width: max-content; }
+.fig.hosts { padding: 0; display: table; border-collapse: separate; border-spacing: 0; width: 100%; white-space: nowrap; }
+.hosts th { font: 400 11px var(--font-sans); color: var(--muted-2); text-align: left; padding: 8px 10px 4px; }
+.hosts td { font: 500 15px var(--font-mono); color: var(--text); padding: 6px 10px; border-top: 1px solid var(--line-soft); height: 40px; }
+.hosts th:first-child, .hosts td:first-child { padding-left: 14px; }
+.hosts th:last-child, .hosts td:last-child { padding-right: 14px; }
+.hosts td.nm { font: 600 14px var(--font-sans); padding-right: 16px; }
+.hosts .ld { display: flex; align-items: center; gap: 8px; }
+.hosts td small { font: 400 11px var(--font-sans); color: var(--muted-2); margin-left: 2px; }
+.hosts td small.held { font: 400 11px var(--font-mono); margin-left: 4px; }
+.hosts .ok { color: var(--accent); }
+.hosts .bad { color: var(--bad); }
+.hosts .warn { color: var(--warn); }
+.hosts td.state { font: 400 13px var(--font-sans); color: var(--muted); }
+/* A running cloud box's chart: cores in use (accent) and busy slots (muted) over ten minutes, counted on the left, CPU % on the right. */
+.fig.boxchart { padding: 10px 14px; gap: 6px; }
+.boxchart svg { display: block; overflow: visible; }
+.boxchart .slots { fill: none; stroke: var(--muted-2); stroke-width: 1.5; }
+.boxchart .limit { stroke: var(--muted-2); stroke-width: 1; stroke-dasharray: 1 4; }
+.boxchart .grid { stroke: var(--muted-2); stroke-width: 1; stroke-dasharray: 2 2; opacity: .35; }
+.boxchart text { font: 10px var(--font-mono); fill: var(--muted-2); }
+.boxchart .key { display: flex; gap: 18px; font-size: 11px; color: var(--muted-2); padding-left: 34px; }
+.boxchart .key i { display: inline-block; width: 18px; height: 0; border-top: 1.5px solid var(--accent); vertical-align: middle; margin-right: 6px; }
+.boxchart .key i.slots { border-top-color: var(--muted-2); }
 /* The Needs attention box: leftover work (each with its commits and age) and
    parked work (each with what it waits on), one compact row each. */
 .attn { display: flex; flex-direction: column; gap: 12px; background: var(--you-bg); border-radius: 10px; padding: 12px 14px 14px; }

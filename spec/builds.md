@@ -1048,60 +1048,71 @@ The spec uses these words:
     reads the worktree, and when a read of its branch and commits has no earlier
     successful read of the worktree to keep the files count from.
 
-- The dashboard, at http://127.0.0.1:7787/, shows one row for each host (this
-  Mac as local, then each other host), its figures in columns that line up from
-  one host to the next: its name and core count, its load, the share of all its
-  cores in use over one second as the host sampler's last round read it, its
-  memory pressure level (normal, warn or critical), the memory its compressor
-  takes of its total, the pages it swapped per second over the last minute and
-  the free space of its build volume, in one band with the title, side by side
-  while the band has room for them and one under the other when it has not; a
-  Needs attention box, closed until the person opens it, with the count of its
-  rows, that lists leftover work and each held or kept worktree; the actions
-  table; under a Worktrees heading, each repo's worktrees; and the lists. Under
-  the Actions heading, above the table, a line for each NativeLink worker, in
-  name order, draws the worker's slots, one cell per slot, filled for each
-  action that runs there, and the cores, simulators and display its actions
-  hold, and a last line says how many actions wait in the scheduler's queue. The
-  actions table has a header row (project, agent, action, count, waiting) that
-  stays in view just below the top bar while the page scrolls through the table.
-  Its first rows are the actions that wait in the scheduler's queue, one row for
-  each request (the properties an action asks for and its priority), highest
-  priority first, each with the meaning of its priority (person, hook or
-  landing, placed first or normal, or the number when builds passes none such),
-  what it asks for, how many actions make it and how long the oldest of them has
-  waited; then a group of the Bazel invocations that builds runs, each with its
-  project, worktree and command, and what Bazel's event file says of it so far:
-  its top-level targets done of all (a test target is done when its test's
-  summary comes) and how many failed, the targets still open, its actions done
-  of all as Bazel's last progress line counts them, and each failed action and
-  test. Bazel's event file times no running target or action, and says how many
-  actions ran remotely and how many the cache answered only in its last event,
-  after which builds deletes it, so the table shows neither. A row shows the
-  project, the agent (the worktree) and the action, which takes at most two
-  lines and ends in an ellipsis when it is longer. A click on a row (or Enter on
-  the focused row) opens a dialog with the row's whole action, such as the full
-  Bazel command line, its targets and actions done, its open targets and its
-  failures, and the row's other columns; Escape, a click outside the dialog and
-  its Close button close it. NativeLink's admin answers do not say which
-  invocation an action is part of, so a waiting row names its priority instead
-  of a project and an agent. Each Bazel run's row also shows how many of its
-  steps wait for the scheduler now and how long it has had steps waiting, and
-  its dialog shows both. Bazel's event file also gives how many steps run, the
-  last progress line's M of `(N actions, M running)`, 1 for a line with no such
-  count unless it starts its action with `[Sched]`, which builds uses to tell a
-  stalled run. The count is the last progress line's `(N actions, M running)` in
-  Bazel's event file, N less M, or 1 for a line with no such count that starts
-  its action with `[Sched]`: the event file has no event for an action's
-  scheduling, so the count stays at its last value until Bazel writes another
-  progress line. The event file has no times for it either, so the time runs
-  from when the dashboard first read the run waiting, without a break: it starts
-  again when a reading finds the run waiting no step, and when the dashboard
-  restarts. A reading that cannot read a run's event file shows the run's count
-  as unknown and keeps its time. The dashboard reads the scheduler every 5
-  seconds while a page is open and every minute otherwise. The action's text
-  wraps within its column, so the table keeps the width of its panel at any text
-  length. The dashboard's buttons that change state work only from this Mac.
+- The dashboard, at http://127.0.0.1:7787/, shows a table of the hosts in one
+  band with the title. The table has one header row (cores, load, cpu, memory,
+  compressor, swap, free, slots) and one row for each host: this Mac as local,
+  then each other Mac, then each cloud box, `cloud-1` to `cloud-<BoxCount>`. A
+  Mac's row shows its name, its core count, its load averages with a line of the
+  last ten minutes, the share of all its cores in use over one second as the
+  host sampler's last round read it, its memory pressure level (normal, warn or
+  critical), the memory its compressor takes of its total, the pages it swapped
+  per second over the last minute, the free space of its build volume and its
+  NativeLink slots that run actions of its slots. A running cloud box's row
+  fills the same columns from builds' readings of the box, with the memory in
+  use of its total in place of a pressure level and no compressor, and the free
+  space of its cache volume. A box that does not run shows its state in place of
+  its figures: off, starting, stopping, or unavailable with why (no credentials,
+  not set up, no spot room). The band shows no hours or price of the boxes.
+  Under the table, a chart for each running box shows its last ten minutes: the
+  cores in use and the slots that run actions, counted on one scale with its
+  core and slot counts marked, and its CPU share on the right edge, so the
+  person sees whether the busy slots already fill every core; a Needs attention
+  box, closed until the person opens it, with the count of its rows, that lists
+  leftover work and each held or kept worktree; the actions table; under a
+  Worktrees heading, each repo's worktrees; and the lists. Under the Actions
+  heading, above the table, a line for each NativeLink worker, in name order,
+  draws the worker's slots, one cell per slot, filled for each action that runs
+  there, and the cores, simulators and display its actions hold, and a last line
+  says how many actions wait in the scheduler's queue. The actions table has a
+  header row (project, agent, action, count, waiting) that stays in view just
+  below the top bar while the page scrolls through the table. Its first rows are
+  the actions that wait in the scheduler's queue, one row for each request (the
+  properties an action asks for and its priority), highest priority first, each
+  with the meaning of its priority (person, hook or landing, placed first or
+  normal, or the number when builds passes none such), what it asks for, how
+  many actions make it and how long the oldest of them has waited; then a group
+  of the Bazel invocations that builds runs, each with its project, worktree and
+  command, and what Bazel's event file says of it so far: its top-level targets
+  done of all (a test target is done when its test's summary comes) and how many
+  failed, the targets still open, its actions done of all as Bazel's last
+  progress line counts them, and each failed action and test. Bazel's event file
+  times no running target or action, and says how many actions ran remotely and
+  how many the cache answered only in its last event, after which builds deletes
+  it, so the table shows neither. A row shows the project, the agent (the
+  worktree) and the action, which takes at most two lines and ends in an
+  ellipsis when it is longer. A click on a row (or Enter on the focused row)
+  opens a dialog with the row's whole action, such as the full Bazel command
+  line, its targets and actions done, its open targets and its failures, and the
+  row's other columns; Escape, a click outside the dialog and its Close button
+  close it. NativeLink's admin answers do not say which invocation an action is
+  part of, so a waiting row names its priority instead of a project and an
+  agent. Each Bazel run's row also shows how many of its steps wait for the
+  scheduler now and how long it has had steps waiting, and its dialog shows
+  both. Bazel's event file also gives how many steps run, the last progress
+  line's M of `(N actions, M running)`, 1 for a line with no such count unless
+  it starts its action with `[Sched]`, which builds uses to tell a stalled run.
+  The count is the last progress line's `(N actions, M running)` in Bazel's
+  event file, N less M, or 1 for a line with no such count that starts its
+  action with `[Sched]`: the event file has no event for an action's scheduling,
+  so the count stays at its last value until Bazel writes another progress line.
+  The event file has no times for it either, so the time runs from when the
+  dashboard first read the run waiting, without a break: it starts again when a
+  reading finds the run waiting no step, and when the dashboard restarts. A
+  reading that cannot read a run's event file shows the run's count as unknown
+  and keeps its time. The dashboard reads the scheduler every 5 seconds while a
+  page is open and every minute otherwise. The action's text wraps within its
+  column, so the table keeps the width of its panel at any text length. The
+  dashboard's buttons that change state work only from this Mac.
 
 ## Disk
 
