@@ -615,9 +615,10 @@ The spec uses these words:
   cloud-init makes no host key (`ssh_genkeytypes` is empty). The boot script and
   setup.sh need `udevadm`, `stdbuf`, `blkid`, `lsblk`, `mkfs.ext4`, `flock` and
   `useradd`, which the image has (the packages udev, coreutils, util-linux,
-  e2fsprogs and passwd). setup.sh installs pkg-config and unzip with apt when
-  one is missing: build scripts such as alsa-sys's run pkg-config over their
-  sysroot's files, and Android's library archives need unzip.
+  e2fsprogs and passwd). setup.sh installs pkg-config, unzip and libasound2t64
+  with apt when one is missing: build scripts such as alsa-sys's run pkg-config
+  over their sysroot's files, Android's library archives need unzip, and a test
+  that links ALSA loads its runtime library.
 - A box's worker reaches the scheduler and the store through an ssh tunnel that
   the server's Mac keeps up to it. The same Mac copies the box's action log to
   /Volumes/Builds/nativelink/logs/cloud/<n>/actions.log, and logs each start,
