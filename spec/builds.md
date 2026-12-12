@@ -441,8 +441,12 @@ The spec uses these words:
   The store keeps at most 230 GiB of files and 2 GiB of action results, each Mac
   worker's copy of the actions' inputs at most 10 GiB or what
   `builds host worker-cache` records for its Mac, each display worker's at most
-  10 GiB, and each cloud box's copy, on its cache volume, at most 300 GiB, each
-  evicting the least recently used first.
+  10 GiB, and each cloud box's copy, on its cache volume, at most 160 GiB, each
+  evicting the least recently used first. A cloud box's worker also keeps an
+  executable copy of each file of its copy that an action takes as an executable
+  input, and deletes it when it evicts the file, so the two take at most 320 GiB
+  of the box's 400 GiB cache volume and leave the rest to the running actions'
+  folders and the free-space floor.
 - Each Mac's worker offers its Mac's share of the cores, rounded. A share under
   100% leaves the rest to the agents' sessions and the person's apps. A Mac's
   share is 70% until `builds host core-share <name> <percent>` records another

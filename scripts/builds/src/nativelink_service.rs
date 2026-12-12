@@ -684,8 +684,18 @@ pub fn worker_config(
 /// holds its programs and config (cloud-worker/setup.sh).
 const LINUX_ROOT: &str = "/var/lib/builds";
 
-/// The size of a cloud box's local store, on its cache volume.
-const CLOUD_STORE_BYTES: u64 = 300 * GIB;
+/// The size of a cloud box's local store, on its 400 GiB cache volume
+/// (cloud-worker/stack.yaml's `VolumeSize`). The worker also keeps an
+/// executable copy of each stored file that an action takes as an executable
+/// input, in the store's `cas.exec` folder, whose size `max_bytes` does not
+/// count; NativeLink deletes a copy when it evicts the copy's file, so the
+/// copies are at most as large as the store. The box has no APFS clones to
+/// make them free, as a Mac's `directory_cache` does. The store and its
+/// copies, twice 160 GiB, leave the 393 GiB that ext4 gives about 73 GiB for
+/// the running actions' folders and the 30 GiB free-space floor. With a
+/// 300 GiB store the copies grew to 122 GiB in two hours and filled the
+/// volume.
+const CLOUD_STORE_BYTES: u64 = 160 * GIB;
 
 /// The config of cloud box <number>'s worker, `cloud-<number>`, which reaches
 /// the scheduler and the store through the SSH tunnel's forwards on the box's

@@ -722,7 +722,7 @@ fn a_worker_script_change_restarts_only_the_worker() {
 }
 
 /// A cloud box's worker is a Linux worker named for its box, with the slots
-/// its boot script sets, the tunnel's forwards, a 300 GiB store and none of a
+/// its boot script sets, the tunnel's forwards, a 160 GiB store and none of a
 /// Mac worker's lines or comments.
 #[test]
 fn a_cloud_box_worker_is_a_linux_worker_on_the_tunnel() {
@@ -742,8 +742,8 @@ fn a_cloud_box_worker_is_a_linux_worker_on_the_tunnel() {
     assert!(text.contains("uri: \"grpc://127.0.0.1:50061\""));
     assert!(text.contains(&format!(
         "max_bytes: {}, evict_bytes: {}",
-        300 * GIB,
-        30 * GIB
+        160 * GIB,
+        16 * GIB
     )));
     assert!(text.contains("content_path: \"/var/lib/builds/worker/cas\""));
     assert!(text.contains("entrypoint: \"/var/lib/builds/opt/bin/action-entry.sh\""));
