@@ -326,15 +326,35 @@ pub enum BoxConfig {
     Cpu(String),
 }
 
-/// What the text of a .bazelrc says of the config `box`: a line whose first
-/// word is `<command>:box` declares it, and its `--extra_execution_platforms`
+/// What the text of a .bazelrc says of the config `box`.
+pub fn box_config(bazelrc: &str) -> Result<BoxConfig> {
+    config_platform(bazelrc, BOX_CONFIG)
+}
+
+/// Whether the text of a .bazelrc declares a `box_exec` config whose steps a
+/// box of the `box` config's platform (<box_config>) can run: one that selects
+/// no platform of its own runs on that one. Fails on one that selects a
+/// platform of another CPU, whose steps no box that builds picks would run.
+pub fn box_exec_config(bazelrc: &str, box_config: &BoxConfig) -> Result<bool> {
+    match (config_platform(bazelrc, BOX_EXEC_CONFIG)?, box_config) {
+        (BoxConfig::Absent, _) => Ok(false),
+        (BoxConfig::Any, _) => Ok(true),
+        (BoxConfig::Cpu(exec), BoxConfig::Cpu(cpu)) if exec == *cpu => Ok(true),
+        (BoxConfig::Cpu(exec), _) => fail!(
+            "the {BOX_EXEC_CONFIG} config selects linux_{exec}, and the {BOX_CONFIG} config does not select the same platform, so builds cannot tell which box can run its steps"
+        ),
+    }
+}
+
+/// What the text of a .bazelrc says of the config <name>: a line whose first
+/// word is `<command>:<name>` declares it, and its `--extra_execution_platforms`
 /// flag names the platform. Fails on such a flag that is not
 /// `--extra_execution_platforms=//<package>:linux_<cpu>`, since a box of
-/// another CPU would then take the Rust and never run it.
-pub fn box_config(bazelrc: &str) -> Result<BoxConfig> {
+/// another CPU would then take the steps and never run them.
+fn config_platform(bazelrc: &str, name: &str) -> Result<BoxConfig> {
     let mut found = BoxConfig::Absent;
     for line in bazelrc.lines() {
-        if !line_declares(line, BOX_CONFIG) {
+        if !line_declares(line, name) {
             continue;
         }
         let mut words = line.split_whitespace().skip(1);
@@ -348,18 +368,12 @@ pub fn box_config(bazelrc: &str) -> Result<BoxConfig> {
             match cpu {
                 Some(cpu) => return Ok(BoxConfig::Cpu(cpu.to_string())),
                 None => fail!(
-                    "the box config's `{word}` is not --extra_execution_platforms=//<package>:linux_<cpu>, so builds cannot tell which boxes can take the Rust"
+                    "the {name} config's `{word}` is not --extra_execution_platforms=//<package>:linux_<cpu>, so builds cannot tell which boxes can take its steps"
                 ),
             }
         }
     }
     Ok(found)
-}
-
-/// Whether the text of a .bazelrc declares the config <name>: a line whose
-/// first word is `<command>:<name>`.
-pub fn declares_config(bazelrc: &str, name: &str) -> bool {
-    bazelrc.lines().any(|line| line_declares(line, name))
 }
 
 /// Whether the .bazelrc line <line> is one of the config <name>'s.
@@ -748,7 +762,7 @@ fn start<T>(
         let bazelrc = std::fs::read_to_string(&bazelrc)
             .context(|| format!("reading {}", bazelrc.display()))?;
         let config = box_config(&bazelrc)?;
-        let box_exec = declares_config(&bazelrc, BOX_EXEC_CONFIG);
+        let box_exec = box_exec_config(&bazelrc, &config)?;
         let route = route(invocation, &config, box_exec, |cpu| {
             Ok(crate::nativelink_workers::boxes(
                 &crate::nativelink_workers::read(

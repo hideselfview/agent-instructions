@@ -484,12 +484,31 @@ fn a_build_with_no_box_connected_runs_on_the_macs() {
 
 #[test]
 fn a_repo_declares_box_exec_with_a_line_that_starts_with_it() {
-    assert!(declares_config(
-        "build:box --x\nbuild:box_exec --//a:b=linux\n",
-        BOX_EXEC_CONFIG
-    ));
-    assert!(!declares_config(
-        "build:box --x\n# build:box_exec --y\n",
-        BOX_EXEC_CONFIG
-    ));
+    let cpu = BoxConfig::Cpu("x86_64".to_string());
+    assert!(box_exec_config("build:box --x\nbuild:box_exec --//a:b=linux\n", &cpu).unwrap());
+    assert!(!box_exec_config("build:box --x\n# build:box_exec --y\n", &cpu).unwrap());
+}
+
+#[test]
+fn a_box_exec_config_may_select_the_box_configs_platform() {
+    assert!(
+        box_exec_config(
+            "build:box_exec --extra_execution_platforms=//p:linux_x86_64\n",
+            &BoxConfig::Cpu("x86_64".to_string())
+        )
+        .unwrap()
+    );
+}
+
+/// A box_exec config whose platform is another CPU's than the box config's
+/// would send its steps to a box that cannot run them.
+#[test]
+fn a_box_exec_config_of_another_cpu_than_the_box_configs_fails() {
+    let said = box_exec_config(
+        "build:box_exec --extra_execution_platforms=//p:linux_arm64\n",
+        &BoxConfig::Cpu("x86_64".to_string()),
+    )
+    .unwrap_err()
+    .text();
+    assert!(said.contains("linux_arm64"), "{said}");
 }
