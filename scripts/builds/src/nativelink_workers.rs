@@ -243,13 +243,7 @@ pub fn boxes(workers: &[Worker], cpu: Option<&str>) -> Vec<String> {
         .iter()
         .filter(|worker| !worker.is_draining)
         .filter(|worker| {
-            cpu.is_none_or(|cpu| {
-                worker
-                    .platform_properties
-                    .get("cpu_arch")
-                    .map(String::as_str)
-                    == Some(cpu)
-            })
+            cpu.is_none_or(|cpu| worker.platform_properties.text("cpu_arch") == Some(cpu))
         })
         .filter_map(|worker| worker.name())
         .filter(|name| crate::cloud_worker::is_box(name))

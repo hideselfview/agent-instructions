@@ -43,9 +43,9 @@ const MAC_ASKS: [(&str, &str); 4] = [
     ("cpu_count", "1"),
 ];
 
-const LINUX_X86: [(&str, &str); 4] = [
+const LINUX_UNOFFERED: [(&str, &str); 4] = [
     ("OSFamily", "linux"),
-    ("cpu_arch", "x86_64"),
+    ("cpu_arch", "arm64"),
     ("pool", "main"),
     ("cpu_count", "1"),
 ];
@@ -78,30 +78,30 @@ fn run(id: &str, events: Option<Progress>) -> Running {
     }
 }
 
-/// A step that asks for a Linux x86_64 worker, which only Macs and an arm64
-/// box could offer, waits for ever: it is unoffered once it has waited two
+/// A step that asks for a Linux arm64 worker, which only Macs and an x86-64
+/// box could offer instead, waits for ever: it is unoffered once it has waited two
 /// minutes, and not before.
 #[test]
 fn a_step_that_no_worker_and_no_box_offers_is_unoffered_after_two_minutes() {
     let workers = [mac()];
-    let queued = [step(0, &LINUX_X86), step(0, &MAC_ASKS)];
+    let queued = [step(0, &LINUX_UNOFFERED), step(0, &MAC_ASKS)];
     assert_eq!(unoffered(&queued, &workers, UNOFFERED_LIMIT - 1), []);
     let found = unoffered(&queued, &workers, UNOFFERED_LIMIT);
     assert_eq!(found.len(), 1);
     assert_eq!(
         found[0].words(),
-        "OSFamily=linux, cpu_arch=x86_64, cpu_count=1, pool=main"
+        "OSFamily=linux, cpu_arch=arm64, cpu_count=1, pool=main"
     );
 }
 
-/// A Linux arm64 step waits for a box that builds would start, so it is not
+/// A Linux x86-64 step waits for a box that builds would start, so it is not
 /// unoffered; a step for more cores than any worker has is.
 #[test]
-fn a_box_offers_linux_arm64_and_a_count_above_every_workers_is_unoffered() {
+fn a_box_offers_linux_x86_64_and_a_count_above_every_workers_is_unoffered() {
     let workers = [mac()];
     let linux = [
         ("OSFamily", "linux"),
-        ("cpu_arch", "arm64"),
+        ("cpu_arch", "x86_64"),
         ("pool", "main"),
     ];
     let many = [
@@ -120,7 +120,7 @@ fn a_box_offers_linux_arm64_and_a_count_above_every_workers_is_unoffered() {
 /// scheduler does not match is no reason.
 #[test]
 fn no_connected_worker_and_unmatched_properties_make_nothing_unoffered() {
-    let queued = [step(0, &LINUX_X86)];
+    let queued = [step(0, &LINUX_UNOFFERED)];
     assert_eq!(unoffered(&queued, &[], UNOFFERED_LIMIT), []);
     let signing = [
         ("OSFamily", "macos"),
@@ -142,7 +142,7 @@ fn a_waiting_run_with_an_unoffered_step_stalls_until_told() {
     let mut watch = Watch::default();
     let runs = [run("1-1", Some(progress(3, 0, 5)))];
     let workers = [mac()];
-    let queued = [step(0, &LINUX_X86)];
+    let queued = [step(0, &LINUX_UNOFFERED)];
     let stalls = watch.read(UNOFFERED_LIMIT, &runs, Some(&workers), Some(&queued));
     assert_eq!(stalls.len(), 1);
     assert_eq!(stalls[0].kind, Kind::NoWorker);
@@ -150,7 +150,7 @@ fn a_waiting_run_with_an_unoffered_step_stalls_until_told() {
     assert!(text.contains("Agent: a8c1."), "{text}");
     assert!(text.contains("Worktree: /w/side-10."), "{text}");
     assert!(text.contains("Command: bazel test //a:b."), "{text}");
-    assert!(text.contains("OSFamily=linux, cpu_arch=x86_64"), "{text}");
+    assert!(text.contains("OSFamily=linux, cpu_arch=arm64"), "{text}");
     assert!(
         text.contains("m1: OSFamily=macos, cpu_arch=arm64, pool=main"),
         "{text}"
@@ -177,7 +177,7 @@ fn a_waiting_run_with_an_unoffered_step_stalls_until_told() {
 fn a_run_with_no_waiting_step_does_not_stall_on_an_unoffered_step() {
     let mut watch = Watch::default();
     let runs = [run("1-1", Some(progress(3, 2, 0)))];
-    let queued = [step(0, &LINUX_X86)];
+    let queued = [step(0, &LINUX_UNOFFERED)];
     assert_eq!(
         watch.read(UNOFFERED_LIMIT, &runs, Some(&[mac()]), Some(&queued)),
         []

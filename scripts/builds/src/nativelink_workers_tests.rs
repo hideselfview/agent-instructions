@@ -126,9 +126,7 @@ fn the_boxes_are_the_cloud_workers_that_take_actions() {
 fn the_boxes_asked_for_by_cpu_are_those_that_state_it() {
     let with_cpu = |id: &str, cpu: &str| {
         let mut worker = worker(id, false);
-        worker
-            .platform_properties
-            .insert("cpu_arch".to_string(), cpu.to_string());
+        worker.platform_properties = Properties::of(&[("cpu_arch", cpu)]);
         worker
     };
     let workers = [
