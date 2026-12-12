@@ -333,14 +333,16 @@ pub fn box_config(bazelrc: &str) -> Result<BoxConfig> {
 
 /// Whether the text of a .bazelrc declares a `box_exec` config whose steps a
 /// box of the `box` config's platform (<box_config>) can run: one that selects
-/// no platform of its own runs on that one. Fails on one that selects a
-/// platform of another CPU, whose steps no box that builds picks would run.
+/// no platform of its own runs on that one, and none runs while the `box`
+/// config selects no platform. Fails on one that selects a platform of another
+/// CPU than the `box` config's, whose steps no box that builds picks would run.
 pub fn box_exec_config(bazelrc: &str, box_config: &BoxConfig) -> Result<bool> {
     match (config_platform(bazelrc, BOX_EXEC_CONFIG)?, box_config) {
         (BoxConfig::Absent, _) => Ok(false),
         (BoxConfig::Any, _) => Ok(true),
+        (BoxConfig::Cpu(_), BoxConfig::Absent | BoxConfig::Any) => Ok(false),
         (BoxConfig::Cpu(exec), BoxConfig::Cpu(cpu)) if exec == *cpu => Ok(true),
-        (BoxConfig::Cpu(exec), _) => fail!(
+        (BoxConfig::Cpu(exec), BoxConfig::Cpu(_)) => fail!(
             "the {BOX_EXEC_CONFIG} config selects linux_{exec}, and the {BOX_CONFIG} config does not select the same platform, so builds cannot tell which box can run its steps"
         ),
     }

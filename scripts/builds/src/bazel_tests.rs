@@ -512,3 +512,12 @@ fn a_box_exec_config_of_another_cpu_than_the_box_configs_fails() {
     .text();
     assert!(said.contains("linux_arm64"), "{said}");
 }
+
+/// With no platform in the box config, builds knows no box's cpu_arch, so a
+/// box_exec config that names one gets no box, as the spec says.
+#[test]
+fn a_box_exec_config_with_a_platform_is_unused_when_the_box_config_names_none() {
+    let rc = "build:box_exec --extra_execution_platforms=//p:linux_x86_64\n";
+    assert!(!box_exec_config(rc, &BoxConfig::Any).unwrap());
+    assert!(!box_exec_config(rc, &BoxConfig::Absent).unwrap());
+}
