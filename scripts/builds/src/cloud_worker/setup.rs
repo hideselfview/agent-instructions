@@ -235,7 +235,7 @@ fn set_up_box(
                 }
                 instance.id
             }
-            None => start_box(files, cloud, volume)?,
+            None => start_box(files, cloud, volume, super::sizes::Size::Usual)?.1,
         }
     };
     let Some(instance) = cloud

@@ -309,9 +309,20 @@ pub fn cmd(tool: &Tool, ssh: &Ssh, command: CloudWorker, args: &Args) -> Result<
         },
         CloudWorker::Start => {
             let number = number(args)?;
+            let vcpus = args.value("vcpus")?;
+            let size = vcpus
+                .map(sizes::Size::parse)
+                .transpose()?
+                .unwrap_or(sizes::Size::Usual);
             match &server {
-                Some(host) => run_there(tool, ssh, host, &format!("start {number}")),
-                None => start(tool, number),
+                Some(host) => {
+                    let words = match vcpus {
+                        Some(vcpus) => format!("start {number} --vcpus {vcpus}"),
+                        None => format!("start {number}"),
+                    };
+                    run_there(tool, ssh, host, &words)
+                }
+                None => start(tool, number, size),
             }
         }
         CloudWorker::Stop => {
@@ -541,7 +552,12 @@ fn waiting_now(box_runs: bool) -> Option<Waiting> {
 /// Starts an instance for the box of <volume>, which has none, waits until it
 /// runs and attaches the volume; returns its id. The caller holds the lock
 /// (`Files::lock`).
-fn start_box(files: &Files, cloud: &AwsCli, volume: &Volume) -> Result<String> {
+fn start_box(
+    files: &Files,
+    cloud: &AwsCli,
+    volume: &Volume,
+    size: sizes::Size,
+) -> Result<(String, String)> {
     let box_runs = cloud
         .instances()?
         .iter()
@@ -557,8 +573,8 @@ fn start_box(files: &Files, cloud: &AwsCli, volume: &Volume) -> Result<String> {
             waiting,
         )
     };
-    let instance = match control::start(cloud, std::iter::once(volume), &log)? {
-        control::Started::Box { instance, .. } => instance,
+    let (kind, instance) = match control::start(cloud, std::iter::once(volume), size, &log)? {
+        control::Started::Box { kind, instance, .. } => (kind, instance),
         control::Started::NoRoom => {
             fail!("{}: {}", worker_name(volume.number), control::NO_ROOM)
         }
@@ -569,11 +585,11 @@ fn start_box(files: &Files, cloud: &AwsCli, volume: &Volume) -> Result<String> {
     };
     cloud.wait_running(&instance)?;
     cloud.attach(&volume.id, &instance)?;
-    Ok(instance)
+    Ok((kind, instance))
 }
 
 /// `builds cloud-worker start <n>`.
-fn start(tool: &Tool, number: usize) -> Result<()> {
+fn start(tool: &Tool, number: usize, size: sizes::Size) -> Result<()> {
     let files = Files::of(&tool.places);
     let cloud = cloud(tool, &files)?;
     let _lock = files.lock()?;
@@ -592,8 +608,8 @@ fn start(tool: &Tool, number: usize) -> Result<()> {
     if !files.is_set_up(&volume)? {
         fail!("{name} is not set up: `builds cloud-worker setup` sets it up");
     }
-    let instance = start_box(&files, &cloud, &volume)?;
-    crate::output::answer_line(format!("started {name} (instance {instance})"));
+    let (kind, instance) = start_box(&files, &cloud, &volume, size)?;
+    crate::output::answer_line(format!("started {name}, a {kind} (instance {instance})"));
     Ok(())
 }
 

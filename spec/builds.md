@@ -592,6 +592,11 @@ The spec uses these words:
 - A box has 32 vCPUs, or 16 when the account's spot vCPU quota covers less than
   32\. The quota covers as many boxes as it has that many vCPUs, at most 10, and
   `builds cloud-worker quota` prints the size and that count.
+- A start by hand may name another size,
+  `builds cloud-worker start <n> --vcpus 64`, which asks only for the types of
+  that size: at 64 vCPUs c7a.16xlarge, c6a, m7a, then m6a. The box uses box n's
+  cache volume, as any start of box n does, and its worker offers its cores less
+  4\. The job's starts keep to 32.
 - A box that AWS takes back loses its running actions to other workers, and the
   build goes on.
 - A box offers its cores less 4, since it runs nothing else.

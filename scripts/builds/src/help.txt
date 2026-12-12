@@ -947,7 +947,9 @@ state to /Volumes/Builds/nativelink/cloud-worker.json.
       instance. Run it again after a change to any of those files.
   {cloud-worker start}
   {cloud-worker stop}
-      Start or end box n by hand.
+      Start or end box n by hand. --vcpus N asks only for the types of N
+      vCPUs, such as 64 (c7a.16xlarge, c6a.16xlarge, m7a.16xlarge, then
+      m6a.16xlarge), on box n's volume; the job's starts keep to 32.
   {cloud-worker run}
       The job.
 

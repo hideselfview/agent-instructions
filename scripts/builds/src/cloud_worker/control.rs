@@ -146,7 +146,7 @@ impl Control {
                     && inputs.set_up.contains(&volume.number)
                     && !live.iter().any(|instance| instance.number == volume.number)
             });
-            match start(cloud, off, &log) {
+            match start(cloud, off, sizes::Size::Usual, &log) {
                 Ok(Started::Box {
                     number,
                     kind,
@@ -298,12 +298,13 @@ pub enum Started {
     NoBox,
 }
 
-/// Starts the first of <off>, in order, that has room: asks for each type that
-/// the spot quota's free vCPUs cover in turn in its zone, then in the next
-/// box's.
+/// Starts the first of <off>, in order, that has room: asks for each type of
+/// <size> that the spot quota's free vCPUs cover in turn in its zone, then in
+/// the next box's.
 pub fn start<'a>(
     cloud: &dyn Cloud,
     off: impl Iterator<Item = &'a Volume>,
+    size: sizes::Size,
     log: &dyn Fn(usize, Call, &str) -> Result<()>,
 ) -> Result<Started> {
     let mut off = off.peekable();
@@ -315,7 +316,7 @@ pub fn start<'a>(
         .iter()
         .filter(|instance| instance.life.is_live())
         .map(|instance| instance.kind.as_str());
-    let kinds = sizes::types_within(sizes::free(cloud.spot_quota()?, running)?);
+    let kinds = sizes::types_within(size, sizes::free(cloud.spot_quota()?, running)?);
     if kinds.clone().next().is_none() {
         return Ok(Started::NoQuota);
     }
