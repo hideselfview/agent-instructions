@@ -378,7 +378,8 @@ fn line_declares(line: &str, name: &str) -> bool {
 /// box, and not one that runs an app (`Invocation::app`): an app's Rust, which
 /// the other builds make, stays on the Macs. Any other build, when the repo
 /// declares the `box_exec` config (<box_exec>), runs that config's steps on a
-/// box of the same `cpu_arch`.
+/// box of the `cpu_arch` of the platform the `box` config selects, and on the
+/// Macs when the `box` config selects none.
 pub fn route(
     invocation: &Invocation,
     config: &BoxConfig,
@@ -396,6 +397,11 @@ pub fn route(
     let cpu = match config {
         BoxConfig::Absent if checks => {
             return Route::Macs("the repo declares no box config".into());
+        }
+        BoxConfig::Absent | BoxConfig::Any if !checks => {
+            return Route::Macs(format!(
+                "the repo's box config names no platform, so no box's cpu_arch is known to run its {BOX_EXEC_CONFIG} config"
+            ));
         }
         BoxConfig::Absent | BoxConfig::Any => None,
         BoxConfig::Cpu(cpu) => Some(cpu.as_str()),

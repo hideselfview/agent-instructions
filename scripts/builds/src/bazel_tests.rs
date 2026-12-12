@@ -415,16 +415,53 @@ fn a_build_runs_the_box_exec_configs_steps_on_a_connected_box() {
 }
 
 #[test]
-fn a_check_build_and_a_test_take_the_box_config_and_not_box_exec() {
-    for (verb, args) in [
-        (Verb::Build, &["--config=check", "//a:b"][..]),
-        (Verb::Test, &["//a:b"][..]),
-    ] {
-        assert_eq!(
-            routed_with_box_exec(verb, args, &["cloud-1"]),
-            Route::Box("cloud-1".to_string())
-        );
-    }
+fn a_check_build_takes_the_box_config_and_not_box_exec() {
+    assert_eq!(
+        routed_with_box_exec(Verb::Build, &["--config=check", "//a:b"], &["cloud-1"]),
+        Route::Box("cloud-1".to_string())
+    );
+}
+
+#[test]
+fn a_test_takes_the_box_config_and_not_box_exec() {
+    assert_eq!(
+        routed_with_box_exec(Verb::Test, &["//a:b"], &["cloud-1"]),
+        Route::Box("cloud-1".to_string())
+    );
+}
+
+/// What builds does with a plain build for a repo that declares the
+/// `box_exec` config and <config>, with a box connected.
+fn routed_with_box_exec_and(config: BoxConfig) -> Route {
+    route(
+        &invocation(
+            Verb::Build,
+            &["//app:app"],
+            Priority::Normal,
+            Download::Reports,
+        ),
+        &config,
+        true,
+        boxes(&["cloud-1"]),
+    )
+}
+
+/// A box config that selects no platform leaves no box's cpu_arch known to
+/// run the box_exec config's steps.
+#[test]
+fn a_build_runs_on_the_macs_when_the_box_config_names_no_platform() {
+    assert!(matches!(
+        routed_with_box_exec_and(BoxConfig::Any),
+        Route::Macs(_)
+    ));
+}
+
+#[test]
+fn a_build_runs_on_the_macs_when_the_repo_declares_no_box_config() {
+    assert!(matches!(
+        routed_with_box_exec_and(BoxConfig::Absent),
+        Route::Macs(_)
+    ));
 }
 
 /// `bazel run` starts its program on this Mac, which a tool that the box's

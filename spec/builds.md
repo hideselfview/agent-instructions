@@ -542,6 +542,13 @@ The spec uses these words:
   where the Rust runs. A compile has one cache entry whichever box ran it, and
   the entries of app builds stay apart from it because their configuration
   differs.
+- Any other build (`builds bazel build`) gets the repo's `box_exec` config while
+  a box with the `cpu_arch` of the platform that the `box` config selects is
+  connected, when the repo declares one. That config moves only some steps to
+  the box, such as bae's Android build, and keeps the target platform and the
+  Rust on the Macs. A repo whose `box` config selects no platform gets no
+  `box_exec` config, since builds cannot tell which box can run its steps. The
+  first line says where those steps run.
 - builds' program also builds for Linux on x86-64
   (`--platforms=//bazel/platforms:linux_x86_64`), for the Linux workers, which
   are x86-64 cloud boxes. A box's worker states `cpu_arch` x86_64, and the
