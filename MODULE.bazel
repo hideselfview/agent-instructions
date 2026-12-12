@@ -58,7 +58,7 @@ register_toolchains("@local_config_apple_cc_toolchains//:all")
 # appends it under: by another, Bazel lists it twice and crashes.
 register_execution_platforms(
     "@bazel_tools//tools:host_platform",
-    "//bazel/platforms:linux_arm64",
+    "//bazel/platforms:linux_x86_64",
 )
 
 # The C toolchain for Linux targets, which Xcode's is not for: clang and lld
