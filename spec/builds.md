@@ -446,7 +446,7 @@ The spec uses these words:
   executable copy of each file of its copy that an action takes as an executable
   input, and deletes it when it evicts the file, so the two take at most 320 GiB
   of the box's 400 GiB cache volume and leave the rest to the running actions'
-  folders and the free-space floor.
+  folders.
 - Each Mac's worker offers its Mac's share of the cores, rounded. A share under
   100% leaves the rest to the agents' sessions and the person's apps. A Mac's
   share is 70% until `builds host core-share <name> <percent>` records another

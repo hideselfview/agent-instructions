@@ -691,10 +691,8 @@ const LINUX_ROOT: &str = "/var/lib/builds";
 /// count; NativeLink deletes a copy when it evicts the copy's file, so the
 /// copies are at most as large as the store. The box has no APFS clones to
 /// make them free, as a Mac's `directory_cache` does. The store and its
-/// copies, twice 160 GiB, leave the 393 GiB that ext4 gives about 73 GiB for
-/// the running actions' folders and the 30 GiB free-space floor. With a
-/// 300 GiB store the copies grew to 122 GiB in two hours and filled the
-/// volume.
+/// copies, twice 160 GiB, leave about 73 GiB of the 393 GiB that ext4 gives
+/// for the running actions' folders.
 const CLOUD_STORE_BYTES: u64 = 160 * GIB;
 
 /// The config of cloud box <number>'s worker, `cloud-<number>`, which reaches
