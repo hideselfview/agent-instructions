@@ -50,15 +50,11 @@ pub enum BoxRead {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BoxFigures {
-    pub cores: u32,
-    pub load: [f64; 3],
-    pub cpu_percent: u32,
-    pub memory_total_bytes: u64,
-    pub memory_used_bytes: u64,
+    #[serde(flatten)]
+    pub load: BoxLoad,
     /// The pages swapped per second over the last minute; None until there
     /// are two readings.
     pub swapping_per_second: Option<f64>,
-    pub free_kib: u64,
 }
 
 /// One reading of a running box, for its chart and its load line.
@@ -151,13 +147,8 @@ impl Boxes {
             });
         let swapped = self.swapped.entry(number).or_default();
         BoxFigures {
-            cores: load.cores,
-            load: load.load,
-            cpu_percent: load.cpu_percent,
-            memory_total_bytes: load.memory_total_bytes,
-            memory_used_bytes: load.memory_used_bytes,
+            load: load.clone(),
             swapping_per_second: super::hosts::swap_rate(swapped, now, load.swapped_pages),
-            free_kib: load.free_kib,
         }
     }
 

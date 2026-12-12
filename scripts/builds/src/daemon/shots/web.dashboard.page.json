@@ -2716,6 +2716,7 @@
          "memory_total_bytes": 137438953472,
          "memory_used_bytes": 76235669504,
          "swapping_per_second": 0.0,
+         "swapped_pages": 0,
          "free_kib": 222298112
         }
        },
