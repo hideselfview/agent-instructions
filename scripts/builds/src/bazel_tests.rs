@@ -464,18 +464,25 @@ fn a_build_runs_on_the_macs_when_the_repo_declares_no_box_config() {
     ));
 }
 
-/// A box config would still give such a command's C steps to the box, whose
+/// The config that a <verb> which sets `rust_exec` to `macos` takes, with a
+/// box connected. A box config would still give its C steps to the box, whose
 /// linker the Mac's compiler cannot run (`builds cloud-worker setup`'s build).
+fn config_with_rust_on_the_macs(verb: Verb) -> Option<&'static str> {
+    let args = [
+        "--//bazel/config:rust_exec=macos",
+        "//scripts/builds:builds",
+    ];
+    routed_with_box_exec(verb, &args, &["cloud-1"]).config()
+}
+
 #[test]
-fn a_command_that_sets_rust_exec_to_macos_takes_no_box_config() {
-    for verb in [Verb::Build, Verb::Test] {
-        let args = [
-            "--//bazel/config:rust_exec=macos",
-            "//scripts/builds:builds",
-        ];
-        let route = routed_with_box_exec(verb, &args, &["cloud-1"]);
-        assert_eq!(route.config(), None);
-    }
+fn a_build_that_sets_rust_exec_to_macos_takes_no_box_config() {
+    assert_eq!(config_with_rust_on_the_macs(Verb::Build), None);
+}
+
+#[test]
+fn a_test_that_sets_rust_exec_to_macos_takes_no_box_config() {
+    assert_eq!(config_with_rust_on_the_macs(Verb::Test), None);
 }
 
 /// Bazel gives a flag its last value, and the words after `--` are not flags.
