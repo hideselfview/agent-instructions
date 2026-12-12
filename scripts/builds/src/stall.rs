@@ -62,23 +62,11 @@ impl Unoffered {
 }
 
 /// Whether a cloud box that builds would start offers what <asks> asks for:
-/// what every box's worker states (`box_properties`), and as its `host` the
-/// name of a box.
+/// what every box's worker offers (`cloud_worker::offers`), and as its `host`
+/// the name of a box.
 fn box_offers(asks: &Properties) -> bool {
-    asks.text("host").is_none_or(crate::cloud_worker::is_box) && box_properties().offers(asks)
-}
-
-/// What the worker of a box that builds starts by itself offers, apart from
-/// its name: `cloud_worker::OFFERS`, its cores, and no simulator or display.
-fn box_properties() -> Properties {
-    crate::cloud_worker::OFFERS
-        .iter()
-        .fold(Properties::default(), |properties, (name, value)| {
-            properties.with_text(name, value)
-        })
-        .with_count("cpu_count", crate::cloud_worker::MOST_CORES)
-        .with_count("simulator", 0)
-        .with_count("display", 0)
+    asks.text("host").is_none_or(crate::cloud_worker::is_box)
+        && crate::cloud_worker::offers().offers(asks)
 }
 
 /// The requests of the steps that have waited `UNOFFERED_LIMIT` at <now_ms>
@@ -122,7 +110,7 @@ pub fn offers_words(workers: &[Worker]) -> String {
     lines.sort();
     lines.push(format!(
         "a cloud box that builds starts: {}",
-        box_properties().words()
+        crate::cloud_worker::offers().words()
     ));
     lines.join("; ")
 }

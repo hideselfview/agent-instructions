@@ -540,6 +540,12 @@ struct MacValues<'a> {
     precondition_args: &'a str,
 }
 
+/// The value of the `signing` property of a worker whose Mac or box holds the
+/// person's signing identity when <signing>.
+pub fn signing_value(signing: bool) -> &'static str {
+    if signing { "1" } else { "0" }
+}
+
 /// <template>, which is worker.json5.in or some of its lines, filled with
 /// <values>.
 fn fill_worker(template: &str, values: &WorkerValues) -> String {
@@ -582,7 +588,7 @@ fn fill_worker(template: &str, values: &WorkerValues) -> String {
         .replace("@SIMULATORS@", &values.simulators.to_string())
         .replace("@DISPLAY@", &values.display.to_string())
         .replace("@POOL@", values.pool)
-        .replace("@SIGNING@", if values.signing { "1" } else { "0" })
+        .replace("@SIGNING@", signing_value(values.signing))
         .replace("@BUILDS@", &values.builds.display().to_string())
         .replace(
             "@WORKER_CAS_MAX_BYTES@",
@@ -676,6 +682,7 @@ const CLOUD_STORE_BYTES: u64 = 300 * GIB;
 /// in `NL_SLOTS` from the instance's cores. The config is worker.json5.in
 /// without its comments and the lines that only a Mac worker has.
 pub fn cloud_worker_config(number: usize) -> String {
+    use crate::cloud_worker::STATED;
     let name = crate::cloud_worker::worker_name(number);
     let template: String = WORKER
         .split_inclusive('\n')
@@ -692,17 +699,17 @@ pub fn cloud_worker_config(number: usize) -> String {
             builds: &programs.join("builds"),
             name: &name,
             host: &name,
-            os: "linux",
-            arch: "x86_64",
+            os: STATED.os,
+            arch: STATED.arch,
             // `max_inflight_tasks` is a number, which NativeLink reads from a
             // variable only when it is a string; `cpu_count`'s value is quoted
             // already.
             slots: "\"${NL_SLOTS}\"",
             cpu_count: "${NL_SLOTS}",
-            simulators: 0,
-            display: 0,
-            pool: MAIN_POOL,
-            signing: false,
+            simulators: STATED.simulators,
+            display: STATED.display,
+            pool: STATED.pool,
+            signing: STATED.signing,
             store_max_bytes: CLOUD_STORE_BYTES,
             store_evict_bytes: CLOUD_STORE_BYTES / 10,
             directory_cache: false,
