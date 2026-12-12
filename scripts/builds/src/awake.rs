@@ -315,6 +315,7 @@ impl crate::command::Command {
                 cloud_worker::Credentials
                 | cloud_worker::Key
                 | cloud_worker::Quota
+                | cloud_worker::Load
                 | cloud_worker::Run,
             )
             | Dashboard(dashboard::Stage | dashboard::Serve)

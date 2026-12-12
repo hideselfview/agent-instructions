@@ -22,6 +22,8 @@ fn state() -> Value {
         "health_error": null,
         "hosts": [],
         "host_cpu": {},
+        "boxes": [],
+        "host_slots": {},
         "upkeep_errors": [],
         "fix_error": null,
         "actions": { "workers": [], "waiting": [], "invocations": [], "errors": [] },

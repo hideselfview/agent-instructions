@@ -23,7 +23,8 @@ body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 var
 .left { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
 .hdr { display: flex; flex-direction: column; gap: 12px; position: sticky; top: 0; z-index: 5; background: var(--bg); padding: var(--page-top, 24px) 0 12px; border-bottom: 1px solid transparent; max-height: 60vh; overflow: auto; }
 .hdr.stuck { border-bottom-color: var(--line); }
-.hdr .title { display: flex; flex-wrap: nowrap; align-items: center; gap: 14px; white-space: nowrap; }
+.hdr .title { display: flex; flex-wrap: nowrap; align-items: flex-start; gap: 14px; white-space: nowrap; }
+.hdr .title h1 { padding-top: 6px; }
 .hdr .title .top { flex: 1 1 auto; min-width: 0; }
 h1 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
 .conn { color: var(--bad); font-size: 13px; font-weight: 600; margin-top: -6px; }
@@ -39,8 +40,7 @@ h1 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
 .side-toggle:focus-visible, .side-hide:focus-visible, .more-wts:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* The figures. */
-/* The hosts sit side by side while the band has room for them, else one under the other. */
-.top { display: flex; flex-direction: row; flex-wrap: wrap; align-items: stretch; gap: 10px; }
+.top { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
 .fig { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 12px; color: var(--muted-2); }
 .fig .h { font-size: 12px; color: var(--muted); }
 .fig .v { font: 500 18px var(--mono); color: var(--text); line-height: 1.1; }
@@ -55,20 +55,31 @@ h1 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
 .fig.line .row { align-items: center; gap: 8px; }
 .fig.line .v { font-size: 16px; }
 .fig.line .h { white-space: nowrap; }
-/* The hosts, one row each: a grid whose columns line up from host to host, each figure a small label above its value. */
-/* Each host row grows to share the band's width, its figures spread across it; it never gets narrower than its figures, so the rows stack once both no longer fit. */
-.fig.hostrow { flex: 1 1 0; min-width: max-content; display: grid; grid-auto-flow: column; grid-auto-columns: max-content; justify-content: space-between; column-gap: 8px; align-items: center; padding: 8px 10px; white-space: nowrap; }
-.hostrow .it { display: flex; flex-direction: column; gap: 2px; }
-.hostrow .it.name { margin-right: 0; }
-.hostrow .lb { font-size: 11px; color: var(--muted-2); }
-.hostrow .lb.bad { color: var(--bad); font-weight: 600; }
-.hostrow .vl { font: 500 12px var(--mono); color: var(--text); display: flex; align-items: center; gap: 5px; height: 20px; }
-.hostrow .vl small { font: 400 11px var(--sans); color: var(--muted-2); margin-left: 2px; }
-.hostrow .vl small.held { font: 400 11px var(--mono); margin-left: 0; }
-.hostrow .nm { font: 600 14px var(--sans); }
-.hostrow .ok { color: var(--accent); }
-.hostrow .vl.bad, .hostrow .bad { color: var(--bad); }
-.hostrow .warn { color: var(--warn); }
+/* The hosts: one table, one header row of labels, one row for each Mac and each cloud box. */
+.hostband { display: flex; flex-direction: column; gap: 16px; width: max-content; }
+.fig.hosts { padding: 0; display: table; border-collapse: separate; border-spacing: 0; width: 100%; white-space: nowrap; }
+.hosts th { font: 400 11px var(--sans); color: var(--muted-2); text-align: left; padding: 8px 10px 4px; }
+.hosts td { font: 500 15px var(--mono); color: var(--text); padding: 6px 10px; border-top: 1px solid var(--line-soft); height: 40px; }
+.hosts th:first-child, .hosts td:first-child { padding-left: 14px; }
+.hosts th:last-child, .hosts td:last-child { padding-right: 14px; }
+.hosts td.nm { font: 600 14px var(--sans); padding-right: 16px; }
+.hosts .ld { display: flex; align-items: center; gap: 8px; }
+.hosts td small { font: 400 11px var(--sans); color: var(--muted-2); margin-left: 2px; }
+.hosts td small.held { font: 400 11px var(--mono); margin-left: 4px; }
+.hosts .ok { color: var(--accent); }
+.hosts .bad { color: var(--bad); }
+.hosts .warn { color: var(--warn); }
+.hosts td.state { font: 400 13px var(--sans); color: var(--muted); }
+/* A running cloud box's chart: cores in use (accent) and busy slots (muted) over ten minutes, counted on the left, CPU % on the right. */
+.fig.boxchart { padding: 10px 14px; gap: 6px; }
+.boxchart svg { display: block; overflow: visible; }
+.boxchart .slots { fill: none; stroke: var(--muted-2); stroke-width: 1.5; }
+.boxchart .limit { stroke: var(--muted-2); stroke-width: 1; stroke-dasharray: 1 4; }
+.boxchart .grid { stroke: var(--muted-2); stroke-width: 1; stroke-dasharray: 2 2; opacity: .35; }
+.boxchart text { font: 10px var(--mono); fill: var(--muted-2); }
+.boxchart .key { display: flex; gap: 18px; font-size: 11px; color: var(--muted-2); padding-left: 34px; }
+.boxchart .key i { display: inline-block; width: 18px; height: 0; border-top: 1.5px solid var(--accent); vertical-align: middle; margin-right: 6px; }
+.boxchart .key i.slots { border-top-color: var(--muted-2); }
 .attn { display: flex; flex-direction: column; gap: 12px; background: var(--you-bg); border-radius: 10px; padding: 12px 14px 14px; }
 .attn > summary { margin: 0; font-size: 16px; font-weight: 700; cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; }
 .attn > summary::-webkit-details-marker { display: none; }
@@ -740,85 +751,179 @@ function svg(tag, attrs) {
 }
 function figure(cls, title, ...kids) { return h("div", {class: "fig" + (cls ? " " + cls : ""), title}, ...kids); }
 
-// A host's row of the strip, each figure a small label above its value, in
-// columns that line up from one host to the next: the host's name with its
-// core count under it; the 1, 5 and 15-minute load averages with a line of the
-// last ten minutes against the core count (dashed); the memory pressure
-// level; the memory the compressor takes of the Mac's total; the pages
-// swapped in and out per second over the last minute; and the free space of
-// the build volume. This Mac's load comes from the daemon's own samples
-// (<load>), its free space from <volume> and its memory from <memory>;
-// another host's come from its probe (a host of hosts.rs, <host>). A host
-// that git fails on says "refuses jobs" in red in place of its core count,
-// and one that did not answer says so in place of the averages, with what
-// went wrong as the title.
+// The hosts table has one row for each Mac and each cloud box, under one
+// header row. This Mac's load comes from the daemon's own samples
+// (state.load), its free space from state.volume and its memory from
+// state.local_memory; another Mac's come from its probe (a host of hosts.rs);
+// a cloud box's from builds' readings of the box (a row of boxes.rs). A Mac
+// that git fails on says "refuses jobs" in red after its name, and one that
+// did not answer says so in place of the averages, with what went wrong as
+// the title; a running box that builds could not read does the same. A box
+// that does not run shows its state across the columns of its figures.
+const HOST_COLUMNS = [
+  ["", "Host"],
+  ["cores", "Cores of the host"],
+  ["load", "1, 5 and 15-minute load averages; the line is the last ten minutes against the cores"],
+  ["cpu", "Share of the host's cores in use over one second"],
+  ["memory", "On a Mac, its memory pressure level: normal, warn or critical. On a cloud box, the memory in use of its total"],
+  ["compressor", "Memory the compressor takes, of the Mac's total. Linux keeps no compressor"],
+  ["swap", "Pages written to and read from swap per second over the last minute"],
+  ["free", "Free space on the build volume, or on a cloud box's cache volume"],
+  ["slots", "NativeLink slots running actions, of the host's slots"],
+];
 function gigabytes(bytes) { return (bytes / 1073741824).toFixed(1) + "G"; }
-function hostFigure(name, load, host, memory, volume, simulator) {
-  const cores = load ? load.cores : host ? host.cores : null;
-  const item = (label, value, title, cls) =>
-    h("div", {class: "it" + (cls ? " " + cls : ""), title}, h("span", {class: "lb"}, label), value);
-  const nameItem = h("div", {class: "it name", title: "Host " + name},
-    h("span", {class: "vl nm"}, name),
-    host && host.refuses
-      ? h("span", {class: "lb bad", title: "git fails there: " + host.refuses}, "refuses jobs")
-      : h("span", {class: "lb"}, cores === null ? "" : cores + " cores"));
-  let loadItem;
-  if (host && host.load === null) {
-    loadItem = item("load", h("span", {class: "vl bad", title: host.unreachable}, "not answering"), "Load averages on " + name);
-  } else if (!load) {
-    loadItem = item("load", h("span", {class: "vl"}, "reading"), "Load averages on " + name + ", read while the daemon runs");
-  } else {
-    const width = 120, height = 28;
-    const points = load.history;
-    const top = Math.max(load.cores * 1.25, ...points.map(p => p[1]), 1);
-    const line = svg("svg", {width: "36", height: String(height), viewBox: "0 0 " + width + " " + height, role: "img",
-      "aria-label": "load over the last ten minutes"});
-    const y = v => (height - 1 - (height - 2) * v / top).toFixed(1);
-    line.append(svg("line", {class: "cores", x1: "0", x2: String(width), y1: y(load.cores), y2: y(load.cores)}));
-    if (points.length > 1) {
-      const t0 = points[0][0], span = Math.max(1, points[points.length - 1][0] - t0);
-      line.append(svg("polyline", {class: "spark", points: points.map(p => ((p[0] - t0) / span * width).toFixed(1) + "," + y(p[1])).join(" ")}));
-    }
-    loadItem = item("load", h("span", {class: "vl ld"}, load.now.map(n => n.toFixed(1)).join(" "), line),
-      "1, 5 and 15-minute load averages on " + load.cores + " cores; the line is the last ten minutes against the cores");
+// A cell of the hosts table: <value> (a dash for none), and its title.
+function cell(value, title, cls) {
+  const attrs = {};
+  if (title) attrs.title = title;
+  if (cls) attrs.class = cls;
+  return h("td", attrs, value === null ? "—" : value);
+}
+function held(value, total) { return [value, h("small", {class: "held"}, "/ " + total)]; }
+// The load averages <now> with a line of <points> ([seconds, load]) against
+// <cores>.
+function loadFigure(name, cores, now, points) {
+  const width = 120, height = 28;
+  const top = Math.max(cores * 1.25, ...points.map(p => p[1]), 1);
+  const line = svg("svg", {width: "84", height: String(height), viewBox: "0 0 " + width + " " + height, role: "img",
+    "aria-label": "load over the last ten minutes"});
+  const y = v => (height - 1 - (height - 2) * v / top).toFixed(1);
+  line.append(svg("line", {class: "cores", x1: "0", x2: String(width), y1: y(cores), y2: y(cores)}));
+  if (points.length > 1) {
+    const t0 = points[0][0], span = Math.max(1, points[points.length - 1][0] - t0);
+    line.append(svg("polyline", {class: "spark", points: points.map(p => ((p[0] - t0) / span * width).toFixed(1) + "," + y(p[1])).join(" ")}));
   }
-  const none = h("span", {class: "vl"}, "\u2014");
-  const used = state.host_cpu ? state.host_cpu[name] : undefined;
-  const cpu = used === undefined ? none : h("span", {class: "vl"}, used + "%");
-  const cpuTitle = used === undefined
-    ? "Share of " + name + "'s cores in use: no reading yet"
-    : "Share of all " + name + "'s cores in use over one second, sampled every 30 seconds. Load counts threads that wait for a core too, so it can pass the cores while this stays under 100%.";
-  let pressure = none, compressor = none, swapping = none;
-  let pressureTitle = "Memory pressure level: no reading", compressorTitle = "Memory the compressor takes: no reading", swappingTitle = "Pages swapped: no reading";
+  return cell(h("span", {class: "ld"}, now.map(n => n.toFixed(1)).join(" "), line),
+    "1, 5 and 15-minute load averages on " + name + "'s " + cores + " cores; the line is the last ten minutes against the cores");
+}
+function slotsCell(name) {
+  const slots = state.host_slots[name];
+  return slots
+    ? cell(held(String(slots.running), slots.total), "NativeLink slots of " + name + " that run actions")
+    : cell(null, "The scheduler lists no worker of " + name);
+}
+function swapCell(name, perSecond, title) {
+  return perSecond === null
+    ? cell(null, "Pages swapped on " + name + ": no reading")
+    : cell([String(Math.round(perSecond)), h("small", {}, "/s")], title);
+}
+// A Mac's row. <load> is {now, cores, history}, <host> another Mac's probe.
+function macRow(name, load, host, memory, volume) {
+  const cores = load ? load.cores : host ? host.cores : null;
+  const nameCell = h("td", {class: "nm", title: "Host " + name}, name,
+    host && host.refuses ? [" ", h("small", {class: "bad", title: "git fails there: " + host.refuses}, "refuses jobs")] : null);
+  let loadCell;
+  if (host && host.load === null) loadCell = cell("not answering", host.unreachable, "bad");
+  else if (!load) loadCell = cell("reading", "Load averages on " + name + ", read while the daemon runs");
+  else loadCell = loadFigure(name, load.cores, load.now, load.history);
+  const used = state.host_cpu[name];
+  const cpu = used === undefined
+    ? cell(null, "Share of " + name + "'s cores in use: no reading yet")
+    : cell(used + "%", "Share of all " + name + "'s cores in use over one second, sampled every 30 seconds. Load counts threads that wait for a core too, so it can pass the cores while this stays under 100%.");
+  let pressure = cell(null, "Memory pressure level: no reading");
+  let compressor = cell(null, "Memory the compressor takes: no reading");
+  let swap = swapCell(name, null);
   if (memory) {
     const level = memory.pressure === "warning" ? "warn" : memory.pressure;
-    pressure = h("span", {class: "vl"}, h("span", {class: level === "normal" ? "ok" : level === "warn" ? "warn" : "bad"}, level));
-    pressureTitle = "Memory pressure level on " + name + ": normal, warn or critical.";
+    pressure = cell(h("span", {class: level === "normal" ? "ok" : level === "warn" ? "warn" : "bad"}, level),
+      "Memory pressure level on " + name + ": normal, warn or critical.");
     const total = Math.round(memory.total_bytes / 1073741824) + "G";
     if (memory.compressor_bytes !== null) {
-      compressor = h("span", {class: "vl"}, gigabytes(memory.compressor_bytes), h("small", {class: "held"}, "/ " + total));
-      compressorTitle = "Memory the compressor takes, of the " + total + " of " + name + "; it holds " + gigabytes(memory.compressed_bytes) + " of pages.";
+      compressor = cell(held(gigabytes(memory.compressor_bytes), total),
+        "Memory the compressor takes, of the " + total + " of " + name + "; it holds " + gigabytes(memory.compressed_bytes) + " of pages.");
     }
-    if (memory.swapping_per_second !== null) {
-      swapping = h("span", {class: "vl"}, String(Math.round(memory.swapping_per_second)), h("small", {}, "/s"));
-      swappingTitle = "Pages written to and read from swap per second over the last minute; swap in use: " + Math.round(memory.swap_used_mib) + "M.";
-    }
+    swap = swapCell(name, memory.swapping_per_second,
+      "Pages written to and read from swap per second over the last minute; swap in use: " + Math.round(memory.swap_used_mib) + "M.");
   }
-  let free = none, freeTitle = "Free space on the build volume of " + name + ": no reading";
+  let free = cell(null, "Free space on the build volume of " + name + ": no reading");
   if (volume) {
-    free = h("span", {class: "vl" + (volume.free_kib < volume.floor_kib ? " bad" : "")}, wholeSize(volume.free_kib));
-    freeTitle = "Free space on the build volume; red under its " + wholeSize(volume.floor_kib) + " floor, where builds warn; they stop under " + wholeSize(volume.hard_floor_kib);
+    free = cell(wholeSize(volume.free_kib), "Free space on the build volume; red under its " + wholeSize(volume.floor_kib) + " floor, where builds warn; they stop under " + wholeSize(volume.hard_floor_kib),
+      volume.free_kib < volume.floor_kib ? "bad" : "");
   } else if (host && host.free_kib !== null) {
-    free = h("span", {class: "vl"}, wholeSize(host.free_kib));
-    freeTitle = "Free space on the disk of " + name + ", as its last probe read it";
+    free = cell(wholeSize(host.free_kib), "Free space on the disk of " + name + ", as its last probe read it");
   }
-  return h("div", {class: "fig hostrow", title: "Load, CPU use, memory and free space on " + name},
-    nameItem, loadItem, item("cpu", cpu, cpuTitle),
-    item("memory", pressure, pressureTitle),
-    item("compressor", compressor, compressorTitle), item("swap", swapping, swappingTitle),
-    item("free", free, freeTitle),
-    simulator ? item("ios sims", h("span", {class: "vl"}, String(simulator.booted), simulator.waiting === null ? null : h("small", {class: "held"}, simulator.waiting + " wait")),
-      "iOS simulator devices booted on " + name + ", and the actions that wait in the scheduler's queue for a simulator. `builds simulator devices <count>` sets how many stay booted.") : null);
+  return h("tr", {}, nameCell, cell(cores === null ? null : String(cores)), loadCell, cpu, pressure, compressor, swap, free, slotsCell(name));
+}
+function boxRow(box) {
+  const nameCell = h("td", {class: "nm", title: "Cloud box " + box.name}, box.name);
+  const words = box.shows.state;
+  if (words !== undefined) return h("tr", {}, nameCell, cell(null), h("td", {class: "state", colspan: "7", title: words}, words));
+  const {read, history} = box.shows.running;
+  const figures = read.figures;
+  if (!figures) {
+    return h("tr", {}, nameCell, cell(null), cell("not answering", read.failed, "bad"),
+      cell(null), cell(null), cell(null), cell(null), cell(null), slotsCell(box.name));
+  }
+  const gib = bytes => Math.round(bytes / 1073741824) + "G";
+  return h("tr", {}, nameCell,
+    cell(String(figures.cores)),
+    loadFigure(box.name, figures.cores, figures.load, history.map(s => [s.at, s.load_1])),
+    cell(figures.cpu_percent + "%", "Share of all " + box.name + "'s cores in use over one second"),
+    cell(held(gib(figures.memory_used_bytes), gib(figures.memory_total_bytes)), "Memory in use on " + box.name + ", of its total"),
+    cell(null, "Linux keeps no compressor"),
+    swapCell(box.name, figures.swapping_per_second, "Pages written to and read from swap per second over the last minute"),
+    cell(wholeSize(figures.free_kib), "Free space on the cache volume of " + box.name),
+    slotsCell(box.name));
+}
+// A running box's chart of the last ten minutes: the cores in use and the
+// slots running actions, counted on the left, with CPU % on the right and the
+// box's cores (dashed) and slots (dotted) marked.
+function boxChart(box) {
+  if (!box.shows.running || box.shows.running.history.length === 0) return null;
+  const history = box.shows.running.history;
+  const cores = history[history.length - 1].cores;
+  const slots = state.host_slots[box.name];
+  const width = 800, height = 110, left = 34, right = 760, floor = 109, ceiling = 7.4;
+  const y = count => floor - (floor - ceiling) * count / cores;
+  const end = history[history.length - 1].at;
+  const x = at => left + (right - left) * Math.max(0, 600 - (end - at)) / 600;
+  const chart = svg("svg", {width: String(width), height: String(height), viewBox: "0 0 " + width + " " + height, role: "img",
+    "aria-label": "cores in use and busy slots over the last ten minutes"});
+  const text = (words, at, baseline, anchor) => {
+    const el = svg("text", anchor ? {x: at, y: baseline.toFixed(1), "text-anchor": anchor} : {x: at, y: baseline.toFixed(1)});
+    el.textContent = words;
+    return el;
+  };
+  const level = (cls, count) => svg("line", {class: cls, x1: left, x2: right, y1: y(count).toFixed(1), y2: y(count).toFixed(1)});
+  for (const [cls, share] of [["grid", 0], ["grid", 0.5], ["cores", 1]]) {
+    const count = cores * share;
+    chart.append(level(cls, count), text(String(Math.round(count)), left - 6, y(count) + 3.5, "end"),
+      text(share * 100 + "%", right + 6, y(count) + 3.5));
+  }
+  if (slots) {
+    // The slots' label stays below the cores' label, which its line is near.
+    chart.append(level("limit", slots.total), text(String(slots.total), left - 6, Math.max(y(slots.total) + 3.5, y(cores) + 17.3), "end"));
+  }
+  const line = (cls, samples, count) => svg("polyline", {class: cls, points: samples.map(s => x(s.at).toFixed(1) + "," + y(count(s)).toFixed(1)).join(" ")});
+  chart.append(line("slots", history.filter(s => s.busy !== null), s => s.busy),
+    line("spark", history, s => s.cpu_percent * cores / 100));
+  const key = h("div", {class: "key"},
+    h("span", {}, h("i"), "cores in use"),
+    h("span", {}, h("i", {class: "slots"}), "busy slots"),
+    h("span", {}, "dashed: " + cores + " cores" + (slots ? " · dotted: " + slots.total + " slots" : "")));
+  return figure("boxchart", box.name + " over the last ten minutes: the cores in use and the slots running actions, counted on the left, with CPU % on the right",
+    h("span", {class: "h"}, box.name + ", last ten minutes"), chart, key);
+}
+function hostBand() {
+  const rows = [macRow("local", state.load, null, state.local_memory, state.volume),
+    ...state.hosts.map(host => macRow(host.name, host.load && {now: host.load, cores: host.cores, history: host.history}, host, host.memory, null)),
+    ...state.boxes.map(boxRow)];
+  return h("div", {class: "hostband"},
+    h("table", {class: "fig hosts"},
+      h("thead", {}, h("tr", {}, HOST_COLUMNS.map(([label, title]) => h("th", {title}, label)))),
+      h("tbody", {}, rows)),
+    state.boxes.map(boxChart));
+}
+// The line of the simulator devices booted on every host that keeps them.
+// Each host's figure counts the whole queue's waiting actions, so the line
+// takes that count once.
+function simulatorLine() {
+  if (state.simulator.length === 0) return null;
+  const booted = state.simulator.reduce((sum, f) => sum + f.booted, 0);
+  const waiting = state.simulator[0].waiting;
+  return figure("line", "Simulator devices booted now on every host that keeps them, and the actions that wait in the scheduler's queue for a simulator. `builds simulator devices <count>` sets how many stay booted.",
+    h("div", {class: "row"}, h("span", {class: "h"}, "iOS simulator"),
+      h("span", {class: "v"}, booted + " booted" + (waiting === null ? "" : " · " + waiting + " waiting"))));
 }
 
 // 12m 26s, 2h 05m, 45s: the time a person reads, in minutes and seconds.
@@ -878,10 +983,7 @@ function render() {
   const errors = [state?.health?.paused, streamError, state?.health_error, state?.fix_error].filter(Boolean);
   document.getElementById("errors").replaceChildren(...errors.map(e => h("div", {class: "error"}, e)));
   if (!state) return;
-  const devicesOf = name => state.simulator.find(f => f.host === name);
-  const hostRows = [hostFigure("local", state.load, null, state.local_memory, state.volume, devicesOf("local")),
-    ...state.hosts.map(host => hostFigure(host.name, host.load && {now: host.load, cores: host.cores, history: host.history}, host, host.memory, null, devicesOf(host.name)))];
-  document.getElementById("top").replaceChildren(...hostRows,
+  document.getElementById("top").replaceChildren(...[hostBand(), simulatorLine()].filter(Boolean),
     ...state.upkeep_errors.map(([host, why]) => figure("bad line", why, h("div", {class: "row"}, h("span", {class: "h"}, host), h("span", {class: "v"}, "cannot keep its simulator devices")))));
   actionsView();
   findingsView();

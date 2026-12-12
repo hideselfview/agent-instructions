@@ -158,6 +158,26 @@ pub struct ActionsPage {
     pub errors: Vec<String>,
 }
 
+/// A host's NativeLink slots: how many run actions, of how many.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Slots {
+    pub running: u64,
+    pub total: u64,
+}
+
+/// Each host's slots, those of every worker that names it as its `host`.
+pub fn host_slots(workers: &[Worker]) -> BTreeMap<String, Slots> {
+    let mut hosts: BTreeMap<String, Slots> = BTreeMap::new();
+    for worker in workers {
+        if let Some(host) = worker.platform_properties.text("host") {
+            let slots = hosts.entry(host.to_string()).or_default();
+            slots.running += worker.running_actions;
+            slots.total += worker.max_inflight_tasks;
+        }
+    }
+    hosts
+}
+
 /// The page's actions table from <reading>, at <now_ms> (milliseconds since
 /// 1970).
 pub fn page(reading: &Reading, now_ms: u64) -> ActionsPage {

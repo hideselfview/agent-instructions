@@ -5,16 +5,18 @@
 //! ends one by hand; the server's Mac runs `builds cloud-worker run`
 //! (run.rs) under launchd (service.rs), which starts and ends them as the
 //! scheduler's queue calls for (control.rs). Every command runs on the
-//! server's Mac: run on the other Mac, it runs there over ssh.
+//! server's Mac: run on the other Mac, it runs there over ssh. The dashboard
+//! reads the boxes through load.rs.
 
 mod aws;
 mod box_ssh;
 mod control;
+pub mod load;
 mod run;
 pub mod service;
 mod setup;
 mod sizes;
-mod state;
+pub mod state;
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::net::Ipv4Addr;
@@ -357,6 +359,13 @@ pub fn cmd(tool: &Tool, ssh: &Ssh, command: CloudWorker, args: &Args) -> Result<
                 Some(host) => run_there(tool, ssh, host, &format!("stop {number}")),
                 None => stop(tool, number),
             }
+        }
+        CloudWorker::Load => {
+            let reading = load::read(&tool.places, &tool.system, ssh)?;
+            let json = serde_json::to_string(&reading)
+                .context(|| "writing the boxes' readings".to_string())?;
+            crate::output::answer_line(json);
+            Ok(())
         }
         CloudWorker::Run => match server {
             Some(host) => fail!(

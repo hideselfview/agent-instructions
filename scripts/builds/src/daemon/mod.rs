@@ -11,6 +11,7 @@
 pub mod actions;
 pub mod approve;
 pub mod board;
+pub mod boxes;
 pub mod card_recorder;
 pub mod cards;
 pub mod client;

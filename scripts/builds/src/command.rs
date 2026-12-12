@@ -162,6 +162,7 @@ declare! {
             Setup => [["cloud-worker", "setup"]], ["builds cloud-worker setup [--builds <file>]"];
             Start => [["cloud-worker", "start"]], ["builds cloud-worker start <n> [--vcpus N]"];
             Stop => [["cloud-worker", "stop"]], ["builds cloud-worker stop <n>"];
+            Load => [["cloud-worker", "load"]], ["builds cloud-worker load"];
             Run => [["cloud-worker", "run"]], ["builds cloud-worker run"];
         }
         Web(web::Web) {

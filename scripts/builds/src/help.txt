@@ -950,6 +950,10 @@ state to /Volumes/Builds/nativelink/cloud-worker.json.
       Start or end box n by hand. --vcpus N asks only for the types of N
       vCPUs, such as 64 (c7a.16xlarge, c6a.16xlarge, m7a.16xlarge, then
       m6a.16xlarge), on box n's volume; the job's starts keep to 32.
+  {cloud-worker load}
+      Prints one line of JSON: the state file, and each running box's cores,
+      load, CPU use, memory, swapped pages and free space on its cache volume,
+      read over the job's tunnel. The dashboard reads the boxes with it.
   {cloud-worker run}
       The job.
 

@@ -38,6 +38,14 @@ impl BoxState {
         }
     }
 
+    /// The word, with why after it when the box is unavailable.
+    pub fn words(&self) -> String {
+        match self {
+            BoxState::Unavailable { why } => format!("{} ({why})", self.word()),
+            _ => self.word().to_string(),
+        }
+    }
+
     /// The instance, while the box runs or starts.
     pub fn live(&self) -> Option<&Live> {
         match self {
@@ -183,10 +191,7 @@ impl State {
         for line in &self.boxes {
             let Report { number, state } = &line.report;
             let name = crate::cloud_worker::worker_name(*number);
-            let mut said = format!("{name}: {}", state.word());
-            if let BoxState::Unavailable { why } = state {
-                said.push_str(&format!(" ({why})"));
-            }
+            let mut said = format!("{name}: {}", state.words());
             if let Some(live) = state.live() {
                 said.push_str(&format!(", {}", live.kind));
                 match workers {

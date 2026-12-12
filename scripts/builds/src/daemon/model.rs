@@ -245,6 +245,8 @@ struct State {
     /// Each host's pages swapped since boot at its latest readings, for the
     /// swapping rate of the last minute (`hosts::swap_rate`).
     host_swap: HashMap<String, VecDeque<(i64, u64)>>,
+    /// What the daemon keeps of the cloud boxes from reading to reading.
+    boxes: super::boxes::Boxes,
     /// What the daemon last read of each repo's branches, by the repo's main
     /// checkout; the daemon reads them again when any checkout of the repo
     /// changes.
@@ -340,6 +342,8 @@ struct PageRead {
     health: Option<HealthReading>,
     /// The other hosts' load cards, empty before the first reading.
     hosts: Vec<super::hosts::HostPage>,
+    /// The cloud boxes' rows, empty before the first reading.
+    boxes: Vec<super::boxes::BoxRow>,
     /// What the NativeLink scheduler and the invocations' files said; None
     /// before the first reading.
     actions: Option<super::actions::Reading>,
@@ -355,6 +359,18 @@ struct PageRead {
     /// Why the last `builds fix` run failed (daemon/fixes.rs).
     fix_error: Option<String>,
     host_scan: Option<Arc<crate::health::Scanned>>,
+}
+
+impl PageRead {
+    /// Each host's NativeLink slots, by host name, from the last answer of
+    /// the scheduler's workers.
+    fn host_slots(&self) -> BTreeMap<String, super::actions::Slots> {
+        self.actions
+            .as_ref()
+            .and_then(|reading| reading.workers.as_ref().ok())
+            .map(|workers| super::actions::host_slots(workers))
+            .unwrap_or_default()
+    }
 }
 
 pub struct Model {
@@ -509,6 +525,11 @@ impl Model {
         std::thread::Builder::new()
             .name("builds-hosts".into())
             .spawn(move || hosts.hosts_loop())
+            .expect("a thread starts");
+        let boxes = model.clone();
+        std::thread::Builder::new()
+            .name("builds-boxes".into())
+            .spawn(move || boxes.boxes_loop())
             .expect("a thread starts");
         Ok(model)
     }
@@ -939,7 +960,7 @@ impl Model {
     }
 
     /// Keeps each host's CPU share from a round of the host sampler
-    /// (host_sample.rs `start`) for the host strip.
+    /// (host_sample.rs `start`) for the hosts table.
     pub fn host_samples(&self, samples: &[crate::host_sample::Sample]) {
         let cpu: BTreeMap<String, u32> = samples
             .iter()
@@ -1133,13 +1154,44 @@ impl Model {
             state.page.host_scan = scan;
             self.changes.advance();
             drop(state);
-            let pace = if self.viewers.load(Ordering::SeqCst) > 0 {
-                HOSTS_EVERY
-            } else {
-                IDLE_HOSTS_EVERY
-            };
-            let guard = self.viewing_lock.lock().expect("no panic holding it");
-            let _ = self.viewing.wait_timeout(guard, pace);
+            self.wait_to_ask_hosts();
+        }
+    }
+
+    /// Waits until it is time to ask the hosts and the boxes again: sooner
+    /// while a page watches, and at once when one starts to.
+    fn wait_to_ask_hosts(&self) {
+        let pace = if self.viewers.load(Ordering::SeqCst) > 0 {
+            HOSTS_EVERY
+        } else {
+            IDLE_HOSTS_EVERY
+        };
+        let guard = self.viewing_lock.lock().expect("no panic holding it");
+        let _ = self.viewing.wait_timeout(guard, pace);
+    }
+
+    /// Reads the cloud boxes on a thread of its own, since each running box
+    /// takes a second to read over ssh.
+    fn boxes_loop(self: Arc<Self>) {
+        let ssh = self.system.ssh(&self.places.root);
+        while !self.stopped.load(Ordering::SeqCst) {
+            let reading = crate::cloud_worker::load::read(&self.places, &self.system, &ssh)
+                .map_err(crate::fail::Fail::text);
+            {
+                let mut state = self.state.lock().expect("no panic holding it");
+                let busy = state
+                    .page
+                    .host_slots()
+                    .into_iter()
+                    .map(|(host, slots)| (host, slots.running))
+                    .collect();
+                let rows = state.boxes.rows(reading, now_seconds(), &busy);
+                if state.page.boxes != rows {
+                    state.page.boxes = rows;
+                    self.changes.advance();
+                }
+            }
+            self.wait_to_ask_hosts();
         }
     }
 
@@ -1703,6 +1755,7 @@ impl Model {
             .as_ref()
             .map(|reading| super::actions::page(reading, now_ms));
         let health = last_health.map(|health| health.as_ref().clone());
+        let host_slots = state.host_slots();
         Ok(Page {
             version,
             generated_at: now_seconds(),
@@ -1723,6 +1776,8 @@ impl Model {
                 .or_else(|| state.health.as_ref().and_then(HealthReading::failure))
                 .map(ToString::to_string),
             hosts: state.hosts,
+            boxes: state.boxes,
+            host_slots,
             local_memory: state.local_memory,
             host_cpu: state.host_cpu,
             upkeep_errors: state.upkeep_errors,
@@ -2165,16 +2220,20 @@ pub struct Page {
     pub health_error: Option<String>,
     /// Every recorded host besides this Mac, with its load.
     pub hosts: Vec<super::hosts::HostPage>,
+    /// The cloud boxes' rows of the hosts table.
+    pub boxes: Vec<super::boxes::BoxRow>,
+    /// Each host's NativeLink slots, by host name, a cloud box's included.
+    pub host_slots: BTreeMap<String, super::actions::Slots>,
     /// The hosts whose simulator devices could not be kept to the person's
     /// count, each with what went wrong.
     pub upkeep_errors: Vec<(String, String)>,
     /// Why the last `builds fix` run failed, so that some fixes may not have
     /// run.
     pub fix_error: Option<String>,
-    /// This Mac's memory, for its row of the host strip.
+    /// This Mac's memory, for its row of the hosts table.
     pub local_memory: Option<super::hosts::MemoryPage>,
     /// Each host's share of all its cores in use, in whole percent, by host
-    /// name (`local` for this Mac), for its row of the host strip.
+    /// name (`local` for this Mac), for its row of the hosts table.
     pub host_cpu: BTreeMap<String, u32>,
     /// The actions table: each NativeLink worker's slots and what its
     /// actions hold, the actions that wait in the scheduler's queue, and the

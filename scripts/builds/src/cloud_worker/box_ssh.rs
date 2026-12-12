@@ -45,7 +45,7 @@ pub fn command(
     for option in [
         "GlobalKnownHostsFile=/dev/null".to_string(),
         format!("StrictHostKeyChecking={checking}"),
-        format!("HostKeyAlias=builds-cloud-{number}"),
+        format!("HostKeyAlias={}", host_alias(number)),
         "IdentitiesOnly=yes".to_string(),
         "BatchMode=yes".to_string(),
         "ConnectTimeout=5".to_string(),
@@ -93,26 +93,25 @@ pub fn tunnel(system: &System, files: &Files, number: usize, ip: &str) -> Result
     )
 }
 
-/// <command> on box <number> at <ip> through the tunnel's connection. With no
-/// tunnel up it fails: `ProxyCommand=false` keeps ssh from opening a
-/// connection of its own.
-pub fn over_tunnel(
-    system: &System,
-    files: &Files,
-    number: usize,
-    ip: &str,
-    run: &str,
-) -> Result<Command> {
+/// <command> on box <number> through the tunnel's connection. With no tunnel
+/// up it fails: `ProxyCommand=false` keeps ssh from opening a connection of
+/// its own, so the destination names no address.
+pub fn over_tunnel(system: &System, files: &Files, number: usize, run: &str) -> Result<Command> {
     let socket = control_path(files, number);
     command(
         system,
         files,
         number,
-        ip,
+        &host_alias(number),
         HostKey::Recorded,
         &["-o", &socket, "-o", "ProxyCommand=false"],
         Some(run),
     )
+}
+
+/// The name ssh knows box <number> by, whatever address its instance has.
+fn host_alias(number: usize) -> String {
+    format!("builds-cloud-{number}")
 }
 
 fn control_path(files: &Files, number: usize) -> String {

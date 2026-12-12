@@ -145,7 +145,7 @@ impl Job {
             if !matches!(report.state, BoxState::Running(_)) {
                 continue;
             }
-            match copy_log(tool, files, report.number, &instances) {
+            match copy_log(tool, files, report.number) {
                 Ok(true) => {
                     self.ran.insert(report.number);
                 }
@@ -274,15 +274,12 @@ fn address(instances: &[Instance], number: usize) -> Option<&str> {
 /// Appends the lines that box <number>'s action log has and its copy on this
 /// Mac lacks to the copy; returns whether there were any. The copy's length
 /// is how much of the box's log it holds.
-fn copy_log(tool: &Tool, files: &Files, number: usize, instances: &[Instance]) -> Result<bool> {
+fn copy_log(tool: &Tool, files: &Files, number: usize) -> Result<bool> {
     let name = worker_name(number);
-    let Some(ip) = address(instances, number) else {
-        fail!("{name} runs with no public address");
-    };
     let copy = files.actions_log(number);
     let have = crate::whole_file::stat(&copy)?.map_or(0, |meta| meta.len());
     let script = format!("[ ! -e {BOX_LOG} ] || tail -c +{} {BOX_LOG}", have + 1);
-    let output = box_ssh::over_tunnel(&tool.system, files, number, ip, &script)?
+    let output = box_ssh::over_tunnel(&tool.system, files, number, &script)?
         .output()
         .context(|| format!("copying {name}'s action log"))?;
     if !output.status.success() {
