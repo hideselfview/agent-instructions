@@ -48,7 +48,7 @@ const RETIRED: [(u64, &str); 15] = [
 const MOST_BOXES: u64 = 10;
 
 /// The size of a box that a start asks for when none is named.
-const USUAL: u64 = 32;
+pub(super) const USUAL: u64 = 32;
 
 /// The size a start asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

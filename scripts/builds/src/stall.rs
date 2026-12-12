@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::bazel::{Running, Verb};
 use crate::nativelink_queue::Queued;
-use crate::nativelink_workers::{COUNTED, Properties, Worker};
+use crate::nativelink_workers::{Properties, Worker};
 
 const MINUTE_MS: u64 = 60_000;
 
@@ -49,8 +49,7 @@ pub enum Kind {
 /// with how many steps wait with it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unoffered {
-    /// The properties the scheduler matches (`EXACT`, `COUNTED`) in the
-    /// request, in name order.
+    /// The properties that the steps ask for.
     pub asks: Properties,
     pub steps: usize,
 }
@@ -63,24 +62,23 @@ impl Unoffered {
 }
 
 /// Whether a cloud box that builds would start offers what <asks> asks for:
-/// its exact properties (`cloud_worker::OFFERS`) and as many of each counted
-/// one as it asks.
+/// what every box's worker states (`box_properties`), and as its `host` the
+/// name of a box.
 fn box_offers(asks: &Properties) -> bool {
-    COUNTED
-        .iter()
-        .fold(box_properties(), |offered, counted| {
-            offered.with_count(counted.name, u64::MAX)
-        })
-        .offers(asks)
+    asks.text("host").is_none_or(crate::cloud_worker::is_box) && box_properties().offers(asks)
 }
 
-/// The exact properties a cloud box offers (`cloud_worker::OFFERS`).
+/// What the worker of a box that builds starts by itself offers, apart from
+/// its name: `cloud_worker::OFFERS`, its cores, and no simulator or display.
 fn box_properties() -> Properties {
     crate::cloud_worker::OFFERS
         .iter()
         .fold(Properties::default(), |properties, (name, value)| {
             properties.with_text(name, value)
         })
+        .with_count("cpu_count", crate::cloud_worker::MOST_CORES)
+        .with_count("simulator", 0)
+        .with_count("display", 0)
 }
 
 /// The requests of the steps that have waited `UNOFFERED_LIMIT` at <now_ms>
@@ -96,7 +94,7 @@ pub fn unoffered(queued: &[Queued], workers: &[Worker], now_ms: u64) -> Vec<Unof
         if now_ms.saturating_sub(step.queued_since_ms) < UNOFFERED_LIMIT {
             continue;
         }
-        let asks = step.platform_properties.matched();
+        let asks = step.platform_properties.clone();
         if workers.iter().any(|worker| worker.offers(&asks)) || box_offers(&asks) {
             continue;
         }
@@ -108,7 +106,7 @@ pub fn unoffered(queued: &[Queued], workers: &[Worker], now_ms: u64) -> Vec<Unof
     found
 }
 
-/// What the connected workers offer, for a message: each worker's exact
+/// What the connected workers offer, for a message: each worker's
 /// properties, and what a cloud box would offer.
 pub fn offers_words(workers: &[Worker]) -> String {
     let mut lines: Vec<String> = workers
@@ -117,7 +115,7 @@ pub fn offers_words(workers: &[Worker]) -> String {
             format!(
                 "{}: {}",
                 worker.name().unwrap_or(&worker.id),
-                worker.platform_properties.exact().words()
+                worker.platform_properties.words()
             )
         })
         .collect();

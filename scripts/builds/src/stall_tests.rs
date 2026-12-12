@@ -26,6 +26,16 @@ fn mac() -> Worker {
     }
 }
 
+/// <worker> with the properties <stated> added to what it offers.
+fn declaring(mut worker: Worker, stated: &[(&str, &str)]) -> Worker {
+    worker.platform_properties = stated
+        .iter()
+        .fold(worker.platform_properties, |properties, (name, value)| {
+            properties.with_text(name, value)
+        });
+    worker
+}
+
 /// A queued step that asks for <asks>, queued at <since_ms>.
 fn step(since_ms: u64, asks: &[(&str, &str)]) -> Queued {
     Queued {
@@ -116,23 +126,69 @@ fn a_box_offers_linux_x86_64_and_a_count_above_every_workers_is_unoffered() {
     assert_eq!(found[0].asks.count("cpu_count"), Some(10));
 }
 
-/// With no worker connected nothing is unoffered, and a property that the
-/// scheduler does not match is no reason.
+/// With no worker connected nothing is unoffered, and a property that no
+/// worker declares is no reason: the scheduler does not compare it.
 #[test]
-fn no_connected_worker_and_unmatched_properties_make_nothing_unoffered() {
+fn no_connected_worker_and_undeclared_properties_make_nothing_unoffered() {
     let queued = [step(0, &LINUX_UNOFFERED)];
     assert_eq!(unoffered(&queued, &[], UNOFFERED_LIMIT), []);
-    let signing = [
+    let undeclared = [
         ("OSFamily", "macos"),
         ("cpu_arch", "arm64"),
         ("pool", "main"),
-        ("signing", "1"),
-        ("host", "m9"),
+        ("container-image", "debian"),
     ];
     assert_eq!(
-        unoffered(&[step(0, &signing)], &[mac()], UNOFFERED_LIMIT),
+        unoffered(&[step(0, &undeclared)], &[mac()], UNOFFERED_LIMIT),
         []
     );
+}
+
+/// A Linux step that asks to sign is unoffered: only the signing Mac states
+/// `signing` 1, and a box states `signing` 0, which the scheduler compares
+/// although it does not declare the property.
+#[test]
+fn a_linux_step_that_asks_to_sign_is_unoffered() {
+    let signing_mac = declaring(mac(), &[("signing", "1"), ("host", "m1")]);
+    let asks = [
+        ("OSFamily", "linux"),
+        ("cpu_arch", "x86_64"),
+        ("cpu_count", "1"),
+        ("pool", "main"),
+        ("signing", "1"),
+    ];
+    let found = unoffered(&[step(0, &asks)], &[signing_mac], UNOFFERED_LIMIT);
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        found[0].words(),
+        "OSFamily=linux, cpu_arch=x86_64, cpu_count=1, pool=main, signing=1"
+    );
+}
+
+/// A box offers no display, no simulator, no Mac's name and no more cores than
+/// a box that builds starts has to offer, so a Linux step that asks for one of
+/// them is unoffered; a step for a box's name or all its cores is not.
+#[test]
+fn a_box_offers_only_what_its_worker_states() {
+    let linux = |name, value| {
+        step(
+            0,
+            &[
+                ("OSFamily", "linux"),
+                ("cpu_arch", "x86_64"),
+                ("pool", "main"),
+                (name, value),
+            ],
+        )
+    };
+    let count = |name, value| unoffered(&[linux(name, value)], &[mac()], UNOFFERED_LIMIT).len();
+    assert_eq!(count("display", "1"), 1);
+    assert_eq!(count("simulator", "1"), 1);
+    assert_eq!(count("host", "m1"), 1);
+    assert_eq!(count("cpu_count", "29"), 1);
+    assert_eq!(count("cpu_count", "28"), 0);
+    assert_eq!(count("host", "cloud-2"), 0);
+    assert_eq!(count("signing", "0"), 0);
 }
 
 /// A run that waits while a queued step is unoffered is stalled on no
@@ -152,7 +208,7 @@ fn a_waiting_run_with_an_unoffered_step_stalls_until_told() {
     assert!(text.contains("Command: bazel test //a:b."), "{text}");
     assert!(text.contains("OSFamily=linux, cpu_arch=arm64"), "{text}");
     assert!(
-        text.contains("m1: OSFamily=macos, cpu_arch=arm64, pool=main"),
+        text.contains("m1: OSFamily=macos, cpu_arch=arm64, cpu_count=9, display=0, pool=main"),
         "{text}"
     );
     let again = watch.read(

@@ -51,10 +51,11 @@ pub const COUNTED: [Counted; 3] = [
     },
 ];
 
-/// The properties the scheduler matches exactly: an action runs only on a
-/// worker that offers the same value (nativelink/server.json5.in). The
-/// scheduler matches no other property that an action asks for, such as
-/// `signing` and `host`.
+/// The properties the scheduler declares exact: an action that asks for one
+/// runs only on a worker that states the same value
+/// (nativelink/server.json5.in). The scheduler declares no other property that
+/// is not counted, such as `signing` and `host`, and compares each of those
+/// only on a worker that states it.
 pub const EXACT: [&str; 4] = ["OSFamily", "cpu_arch", "xcode_build", "pool"];
 
 /// The properties of a worker or of a step: what it offers or asks for. Each
@@ -134,35 +135,17 @@ impl Properties {
             .join(", ")
     }
 
-    /// The properties that the scheduler matches exactly (`EXACT`).
-    pub fn exact(&self) -> Properties {
-        Properties {
-            counts: BTreeMap::new(),
-            texts: self
-                .texts
-                .iter()
-                .filter(|(name, _)| EXACT.contains(&name.as_str()))
-                .map(|(name, value)| (name.clone(), value.clone()))
-                .collect(),
-        }
-    }
-
-    /// The properties that the scheduler matches (`EXACT`, `COUNTED`).
-    pub fn matched(&self) -> Properties {
-        Properties {
-            counts: self.counts.clone(),
-            ..self.exact()
-        }
-    }
-
-    /// Whether what these properties offer covers what <asks> asks for: the
-    /// same value of each exact property, and at least the count of each
-    /// counted one.
+    /// Whether the scheduler gives a worker that offers these properties a
+    /// step that asks for <asks>: the same value of each property that is no
+    /// count and that these state, a value of each `EXACT` one, and at least
+    /// the count of each counted one.
     pub fn offers(&self, asks: &Properties) -> bool {
         asks.texts
             .iter()
-            .filter(|(name, _)| EXACT.contains(&name.as_str()))
-            .all(|(name, value)| self.texts.get(name) == Some(value))
+            .all(|(name, value)| match self.texts.get(name) {
+                Some(offered) => offered == value,
+                None => !EXACT.contains(&name.as_str()),
+            })
             && asks
                 .counts
                 .iter()

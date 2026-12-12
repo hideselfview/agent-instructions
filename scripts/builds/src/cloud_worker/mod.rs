@@ -45,16 +45,23 @@ pub fn is_box(name: &str) -> bool {
         .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// The exact properties a box's worker offers, which the scheduler matches
-/// (nativelink_workers.rs `EXACT`): the box runs the Linux build of the
-/// worker on an x86-64 instance (setup.rs, `--platforms=//bazel/platforms:linux_x86_64`),
-/// in the pool of the Macs' main workers. A box offers no other exact
-/// property, so a step that asks for an Xcode build waits for a Mac.
-pub const OFFERS: [(&str, &str); 3] = [
+/// The properties that every box's worker states and that are no count, as
+/// its config does (`nativelink_service::cloud_worker_config`): the box runs
+/// the Linux build of the worker on an x86-64 instance (setup.rs,
+/// `--platforms=//bazel/platforms:linux_x86_64`), in the pool of the Macs'
+/// main workers, and has no signing identity. A box states no Xcode build, so
+/// a step that asks for one waits for a Mac. Its worker also states its own
+/// name as `host`.
+pub const OFFERS: [(&str, &str); 4] = [
     ("OSFamily", "linux"),
     ("cpu_arch", "x86_64"),
     ("pool", crate::nativelink_service::MAIN_POOL),
+    ("signing", "0"),
 ];
+
+/// The most cores that a box builds starts by itself offers: the vCPUs of its
+/// largest size less the 4 that its boot script keeps (cloud-worker/stack.yaml).
+pub const MOST_CORES: u64 = sizes::USUAL - 4;
 
 /// The files on the server's Mac that the cloud boxes are run with.
 struct Files {

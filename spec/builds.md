@@ -344,14 +344,14 @@ The spec uses these words:
   next command at once.
 - `builds bazel build|test|run` asks the scheduler every 30 seconds whether the
   steps of its run can run. When steps that have waited 2 minutes ask for
-  properties (OSFamily, cpu_arch, xcode_build, pool, and counts of cpu_count,
-  simulator and display) that no connected worker offers and that no cloud box
-  that builds starts would offer, and its run is the only run on this Mac whose
-  steps wait for the scheduler, it cancels the run as above and fails with a
-  message that names the properties the steps ask for and the properties the
-  workers offer. The scheduler's queue names no run, so with another run
-  waiting, builds cannot tell whose steps they are and cancels nothing. With no
-  worker connected, builds cancels nothing.
+  properties (OSFamily, cpu_arch, xcode_build, pool, signing, host, and counts
+  of cpu_count, simulator and display) that no connected worker offers and that
+  no cloud box that builds starts would offer, and its run is the only run on
+  this Mac whose steps wait for the scheduler, it cancels the run as above and
+  fails with a message that names the properties the steps ask for and the
+  properties the workers offer. The scheduler's queue names no run, so with
+  another run waiting, builds cannot tell whose steps they are and cancels
+  nothing. With no worker connected, builds cancels nothing.
 - An agent builds, tests and installs with `builds bazel`, which adds the run's
   priority and the pause to Bazel and passes the rest to it. builds runs no
   cargo or other heavy command for an agent: cargo's update of Cargo.lock and
