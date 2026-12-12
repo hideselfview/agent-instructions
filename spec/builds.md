@@ -522,8 +522,8 @@ The spec uses these words:
   worker's environment is not part of an action's cache key, so a result made
   with another Xcode would enter the shared cache. Each worker's entrypoint runs
   `builds worker-action` with the action's command.
-- A Linux worker has no Xcode. The Rust that app builds compile, and every link
-  of an Apple or Android target, runs on the Macs.
+- A Linux worker has no Xcode, so Swift, C that builds with Apple's SDK, and
+  every link of an Apple target run on the Macs.
 - A test, or a build with `--config=check`, except the shots test of
   `builds shots take` and the doc tests, runs its Rust (compiles, clippy, lints,
   test binaries and the tests) on a cloud box while a box's worker is connected
@@ -535,13 +535,13 @@ The spec uses these words:
   stays on the Macs, and the first line says so. A `box` config that selects no
   platform takes any box. A `box` config whose `--extra_execution_platforms` is
   not of that form makes `builds bazel` fail, naming the flag. A build with no
-  box connected, and every other build, runs its Rust on the Macs
-  (`rust_exec=macos`, the default), which is where builds' own Linux binary
-  compiles too. A doc test, which runs the rustdoc of the platform it runs on,
-  always compiles and runs on the Mac. `builds bazel` says on its first line
-  where the Rust runs. A compile has one cache entry whichever box ran it, and
-  the entries of app builds stay apart from it because their configuration
-  differs.
+  box connected runs its Rust on the Macs (`rust_exec=macos`, the default),
+  which is where builds' own Linux binary compiles too, and any other build runs
+  it where the repo's `box_exec` config puts it (below). A doc test, which runs
+  the rustdoc of the platform it runs on, always compiles and runs on the Mac.
+  `builds bazel` says on its first line where the Rust runs. A compile has one
+  cache entry whichever box ran it, and the entries of app builds stay apart
+  from it because their configuration differs.
 - Any other build (`builds bazel build`) gets the repo's `box_exec` config while
   a box with the `cpu_arch` of the platform that the `box` config selects is
   connected, when the repo declares one. That config moves the steps it names to
