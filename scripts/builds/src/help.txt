@@ -902,6 +902,13 @@ key and the tunnel's ssh key in
 local.builds-cloud-worker (`builds cloud-worker run`). Every command below
 runs on that Mac: run on another Mac, it runs there over ssh.
 
+While a box of the cpu_arch of the repo's `box` config is connected, `builds
+bazel` adds that config to a test or a check build, which runs its Rust on the
+box. To any other build it adds the repo's `box_exec` config, when the repo
+declares one, which moves only the steps it names to the box, such as bae's
+Android build, and leaves the target platform. The run's first line says
+where its Rust and those steps run.
+
 The job reads the scheduler's queue and workers every 5 seconds. When the
 actions that wait on the Macs, and the Linux actions that wait while no box
 runs, have waited 15 minutes between them, it starts a box. It starts one more

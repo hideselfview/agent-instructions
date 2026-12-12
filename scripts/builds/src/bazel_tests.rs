@@ -245,6 +245,7 @@ fn routed(verb: Verb, args: &[&str], names: &[&str]) -> Route {
     route(
         &invocation(verb, args, Priority::Normal, Download::Reports),
         &BoxConfig::Any,
+        false,
         boxes(names),
     )
 }
@@ -291,7 +292,7 @@ fn an_app_test_runs_its_rust_on_the_macs_whatever_box_is_connected() {
     );
     shots.app = true;
     assert_eq!(
-        route(&shots, &BoxConfig::Any, boxes(&["cloud-1"])).line(),
+        route(&shots, &BoxConfig::Any, false, boxes(&["cloud-1"])).line(),
         "builds bazel: Rust runs on the Macs (an app's tests or shots)"
     );
 }
@@ -308,7 +309,7 @@ fn a_test_runs_its_rust_on_the_macs_with_no_box() {
 fn a_repo_with_no_box_config_runs_its_rust_on_the_macs() {
     let test = invocation(Verb::Test, &["//a:b"], Priority::Normal, Download::Reports);
     assert!(matches!(
-        route(&test, &BoxConfig::Absent, boxes(&["cloud-1"])),
+        route(&test, &BoxConfig::Absent, false, boxes(&["cloud-1"])),
         Route::Macs(_)
     ));
 }
@@ -316,7 +317,7 @@ fn a_repo_with_no_box_config_runs_its_rust_on_the_macs() {
 #[test]
 fn a_scheduler_that_lists_no_workers_leaves_the_rust_on_the_macs_and_says_why() {
     let test = invocation(Verb::Test, &["//a:b"], Priority::Normal, Download::Reports);
-    let route = route(&test, &BoxConfig::Any, |_| {
+    let route = route(&test, &BoxConfig::Any, false, |_| {
         Err(Fail::Message("no answer".to_string()))
     });
     assert_eq!(
@@ -384,7 +385,7 @@ fn a_box_of_another_cpu_than_the_configs_platform_leaves_the_rust_on_the_macs() 
     let test = invocation(Verb::Test, &["//a:b"], Priority::Normal, Download::Reports);
     let config = BoxConfig::Cpu("x86_64".to_string());
     let asked = std::cell::RefCell::new(None);
-    let route = route(&test, &config, |cpu| {
+    let route = route(&test, &config, false, |cpu| {
         *asked.borrow_mut() = cpu.map(str::to_string);
         Ok(Vec::new())
     });
@@ -393,4 +394,65 @@ fn a_box_of_another_cpu_than_the_configs_platform_leaves_the_rust_on_the_macs() 
         route.line(),
         "builds bazel: Rust runs on the Macs (no cloud box with cpu_arch x86_64 is connected)"
     );
+}
+
+/// What builds does with <verb> and <args> for a repo that declares the
+/// `box_exec` config and a `box` config for x86-64, with <names> connected.
+fn routed_with_box_exec(verb: Verb, args: &[&str], names: &[&str]) -> Route {
+    route(
+        &invocation(verb, args, Priority::Normal, Download::Reports),
+        &BoxConfig::Cpu("x86_64".to_string()),
+        true,
+        boxes(names),
+    )
+}
+
+#[test]
+fn a_build_runs_the_box_exec_configs_steps_on_a_connected_box() {
+    let route = routed_with_box_exec(Verb::Build, &["//app:app"], &["cloud-1"]);
+    assert_eq!(route, Route::Exec("cloud-1".to_string()));
+    assert_eq!(route.config(), Some(BOX_EXEC_CONFIG));
+}
+
+#[test]
+fn a_check_build_and_a_test_take_the_box_config_and_not_box_exec() {
+    for (verb, args) in [
+        (Verb::Build, &["--config=check", "//a:b"][..]),
+        (Verb::Test, &["//a:b"][..]),
+    ] {
+        assert_eq!(
+            routed_with_box_exec(verb, args, &["cloud-1"]),
+            Route::Box("cloud-1".to_string())
+        );
+    }
+}
+
+/// `bazel run` starts its program on this Mac, which a tool that the box's
+/// platform built could not run.
+#[test]
+fn a_run_takes_no_box_exec_config() {
+    assert!(matches!(
+        routed_with_box_exec(Verb::Run, &["//app:install"], &["cloud-1"]),
+        Route::Macs(_)
+    ));
+}
+
+#[test]
+fn a_build_with_no_box_connected_runs_on_the_macs() {
+    assert_eq!(
+        routed_with_box_exec(Verb::Build, &["//app:app"], &[]).line(),
+        "builds bazel: Rust runs on the Macs (no cloud box with cpu_arch x86_64 is connected)"
+    );
+}
+
+#[test]
+fn a_repo_declares_box_exec_with_a_line_that_starts_with_it() {
+    assert!(declares_config(
+        "build:box --x\nbuild:box_exec --//a:b=linux\n",
+        BOX_EXEC_CONFIG
+    ));
+    assert!(!declares_config(
+        "build:box --x\n# build:box_exec --y\n",
+        BOX_EXEC_CONFIG
+    ));
 }
