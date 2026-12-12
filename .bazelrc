@@ -64,6 +64,15 @@ build:box --//bazel/config:rust_exec=linux
 # platform.
 build:box --extra_execution_platforms=//bazel/platforms:linux_x86_64
 
+# Any other build, while the box is connected, runs on it each step that can run
+# there (builds bazel adds this config), for the target it builds for. Linux
+# comes first, so the box compiles the Rust. A step that needs macOS, such as a
+# link of builds' Mac binary or a build script that compiles C for the Mac, stays
+# on the Macs. builds bazel adds this config to no `run`, so what a run builds
+# compiles on the Macs.
+build:box_exec --extra_execution_platforms=//bazel/platforms:linux_x86_64
+build:box_exec --//bazel/config:rust_exec=linux
+
 # A build script runs where its C toolchain does, which may be a platform that
 # no registered Rust toolchain accepts (the Mac, under rust_exec=linux), so this
 # names the rustc and cargo it runs: those of the platform it runs on.

@@ -545,11 +545,12 @@ The spec uses these words:
 - Any other build (`builds bazel build`) gets the repo's `box_exec` config while
   a box with the `cpu_arch` of the platform that the `box` config selects is
   connected, when the repo declares one. That config moves the steps it names to
-  the box, such as every step of bae's builds that can run on Linux, and keeps
-  the target platform. A repo whose `box` config selects no platform gets no
-  `box_exec` config, since builds cannot tell which box can run its steps. A
-  `box_exec` config that selects a platform of another CPU makes `builds bazel`
-  fail, naming the platform. The first line says where those steps run.
+  the box, such as every step of bae's or agent-instructions' builds that can
+  run on Linux, and keeps the target platform. A repo whose `box` config selects
+  no platform gets no `box_exec` config, since builds cannot tell which box can
+  run its steps. A `box_exec` config that selects a platform of another CPU
+  makes `builds bazel` fail, naming the platform. The first line says where
+  those steps run.
 - builds' program also builds for Linux on x86-64
   (`--platforms=//bazel/platforms:linux_x86_64`), for the Linux workers, which
   are x86-64 cloud boxes. A box's worker states `cpu_arch` x86_64, and the
