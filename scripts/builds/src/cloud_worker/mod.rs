@@ -26,6 +26,7 @@ use crate::fail;
 use crate::fail::{Context, Result};
 use crate::host::{Host, Ssh};
 use crate::nativelink_queue::Queued;
+use crate::nativelink_service::Platform;
 use crate::nativelink_workers::Properties;
 use crate::output::note;
 use crate::places::Places;
@@ -46,23 +47,13 @@ pub fn is_box(name: &str) -> bool {
         .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// What every box's worker states, apart from its name and its cores.
-pub struct Stated {
-    pub os: &'static str,
-    pub arch: &'static str,
-    pub pool: &'static str,
-    pub signing: bool,
-    pub simulators: usize,
-    pub display: usize,
-}
-
-/// What the config of every box's worker states
+/// The platform properties of every box's worker, as its config states them
 /// (`nativelink_service::cloud_worker_config`): the box runs the Linux build
 /// of the worker on an x86-64 instance (setup.rs,
 /// `--platforms=//bazel/platforms:linux_x86_64`), in the pool of the Macs' main
 /// workers, has no signing identity and shows no window. A box states no Xcode
 /// build, so a step that asks for one waits for a Mac.
-pub const STATED: Stated = Stated {
+pub const PLATFORM: Platform = Platform {
     os: "linux",
     arch: "x86_64",
     pool: crate::nativelink_service::MAIN_POOL,
@@ -79,16 +70,16 @@ const MOST_CORES: u64 = sizes::USUAL - 4;
 /// apart from its `host`, which is the box's name (`worker_name`).
 pub fn offers() -> Properties {
     Properties::default()
-        .with_text("OSFamily", STATED.os)
-        .with_text("cpu_arch", STATED.arch)
-        .with_text("pool", STATED.pool)
+        .with_text("OSFamily", PLATFORM.os)
+        .with_text("cpu_arch", PLATFORM.arch)
+        .with_text("pool", PLATFORM.pool)
         .with_text(
             "signing",
-            crate::nativelink_service::signing_value(STATED.signing),
+            crate::nativelink_service::signing_value(PLATFORM.signing),
         )
         .with_count("cpu_count", MOST_CORES)
-        .with_count("simulator", STATED.simulators as u64)
-        .with_count("display", STATED.display as u64)
+        .with_count("simulator", PLATFORM.simulators as u64)
+        .with_count("display", PLATFORM.display as u64)
 }
 
 /// The files on the server's Mac that the cloud boxes are run with.

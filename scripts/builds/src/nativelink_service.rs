@@ -507,6 +507,21 @@ const MAC_XCODE_BUILD: &str = "          xcode_build: { values: [\"${NL_XCODE_BU
 const MAC_XCODES: &str = "          NL_XCODES: \"from_environment\",\n";
 const MAC_BUILD_VOLUME: &str = "          NL_BUILD_ROOT: { value: \"@BUILD_ROOT@\" },\n          NL_SIMULATORS: { value: \"@SIMULATORS@\" },\n";
 
+/// The platform properties a worker's config states, apart from its name and
+/// its cores.
+#[derive(Clone, Copy, Debug)]
+pub struct Platform {
+    /// Its `OSFamily`.
+    pub os: &'static str,
+    /// The CPU as the worker states it in `cpu_arch`.
+    pub arch: &'static str,
+    pub pool: &'static str,
+    /// Whether its Mac or box holds the person's signing identity.
+    pub signing: bool,
+    pub simulators: usize,
+    pub display: usize,
+}
+
 /// What a worker's config states, which worker.json5.in's placeholders hold.
 struct WorkerValues<'a> {
     /// The folder of the worker's stores and work.
@@ -517,15 +532,9 @@ struct WorkerValues<'a> {
     builds: &'a Path,
     name: &'a str,
     host: &'a str,
-    os: &'a str,
-    /// The CPU as the worker states it in `cpu_arch`.
-    arch: &'a str,
+    platform: Platform,
     slots: &'a str,
     cpu_count: &'a str,
-    simulators: usize,
-    display: usize,
-    pool: &'a str,
-    signing: bool,
     store_max_bytes: u64,
     store_evict_bytes: u64,
     /// Whether the worker places each action's inputs from a cache of whole
@@ -581,14 +590,14 @@ fn fill_worker(template: &str, values: &WorkerValues) -> String {
         .replace("@PROGRAMS@", &values.programs.display().to_string())
         .replace("@NAME@", values.name)
         .replace("@HOST@", values.host)
-        .replace("@OS@", values.os)
-        .replace("@ARCH@", values.arch)
+        .replace("@OS@", values.platform.os)
+        .replace("@ARCH@", values.platform.arch)
         .replace("@SLOTS@", values.slots)
         .replace("@CPU_COUNT@", values.cpu_count)
-        .replace("@SIMULATORS@", &values.simulators.to_string())
-        .replace("@DISPLAY@", &values.display.to_string())
-        .replace("@POOL@", values.pool)
-        .replace("@SIGNING@", signing_value(values.signing))
+        .replace("@SIMULATORS@", &values.platform.simulators.to_string())
+        .replace("@DISPLAY@", &values.platform.display.to_string())
+        .replace("@POOL@", values.platform.pool)
+        .replace("@SIGNING@", signing_value(values.platform.signing))
         .replace("@BUILDS@", &values.builds.display().to_string())
         .replace(
             "@WORKER_CAS_MAX_BYTES@",
@@ -648,14 +657,16 @@ pub fn worker_config(
             builds,
             name: &role.worker_name(&here.host),
             host: &here.host,
-            os: "macos",
-            arch: "arm64",
+            platform: Platform {
+                os: "macos",
+                arch: "arm64",
+                pool,
+                signing: here.signing,
+                simulators,
+                display,
+            },
             slots: &slots.to_string(),
             cpu_count: &cpu_count.to_string(),
-            simulators,
-            display,
-            pool,
-            signing: here.signing,
             store_max_bytes: cache_gib as u64 * GIB,
             store_evict_bytes: WORKER_CAS_EVICT_BYTES,
             directory_cache: role == Role::Worker && here.host == crate::host::LOCAL,
@@ -682,7 +693,6 @@ const CLOUD_STORE_BYTES: u64 = 300 * GIB;
 /// in `NL_SLOTS` from the instance's cores. The config is worker.json5.in
 /// without its comments and the lines that only a Mac worker has.
 pub fn cloud_worker_config(number: usize) -> String {
-    use crate::cloud_worker::STATED;
     let name = crate::cloud_worker::worker_name(number);
     let template: String = WORKER
         .split_inclusive('\n')
@@ -699,17 +709,12 @@ pub fn cloud_worker_config(number: usize) -> String {
             builds: &programs.join("builds"),
             name: &name,
             host: &name,
-            os: STATED.os,
-            arch: STATED.arch,
+            platform: crate::cloud_worker::PLATFORM,
             // `max_inflight_tasks` is a number, which NativeLink reads from a
             // variable only when it is a string; `cpu_count`'s value is quoted
             // already.
             slots: "\"${NL_SLOTS}\"",
             cpu_count: "${NL_SLOTS}",
-            simulators: STATED.simulators,
-            display: STATED.display,
-            pool: STATED.pool,
-            signing: STATED.signing,
             store_max_bytes: CLOUD_STORE_BYTES,
             store_evict_bytes: CLOUD_STORE_BYTES / 10,
             directory_cache: false,
