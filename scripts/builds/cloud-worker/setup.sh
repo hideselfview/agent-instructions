@@ -28,10 +28,11 @@ getent group builds >/dev/null || groupadd --system --gid 900 builds
 id builds >/dev/null 2>&1 ||
   useradd --system --uid 900 --gid builds --home-dir "$ROOT" --no-create-home --shell /usr/sbin/nologin builds
 install -d -o builds -g builds "$ROOT" "$ROOT/logs" "$ROOT/worker"
-# The system tools that actions on this worker run from the host: pkg-config,
-# which a build script such as alsa-sys's runs over its sysroot's files, and
-# unzip for Android's library archives.
-PACKAGES=(pkg-config unzip)
+# What actions on this worker run or load from the host: pkg-config, which a
+# build script such as alsa-sys's runs over its sysroot's files, unzip for
+# Android's library archives, and ALSA's runtime library, which a test that
+# links ALSA loads when it starts.
+PACKAGES=(pkg-config unzip libasound2t64)
 for package in "${PACKAGES[@]}"; do
   if [ "$(dpkg-query --show --showformat='${Status}' "$package" 2>/dev/null)" != "install ok installed" ]; then
     DEBIAN_FRONTEND=noninteractive apt-get update -qq
