@@ -551,6 +551,10 @@ The spec uses these words:
   run its steps. A `box_exec` config that selects a platform of another CPU
   makes `builds bazel` fail, naming the platform. The first line says where
   those steps run.
+- `builds bazel` adds neither the `box` nor the `box_exec` config to a command
+  that sets a `rust_exec` build setting to `macos` itself. Both configs select
+  the boxes' platform, which would take the command's C steps, and the Mac's
+  compiler cannot run the box's linker.
 - builds' program also builds for Linux on x86-64
   (`--platforms=//bazel/platforms:linux_x86_64`), for the Linux workers, which
   are x86-64 cloud boxes. A box's worker states `cpu_arch` x86_64, and the
@@ -618,6 +622,11 @@ The spec uses these words:
   the server's Mac keeps up to it. The same Mac copies the box's action log to
   /Volumes/Builds/nativelink/logs/cloud/<n>/actions.log, and logs each start,
   type with no room and end in /Volumes/Builds/nativelink/logs/cloud/starts.log.
+- `builds cloud-worker setup` first builds builds for Linux in the caller's
+  checkout of agent-instructions with `builds bazel`, which runs all of that
+  build on the Macs, so setup needs no box's worker to work. `builds bazel`
+  refuses that build where it refuses any other, such as an agent's in a
+  worktree claimed for another branch, and setup's error then names the refusal.
 - `builds cloud-worker setup` puts the worker on every box's cache volume, and
   `builds cloud-worker start <n>` and `stop <n>` start or end one box by hand.
   Setup copies files to a box only once the box's sshd serves the volume's host

@@ -314,6 +314,17 @@ fn asks_for_checks(args: &[String]) -> bool {
         .any(|word| word == "--config=check")
 }
 
+/// Whether <args> compile the Rust on the Macs: the last value they give a
+/// `rust_exec` build setting is `macos`.
+fn asks_for_the_macs(args: &[String]) -> bool {
+    args.iter()
+        .take_while(|word| *word != "--")
+        .filter_map(|word| word.strip_prefix("--//")?.split_once('='))
+        .filter(|(setting, _)| setting.ends_with(":rust_exec"))
+        .last()
+        .is_some_and(|(_, value)| value == "macos")
+}
+
 /// What a repo's .bazelrc says of the config `box`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BoxConfig {
@@ -397,7 +408,10 @@ fn line_declares(line: &str, name: &str) -> bool {
 /// the other builds make, stays on the Macs. Any other build, when the repo
 /// declares the `box_exec` config (<box_exec>), runs that config's steps on a
 /// box of the `cpu_arch` of the platform the `box` config selects, and on the
-/// Macs when the `box` config selects none.
+/// Macs when the `box` config selects none. A command that sets `rust_exec` to
+/// `macos` itself gets neither config: the box's platform, which both select,
+/// would still take its C steps, and the Mac's compiler cannot run the box's
+/// linker.
 pub fn route(
     invocation: &Invocation,
     config: &BoxConfig,
@@ -406,6 +420,9 @@ pub fn route(
 ) -> Route {
     if invocation.app {
         return Route::Macs("an app's tests or shots".into());
+    }
+    if asks_for_the_macs(&invocation.args) {
+        return Route::Macs("the command sets rust_exec to macos".into());
     }
     let checks = invocation.verb == Verb::Test || asks_for_checks(&invocation.args);
     let exec = box_exec && invocation.verb == Verb::Build;

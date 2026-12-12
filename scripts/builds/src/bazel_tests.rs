@@ -464,6 +464,36 @@ fn a_build_runs_on_the_macs_when_the_repo_declares_no_box_config() {
     ));
 }
 
+/// A box config would still give such a command's C steps to the box, whose
+/// linker the Mac's compiler cannot run (`builds cloud-worker setup`'s build).
+#[test]
+fn a_command_that_sets_rust_exec_to_macos_takes_no_box_config() {
+    for verb in [Verb::Build, Verb::Test] {
+        let args = [
+            "--//bazel/config:rust_exec=macos",
+            "//scripts/builds:builds",
+        ];
+        let route = routed_with_box_exec(verb, &args, &["cloud-1"]);
+        assert_eq!(route.config(), None);
+    }
+}
+
+/// Bazel gives a flag its last value, and the words after `--` are not flags.
+#[test]
+fn the_last_value_of_rust_exec_decides() {
+    let linux = [
+        "--//bazel/config:rust_exec=macos",
+        "--//bazel/config:rust_exec=linux",
+        "//a:b",
+        "--",
+        "--//bazel/config:rust_exec=macos",
+    ];
+    assert_eq!(
+        routed_with_box_exec(Verb::Build, &linux, &["cloud-1"]),
+        Route::Exec("cloud-1".to_string())
+    );
+}
+
 /// `bazel run` starts its program on this Mac, which a tool that the box's
 /// platform built could not run.
 #[test]

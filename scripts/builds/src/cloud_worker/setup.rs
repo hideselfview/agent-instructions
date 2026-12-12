@@ -6,6 +6,7 @@
 //! start. A run after a change to any of the files updates every box the same
 //! way.
 
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -20,8 +21,9 @@ use crate::host::{Host, Ssh, sh_quote};
 use crate::output::note;
 use crate::tool::Tool;
 
-/// The flags of the Linux build, for the boxes' x86-64: a Mac compiles it,
-/// since no Linux worker may run yet.
+/// The flags of the Linux build, for the boxes' x86-64: the Macs run all of
+/// it, since no box's worker may run yet. `rust_exec=macos` also makes `builds
+/// bazel` add no box config (bazel.rs `route`).
 const BUILD_FLAGS: [&str; 3] = [
     "--compilation_mode=opt",
     "--platforms=//bazel/platforms:linux_x86_64",
@@ -97,14 +99,10 @@ fn build_for_linux(builds: &Path) -> Result<PathBuf> {
         command.args(["bazel", verb]).args(BUILD_FLAGS).args(extra);
         command
     };
-    let status = bazel("build", &["--remote_download_outputs=toplevel", TARGET])
-        .status()
-        .context(|| "running builds bazel build".to_string())?;
-    if !status.success() {
-        fail!(
-            "building builds for Linux failed ({status}): run it in a checkout of agent-instructions"
-        );
-    }
+    run_build(bazel(
+        "build",
+        &["--remote_download_outputs=toplevel", TARGET],
+    ))?;
     let said = |mut command: Command| -> Result<String> {
         let output = command
             .stderr(crate::output::inherit())
@@ -121,6 +119,40 @@ fn build_for_linux(builds: &Path) -> Result<PathBuf> {
     let file = said(bazel("cquery", &["--output=files", TARGET]))?;
     let root = said(bazel("info", &["execution_root"]))?;
     Ok(Path::new(&root).join(file))
+}
+
+/// Runs <build>, a `builds bazel build`, and passes its stderr through. Fails
+/// with what `builds bazel` refused, when it refused to start Bazel: its last
+/// message, which is the lines from the last one that starts `builds: `.
+fn run_build(mut build: Command) -> Result<()> {
+    let running = || "running builds bazel build".to_string();
+    let mut child = build.stderr(Stdio::piped()).spawn().context(running)?;
+    let stderr = child.stderr.take().expect("stderr is piped");
+    let mut refusal = Vec::new();
+    let mut bazel_ran = false;
+    for line in BufReader::new(stderr).split(b'\n') {
+        let line = line.context(running)?;
+        let line = String::from_utf8_lossy(&line);
+        crate::output::relayed(&line);
+        bazel_ran |= line.starts_with("INFO: Invocation ID:");
+        match line.strip_prefix("builds: ") {
+            Some(message) => refusal = vec![message.to_string()],
+            None if !refusal.is_empty() => refusal.push(line.into_owned()),
+            None => {}
+        }
+    }
+    let status = child.wait().context(running)?;
+    if status.success() {
+        return Ok(());
+    }
+    let why = if bazel_ran {
+        "Bazel's errors are above".to_string()
+    } else if refusal.is_empty() {
+        "the lines above say why".to_string()
+    } else {
+        refusal.join("\n")
+    };
+    fail!("building builds for Linux failed ({status}): {why}");
 }
 
 /// Copies <builds> to the server's Mac and runs the setup there.
@@ -358,3 +390,7 @@ fn wait_for_ssh(name: &str, attempt: impl Fn() -> Result<Command>) -> Result<()>
         std::thread::sleep(Duration::from_secs(2));
     }
 }
+
+#[cfg(test)]
+#[path = "setup_tests.rs"]
+mod tests;
